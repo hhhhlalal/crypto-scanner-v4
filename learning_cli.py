@@ -1,0 +1,522 @@
+"""CLI thu thập lịch sử, bootstrap feature, resolve label, backtest và train.
+
+Ví dụ:
+  python learning_cli.py collect --top-liquid 15 --new-only --since 2025-01-01
+  python learning_cli.py bootstrap --stride 4
+  python learning_cli.py replay-plans
+  python learning_cli.py analyze-outcomes
+  python learning_cli.py meta-status
+  python learning_cli.py paper-status
+  python learning_cli.py paper-board --watch
+  python learning_cli.py paper-account
+  python learning_cli.py paper-trades --limit 20
+  python learning_cli.py train
+  python learning_cli.py status
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import time
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
+
+from app_version import APP_VERSION
+from config import (
+    EXCHANGE,
+    LEARNING,
+    PAPER_PORTFOLIO,
+    PAPER_TRACKER,
+    TIMEFRAMES,
+    TRADE_LIFECYCLE,
+)
+from learning.backtest import CostModel, evaluate_retest_plans
+from learning.data_quality import timeframe_to_milliseconds
+from learning.outcome_analyzer import analyze_plan_outcomes
+from learning.store import LearningStore
+
+
+def _csv(value: str) -> List[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _timeframe_csv(value: str) -> List[str]:
+    """Parse timeframe và tự chữa cú pháp PowerShell biến ``1d`` thành ``1``."""
+    parsed = []
+    for item in _csv(value):
+        normalized = "1d" if item.strip() == "1" else item.strip().lower()
+        timeframe_to_milliseconds(normalized)  # fail-fast trước khi gọi sàn
+        parsed.append(normalized)
+    return parsed
+
+
+def _canonical_symbol(symbol: str) -> str:
+    """Gộp BTC/USDT và BTC/USDT:USDT thành cùng một khóa để chống trùng."""
+    return symbol.strip().upper().split(":", 1)[0]
+
+
+def _select_collection_symbols(
+    explicit: Sequence[str],
+    discovered: Sequence[str],
+    *,
+    top_liquid: int = 0,
+    excluded: Optional[Set[str]] = None,
+    already_covered: Optional[Set[str]] = None,
+) -> List[str]:
+    excluded = {_canonical_symbol(item) for item in (excluded or set())}
+    covered = {_canonical_symbol(item) for item in (already_covered or set())}
+    selected: List[str] = []
+    seen: Set[str] = set()
+
+    # Symbol chỉ định thủ công luôn được tôn trọng; --new-only chỉ lọc phần
+    # khám phá động. --exclude-symbols vẫn là lệnh loại bỏ tuyệt đối.
+    for symbol in explicit:
+        key = _canonical_symbol(symbol)
+        if key and key not in excluded and key not in seen:
+            selected.append(symbol)
+            seen.add(key)
+
+    added_dynamic = 0
+    for symbol in discovered:
+        if added_dynamic >= max(0, int(top_liquid)):
+            break
+        key = _canonical_symbol(symbol)
+        if not key or key in excluded or key in covered or key in seen:
+            continue
+        selected.append(symbol)
+        seen.add(key)
+        added_dynamic += 1
+    return selected
+
+
+def _fully_covered_symbols(
+    store: LearningStore,
+    exchange: str,
+    timeframes: Sequence[str],
+    since_ms: int,
+    until_ms: int,
+) -> Set[str]:
+    """Tìm coin đã phủ đủ mọi timeframe/range để khỏi tải lại hàng vạn nến."""
+    coverage: Dict[str, Set[str]] = {}
+    required = set(timeframes)
+    for row in store.list_series(exchange):
+        timeframe = str(row["timeframe"]).lower()
+        if timeframe not in required:
+            continue
+        interval_ms = timeframe_to_milliseconds(timeframe)
+        starts_early_enough = int(row["first_ms"]) <= int(since_ms) + interval_ms
+        # Cho phép đuôi DB chậm tối đa 24h (hoặc 2 nến với khung ngày).
+        # Mục tiêu --new-only là tránh tải lại cả năm chỉ vì scanner chưa
+        # bổ sung vài nến mới nhất; vòng main.py sẽ nối phần đuôi này sau.
+        end_tolerance_ms = max(2 * interval_ms, 86_400_000)
+        ends_late_enough = int(row["last_ms"]) + end_tolerance_ms >= int(until_ms)
+        if starts_early_enough and ends_late_enough:
+            coverage.setdefault(_canonical_symbol(row["symbol"]), set()).add(timeframe)
+    return {symbol for symbol, present in coverage.items() if required.issubset(present)}
+
+
+def _print(payload: Any) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2, default=str, allow_nan=True))
+
+
+async def _collect(args, store: LearningStore) -> None:
+    from learning.historical import HistoricalCollector, parse_datetime_ms
+
+    since_ms = parse_datetime_ms(args.since)
+    timeframes = _timeframe_csv(args.timeframes)
+    explicit = _csv(args.symbols or "")
+    excluded = {_canonical_symbol(item) for item in _csv(args.exclude_symbols or "")}
+    collector = HistoricalCollector(store)
+    try:
+        until_ms = (
+            parse_datetime_ms(args.until)
+            if args.until
+            else await collector.collector.get_server_time_ms()
+        )
+        discovered: List[str] = []
+        if args.top_liquid:
+            # Lấy toàn bộ danh sách đã xếp hạng một lần rồi mới áp dụng
+            # --new-only/--exclude; nhờ vậy người dùng nhận đủ N coin MỚI.
+            discovered = await collector.collector.get_top_n_usdt_pairs(
+                n=None, min_quote_volume=args.min_quote_volume
+            )
+        covered = (
+            _fully_covered_symbols(
+                store, EXCHANGE.exchange_id, timeframes, since_ms, until_ms
+            )
+            if args.new_only
+            else set()
+        )
+        symbols = _select_collection_symbols(
+            explicit,
+            discovered,
+            top_liquid=args.top_liquid or 0,
+            excluded=excluded,
+            already_covered=covered,
+        )
+        if not symbols:
+            raise ValueError(
+                "Không còn symbol nào sau bộ lọc. Bỏ --new-only, giảm danh sách "
+                "exclude hoặc tăng --top-liquid."
+            )
+        _print({
+            "selection_mode": "dynamic_top_liquidity" if args.top_liquid else "explicit",
+            "selected_count": len(symbols),
+            "selected_symbols": symbols,
+            "skipped_fully_covered": len(covered),
+        })
+        result = await collector.collect(
+            symbols,
+            timeframes,
+            since_ms,
+            until_ms,
+            include_funding=not args.no_funding,
+        )
+        _print(vars(result))
+    finally:
+        await collector.close()
+
+
+async def _collect_funding(args, store: LearningStore) -> None:
+    """Backfill funding riêng, hữu ích khi OHLCV đã có sẵn trong DB."""
+    from learning.historical import HistoricalCollector, parse_datetime_ms
+
+    since_ms = parse_datetime_ms(args.since)
+    explicit = _csv(args.symbols or "")
+    excluded = {_canonical_symbol(item) for item in _csv(args.exclude_symbols or "")}
+    collector = HistoricalCollector(store)
+    try:
+        until_ms = (
+            parse_datetime_ms(args.until)
+            if args.until
+            else await collector.collector.get_server_time_ms()
+        )
+        discovered: List[str] = []
+        if args.top_liquid:
+            discovered = await collector.collector.get_top_n_usdt_pairs(
+                n=None, min_quote_volume=args.min_quote_volume
+            )
+        symbols = _select_collection_symbols(
+            explicit,
+            discovered,
+            top_liquid=args.top_liquid or 0,
+            excluded=excluded,
+        )
+        if not symbols:
+            raise ValueError("Không còn symbol nào sau bộ lọc funding.")
+        _print({"selected_count": len(symbols), "selected_symbols": symbols})
+        result = await collector.collect_funding(symbols, since_ms, until_ms)
+        _print(vars(result))
+    finally:
+        await collector.close()
+
+
+def _available_symbols(store: LearningStore, exchange: str, label_timeframe: str) -> List[str]:
+    return sorted({
+        row["symbol"] for row in store.list_series(exchange)
+        if row["timeframe"] == label_timeframe
+    })
+
+
+def _bootstrap(args, store: LearningStore) -> None:
+    from learning.historical import HistoricalFeatureBootstrapper
+
+    exchange = args.exchange or EXCHANGE.exchange_id
+    symbols = _csv(args.symbols) if args.symbols else _available_symbols(
+        store, exchange, args.label_timeframe
+    )
+    builder = HistoricalFeatureBootstrapper(store, exchange, LEARNING.strategy_version)
+    per_symbol = {}
+    for symbol in symbols:
+        per_symbol[symbol] = builder.build_symbol(
+            symbol,
+            timeframes=_timeframe_csv(args.timeframes),
+            label_timeframe=args.label_timeframe,
+            stride=args.stride,
+            max_samples=args.max_samples,
+        )
+    resolution = store.resolve_pending(LEARNING.label_horizon_bars, LEARNING.label_barrier_atr)
+    _print({"samples_written": per_symbol, "labels": resolution})
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Crypto Scanner Learning & Backtest")
+    parser.add_argument(
+        "--version", action="version", version=f"Crypto Scanner {APP_VERSION}"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    collect = sub.add_parser("collect", help="Backfill OHLCV lịch sử vào SQLite")
+    collect.add_argument("--symbols", help="Danh sách cố định: BTC/USDT,ETH/USDT")
+    collect.add_argument(
+        "--top-liquid", type=int, default=0,
+        help="Tự chọn thêm N cặp USDT xếp đầu theo quote volume 24h",
+    )
+    collect.add_argument(
+        "--new-only", action="store_true",
+        help="Với danh sách động, bỏ coin đã phủ đủ range/timeframe trong DB",
+    )
+    collect.add_argument(
+        "--exclude-symbols", default="",
+        help="Danh sách loại bỏ tuyệt đối, ví dụ BTC/USDT,ETH/USDT",
+    )
+    collect.add_argument(
+        "--min-quote-volume", type=float,
+        help="Ngưỡng thanh khoản 24h USDT; mặc định lấy từ .env",
+    )
+    collect.add_argument("--timeframes", default=",".join(TIMEFRAMES.timeframes))
+    collect.add_argument("--since", required=True, help="ISO date, ví dụ 2025-01-01")
+    collect.add_argument("--until", help="ISO date; bỏ trống = hiện tại")
+    collect.add_argument(
+        "--no-funding", action="store_true",
+        help="Chỉ tải OHLCV; mặc định collect tải thêm funding settlement",
+    )
+
+    funding = sub.add_parser(
+        "collect-funding",
+        help="Backfill riêng lịch sử funding cho DB đã có OHLCV",
+    )
+    funding.add_argument("--symbols", help="Danh sách cố định: BTC/USDT,ETH/USDT")
+    funding.add_argument("--top-liquid", type=int, default=0)
+    funding.add_argument("--exclude-symbols", default="")
+    funding.add_argument("--min-quote-volume", type=float)
+    funding.add_argument("--since", required=True, help="ISO date, ví dụ 2025-01-01")
+    funding.add_argument("--until", help="ISO date; bỏ trống = hiện tại")
+
+    bootstrap = sub.add_parser("bootstrap", help="Tái tạo feature point-in-time từ bars")
+    bootstrap.add_argument("--symbols", help="Bỏ trống = mọi symbol có trong DB")
+    bootstrap.add_argument("--timeframes", default=",".join(TIMEFRAMES.timeframes))
+    bootstrap.add_argument("--label-timeframe", default=LEARNING.label_timeframe)
+    bootstrap.add_argument("--exchange", default=EXCHANGE.exchange_id)
+    bootstrap.add_argument("--stride", type=int, default=4)
+    bootstrap.add_argument("--max-samples", type=int)
+
+    sub.add_parser("resolve", help="Gắn nhãn cho sample đã đủ future bars")
+    replay = sub.add_parser(
+        "replay-plans",
+        help="Chấm lại plan lịch sử bằng lifecycle hiện tại, không sửa outcome cũ",
+    )
+    replay.add_argument(
+        "--horizon-bars", type=int, default=LEARNING.label_horizon_bars
+    )
+    train = sub.add_parser("train", help="Walk-forward train + promotion gate")
+    train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
+    train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
+    sub.add_parser("backtest", help="Backtest active model và retest plans")
+    outcomes = sub.add_parser(
+        "analyze-outcomes",
+        help="Phân tích MFE/MAE, thời gian, net-R và failure mode của setup",
+    )
+    outcomes.add_argument("--min-group-trades", type=int, default=10)
+    outcomes.add_argument(
+        "--minimum-sample",
+        type=int,
+        default=TRADE_LIFECYCLE.outcome_minimum_sample,
+    )
+    outcomes.add_argument(
+        "--policy-version", default=TRADE_LIFECYCLE.policy_version
+    )
+    meta = sub.add_parser(
+        "train-meta",
+        help="Train bộ lọc chất lượng setup ở chế độ candidate-only",
+    )
+    meta.add_argument(
+        "--force", action="store_true",
+        help="Cho phép kiểm tra pipeline từ 80 filled outcome; không dùng để kết luận edge",
+    )
+    sub.add_parser("meta-status", help="Kiểm tra độ sẵn sàng của dataset meta-label")
+    sub.add_parser(
+        "paper-update",
+        help="Cập nhật thủ công mọi paper trade từ nến đã đóng trong DB",
+    )
+    sub.add_parser(
+        "paper-status",
+        help="Thống kê setup, fill, TP, SL và hiệu quả LONG/SHORT",
+    )
+    paper_trades = sub.add_parser(
+        "paper-trades",
+        help="Liệt kê paper trade gần nhất và trạng thái vòng đời",
+    )
+    paper_trades.add_argument("--status", help="Ví dụ WAIT_ENTRY, OPEN, TP1, SL")
+    paper_trades.add_argument("--side", choices=("LONG", "SHORT"))
+    paper_trades.add_argument("--limit", type=int, default=50)
+    paper_events = sub.add_parser(
+        "paper-events",
+        help="Xem timeline sự kiện của một paper_trade_id",
+    )
+    paper_events.add_argument("paper_trade_id")
+    paper_board = sub.add_parser(
+        "paper-board",
+        help="Bảng dễ đọc: setup chờ entry và vị thế LONG/SHORT đang mở",
+    )
+    paper_board.add_argument(
+        "--waiting-limit", type=int, default=PAPER_TRACKER.board_waiting_limit
+    )
+    paper_board.add_argument(
+        "--position-limit", type=int, default=PAPER_TRACKER.board_position_limit,
+        help="Số vị thế tối đa hiển thị cho mỗi phía LONG và SHORT",
+    )
+    paper_board.add_argument(
+        "--watch", action="store_true",
+        help="Giữ một terminal riêng và tự refresh từ DB",
+    )
+    paper_board.add_argument(
+        "--interval-seconds", type=float, default=5.0,
+        help="Chu kỳ refresh khi dùng --watch (mặc định 5 giây)",
+    )
+    sub.add_parser(
+        "paper-account",
+        help="Tổng tài sản giả định: balance, equity, margin và PnL USDT",
+    )
+    account_history = sub.add_parser(
+        "paper-account-history",
+        help="Lịch sử PnL USDT của các paper position đã đóng",
+    )
+    account_history.add_argument("--limit", type=int, default=50)
+    sub.add_parser("status", help="Thống kê dataset/model registry")
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.command in {"collect", "collect-funding"} and not args.symbols and not args.top_liquid:
+        parser.error(f"{args.command} cần --symbols hoặc --top-liquid N")
+    if args.command in {"collect", "collect-funding"} and args.top_liquid is not None and args.top_liquid < 0:
+        parser.error("--top-liquid phải >= 0")
+    store = LearningStore(LEARNING.database_path)
+    if args.command == "collect":
+        asyncio.run(_collect(args, store))
+    elif args.command == "collect-funding":
+        asyncio.run(_collect_funding(args, store))
+    elif args.command == "bootstrap":
+        _bootstrap(args, store)
+    elif args.command == "resolve":
+        _print(store.resolve_pending(LEARNING.label_horizon_bars, LEARNING.label_barrier_atr))
+    elif args.command == "replay-plans":
+        if args.horizon_bars < 1:
+            parser.error("--horizon-bars phải >= 1")
+        _print(store.replay_plan_policy(args.horizon_bars))
+    elif args.command == "train":
+        from learning.trainer import AdaptiveTrainer
+
+        _print(AdaptiveTrainer(store).train(force=args.force, promote=not args.candidate_only))
+    elif args.command == "backtest":
+        from learning.trainer import AdaptiveTrainer
+
+        trainer = AdaptiveTrainer(store)
+        cost = CostModel(
+            LEARNING.fee_bps_per_side,
+            LEARNING.slippage_bps_per_side,
+            LEARNING.funding_bps_per_8h,
+        )
+        plan_frame = store.load_plan_outcomes(
+            plan_policy_version=TRADE_LIFECYCLE.policy_version
+        )
+        _print({
+            "active_model": trainer.backtest_active(),
+            "plan_policy_version": TRADE_LIFECYCLE.policy_version,
+            "retest_plans": evaluate_retest_plans(plan_frame, cost),
+            "outcome_analysis": analyze_plan_outcomes(
+                plan_frame,
+                cost,
+                minimum_sample=TRADE_LIFECYCLE.outcome_minimum_sample,
+            ),
+        })
+    elif args.command == "analyze-outcomes":
+        cost = CostModel(
+            LEARNING.fee_bps_per_side,
+            LEARNING.slippage_bps_per_side,
+            LEARNING.funding_bps_per_8h,
+        )
+        _print(
+            analyze_plan_outcomes(
+                store.load_plan_outcomes(
+                    plan_policy_version=args.policy_version
+                ),
+                cost,
+                min_group_trades=max(1, args.min_group_trades),
+                minimum_sample=max(1, args.minimum_sample),
+            )
+        )
+    elif args.command == "train-meta":
+        from learning.meta_label import MetaLabelTrainer
+
+        _print(MetaLabelTrainer(store).train(force=args.force))
+    elif args.command == "meta-status":
+        from learning.meta_label import MetaLabelTrainer
+
+        _print(MetaLabelTrainer(store).status())
+    elif args.command in {
+        "paper-update", "paper-status", "paper-trades", "paper-events", "paper-board",
+        "paper-account", "paper-account-history"
+    }:
+        from learning.paper_trade_tracker import PaperTradeTracker
+
+        tracker = PaperTradeTracker(store, PAPER_TRACKER)
+        if args.command == "paper-update":
+            _print({"update": tracker.update_active(), "status": tracker.status()})
+        elif args.command == "paper-status":
+            _print(tracker.status())
+        elif args.command == "paper-trades":
+            if args.limit < 1:
+                parser.error("--limit phải >= 1")
+            trades = tracker.list_trades(
+                status=args.status, side=args.side, limit=args.limit
+            )
+            _print({
+                "count": len(trades),
+                "trades": trades,
+            })
+        elif args.command == "paper-events":
+            _print({
+                "paper_trade_id": args.paper_trade_id,
+                "events": tracker.events(args.paper_trade_id),
+            })
+        elif args.command == "paper-account":
+            tracker.portfolio.sync()
+            payload = tracker.portfolio.snapshot()
+            payload.pop("positions_by_trade_id", None)
+            _print(payload)
+        elif args.command == "paper-account-history":
+            if args.limit < 1:
+                parser.error("--limit phải >= 1")
+            tracker.portfolio.sync()
+            history = tracker.portfolio.history(args.limit)
+            _print({"count": len(history), "trades": history})
+        else:
+            from learning.paper_dashboard import format_paper_board_lines
+
+            if args.waiting_limit < 1 or args.position_limit < 1:
+                parser.error("--waiting-limit và --position-limit phải >= 1")
+            if args.interval_seconds < 1:
+                parser.error("--interval-seconds phải >= 1")
+            try:
+                while True:
+                    board = tracker.active_board(
+                        waiting_limit=args.waiting_limit,
+                        position_limit=args.position_limit,
+                    )
+                    if args.watch:
+                        # ANSI clear + cursor home hoạt động trong VS Code
+                        # PowerShell/Windows Terminal, không sinh log lặp.
+                        print("\033[2J\033[H", end="")
+                    print("\n".join(format_paper_board_lines(board)), flush=True)
+                    if not args.watch:
+                        break
+                    time.sleep(args.interval_seconds)
+            except KeyboardInterrupt:
+                print("\nĐã dừng Paper Position Board.")
+    elif args.command == "status":
+        from learning.paper_trade_tracker import PaperTradeTracker
+
+        payload = store.status()
+        payload["series"] = store.list_series()
+        payload["funding_series"] = store.list_funding_series()
+        payload["paper_tracker"] = PaperTradeTracker(store, PAPER_TRACKER).status()
+        _print(payload)
+
+
+if __name__ == "__main__":
+    main()

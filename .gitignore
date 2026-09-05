@@ -1,0 +1,32 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+logs/
+models/*.txt
+models/*.json
+models/candidates/
+data/
+.venv/
+venv/
+# Model và dữ liệu dung lượng lớn
+models/*
+!models/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.csv
+
+# File đóng gói và build
+*.zip
+*.rar
+*.7z
+node_modules/
+dist/
+build/
+
+# Công cụ và hệ điều hành
+.cursor/
+.DS_Store

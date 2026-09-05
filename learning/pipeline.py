@@ -1,0 +1,117 @@
+"""Điều phối recorder, label resolver và retraining cho scanner live."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any, Dict, Optional
+
+from config import EXCHANGE, LEARNING, PAPER_TRACKER
+from learning.meta_label import MetaLabelTrainer
+from learning.paper_trade_tracker import PaperTradeTracker
+from learning.store import LearningStore
+from learning.trainer import AdaptiveTrainer
+from utils.logger import get_logger
+
+
+log = get_logger("learning.pipeline")
+
+
+class AdaptiveLearningCoordinator:
+    def __init__(self, scorer: Optional[Any] = None, config=LEARNING):
+        self.config = config
+        self.scorer = scorer
+        self.store = LearningStore(config.database_path)
+        self.trainer = AdaptiveTrainer(self.store, config)
+        self.meta_trainer = MetaLabelTrainer(self.store, config)
+        self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
+
+    @staticmethod
+    def _quality_summary(universe: Dict[str, Any]) -> Dict[str, Any]:
+        reports = [
+            report
+            for bundle in universe.values()
+            for report in getattr(bundle, "quality_reports", {}).values()
+        ]
+        issues = Counter(
+            str(issue).split(":", 1)[0]
+            for report in reports
+            for issue in getattr(report, "issues", [])
+        )
+        return {
+            "frames_checked": len(reports),
+            "frames_valid": sum(bool(getattr(report, "valid", False)) for report in reports),
+            "frames_rejected": sum(not bool(getattr(report, "valid", False)) for report in reports),
+            "open_candles_removed": sum(
+                int(getattr(report, "dropped_open_candles", 0)) for report in reports
+            ),
+            "missing_intervals": sum(
+                int(getattr(report, "missing_intervals", 0)) for report in reports
+            ),
+            "top_issues": dict(issues.most_common(5)),
+        }
+
+    def record_cycle(
+        self,
+        *,
+        universe: Dict[str, Any],
+        scores: Dict[str, Any],
+        ta_by_symbol: Dict[str, Any],
+        trade_setups: Optional[list] = None,
+    ) -> Dict[str, Any]:
+        bars = self.store.record_universe(
+            EXCHANGE.exchange_id, universe, tail=self.config.live_bar_tail
+        )
+        samples = self.store.record_scores(
+            exchange=EXCHANGE.exchange_id,
+            scores=scores,
+            ta_by_symbol=ta_by_symbol,
+            strategy_version=self.config.strategy_version,
+            timeframe=self.config.label_timeframe,
+            sample_stride_bars=self.config.sample_stride_bars,
+            notified_symbols={score.symbol for score in (trade_setups or [])},
+        )
+        # Tracker dùng mọi setup thật đã qua gate, không phụ thuộc
+        # sample_stride của dataset dự đoán hướng. Vì bars được ghi trước,
+        # trạng thái của các setup cũ cũng được cập nhật ngay trong chu kỳ này.
+        paper_registration = self.paper_tracker.register_setups(
+            exchange=EXCHANGE.exchange_id,
+            setups=trade_setups or [],
+            ta_by_symbol=ta_by_symbol,
+            strategy_version=self.config.strategy_version,
+            timeframe=PAPER_TRACKER.timeframe,
+            universe=universe,
+        )
+        paper_bar_sync = self.paper_tracker.sync_active_bars(
+            exchange=EXCHANGE.exchange_id,
+            universe=universe,
+        )
+        paper_update = self.paper_tracker.update_active()
+        # Giá intrabar/live chỉ dành cho bảng quan sát; lưu ở cột riêng để
+        # không thể vô tình kích hoạt TP/SL hoặc đi vào feature training.
+        paper_live_marks = self.paper_tracker.refresh_live_marks(universe)
+        paper_board = self.paper_tracker.active_board(universe=universe)
+        resolution = self.store.resolve_pending(
+            self.config.label_horizon_bars, self.config.label_barrier_atr
+        )
+        return {
+            "new_bars": bars,
+            "new_or_updated_samples": samples,
+            "labels": resolution,
+            "paper_tracker": {
+                "registration": paper_registration,
+                "bar_sync": paper_bar_sync,
+                "update": paper_update,
+                "live_marks": paper_live_marks,
+                "board": paper_board,
+            },
+            "data_quality": self._quality_summary(universe),
+        }
+
+    def maintenance(self) -> Dict[str, Any]:
+        result = self.trainer.maybe_train()
+        if result.get("promoted") and self.scorer is not None:
+            reloaded = bool(self.scorer.ml.reload())
+            result["active_model_reloaded"] = reloaded
+        # Chỉ tạo meta candidate để đánh giá; scanner không tự load model này.
+        result["meta_label_candidate"] = self.meta_trainer.maybe_train()
+        return result

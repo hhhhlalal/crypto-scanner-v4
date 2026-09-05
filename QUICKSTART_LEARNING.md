@@ -1,0 +1,208 @@
+# Chạy nhanh module Training & Backtest
+
+Module mặc định chạy ở chế độ `paper`: tự ghi dữ liệu, tạo candidate và chỉ
+thăng hạng model khi vượt các cổng kiểm định. Nó không đặt lệnh tiền thật.
+
+## 1. Cài đặt
+
+Windows PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Linux/macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Giữ `LEARNING_MODE=paper` trong `.env`. Điền `NTFY_TOPIC` nếu muốn nhận
+thông báo. Dữ liệu thị trường public không yêu cầu API key.
+
+Sau khi nâng cấp, kiểm tra chắc chắn PowerShell đang chạy đúng v3.7:
+
+```powershell
+python main.py --version
+python learning_cli.py --version
+python learning_cli.py -h
+```
+
+Hai lệnh version phải trả về `Crypto Scanner 3.7.0-paper-portfolio`, và phần help
+phải có `paper-board` cùng `paper-account`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
+chạy file cũ hoặc đang đứng nhầm thư mục.
+
+Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;
+chạy `.\upgrade_realtime_v3.ps1` để thêm cấu hình quét 60 giây, cache và
+setup A/B.
+
+## 2. Tạo dataset lịch sử
+
+Nên lấy ít nhất 12-18 tháng để có đủ EMA200 khung 1D và nhiều trạng thái thị
+trường. Ví dụ:
+
+```bash
+python learning_cli.py collect --symbols "BTC/USDT,ETH/USDT,SOL/USDT" --timeframes "15m,1h,4h,1d" --since "2025-01-01"
+python learning_cli.py bootstrap --stride 4
+python learning_cli.py resolve
+python learning_cli.py status
+```
+
+`collect` đồng thời tải OHLCV và lịch sử funding settlement. `bootstrap` tái
+tạo đúng feature có sẵn tại từng thời điểm; `stride 4` chụp
+mỗi 4 nến 15m, tức một mẫu/giờ/coin. Nhãn đọc toàn bộ 48 nến 15m tiếp theo
+(12 giờ). Mẫu ở cuối dataset chưa đủ tương lai sẽ giữ trạng thái `PENDING`.
+
+Sau khi có ba coin nền, tự bổ sung 15 coin thanh khoản cao chưa tồn tại đủ
+trong database:
+
+```powershell
+python learning_cli.py collect --top-liquid 15 --new-only --timeframes "15m,1h,4h,1d" --since "2025-01-01"
+python learning_cli.py bootstrap --stride 4 --max-samples 2000
+python learning_cli.py status
+python learning_cli.py train
+```
+
+Top-N được xếp theo quote volume 24h tại thời điểm chạy, chỉ lấy perpetual
+USDT Futures, bỏ stablecoin/token đòn bẩy và chống trùng base coin. Vì thanh
+khoản thay đổi theo thời gian, cách này bền hơn một danh sách hard-code.
+
+Nếu database của bạn đã có OHLCV và chỉ thiếu funding, không cần tải lại nến:
+
+```powershell
+python learning_cli.py collect-funding --top-liquid 50 --since "2025-01-01"
+python learning_cli.py backtest
+python learning_cli.py status
+```
+
+Backtest sẽ cộng/trừ funding đúng dấu LONG/SHORT và đúng các kỳ settlement
+nằm giữa entry–exit. Dữ liệu settlement tương lai chỉ dùng tính PnL, không
+được đưa vào feature tại thời điểm ra tín hiệu.
+
+## 3. Train và kiểm định
+
+Theo dõi forward-test của mọi setup LONG/SHORT (tự chạy khi `main.py` đang
+chạy, không đặt lệnh thật):
+
+```powershell
+python learning_cli.py paper-status
+python paper_board.py
+python paper_board.py --watch --interval-seconds 5
+python learning_cli.py paper-trades --limit 20
+```
+
+`paper_board.py --watch` nên chạy ở terminal thứ hai. Có thể double-click
+`start_paper_board.bat`; subcommand `learning_cli.py paper-board` vẫn được giữ.
+Board tách rõ setup chờ khớp,
+LONG đang mở và SHORT đang mở; hiển thị PnL giá so với actual entry, gross-R,
+net-R ước tính, khoảng cách TP1/SL và funding kỳ tới. Dòng `mark live` là giá
+quan sát mới nhất từ scanner; `nến đóng` là fallback. PnL này chưa nhân đòn
+bẩy và không dùng để kết luận TP/SL.
+
+Tài khoản giả định mặc định bắt đầu với 100 USDT. Mở màn hình riêng:
+
+```powershell
+python paper_account.py --watch --interval-seconds 5
+python learning_cli.py paper-account-history --limit 20
+```
+
+Mỗi lệnh chỉ được cấp vốn sau khi khớp entry. Risk tại SL và margin của một
+lệnh đều bị chặn tối đa 1% balance; PnL USDT đã tính notional theo max leverage
+của coin và đã trừ chi phí/funding qua net-R.
+
+Cuối board có các event gần nhất, kể cả khi hiện không còn lệnh sống. Ntfy
+cũng gửi riêng một lần khi entry được chạm/khớp hoặc lệnh đạt TP, SL, hòa vốn,
+time-stop hay hết hạn không khớp.
+
+Các tỷ lệ quan trọng:
+
+- `fill_rate_pct`: số setup đã khớp / số setup đã có kết luận entry;
+- `tp_rate_after_fill_pct`: số TP1 / số lệnh đã đóng sau khi fill;
+- `sl_rate_after_fill_pct`: số SL / số lệnh đã đóng sau khi fill;
+- `no_fill_total`: setup hết hạn mà không khớp entry hoặc thiếu confirmation;
+- `average_net_r_closed`: R trung bình sau fee, slippage và funding.
+
+Dữ liệu bắt đầu tích lũy từ lúc cài v3.4; các thông báo cũ không có snapshot
+đầy đủ sẽ không bị bot dựng ngược thành paper trade giả.
+
+Trước khi đánh giá setup theo lifecycle v3.3, chấm lại các TradePlan đã lưu
+vào một bảng policy riêng (không sửa outcome cũ):
+
+```powershell
+python learning_cli.py replay-plans
+python learning_cli.py analyze-outcomes
+python learning_cli.py meta-status
+```
+
+Nếu `eligible=0`, database lịch sử của bạn chỉ có feature/nhãn hướng và chưa
+từng snapshot TradePlan; bot sẽ không bịa plan lịch sử từ OHLCV. Hãy tiếp tục
+paper forward-test để tích lũy setup thật.
+
+Chạy thử pipeline nhưng tuyệt đối không đưa model vào scanner:
+
+```bash
+python learning_cli.py train --force --candidate-only
+```
+
+Chạy chuẩn sau khi đã có tối thiểu 500 mẫu, 30 ngày dữ liệu và cả hai lớp
+nhãn tăng/giảm:
+
+```bash
+python learning_cli.py train
+python learning_cli.py backtest
+python learning_cli.py status
+```
+
+Khi `meta-status` có ít nhất 300 filled outcome, hai lớp thắng/thua và 30 ngày:
+
+```powershell
+python learning_cli.py train-meta
+```
+
+Meta-label trả lời câu hỏi “setup đã có hướng này có đáng nhận không?”. Nó
+dùng feature tại lúc signal, không dùng MFE/MAE/actual entry làm đầu vào và
+chỉ lưu candidate để kiểm định thủ công.
+
+Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
+lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về
+calibration, expectancy hoặc drawdown. Báo cáo `backtest` không dùng phần
+train/calibration.
+
+## 4. Bật vòng tự học liên tục
+
+```bash
+python main.py
+```
+
+Mỗi chu kỳ scanner sẽ ghi nến đã đóng và feature point-in-time. Chuỗi thông
+báo đầy đủ chỉ gửi ở vòng đầu; vòng sau chỉ có setup mới/đổi đáng kể. Resolve
+outcome và kiểm tra retrain chạy nền (tối đa một task), nên LightGBM không
+chặn nhịp quét. Mặc định cần thêm 100 nhãn và chờ ít nhất 24 giờ giữa hai lần
+train.
+
+Các file sinh ra:
+
+- `data/learning.db`: bars, feature snapshots, labels, retest outcomes và
+  model registry;
+- `models/candidates/`: candidate cùng metadata kiểm định;
+- `models/lgbm_trend_predictor.txt`: active model đã vượt promotion gate.
+
+Nếu đổi định nghĩa feature/strategy, hãy tăng `STRATEGY_VERSION`. Dataset cũ
+vẫn được giữ để audit nhưng trainer sẽ không trộn hai phiên bản.
+
+## 5. Nguyên tắc an toàn
+
+- Không dùng `--force` để kết luận chiến lược có lợi nhuận.
+- Không chuyển sang tiền thật chỉ dựa trên một backtest; chạy paper forward
+  test đủ dài và đối chiếu fee/slippage đúng tier tài khoản.
+- Đặt `LEARNING_MODE=live` sẽ khóa auto-promotion. Model mới chỉ được giữ làm
+  candidate để kiểm tra thủ công.
+- ML chỉ trộn 20% vào điểm tổng; volume-first và các cổng retest/thanh khoản
+  vẫn giữ 80% quyền quyết định.

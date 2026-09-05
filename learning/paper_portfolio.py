@@ -1,0 +1,712 @@
+"""Sổ tài sản USDT giả định cho các lệnh của :mod:`paper_trade_tracker`.
+
+Module này không đặt lệnh và không đọc nến để tự kết luận TP/SL. Nó chỉ:
+
+* cấp position size khi PaperTradeTracker xác nhận ``fill_time_ms``;
+* giới hạn cả risk-at-stop và margin theo phần trăm balance;
+* dùng max leverage snapshot của coin nhưng vẫn áp hard cap cấu hình;
+* quy đổi net-R đã gồm fee/slippage/funding thành PnL USDT;
+* cập nhật balance/equity idempotent qua SQLite.
+
+Leverage đã nằm trong ``notional = margin * leverage``. PnL tuyệt đối được
+tính từ quantity/notional (tương đương ``actual_risk * net_r``), tuyệt đối
+không nhân leverage thêm lần nữa.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from typing import Any, Dict, Iterable, List, Optional
+
+from config import PAPER_PORTFOLIO
+from learning.store import LearningStore
+
+
+TRACKER_OPEN_STATUSES = frozenset({"OPEN", "PARTIAL_OPEN"})
+TRUSTED_EXIT_STATUSES = frozenset(
+    {
+        "TP1",
+        "SL",
+        "SL_CONSERVATIVE",
+        "SL_AFTER_PARTIAL",
+        "BREAKEVEN",
+        "BREAKEVEN_AFTER_PARTIAL",
+        "TIME_STOP",
+        "TIME_STOP_AFTER_PARTIAL",
+        "OPEN_EXPIRED",
+        "OPEN_EXPIRED_PARTIAL",
+    }
+)
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _number(value: Any, default: Optional[float] = None) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _round(value: Optional[float], digits: int = 6) -> Optional[float]:
+    return round(float(value), digits) if value is not None else None
+
+
+class PaperPortfolio:
+    """Một tài khoản paper bền qua restart và gắn với ``paper_trade_id``."""
+
+    def __init__(self, store: LearningStore, config: Any = PAPER_PORTFOLIO):
+        self.store = store
+        self.config = config
+        self.account_id = str(getattr(config, "account_id", "default-usdt"))
+        self.initialize()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(getattr(self.config, "enabled", True))
+
+    def initialize(self) -> None:
+        """Tạo schema/account một lần; không reset balance đã tích lũy."""
+        schema = """
+        CREATE TABLE IF NOT EXISTS paper_accounts (
+            account_id TEXT PRIMARY KEY,
+            currency TEXT NOT NULL DEFAULT 'USDT',
+            initial_balance_usdt REAL NOT NULL,
+            realized_balance_usdt REAL NOT NULL,
+            started_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_portfolio_positions (
+            account_id TEXT NOT NULL,
+            paper_trade_id TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL,
+            allocation_status TEXT NOT NULL,
+            opened_at_ms INTEGER,
+            equity_at_open_usdt REAL,
+            risk_fraction REAL,
+            margin_fraction REAL,
+            risk_budget_usdt REAL,
+            actual_risk_usdt REAL,
+            max_leverage REAL,
+            leverage_source TEXT,
+            margin_usdt REAL,
+            notional_usdt REAL,
+            quantity REAL,
+            entry_price REAL,
+            stop_loss REAL,
+            tracker_exit_status TEXT,
+            closed_at_ms INTEGER,
+            exit_price REAL,
+            gross_r REAL,
+            cost_r REAL,
+            net_r REAL,
+            gross_pnl_usdt REAL,
+            cost_usdt REAL,
+            net_pnl_usdt REAL,
+            balance_after_usdt REAL,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (account_id, paper_trade_id),
+            FOREIGN KEY (account_id) REFERENCES paper_accounts(account_id),
+            FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_portfolio_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL,
+            paper_trade_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            event_time_ms INTEGER NOT NULL,
+            amount_usdt REAL,
+            balance_after_usdt REAL,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at_ms INTEGER NOT NULL,
+            UNIQUE(account_id, paper_trade_id, event_type),
+            FOREIGN KEY (account_id) REFERENCES paper_accounts(account_id),
+            FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_paper_portfolio_positions_status
+            ON paper_portfolio_positions(account_id, allocation_status, opened_at_ms);
+        CREATE INDEX IF NOT EXISTS idx_paper_portfolio_events_time
+            ON paper_portfolio_events(account_id, event_time_ms);
+        """
+        now_ms = _now_ms()
+        initial = float(getattr(self.config, "initial_balance_usdt", 100.0))
+        with self.store._connect() as conn:
+            conn.executescript(schema)
+            if self.enabled:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO paper_accounts(
+                        account_id, currency, initial_balance_usdt,
+                        realized_balance_usdt, started_at_ms, updated_at_ms
+                    ) VALUES (?, 'USDT', ?, ?, ?, ?)
+                    """,
+                    (self.account_id, initial, initial, now_ms, now_ms),
+                )
+
+    def _account(self, conn: Any) -> Optional[Any]:
+        return conn.execute(
+            "SELECT * FROM paper_accounts WHERE account_id=?", (self.account_id,)
+        ).fetchone()
+
+    def _position(self, conn: Any, trade_id: str) -> Optional[Any]:
+        return conn.execute(
+            """
+            SELECT * FROM paper_portfolio_positions
+            WHERE account_id=? AND paper_trade_id=?
+            """,
+            (self.account_id, trade_id),
+        ).fetchone()
+
+    def _reserved_margin(self, conn: Any) -> float:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(margin_usdt), 0.0) AS total
+            FROM paper_portfolio_positions
+            WHERE account_id=? AND allocation_status='OPEN'
+            """,
+            (self.account_id,),
+        ).fetchone()
+        return float(row["total"] or 0.0)
+
+    def _insert_event(
+        self,
+        conn: Any,
+        trade_id: str,
+        event_type: str,
+        event_time_ms: int,
+        *,
+        amount_usdt: Optional[float] = None,
+        balance_after_usdt: Optional[float] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO paper_portfolio_events(
+                account_id, paper_trade_id, event_type, event_time_ms,
+                amount_usdt, balance_after_usdt, metadata_json, created_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                self.account_id,
+                trade_id,
+                event_type,
+                int(event_time_ms),
+                _number(amount_usdt),
+                _number(balance_after_usdt),
+                json.dumps(metadata or {}, sort_keys=True, separators=(",", ":")),
+                _now_ms(),
+            ),
+        )
+
+    def _resolve_max_leverage(self, trade: Any) -> tuple[float, str]:
+        resolver = getattr(self.config, "max_leverage_for", None)
+        snapshot = trade["max_leverage_at_signal"]
+        if callable(resolver):
+            return resolver(str(trade["symbol"]), snapshot)
+        try:
+            raw = float(snapshot)
+            source = "exchange_metadata"
+        except (TypeError, ValueError):
+            raw = float(getattr(self.config, "fallback_max_leverage", 20.0))
+            source = "safe_fallback"
+        hard_cap = float(getattr(self.config, "hard_max_leverage", 125.0))
+        return max(1.0, min(raw, hard_cap)), source
+
+    def _mark_ignored(self, conn: Any, trade: Any, reason: str) -> None:
+        now_ms = _now_ms()
+        trade_id = str(trade["paper_trade_id"])
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO paper_portfolio_positions(
+                account_id, paper_trade_id, symbol, side, allocation_status,
+                tracker_exit_status, created_at_ms, updated_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                self.account_id,
+                trade_id,
+                trade["symbol"],
+                trade["side"],
+                reason,
+                trade["status"],
+                now_ms,
+                now_ms,
+            ),
+        )
+
+    def _allocate(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
+        trade_id = str(trade["paper_trade_id"])
+        existing = self._position(conn, trade_id)
+        if existing is not None:
+            return {"status": "exists", "paper_trade_id": trade_id}
+
+        account = self._account(conn)
+        balance = float(account["realized_balance_usdt"])
+        entry = _number(trade["actual_entry_price"])
+        stop = _number(trade["stop_loss"])
+        if entry is None or stop is None or entry <= 0 or abs(entry - stop) <= 0:
+            self._mark_ignored(conn, trade, "REJECTED_INVALID_GEOMETRY")
+            return {"status": "rejected_invalid_geometry", "paper_trade_id": trade_id}
+
+        risk_fraction = float(getattr(self.config, "risk_per_trade_pct", 1.0)) / 100.0
+        margin_fraction = (
+            float(getattr(self.config, "max_margin_per_trade_pct", 1.0)) / 100.0
+        )
+        max_leverage, leverage_source = self._resolve_max_leverage(trade)
+        risk_budget = max(0.0, balance * risk_fraction)
+        free_margin = max(0.0, balance - self._reserved_margin(conn))
+        margin_budget = min(max(0.0, balance * margin_fraction), free_margin)
+        stop_fraction = abs(entry - stop) / entry
+        notional_by_risk = risk_budget / stop_fraction
+        notional_by_margin = margin_budget * max_leverage
+        notional = min(notional_by_risk, notional_by_margin)
+
+        if notional <= 0 or margin_budget <= 0:
+            self._mark_ignored(conn, trade, "REJECTED_NO_FREE_MARGIN")
+            return {"status": "rejected_no_free_margin", "paper_trade_id": trade_id}
+
+        margin = notional / max_leverage
+        quantity = notional / entry
+        actual_risk = quantity * abs(entry - stop)
+        now_ms = _now_ms()
+        conn.execute(
+            """
+            INSERT INTO paper_portfolio_positions(
+                account_id, paper_trade_id, symbol, side, allocation_status,
+                opened_at_ms, equity_at_open_usdt, risk_fraction,
+                margin_fraction, risk_budget_usdt, actual_risk_usdt,
+                max_leverage, leverage_source, margin_usdt, notional_usdt,
+                quantity, entry_price, stop_loss, created_at_ms, updated_at_ms
+            ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                self.account_id,
+                trade_id,
+                trade["symbol"],
+                trade["side"],
+                int(event_time_ms),
+                balance,
+                risk_fraction,
+                margin_fraction,
+                risk_budget,
+                actual_risk,
+                max_leverage,
+                leverage_source,
+                margin,
+                notional,
+                quantity,
+                entry,
+                stop,
+                now_ms,
+                now_ms,
+            ),
+        )
+        self._insert_event(
+            conn,
+            trade_id,
+            "POSITION_OPENED",
+            int(event_time_ms),
+            balance_after_usdt=balance,
+            metadata={
+                "risk_budget_usdt": risk_budget,
+                "actual_risk_usdt": actual_risk,
+                "margin_usdt": margin,
+                "notional_usdt": notional,
+                "max_leverage": max_leverage,
+                "leverage_source": leverage_source,
+            },
+        )
+        return {
+            "status": "opened",
+            "paper_trade_id": trade_id,
+            "symbol": str(trade["symbol"]),
+            "side": str(trade["side"]),
+            "risk_budget_usdt": _round(risk_budget),
+            "actual_risk_usdt": _round(actual_risk),
+            "margin_usdt": _round(margin),
+            "notional_usdt": _round(notional),
+            "quantity": _round(quantity, 10),
+            "max_leverage": _round(max_leverage, 2),
+            "leverage_source": leverage_source,
+        }
+
+    def _settle(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
+        trade_id = str(trade["paper_trade_id"])
+        position = self._position(conn, trade_id)
+        if position is None or position["allocation_status"] != "OPEN":
+            return {"status": "not_open", "paper_trade_id": trade_id}
+
+        tracker_status = str(trade["status"])
+        trusted = tracker_status in TRUSTED_EXIT_STATUSES
+        gross_r = _number(trade["gross_r"], 0.0) if trusted else 0.0
+        cost_r = _number(trade["cost_r"], 0.0) if trusted else 0.0
+        net_r = _number(trade["net_r"], 0.0) if trusted else 0.0
+        actual_risk = float(position["actual_risk_usdt"] or 0.0)
+        gross_pnl = actual_risk * float(gross_r or 0.0)
+        cost_usdt = actual_risk * float(cost_r or 0.0)
+        net_pnl = actual_risk * float(net_r or 0.0)
+
+        account = self._account(conn)
+        balance_before = float(account["realized_balance_usdt"])
+        balance_after = max(0.0, balance_before + net_pnl)
+        now_ms = _now_ms()
+        allocation_status = "CLOSED" if trusted else "VOID_UNTRUSTED_OUTCOME"
+        conn.execute(
+            """
+            UPDATE paper_portfolio_positions SET
+                allocation_status=?, tracker_exit_status=?, closed_at_ms=?,
+                exit_price=?, gross_r=?, cost_r=?, net_r=?, gross_pnl_usdt=?,
+                cost_usdt=?, net_pnl_usdt=?, balance_after_usdt=?, updated_at_ms=?
+            WHERE account_id=? AND paper_trade_id=?
+            """,
+            (
+                allocation_status,
+                tracker_status,
+                int(event_time_ms),
+                _number(trade["exit_price"]),
+                gross_r,
+                cost_r,
+                net_r,
+                gross_pnl,
+                cost_usdt,
+                net_pnl,
+                balance_after,
+                now_ms,
+                self.account_id,
+                trade_id,
+            ),
+        )
+        conn.execute(
+            """
+            UPDATE paper_accounts SET realized_balance_usdt=?, updated_at_ms=?
+            WHERE account_id=?
+            """,
+            (balance_after, now_ms, self.account_id),
+        )
+        self._insert_event(
+            conn,
+            trade_id,
+            "POSITION_SETTLED" if trusted else "POSITION_VOIDED",
+            int(event_time_ms),
+            amount_usdt=net_pnl,
+            balance_after_usdt=balance_after,
+            metadata={
+                "tracker_exit_status": tracker_status,
+                "gross_r": gross_r,
+                "cost_r": cost_r,
+                "net_r": net_r,
+            },
+        )
+        return {
+            "status": "closed" if trusted else "voided",
+            "paper_trade_id": trade_id,
+            "symbol": str(trade["symbol"]),
+            "side": str(trade["side"]),
+            "tracker_exit_status": tracker_status,
+            "net_r": _round(net_r),
+            "net_pnl_usdt": _round(net_pnl),
+            "balance_after_usdt": _round(balance_after),
+        }
+
+    def sync(self) -> Dict[str, Any]:
+        """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL."""
+        if not self.enabled:
+            return {"enabled": False, "opened": 0, "closed": 0, "voided": 0}
+
+        allocations: List[Dict[str, Any]] = []
+        settlements: List[Dict[str, Any]] = []
+        ignored = 0
+        with self.store._connect() as conn:
+            account = self._account(conn)
+            if account is None:
+                return {"enabled": False, "error": "paper_account_missing"}
+            rows = conn.execute(
+                """
+                SELECT t.*, p.allocation_status AS portfolio_status
+                FROM paper_trades AS t
+                LEFT JOIN paper_portfolio_positions AS p
+                  ON p.account_id=? AND p.paper_trade_id=t.paper_trade_id
+                WHERE t.fill_time_ms IS NOT NULL
+                  AND (p.paper_trade_id IS NULL OR p.allocation_status='OPEN')
+                ORDER BY t.fill_time_ms, t.paper_trade_id
+                """,
+                (self.account_id,),
+            ).fetchall()
+
+            event_queue: List[tuple[int, int, str, Any]] = []
+            include_history = bool(
+                getattr(self.config, "include_existing_closed_trades", False)
+            )
+            account_started = int(account["started_at_ms"])
+            for trade in rows:
+                trade_id = str(trade["paper_trade_id"])
+                portfolio_status = trade["portfolio_status"]
+                tracker_open = str(trade["status"]) in TRACKER_OPEN_STATUSES
+                created_before_account = int(trade["created_at_ms"]) < account_started
+
+                if portfolio_status is None:
+                    if created_before_account and not tracker_open and not include_history:
+                        self._mark_ignored(conn, trade, "IGNORED_PRE_ACCOUNT")
+                        ignored += 1
+                        continue
+                    opened_at = max(account_started, int(trade["fill_time_ms"]))
+                    event_queue.append((opened_at, 1, "OPEN", trade))
+
+                if not tracker_open:
+                    closed_at = int(
+                        trade["exit_time_ms"] or trade["last_evaluated_ms"] or _now_ms()
+                    )
+                    event_queue.append((max(account_started, closed_at), 2, "CLOSE", trade))
+
+            event_queue.sort(key=lambda item: (item[0], item[1], item[3]["paper_trade_id"]))
+            for event_time_ms, _priority, kind, trade in event_queue:
+                if kind == "OPEN":
+                    result = self._allocate(conn, trade, event_time_ms)
+                    if result["status"] == "opened":
+                        allocations.append(result)
+                else:
+                    if self._position(conn, str(trade["paper_trade_id"])) is None:
+                        opened = self._allocate(conn, trade, event_time_ms)
+                        if opened["status"] == "opened":
+                            allocations.append(opened)
+                    result = self._settle(conn, trade, event_time_ms)
+                    if result["status"] in {"closed", "voided"}:
+                        settlements.append(result)
+
+        return {
+            "enabled": True,
+            "opened": sum(item["status"] == "opened" for item in allocations),
+            "closed": sum(item["status"] == "closed" for item in settlements),
+            "voided": sum(item["status"] == "voided" for item in settlements),
+            "ignored_pre_account": ignored,
+            "allocations": allocations,
+            "settlements": settlements,
+        }
+
+    @staticmethod
+    def _live_metrics(row: Any) -> Dict[str, Any]:
+        entry = float(row["entry_price"])
+        stop = float(row["stop_loss"])
+        direction = 1.0 if row["side"] == "LONG" else -1.0
+        mark = _number(row["tracker_live_mark_price"])
+        mark_source = row["tracker_live_mark_source"]
+        if mark is None:
+            mark = _number(row["tracker_last_mark_price"], entry)
+            mark_source = "last_closed_candle"
+        unit_risk = abs(entry - stop)
+        current_r = direction * (float(mark) - entry) / unit_risk if unit_risk else 0.0
+        if row["tracker_status"] == "PARTIAL_OPEN":
+            fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
+            gross_r = float(row["partial_tp_r"] or 0.0) * fraction + current_r * (1.0 - fraction)
+        else:
+            gross_r = current_r
+        cost_r = _number(row["tracker_cost_r"], 0.0) or 0.0
+        net_r = gross_r - cost_r
+        risk_usdt = float(row["actual_risk_usdt"] or 0.0)
+        return {
+            "mark_price": float(mark),
+            "mark_source": str(mark_source or "unknown"),
+            "gross_r_live": gross_r,
+            "net_r_live": net_r,
+            "unrealized_pnl_usdt": risk_usdt * net_r,
+        }
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Balance đã chốt + equity mark-to-market của các vị thế mở."""
+        if not self.enabled:
+            return {"enabled": False}
+        with self.store._connect() as conn:
+            account = self._account(conn)
+            if account is None:
+                return {"enabled": False, "error": "paper_account_missing"}
+            rows = conn.execute(
+                """
+                SELECT p.*,
+                       t.status AS tracker_status,
+                       t.partial_tp_r, t.partial_tp_fraction,
+                       t.live_mark_price AS tracker_live_mark_price,
+                       t.live_mark_source AS tracker_live_mark_source,
+                       t.last_mark_price AS tracker_last_mark_price,
+                       t.cost_r AS tracker_cost_r
+                FROM paper_portfolio_positions AS p
+                JOIN paper_trades AS t ON t.paper_trade_id=p.paper_trade_id
+                WHERE p.account_id=?
+                ORDER BY COALESCE(p.opened_at_ms, p.created_at_ms), p.paper_trade_id
+                """,
+                (self.account_id,),
+            ).fetchall()
+            ledger_rows = conn.execute(
+                """
+                SELECT balance_after_usdt FROM paper_portfolio_events
+                WHERE account_id=? AND balance_after_usdt IS NOT NULL
+                """,
+                (self.account_id,),
+            ).fetchall()
+
+        open_positions: List[Dict[str, Any]] = []
+        closed_positions: List[Any] = []
+        ignored_positions: List[Any] = []
+        for row in rows:
+            if row["allocation_status"] == "OPEN":
+                metrics = self._live_metrics(row)
+                open_positions.append(
+                    {
+                        "paper_trade_id": str(row["paper_trade_id"]),
+                        "symbol": str(row["symbol"]),
+                        "side": str(row["side"]),
+                        "entry_price": float(row["entry_price"]),
+                        "stop_loss": float(row["stop_loss"]),
+                        "quantity": float(row["quantity"]),
+                        "max_leverage": float(row["max_leverage"]),
+                        "leverage_source": str(row["leverage_source"]),
+                        "margin_usdt": float(row["margin_usdt"]),
+                        "notional_usdt": float(row["notional_usdt"]),
+                        "risk_budget_usdt": float(row["risk_budget_usdt"]),
+                        "actual_risk_usdt": float(row["actual_risk_usdt"]),
+                        **{key: _round(value) if isinstance(value, float) else value for key, value in metrics.items()},
+                    }
+                )
+            elif row["allocation_status"] == "CLOSED":
+                closed_positions.append(row)
+            else:
+                ignored_positions.append(row)
+
+        initial = float(account["initial_balance_usdt"])
+        balance = float(account["realized_balance_usdt"])
+        unrealized = sum(float(item["unrealized_pnl_usdt"]) for item in open_positions)
+        equity = balance + unrealized
+        realized_pnl = balance - initial
+        total_pnl = equity - initial
+        reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
+        peaks = [initial, balance, *(float(row["balance_after_usdt"]) for row in ledger_rows)]
+        peak_balance = max(peaks) if peaks else initial
+        drawdown_pct = (equity / peak_balance - 1.0) * 100.0 if peak_balance > 0 else 0.0
+        closed_net = [float(row["net_pnl_usdt"] or 0.0) for row in closed_positions]
+        positions_by_trade_id = {
+            item["paper_trade_id"]: item for item in open_positions
+        }
+        return {
+            "enabled": True,
+            "account_id": self.account_id,
+            "currency": str(account["currency"]),
+            "started_at_ms": int(account["started_at_ms"]),
+            "initial_balance_usdt": _round(initial),
+            "realized_balance_usdt": _round(balance),
+            "unrealized_pnl_usdt": _round(unrealized),
+            "realized_pnl_usdt": _round(realized_pnl),
+            "equity_usdt": _round(equity),
+            "total_pnl_usdt": _round(total_pnl),
+            "total_return_pct": _round(total_pnl / initial * 100.0 if initial else 0.0, 4),
+            "peak_balance_usdt": _round(peak_balance),
+            "current_drawdown_pct": _round(drawdown_pct, 4),
+            "reserved_margin_usdt": _round(reserved_margin),
+            "free_balance_usdt": _round(max(0.0, balance - reserved_margin)),
+            "open_positions": len(open_positions),
+            "closed_positions": len(closed_positions),
+            "winning_positions": sum(value > 0 for value in closed_net),
+            "losing_positions": sum(value < 0 for value in closed_net),
+            "breakeven_positions": sum(value == 0 for value in closed_net),
+            "ignored_positions": len(ignored_positions),
+            "risk_per_trade_pct": float(getattr(self.config, "risk_per_trade_pct", 1.0)),
+            "max_margin_per_trade_pct": float(
+                getattr(self.config, "max_margin_per_trade_pct", 1.0)
+            ),
+            "positions": open_positions,
+            "positions_by_trade_id": positions_by_trade_id,
+        }
+
+    def enrich_board(self, board: Dict[str, Any]) -> Dict[str, Any]:
+        """Gắn PnL USDT/position size vào board mà không đổi lifecycle."""
+        output = dict(board or {})
+        snapshot = self.snapshot()
+        lookup = dict(snapshot.pop("positions_by_trade_id", {}) or {})
+        snapshot.pop("positions", None)
+        output["portfolio"] = snapshot
+        output["recent_events"] = self.enrich_events(
+            list(output.get("recent_events") or [])
+        )
+        for section in ("long_positions", "short_positions"):
+            enriched = []
+            for raw in list(output.get(section) or []):
+                item = dict(raw)
+                allocation = lookup.get(str(item.get("paper_trade_id") or ""))
+                if allocation:
+                    item.update(
+                        {
+                            "account_margin_usdt": allocation["margin_usdt"],
+                            "account_notional_usdt": allocation["notional_usdt"],
+                            "account_quantity": allocation["quantity"],
+                            "account_max_leverage": allocation["max_leverage"],
+                            "account_leverage_source": allocation["leverage_source"],
+                            "account_risk_usdt": allocation["actual_risk_usdt"],
+                            "account_unrealized_pnl_usdt": allocation[
+                                "unrealized_pnl_usdt"
+                            ],
+                            "account_net_r_live": allocation["net_r_live"],
+                        }
+                    )
+                enriched.append(item)
+            output[section] = enriched
+        return output
+
+    def enrich_events(self, events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Thêm sizing/PnL tài khoản vào transition gửi terminal/ntfy."""
+        records = [dict(event) for event in events]
+        ids = [str(event.get("paper_trade_id") or "") for event in records]
+        ids = [trade_id for trade_id in ids if trade_id]
+        if not ids:
+            return records
+        placeholders = ",".join("?" for _ in ids)
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM paper_portfolio_positions
+                WHERE account_id=? AND paper_trade_id IN ({placeholders})
+                """,
+                (self.account_id, *ids),
+            ).fetchall()
+        by_id = {str(row["paper_trade_id"]): row for row in rows}
+        for event in records:
+            row = by_id.get(str(event.get("paper_trade_id") or ""))
+            if row is None:
+                continue
+            event.update(
+                {
+                    "account_margin_usdt": _round(_number(row["margin_usdt"])),
+                    "account_notional_usdt": _round(_number(row["notional_usdt"])),
+                    "account_max_leverage": _round(_number(row["max_leverage"]), 2),
+                    "account_risk_usdt": _round(_number(row["actual_risk_usdt"])),
+                    "account_net_pnl_usdt": _round(_number(row["net_pnl_usdt"])),
+                    "account_balance_after_usdt": _round(
+                        _number(row["balance_after_usdt"])
+                    ),
+                }
+            )
+        return records
+
+    def history(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT paper_trade_id, symbol, side, tracker_exit_status,
+                       opened_at_ms, closed_at_ms, entry_price, exit_price,
+                       max_leverage, margin_usdt, notional_usdt,
+                       actual_risk_usdt, net_r, net_pnl_usdt,
+                       balance_after_usdt
+                FROM paper_portfolio_positions
+                WHERE account_id=? AND allocation_status='CLOSED'
+                ORDER BY closed_at_ms DESC LIMIT ?
+                """,
+                (self.account_id, max(1, min(500, int(limit)))),
+            ).fetchall()
+        return [dict(row) for row in rows]

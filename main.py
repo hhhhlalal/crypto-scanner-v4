@@ -1,0 +1,235 @@
+"""
+main.py
+========
+Điểm khởi chạy hệ thống. Sau mỗi chu kỳ quét, báo cáo được gửi trực tiếp
+qua ntfy (HTTPS push notification), không còn phụ thuộc Telegram.
+
+Ngoài vòng lặp quét chính (mặc định 60 giây/chu kỳ), còn có NEWS MONITOR
+chạy SONG SONG, ĐỘC LẬP, tần suất cao hơn nhiều (mặc định 90s) để phát
+hiện và cảnh báo tin tức breaking NHANH NHẤT CÓ THỂ — không đợi chu kỳ
+quét chính. Xem chi tiết trong news_monitor.py.
+
+Chạy:
+    python main.py
+
+Chạy một lần (không có news monitor, chỉ 1 chu kỳ quét chính):
+    python main.py --once
+"""
+import argparse
+import asyncio
+import signal
+import sys
+import time
+
+from app_version import APP_VERSION
+
+# Cho phép kiểm tra đúng gói vừa giải nén ngay cả trước khi cài dependencies.
+# Khối này phải đứng trước các import aiohttp/ccxt bên dưới.
+if __name__ == "__main__" and "--version" in sys.argv[1:]:
+    print(f"Crypto Scanner {APP_VERSION}")
+    raise SystemExit(0)
+
+from config import NEWS_MONITOR, PAPER_PORTFOLIO, SCANNER
+from learning.paper_dashboard import (
+    format_paper_board_lines,
+    format_paper_transition_lines,
+)
+from news_monitor import NewsMonitor
+from notifier import NtfyNotifier
+from scanner_core import ScannerCore
+from utils.logger import get_logger
+
+log = get_logger("main")
+
+
+def _print_version_banner() -> None:
+    log.info("#" * 100)
+    log.info(
+        f"CRYPTO SCANNER v{APP_VERSION} | PAPER BOARD + "
+        f"ACCOUNT {PAPER_PORTFOLIO.initial_balance_usdt:g} USDT: ENABLED"
+    )
+    log.info(
+        "Dashboard riêng: python paper_board.py --watch | "
+        "Tài sản: python paper_account.py --watch"
+    )
+    log.info("#" * 100)
+
+
+async def run_once() -> None:
+    scanner = ScannerCore()
+    ntfy = NtfyNotifier()
+    try:
+        _print_version_banner()
+        _print_paper_dashboard(
+            scanner.paper_board(), title="PAPER SNAPSHOT TRƯỚC KHI QUÉT"
+        )
+        cycle = await scanner.run_cycle()
+        await ntfy.send_report(cycle)
+        await ntfy.send_paper_updates(cycle)
+        _print_summary(cycle)
+        await scanner.run_learning_maintenance()
+    finally:
+        await scanner.close()
+
+
+async def _run_news_monitor_loop(monitor: NewsMonitor, ntfy: NtfyNotifier, stop_event: asyncio.Event) -> None:
+    """
+    Vòng lặp ĐỘC LẬP, tần suất cao (NEWS_MONITOR.poll_interval_seconds,
+    mặc định 90s) — phát hiện tin breaking và gửi cảnh báo NGAY LẬP TỨC,
+    không phụ thuộc/chờ đợi chu kỳ quét chính (SCANNER.scan_interval_seconds,
+    mặc định 60s).
+    """
+    log.info(f"News monitor bắt đầu (poll mỗi {NEWS_MONITOR.poll_interval_seconds}s)")
+    while not stop_event.is_set():
+        try:
+            alerts = await monitor.poll_once()
+            for alert in alerts:
+                await ntfy.send_breaking_news(alert)
+        except Exception as e:  # noqa: BLE001 - 1 lần poll lỗi không được làm chết cả vòng lặp
+            log.exception(f"News monitor: lỗi không lường trước trong 1 lượt poll: {e}")
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=NEWS_MONITOR.poll_interval_seconds)
+        except asyncio.TimeoutError:
+            pass
+    log.info("News monitor đã dừng")
+
+
+async def run_forever() -> None:
+    scanner = ScannerCore()
+    ntfy = NtfyNotifier()
+    # CHIA SẺ collector với ScannerCore chính để dùng chung AsyncRateLimiter
+    # (tránh 2 vòng lặp độc lập cùng gọi request vượt quá rate-limit tổng
+    # của sàn khi chạy song song).
+    news_monitor = NewsMonitor(
+        scanner.collector,
+        get_last_universe=lambda: scanner.last_universe,
+        get_last_ta_by_symbol=lambda: scanner.last_ta_by_symbol,
+    )
+
+    stop_event = asyncio.Event()
+
+    def _handle_stop(*_args) -> None:
+        log.info("Nhận tín hiệu dừng, đang tắt an toàn...")
+        stop_event.set()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _handle_stop)
+        except NotImplementedError:
+            pass
+
+    # Chỉ bật breaking monitor SAU báo cáo đầy đủ đầu tiên để notification
+    # đầu tiên khi app khởi động luôn là "1 • Tin tức thị trường".
+    news_monitor_task = None
+    learning_task = None
+    first_cycle = True
+
+    try:
+        _print_version_banner()
+        # Hiển thị trạng thái đã lưu ngay lập tức; người dùng không phải chờ
+        # quét xong hàng trăm coin mới biết đang có lệnh nào mở.
+        _print_paper_dashboard(
+            scanner.paper_board(), title="PAPER SNAPSHOT TRƯỚC KHI QUÉT"
+        )
+        while not stop_event.is_set():
+            cycle_started = time.monotonic()
+            try:
+                cycle = await scanner.run_cycle()
+                if first_cycle:
+                    # Chỉ vòng khởi động có chuỗi news -> movers -> setups.
+                    await ntfy.send_report(cycle)
+                    first_cycle = False
+                else:
+                    # Vòng sau chỉ gửi setup mới/đổi đáng kể, không lặp tin cũ.
+                    await ntfy.send_setup_updates(cycle)
+                await ntfy.send_paper_updates(cycle)
+                _print_summary(cycle)
+
+                # Training chạy nền, tối đa một task; LightGBM không được
+                # chặn vòng quét tín hiệu tiếp theo.
+                if learning_task is not None and learning_task.done():
+                    await learning_task
+                    learning_task = None
+                if learning_task is None:
+                    learning_task = asyncio.create_task(scanner.run_learning_maintenance())
+                if NEWS_MONITOR.enabled and news_monitor_task is None:
+                    news_monitor_task = asyncio.create_task(
+                        _run_news_monitor_loop(news_monitor, ntfy, stop_event)
+                    )
+            except Exception as e:  # noqa: BLE001
+                log.exception(f"Chu kỳ quét gặp lỗi không lường trước: {e}")
+
+            # Nhịp start-to-start: thời gian quét không còn bị cộng thêm vào
+            # interval như trước. Giữ nghỉ tối thiểu 5s nếu một vòng bị quá hạn.
+            elapsed = time.monotonic() - cycle_started
+            wait_seconds = max(5.0, SCANNER.scan_interval_seconds - elapsed)
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
+        if news_monitor_task:
+            await news_monitor_task
+        if learning_task:
+            await learning_task
+        await news_monitor.close()
+        await scanner.close()
+        log.info("Đã tắt scanner an toàn")
+
+
+def _print_summary(cycle) -> None:
+    log.info("=" * 60)
+    log.info(f"PUMP MOVERS: {[m.symbol for m in cycle.pump_movers]}")
+    log.info(f"DUMP MOVERS: {[m.symbol for m in cycle.dump_movers]}")
+    log.info(
+        f"TRADE SETUPS: {[(s.symbol, s.trade_plan.side, s.setup_grade, round(s.setup_score, 1)) for s in cycle.trade_setups if s.trade_plan]}"
+    )
+    log.info(f"SCALP (Triple Screen): {[(s.symbol, s.tide) for s in cycle.scalp_signals]}")
+    board = dict(getattr(cycle, "paper_board", None) or {})
+    paper_events = list(getattr(cycle, "paper_events", None) or [])
+    if cycle.learning_summary:
+        # Board có nhiều dòng riêng bên dưới; bỏ khỏi dict để log không bị
+        # lặp thành một khối JSON/Python khó đọc.
+        learning_summary = dict(cycle.learning_summary)
+        paper_summary = dict(learning_summary.get("paper_tracker") or {})
+        nested_board = paper_summary.pop("board", None)
+        if not board:
+            board = dict(nested_board or {})
+        registration = dict(paper_summary.get("registration") or {})
+        update = dict(paper_summary.get("update") or {})
+        registration.pop("new_setups", None)
+        update.pop("transitions", None)
+        paper_summary["registration"] = registration
+        paper_summary["update"] = update
+        learning_summary["paper_tracker"] = paper_summary
+        log.info(f"LEARNING: {learning_summary}")
+    _print_paper_transitions(paper_events)
+    _print_paper_dashboard(board)
+
+
+def _print_paper_dashboard(board, *, title: str = "PAPER POSITION BOARD") -> None:
+    """In board ở cuối output để các vị thế luôn nằm gần con trỏ terminal."""
+    for line in format_paper_board_lines(board, title=title):
+        log.info(line)
+
+
+def _print_paper_transitions(events) -> None:
+    for line in format_paper_transition_lines(list(events or [])):
+        log.info(line)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Multi-Factor Crypto Scanner")
+    parser.add_argument("--once", action="store_true", help="Chạy đúng 1 chu kỳ rồi thoát")
+    parser.add_argument(
+        "--version", action="version", version=f"Crypto Scanner {APP_VERSION}"
+    )
+    args = parser.parse_args()
+
+    if args.once:
+        asyncio.run(run_once())
+    else:
+        asyncio.run(run_forever())

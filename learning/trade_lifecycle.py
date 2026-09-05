@@ -1,0 +1,384 @@
+"""Mô phỏng causal vòng đời setup retest cho paper/backtest.
+
+Không đặt lệnh thật. Confirmation chỉ được biết ở lúc nến đóng; mọi TP/SL
+sau confirmation bắt đầu được xét từ nến kế tiếp để tránh nhìn xuyên nến.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, Optional, Sequence
+
+
+def _value(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        value = row[key]
+    except (KeyError, TypeError, IndexError):
+        value = getattr(row, key, default)
+    return default if value is None else value
+
+
+def _result(
+    status: str,
+    *,
+    plan_r_multiple: float = 0.0,
+    fill_time_ms: Optional[int] = None,
+    outcome_time_ms: Optional[int] = None,
+    touch_time_ms: Optional[int] = None,
+    confirmation_time_ms: Optional[int] = None,
+    partial_time_ms: Optional[int] = None,
+    actual_entry_price: Optional[float] = None,
+    wait_bars: Optional[int] = None,
+    holding_bars: Optional[int] = None,
+    mfe_pct: float = 0.0,
+    mae_pct: float = 0.0,
+    mfe_r: float = 0.0,
+    mae_r: float = 0.0,
+    exit_price: Optional[float] = None,
+    current_price: Optional[float] = None,
+    active_stop: Optional[float] = None,
+    break_even_armed: bool = False,
+) -> Dict[str, Any]:
+    return {
+        "plan_status": status,
+        "plan_r_multiple": float(plan_r_multiple),
+        "fill_time_ms": fill_time_ms,
+        "outcome_time_ms": outcome_time_ms,
+        "entry_touch_time_ms": touch_time_ms,
+        "confirmation_time_ms": confirmation_time_ms,
+        "partial_time_ms": partial_time_ms,
+        "actual_entry_price": actual_entry_price,
+        "wait_bars": wait_bars,
+        "holding_bars": holding_bars,
+        "mfe_pct": float(mfe_pct),
+        "mae_pct": float(mae_pct),
+        "mfe_r": float(mfe_r),
+        "mae_r": float(mae_r),
+        "exit_price": exit_price,
+        "current_price": current_price,
+        "active_stop": active_stop,
+        "break_even_armed": bool(break_even_armed),
+    }
+
+
+def simulate_retest_plan(
+    row: Any,
+    future: Sequence[Any],
+    *,
+    interval_ms: int,
+    policy: Any,
+    observation_complete: bool = True,
+) -> Dict[str, Any]:
+    """Đánh giá một plan với confirmation, partial TP, BE và time-stop.
+
+    ``observation_complete=False`` dành cho paper tracker đang chạy: nếu
+    chưa đủ số nến để entry/horizon hết hạn, hàm trả trạng thái sống
+    ``WAIT_ENTRY``/``WAIT_CONFIRMATION``/``OPEN`` thay vì kết luận sớm. Mặc
+    định ``True`` giữ nguyên semantics của backtest/replay lịch sử.
+    """
+    if not _value(row, "side"):
+        return {"plan_status": "NOT_APPLICABLE"}
+    if not future:
+        return _result("PENDING" if observation_complete else "WAIT_ENTRY")
+
+    side = str(_value(row, "side")).upper()
+    direction = 1.0 if side == "LONG" else -1.0 if side == "SHORT" else 0.0
+    if not direction:
+        return _result("INVALID_PLAN")
+
+    entry_low = float(_value(row, "entry_low"))
+    entry_high = float(_value(row, "entry_high"))
+    planned_entry = float(
+        _value(row, "entry_price", _value(row, "planned_entry"))
+    )
+    stop = float(_value(row, "stop_loss"))
+    target = float(_value(row, "take_profit_1"))
+    if entry_low > entry_high:
+        entry_low, entry_high = entry_high, entry_low
+
+    expiry = min(len(future), max(1, int(policy.entry_expiry_bars)))
+    touch_index: Optional[int] = None
+    touch_time_ms: Optional[int] = None
+    first_touch_time_ms: Optional[int] = None
+    ever_touched = False
+    confirmation_index: Optional[int] = None
+    confirmation_time_ms: Optional[int] = None
+    fill_index: Optional[int] = None
+    fill_time_ms: Optional[int] = None
+    actual_entry: Optional[float] = None
+
+    for index in range(expiry):
+        bar = future[index]
+        open_price = float(_value(bar, "open"))
+        high = float(_value(bar, "high"))
+        low = float(_value(bar, "low"))
+        close = float(_value(bar, "close"))
+        bar_time_ms = int(_value(bar, "event_time_ms"))
+        touches_zone = low <= entry_high and high >= entry_low
+
+        if not bool(policy.require_retest_confirmation):
+            if touches_zone and low <= planned_entry <= high:
+                touch_index = fill_index = index
+                touch_time_ms = fill_time_ms = bar_time_ms
+                first_touch_time_ms = bar_time_ms
+                ever_touched = True
+                actual_entry = planned_entry
+                break
+            continue
+
+        if touch_index is not None and index - touch_index > int(policy.confirmation_max_bars):
+            touch_index = None
+            touch_time_ms = None
+        if touch_index is None and touches_zone:
+            touch_index = index
+            touch_time_ms = bar_time_ms
+            if first_touch_time_ms is None:
+                first_touch_time_ms = bar_time_ms
+            ever_touched = True
+
+        if touch_index is None:
+            continue
+        closes_inside_zone = entry_low <= close <= entry_high
+        confirms = (
+            closes_inside_zone
+            and (
+                close >= planned_entry and close > open_price
+                if side == "LONG"
+                else close <= planned_entry and close < open_price
+            )
+        )
+        if confirms:
+            confirmation_index = fill_index = index
+            # Confirmation chỉ tồn tại khi nến này đóng.
+            confirmation_time_ms = bar_time_ms + interval_ms
+            fill_time_ms = confirmation_time_ms
+            actual_entry = close
+            break
+
+    final_time_ms = int(_value(future[-1], "event_time_ms"))
+    if actual_entry is None or fill_index is None:
+        entry_window_complete = len(future) >= max(1, int(policy.entry_expiry_bars))
+        if not observation_complete and not entry_window_complete:
+            return _result(
+                "WAIT_CONFIRMATION" if touch_index is not None else "WAIT_ENTRY",
+                touch_time_ms=first_touch_time_ms,
+                wait_bars=len(future),
+                current_price=float(_value(future[-1], "close")),
+            )
+        status = (
+            "NO_CONFIRMATION_EXPIRED"
+            if bool(policy.require_retest_confirmation) and ever_touched
+            else "NO_FILL_EXPIRED"
+        )
+        return _result(
+            status,
+            outcome_time_ms=int(_value(future[expiry - 1], "event_time_ms")),
+            touch_time_ms=first_touch_time_ms,
+            wait_bars=expiry,
+            current_price=float(_value(future[expiry - 1], "close")),
+        )
+
+    risk = abs(actual_entry - stop)
+    geometry_ok = (
+        stop < actual_entry < target if side == "LONG" else target < actual_entry < stop
+    )
+    if risk <= 0 or not geometry_ok:
+        return _result(
+            "INVALID_PLAN",
+            fill_time_ms=fill_time_ms,
+            outcome_time_ms=int(_value(future[fill_index], "event_time_ms")),
+            touch_time_ms=first_touch_time_ms,
+            confirmation_time_ms=confirmation_time_ms,
+            actual_entry_price=actual_entry,
+            wait_bars=fill_index + 1,
+            current_price=float(_value(future[fill_index], "close")),
+        )
+
+    target_r = abs(target - actual_entry) / risk
+    partial_r = min(float(policy.partial_tp_r), target_r)
+    partial_fraction = (
+        float(policy.partial_tp_fraction)
+        if 0 < float(policy.partial_tp_r) < target_r
+        else 0.0
+    )
+    partial_price = actual_entry + direction * risk * partial_r
+    be_trigger_r = float(policy.break_even_trigger_r)
+    be_trigger_price = actual_entry + direction * risk * be_trigger_r
+    active_stop = stop
+    remaining = 1.0
+    realized_r = 0.0
+    partial_taken = False
+    partial_time_ms: Optional[int] = None
+    break_even_armed = False
+    mfe_pct = mae_pct = 0.0
+
+    # Confirmed entry nằm ở close nên chỉ kiểm tra path từ nến kế tiếp.
+    start_index = fill_index + 1 if bool(policy.require_retest_confirmation) else fill_index
+    for index in range(start_index, len(future)):
+        bar = future[index]
+        high = float(_value(bar, "high"))
+        low = float(_value(bar, "low"))
+        close = float(_value(bar, "close"))
+        bar_time_ms = int(_value(bar, "event_time_ms"))
+        holding_bars = max(1, index - fill_index)
+
+        favorable_price = high if side == "LONG" else low
+        adverse_price = low if side == "LONG" else high
+        favorable_pct = direction * (favorable_price - actual_entry) / actual_entry * 100.0
+        adverse_pct = direction * (adverse_price - actual_entry) / actual_entry * 100.0
+        mfe_pct = max(mfe_pct, favorable_pct)
+        mae_pct = min(mae_pct, adverse_pct)
+        mfe_r = max(0.0, mfe_pct / 100.0 * actual_entry / risk)
+        mae_r = max(0.0, -mae_pct / 100.0 * actual_entry / risk)
+
+        hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
+        hit_target = high >= target if side == "LONG" else low <= target
+        hit_partial = (
+            not partial_taken
+            and partial_fraction > 0
+            and (high >= partial_price if side == "LONG" else low <= partial_price)
+        )
+        hit_be_trigger = (
+            not break_even_armed
+            and be_trigger_r > 0
+            and (high >= be_trigger_price if side == "LONG" else low <= be_trigger_price)
+        )
+
+        # Không có tick path: nếu cùng nến vừa chạm stop vừa chạm mức lời,
+        # luôn xử lý stop trước để không tự tặng backtest một đường giá đẹp.
+        if hit_stop:
+            stop_r = direction * (active_stop - actual_entry) / risk
+            total_r = realized_r + remaining * stop_r
+            if break_even_armed:
+                status = "BREAKEVEN_AFTER_PARTIAL" if partial_taken else "BREAKEVEN"
+            else:
+                status = "SL_AFTER_PARTIAL" if partial_taken else (
+                    "SL_CONSERVATIVE" if hit_target else "SL"
+                )
+            return _result(
+                status,
+                plan_r_multiple=total_r,
+                fill_time_ms=fill_time_ms,
+                outcome_time_ms=bar_time_ms,
+                touch_time_ms=first_touch_time_ms,
+                confirmation_time_ms=confirmation_time_ms,
+                partial_time_ms=partial_time_ms,
+                actual_entry_price=actual_entry,
+                wait_bars=fill_index + 1,
+                holding_bars=holding_bars,
+                mfe_pct=mfe_pct,
+                mae_pct=mae_pct,
+                mfe_r=mfe_r,
+                mae_r=mae_r,
+                exit_price=active_stop,
+                current_price=close,
+                active_stop=active_stop,
+                break_even_armed=break_even_armed,
+            )
+
+        if hit_target:
+            if not partial_taken and partial_fraction > 0:
+                realized_r += partial_fraction * partial_r
+                remaining -= partial_fraction
+                partial_taken = True
+                partial_time_ms = bar_time_ms
+            total_r = realized_r + remaining * target_r
+            return _result(
+                "TP1",
+                plan_r_multiple=total_r,
+                fill_time_ms=fill_time_ms,
+                outcome_time_ms=bar_time_ms,
+                touch_time_ms=first_touch_time_ms,
+                confirmation_time_ms=confirmation_time_ms,
+                partial_time_ms=partial_time_ms,
+                actual_entry_price=actual_entry,
+                wait_bars=fill_index + 1,
+                holding_bars=holding_bars,
+                mfe_pct=mfe_pct,
+                mae_pct=mae_pct,
+                mfe_r=mfe_r,
+                mae_r=mae_r,
+                exit_price=target,
+                current_price=close,
+                active_stop=active_stop,
+                break_even_armed=break_even_armed,
+            )
+
+        if hit_partial:
+            realized_r += partial_fraction * partial_r
+            remaining -= partial_fraction
+            partial_taken = True
+            partial_time_ms = bar_time_ms
+        # Break-even chỉ có hiệu lực từ nến kế tiếp.
+        if hit_be_trigger:
+            break_even_armed = True
+            active_stop = actual_entry
+
+        if (
+            holding_bars >= int(policy.time_stop_bars)
+            and mfe_r < float(policy.time_stop_min_mfe_r)
+        ):
+            close_r = direction * (close - actual_entry) / risk
+            total_r = realized_r + remaining * close_r
+            return _result(
+                "TIME_STOP_AFTER_PARTIAL" if partial_taken else "TIME_STOP",
+                plan_r_multiple=total_r,
+                fill_time_ms=fill_time_ms,
+                outcome_time_ms=bar_time_ms,
+                touch_time_ms=first_touch_time_ms,
+                confirmation_time_ms=confirmation_time_ms,
+                partial_time_ms=partial_time_ms,
+                actual_entry_price=actual_entry,
+                wait_bars=fill_index + 1,
+                holding_bars=holding_bars,
+                mfe_pct=mfe_pct,
+                mae_pct=mae_pct,
+                mfe_r=mfe_r,
+                mae_r=mae_r,
+                exit_price=close,
+                current_price=close,
+                active_stop=active_stop,
+                break_even_armed=break_even_armed,
+            )
+
+    final_close = float(_value(future[-1], "close"))
+    close_r = direction * (final_close - actual_entry) / risk
+    total_r = realized_r + remaining * close_r
+    if not observation_complete:
+        return _result(
+            "PARTIAL_OPEN" if partial_taken else "OPEN",
+            plan_r_multiple=total_r,
+            fill_time_ms=fill_time_ms,
+            touch_time_ms=first_touch_time_ms,
+            confirmation_time_ms=confirmation_time_ms,
+            partial_time_ms=partial_time_ms,
+            actual_entry_price=actual_entry,
+            wait_bars=fill_index + 1,
+            holding_bars=max(0, len(future) - fill_index - 1),
+            mfe_pct=mfe_pct,
+            mae_pct=mae_pct,
+            mfe_r=(mfe_pct / 100.0 * actual_entry / risk) if risk > 0 else 0.0,
+            mae_r=(-mae_pct / 100.0 * actual_entry / risk) if risk > 0 else 0.0,
+            current_price=final_close,
+            active_stop=active_stop,
+            break_even_armed=break_even_armed,
+        )
+    return _result(
+        "OPEN_EXPIRED_PARTIAL" if partial_taken else "OPEN_EXPIRED",
+        plan_r_multiple=total_r,
+        fill_time_ms=fill_time_ms,
+        outcome_time_ms=final_time_ms,
+        touch_time_ms=first_touch_time_ms,
+        confirmation_time_ms=confirmation_time_ms,
+        partial_time_ms=partial_time_ms,
+        actual_entry_price=actual_entry,
+        wait_bars=fill_index + 1,
+        holding_bars=max(1, len(future) - fill_index - 1),
+        mfe_pct=mfe_pct,
+        mae_pct=mae_pct,
+        mfe_r=(mfe_pct / 100.0 * actual_entry / risk) if risk > 0 else 0.0,
+        mae_r=(-mae_pct / 100.0 * actual_entry / risk) if risk > 0 else 0.0,
+        exit_price=final_close,
+        current_price=final_close,
+        active_stop=active_stop,
+        break_even_armed=break_even_armed,
+    )

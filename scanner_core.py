@@ -1,0 +1,645 @@
+"""
+scanner_core.py
+================
+Bộ ĐIỀU PHỐI TRUNG TÂM (orchestrator) của toàn hệ thống. Một "chu kỳ quét"
+(scan cycle) gồm các bước:
+
+  1. Xác định vũ trụ coin (Top-N theo khối lượng, động hoặc danh sách chỉ định)
+  2. Thu thập OHLCV + bulk ticker SONG SONG; cache theo thời điểm đóng nến.
+  3. Tính chỉ báo kỹ thuật (CPU-bound, pandas_ta) — dàn trải qua một
+     ThreadPoolExecutor để KHÔNG block event loop và tận dụng đa nhân CPU
+     (đúng yêu cầu "Multi-threading / Asyncio TaskPool" của đề bài).
+  4. Thu thập sentiment + vốn hóa đồng thời với market data.
+  5. Chấm sơ bộ, chỉ enrich derivatives cho shortlist volume-first.
+  6. Tách market movers và setup hạng A/B.
+  7. Fetch order book/taker flow cho shortlist, chấm retest và scalp.
+
+Mỗi bước đều fail-isolated: một symbol lỗi không làm crash toàn bộ chu kỳ.
+"""
+import asyncio
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from config import (
+    CONSENSUS,
+    LEARNING,
+    LIQUIDITY,
+    MOVERS,
+    RISK,
+    SCALP,
+    SCANNER,
+    VOLUME_FLOW,
+)
+from data_collector import DataCollector, SymbolMarketData
+from liquidity_engine import analyze_order_book
+from market_data import MarketDataProvider
+from predictor_model import (
+    DerivativesSignal,
+    MLTrendPredictor,
+    MultiFactorScorer,
+    ScoreResult,
+    finalize_setup_score,
+)
+from scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
+from sentiment_analyzer import MarketNewsDigest, SentimentAnalyzer
+from ta_engine import TAResult, analyze_symbol
+from utils.logger import get_logger
+
+log = get_logger("scanner_core")
+
+
+@dataclass
+class MarketMover:
+    symbol: str
+    direction: str                # "PUMP" | "DUMP"
+    price_change_pct_24h: float
+    quote_volume_24h: float
+    relative_volume: float
+    buy_pressure_pct: float
+    volume_delta_ratio: float
+    open_interest_change_pct: Optional[float] = None
+    strength_score: float = 0.0
+
+
+@dataclass
+class ScanCycleResult:
+    scores: Dict[str, ScoreResult] = field(default_factory=dict)
+    top_bullish: List[ScoreResult] = field(default_factory=list)
+    top_bearish: List[ScoreResult] = field(default_factory=list)
+    scalp_signals: List[ScalpSignal] = field(default_factory=list)
+    market_news: MarketNewsDigest = field(default_factory=MarketNewsDigest)
+    pump_movers: List[MarketMover] = field(default_factory=list)
+    dump_movers: List[MarketMover] = field(default_factory=list)
+    trade_setups: List[ScoreResult] = field(default_factory=list)
+    symbols_scanned: int = 0
+    symbols_failed: int = 0
+    duration_seconds: float = 0.0
+    started_at: float = field(default_factory=time.time)
+    as_of_ms: Optional[int] = None
+    clock_skew_ms: Optional[int] = None
+    learning_summary: Dict[str, object] = field(default_factory=dict)
+    paper_board: Dict[str, object] = field(default_factory=dict)
+    paper_events: List[Dict[str, object]] = field(default_factory=list)
+
+
+class ScannerCore:
+    def __init__(self):
+        self.collector = DataCollector()
+        self.sentiment = SentimentAnalyzer()
+        self.market_data = MarketDataProvider()
+        self.scorer = MultiFactorScorer(
+            ml_predictor=MLTrendPredictor(
+                model_path=LEARNING.active_model_path,
+                expected_strategy_version=LEARNING.strategy_version,
+            )
+        )
+        self.learning = None
+        if LEARNING.enabled:
+            try:
+                from learning.pipeline import AdaptiveLearningCoordinator
+
+                self.learning = AdaptiveLearningCoordinator(self.scorer)
+            except Exception as e:  # recorder lỗi không được chặn scanner chính
+                log.warning(f"Không khởi tạo được adaptive learning: {e}")
+        # ThreadPoolExecutor riêng cho tính toán TA (CPU-bound), tách khỏi
+        # event loop chính đang bận I/O (network requests).
+        self._executor = ThreadPoolExecutor(
+            max_workers=min(8, os.cpu_count() or 4), thread_name_prefix="ta-worker"
+        )
+
+        # Cache dữ liệu chu kỳ quét GẦN NHẤT — cho phép các module khác
+        # (vd news_monitor.py khi cascade theo tương quan BTC) TÁI SỬ DỤNG
+        # dữ liệu 1h đã fetch thay vì gọi mạng lại, đúng tinh thần "chọn
+        # lọc dựa trên dữ liệu đang có thay vì quét thêm".
+        self.last_universe: Dict[str, SymbolMarketData] = {}
+        self.last_ta_by_symbol: Dict[str, TAResult] = {}
+        self._ta_cache: Dict[str, tuple] = {}
+
+    async def close(self) -> None:
+        await self.collector.close()
+        await self.sentiment.close()
+        await self.market_data.close()
+        self._executor.shutdown(wait=False)
+
+    def paper_board(self) -> Dict[str, object]:
+        """Đọc nhanh bảng paper hiện tại, kể cả trước chu kỳ quét đầu tiên."""
+        if self.learning is None:
+            return {"enabled": False}
+        try:
+            return self.learning.paper_tracker.active_board(
+                universe=self.last_universe or None
+            )
+        except Exception as e:  # bảng lỗi không được làm scanner ngừng chạy
+            log.warning(f"Không đọc được Paper Position Board: {e}")
+            return {"enabled": True, "error": str(e)}
+
+    # ------------------------------------------------------------------
+    async def _compute_ta_pool(self, universe: Dict[str, SymbolMarketData]) -> Dict[str, TAResult]:
+        """Tính TA cho series đổi nến; tái dùng kết quả còn nguyên signature."""
+        loop = asyncio.get_running_loop()
+
+        def _job(symbol: str, bundle: SymbolMarketData) -> TAResult:
+            return analyze_symbol(symbol, bundle.ohlcv)
+
+        def _signature(bundle: SymbolMarketData) -> tuple:
+            rows = []
+            for timeframe, frame in sorted(bundle.ohlcv.items()):
+                if frame is not None and not frame.empty:
+                    rows.append((timeframe, len(frame), int(frame.index[-1].value)))
+            return tuple(rows)
+
+        ready: Dict[str, TAResult] = {}
+        jobs = []
+        job_symbols: List[str] = []
+        for symbol, bundle in universe.items():
+            if not bundle.is_valid:
+                continue
+            signature = _signature(bundle)
+            cached = self._ta_cache.get(symbol)
+            if cached and cached[0] == signature:
+                ready[symbol] = cached[1]
+                continue
+            jobs.append(loop.run_in_executor(self._executor, _job, symbol, bundle))
+            job_symbols.append(symbol)
+
+        if jobs:
+            computed = await asyncio.gather(*jobs)
+            for symbol, ta_result in zip(job_symbols, computed):
+                signature = _signature(universe[symbol])
+                self._ta_cache[symbol] = (signature, ta_result)
+                ready[symbol] = ta_result
+
+        # Universe động có thể đổi; không giữ TA vô hạn cho coin đã rời danh sách.
+        active = set(universe)
+        self._ta_cache = {symbol: item for symbol, item in self._ta_cache.items() if symbol in active}
+        reused = len(ready) - len(jobs)
+        if reused:
+            log.info(f"TA cache: tái sử dụng {reused}/{len(ready)} coin chưa có nến đóng mới")
+        return ready
+
+    # ------------------------------------------------------------------
+    async def _run_scalp_pass(
+        self,
+        ta_by_symbol: Dict[str, TAResult],
+        universe: Dict[str, SymbolMarketData],
+        *,
+        as_of_ms: Optional[int] = None,
+    ) -> List[ScalpSignal]:
+        """
+        VÒNG QUÉT THỨ 2 — chỉ chạy cho coin đã có "con nước" (tide) rõ ràng
+        từ dữ liệu 1h ĐÃ CÓ SẴN (không tính lại), đúng tinh thần Triple
+        Screen: chỉ tìm thời điểm vào lệnh SAU KHI đã xác định xu hướng lớn
+        đáng tin. Giới hạn số coin fetch thêm 1m/5m (SCALP.max_tide_candidates)
+        để không tốn rate-limit vô ích khi vũ trụ coin đã mở rộng lên hàng trăm.
+        """
+        if not SCALP.enabled:
+            return []
+
+        # Lọc coin có tide rõ ràng, ưu tiên những coin có trend_sub_score
+        # lệch xa mốc 50 nhất (con nước "mạnh" nhất) khi cần cắt bớt số lượng.
+        candidates: List[tuple] = []
+        for symbol, ta_result in ta_by_symbol.items():
+            tide = determine_tide(ta_result)
+            if tide is None:
+                continue
+            sig_1h = ta_result.per_tf.get(SCALP.tide_timeframe)
+            strength = abs(sig_1h.trend_sub_score - 50.0) if sig_1h else 0.0
+            candidates.append((strength, symbol, ta_result))
+
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        candidates = candidates[: SCALP.max_tide_candidates]
+
+        if not candidates:
+            return []
+
+        log.info(f"Scalp pass: {len(candidates)} coin có con nước rõ ràng, đang fetch thêm 1m/5m...")
+
+        async def _one(symbol: str, ta_result: TAResult) -> Optional[ScalpSignal]:
+            try:
+                fine = await self.collector.fetch_fine_timeframes(
+                    symbol, SCALP.fine_timeframes, as_of_ms=as_of_ms
+                )
+                bundle = universe.get(symbol)
+                # Tái dùng dữ liệu 1h ĐÃ CÓ SẴN từ vòng quét chính (không fetch lại)
+                ohlcv_by_tf = dict(fine)
+                if bundle and SCALP.tide_timeframe in bundle.ohlcv:
+                    ohlcv_by_tf[SCALP.tide_timeframe] = bundle.ohlcv[SCALP.tide_timeframe]
+                return evaluate_scalp_signal(symbol, ta_result, ohlcv_by_tf)
+            except Exception as e:  # noqa: BLE001
+                log.debug(f"[{symbol}] Lỗi scalp pass: {e}")
+                return None
+
+        results = await asyncio.gather(*[_one(sym, ta) for _, sym, ta in candidates])
+        signals = [s for s in results if s is not None]
+
+        # Ưu tiên tín hiệu đã xác nhận đủ cả 3 màn hình (ripple_confirmed=True)
+        # và có nhiều khung Wave đồng thuận hơn lên đầu danh sách.
+        signals.sort(key=lambda s: (s.ripple_confirmed, len(s.wave_screens_confirmed)), reverse=True)
+        return signals[: SCALP.top_signals_count]
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _build_movers(
+        universe: Dict[str, SymbolMarketData], ta_by_symbol: Dict[str, TAResult]
+    ) -> tuple:
+        """Tách coin đang được đẩy/sập thật: giá phải đi cùng dòng volume."""
+        pumps: List[MarketMover] = []
+        dumps: List[MarketMover] = []
+        for symbol, bundle in universe.items():
+            ta_result = ta_by_symbol.get(symbol)
+            change = bundle.price_change_pct_24h
+            if ta_result is None or change is None:
+                continue
+            try:
+                change = float(change)
+                quote_volume = float(bundle.quote_volume_24h or 0.0)
+            except (TypeError, ValueError):
+                continue
+
+            rvol = ta_result.relative_volume
+            delta = ta_result.volume_delta_ratio
+            pressure = ta_result.buy_pressure_pct
+            direction_aligned = (change > 0 and delta > 0.05) or (change < 0 and delta < -0.05)
+            unusually_fast = abs(change) >= MOVERS.min_price_change_24h_pct * 1.8
+            if abs(change) < MOVERS.min_price_change_24h_pct:
+                continue
+            if not direction_aligned and not unusually_fast:
+                continue
+            if rvol < MOVERS.min_relative_volume and not unusually_fast:
+                continue
+
+            strength = min(
+                100.0,
+                abs(change) * 4.0
+                + min(rvol, 3.0) * 12.0
+                + abs(delta) * 25.0,
+            )
+            mover = MarketMover(
+                symbol=symbol,
+                direction="PUMP" if change > 0 else "DUMP",
+                price_change_pct_24h=change,
+                quote_volume_24h=quote_volume,
+                relative_volume=rvol,
+                buy_pressure_pct=pressure,
+                volume_delta_ratio=delta,
+                open_interest_change_pct=bundle.open_interest_change_pct,
+                strength_score=strength,
+            )
+            (pumps if change > 0 else dumps).append(mover)
+
+        pumps.sort(key=lambda x: x.strength_score, reverse=True)
+        dumps.sort(key=lambda x: x.strength_score, reverse=True)
+        return pumps[: MOVERS.max_per_side], dumps[: MOVERS.max_per_side]
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _take_direction_balanced(items: List, limit: int, side_getter) -> List:
+        """Giới hạn danh sách nhưng giữ chỗ cho cả LONG và SHORT nếu có.
+
+        ``items`` phải được xếp hạng chất lượng trước. Hàm chỉ bảo vệ phía
+        thiểu số khỏi bị cap toàn cục loại sạch; không thêm item và không
+        hạ bất kỳ gate chất lượng nào.
+        """
+        ranked = list(items)
+        if limit <= 0:
+            return []
+        if len(ranked) <= limit or limit < 2 or SCANNER.direction_reserve_ratio <= 0:
+            return ranked[:limit]
+
+        long_indices = [i for i, item in enumerate(ranked) if side_getter(item) == "LONG"]
+        short_indices = [i for i, item in enumerate(ranked) if side_getter(item) == "SHORT"]
+        if not long_indices or not short_indices:
+            return ranked[:limit]
+
+        reserve = max(1, int(limit * SCANNER.direction_reserve_ratio))
+        reserve = min(reserve, limit // 2)
+        selected_indices = set(long_indices[:reserve] + short_indices[:reserve])
+        for index in range(len(ranked)):
+            if len(selected_indices) >= limit:
+                break
+            selected_indices.add(index)
+        return [ranked[index] for index in sorted(selected_indices)]
+
+    # ------------------------------------------------------------------
+    async def _finalize_trade_setups(self, scores: Dict[str, ScoreResult]) -> List[ScoreResult]:
+        """Shortlist trước, sau đó mới fetch depth live và chấm setup cuối."""
+        candidates = [
+            score for score in scores.values()
+            if score.trade_plan is not None
+            and score.verdict in {
+                "STRONG_BULLISH",
+                "QUALIFIED_BULLISH",
+                "STRONG_BEARISH",
+                "QUALIFIED_BEARISH",
+            }
+        ]
+        candidates.sort(
+            key=lambda s: (
+                s.volume_score if s.trade_plan and s.trade_plan.side == "LONG" else 100.0 - s.volume_score,
+                abs(s.total_score - 50.0),
+            ),
+            reverse=True,
+        )
+        eligible_before_cap = len(candidates)
+        eligible_long = sum(score.trade_plan.side == "LONG" for score in candidates)
+        eligible_short = sum(score.trade_plan.side == "SHORT" for score in candidates)
+        candidates = self._take_direction_balanced(
+            candidates,
+            LIQUIDITY.max_candidates,
+            side_getter=lambda score: score.trade_plan.side,
+        )
+        if not candidates:
+            log.info("Setup funnel: 0 coin qua gate Total/volume/trend/confluence")
+            return []
+
+        symbols = [score.symbol for score in candidates]
+        books, taker_flows = await asyncio.gather(
+            self.collector.fetch_order_books(symbols, limit=LIQUIDITY.order_book_limit),
+            self.collector.fetch_taker_volume_flows(symbols),
+        )
+        finalized: List[ScoreResult] = []
+        for score in candidates:
+            liquidity = analyze_order_book(score.symbol, books[score.symbol]) if score.symbol in books else None
+            finalized_score = finalize_setup_score(score, liquidity, taker_flows.get(score.symbol))
+            if finalized_score.actionable:
+                finalized.append(finalized_score)
+
+        finalized.sort(
+            key=lambda s: (
+                1 if s.setup_grade == "A" else 0,
+                s.setup_score,
+                s.trade_plan.entry_score if s.trade_plan else 0.0,
+            ),
+            reverse=True,
+        )
+        selected = self._take_direction_balanced(
+            finalized,
+            LIQUIDITY.top_setups_count,
+            side_getter=lambda score: score.trade_plan.side,
+        )
+        grade_a = sum(score.setup_grade == "A" for score in selected)
+        grade_b = sum(score.setup_grade == "B" for score in selected)
+        selected_long = sum(score.trade_plan.side == "LONG" for score in selected)
+        selected_short = sum(score.trade_plan.side == "SHORT" for score in selected)
+        log.info(
+            f"Setup funnel: {eligible_before_cap} ứng viên sơ bộ "
+            f"(LONG={eligible_long}, SHORT={eligible_short}) -> "
+            f"{len(candidates)} kiểm tra order book/taker -> "
+            f"{len(selected)} hợp lệ (LONG={selected_long}, SHORT={selected_short}, "
+            f"A={grade_a}, B={grade_b})"
+        )
+        return selected
+
+    @staticmethod
+    def _select_derivatives_candidates(scores: Dict[str, ScoreResult]) -> List[str]:
+        """Giữ coin gần/đã qua gate để enrich phái sinh thay vì gọi toàn sàn."""
+        candidates = []
+        # Derivatives chiếm 15%; biên 8 điểm đủ phủ trường hợp score phái
+        # sinh đi từ trung lập 50 tới một cực trị, kể cả trước/sau ML blend.
+        margin = 8.0
+        for score in scores.values():
+            direction = score.volume_direction
+            common_ok = (
+                score.confluence_ratio >= CONSENSUS.qualified_min_confluence_ratio
+                and score.volume_alignment_ratio
+                >= VOLUME_FLOW.qualified_min_timeframe_alignment
+                and score.relative_volume >= VOLUME_FLOW.qualified_min_relative_volume
+            )
+            long_ok = (
+                direction == "BULLISH"
+                and score.volume_score >= VOLUME_FLOW.qualified_bullish_score_threshold
+                and score.trend_score >= RISK.qualified_bullish_trend
+                and score.total_score >= RISK.qualified_bullish_threshold - margin
+            )
+            short_ok = (
+                direction == "BEARISH"
+                and score.volume_score <= VOLUME_FLOW.qualified_bearish_score_threshold
+                and score.trend_score <= RISK.qualified_bearish_trend
+                and score.total_score <= RISK.qualified_bearish_threshold + margin
+            )
+            if not common_ok or not (long_ok or short_ok):
+                continue
+            volume_strength = (
+                score.volume_score if long_ok else 100.0 - score.volume_score
+            )
+            candidates.append(
+                (
+                    score.trade_plan is not None,
+                    volume_strength,
+                    abs(score.total_score - 50.0),
+                    float(score.quote_volume_24h or 0.0),
+                    "LONG" if long_ok else "SHORT",
+                    score.symbol,
+                )
+            )
+        candidates.sort(reverse=True)
+        candidates = ScannerCore._take_direction_balanced(
+            candidates,
+            SCANNER.derivatives_max_candidates,
+            side_getter=lambda row: row[-2],
+        )
+        return [row[-1] for row in candidates]
+
+    # ------------------------------------------------------------------
+    async def run_cycle(self, symbols: Optional[List[str]] = None) -> ScanCycleResult:
+        cycle_start = time.perf_counter()
+        result = ScanCycleResult()
+
+        # 1. Vũ trụ coin
+        if symbols is None:
+            symbols = await self.collector.get_top_n_usdt_pairs(SCANNER.top_n_symbols)
+        result.as_of_ms = await self.collector.get_server_time_ms()
+        result.clock_skew_ms = self.collector.clock_skew_ms
+        log.info(f"Bắt đầu chu kỳ quét cho {len(symbols)} symbol")
+
+        # 2. Market data, sentiment và OHLCV chạy đồng thời. Vòng đầu chỉ
+        # lấy OHLCV + bulk ticker; derivatives được trì hoãn tới shortlist.
+        base_currencies = sorted({s.split("/")[0] for s in symbols})
+        universe, sentiment_by_base, market_by_base = await asyncio.gather(
+            self.collector.fetch_universe(
+                symbols,
+                include_derivatives=False,
+                as_of_ms=result.as_of_ms,
+            ),
+            self.sentiment.bulk_sentiment(base_currencies),
+            self.market_data.bulk_market_data(base_currencies),
+        )
+        result.market_news = self.sentiment.market_news_digest()
+
+        # 3. Tính TA song song (CPU-bound); cache bỏ qua coin chưa có nến đóng mới.
+        ta_by_symbol = await self._compute_ta_pool(universe)
+
+        def _score_one(symbol: str) -> ScoreResult:
+            bundle = universe[symbol]
+            ta_result = ta_by_symbol[symbol]
+            base = symbol.split("/")[0]
+            deriv = DerivativesSignal(
+                funding_rate=bundle.funding_rate,
+                funding_rate_previous=bundle.funding_rate_previous,
+                funding_rate_mean=bundle.funding_rate_mean,
+                funding_interval_hours=bundle.funding_interval_hours,
+                next_funding_time_ms=bundle.next_funding_time_ms,
+                funding_cap_rate=bundle.funding_cap_rate,
+                funding_floor_rate=bundle.funding_floor_rate,
+                mark_price=bundle.mark_price,
+                index_price=bundle.index_price,
+                mark_index_basis_pct=bundle.mark_index_basis_pct,
+                open_interest_change_pct=bundle.open_interest_change_pct,
+                long_short_ratio=bundle.long_short_ratio,
+            )
+            sentiment_summary = sentiment_by_base.get(base)
+            sentiment_score = sentiment_summary.score_0_100 if sentiment_summary else 50.0
+            catalyst_tags = sentiment_summary.catalyst_tags if sentiment_summary else []
+            return self.scorer.score_symbol(
+                symbol,
+                ta_result,
+                deriv,
+                sentiment_score,
+                catalyst_tags=catalyst_tags,
+                market_info=market_by_base.get(base),
+                price_change_pct_24h=bundle.price_change_pct_24h,
+                quote_volume_24h=bundle.quote_volume_24h,
+                current_price=bundle.last_price,
+            )
+
+        # 4. Chấm sơ bộ với derivatives trung lập để tìm đúng nhóm đáng enrich.
+        for symbol in symbols:
+            bundle = universe.get(symbol)
+            ta_result = ta_by_symbol.get(symbol)
+            if bundle is None or ta_result is None or not ta_result.per_tf:
+                result.symbols_failed += 1
+                continue
+            try:
+                result.scores[symbol] = _score_one(symbol)
+                result.symbols_scanned += 1
+            except Exception as e:  # noqa: BLE001
+                log.error(f"[{symbol}] Lỗi khi chấm điểm: {e}")
+                result.symbols_failed += 1
+
+        # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
+        # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
+        derivative_symbols = self._select_derivatives_candidates(result.scores)
+        if derivative_symbols:
+            try:
+                derivative_data = await self.collector.fetch_derivatives(derivative_symbols)
+                for symbol, payload in derivative_data.items():
+                    bundle = universe.get(symbol)
+                    if bundle is None:
+                        continue
+                    bundle.funding_rate = payload.get("funding_rate")
+                    bundle.funding_rate_previous = payload.get("funding_rate_previous")
+                    bundle.funding_rate_mean = payload.get("funding_rate_mean")
+                    bundle.funding_interval_hours = payload.get("funding_interval_hours")
+                    bundle.next_funding_time_ms = payload.get("next_funding_time_ms")
+                    bundle.funding_cap_rate = payload.get("funding_cap_rate")
+                    bundle.funding_floor_rate = payload.get("funding_floor_rate")
+                    bundle.mark_price = payload.get("mark_price")
+                    bundle.index_price = payload.get("index_price")
+                    bundle.mark_index_basis_pct = payload.get("mark_index_basis_pct")
+                    bundle.funding_history = list(payload.get("funding_history") or [])
+                    bundle.open_interest = payload.get("open_interest")
+                    bundle.open_interest_change_pct = payload.get("open_interest_change_pct")
+                    bundle.long_short_ratio = payload.get("long_short_ratio")
+                    result.scores[symbol] = _score_one(symbol)
+                log.info(
+                    f"Derivatives shortlist: enrich {len(derivative_data)}/"
+                    f"{len(derivative_symbols)} coin tiềm năng"
+                )
+            except Exception as e:  # fail-open: giữ score sơ bộ trung lập
+                log.warning(f"Không enrich được derivatives shortlist: {e}")
+
+        # 6. Xếp hạng sơ bộ hai phía trước vòng xác nhận order book
+        ranked_desc = sorted(result.scores.values(), key=lambda s: s.total_score, reverse=True)
+        ranked_asc = list(reversed(ranked_desc))
+
+        result.top_bullish = [
+            s for s in ranked_desc
+            if s.verdict in {"STRONG_BULLISH", "QUALIFIED_BULLISH"}
+        ][
+            : SCANNER.top_signals_count
+        ]
+        result.top_bearish = [
+            s for s in ranked_asc
+            if s.verdict in {"STRONG_BEARISH", "QUALIFIED_BEARISH"}
+        ][
+            : SCANNER.top_signals_count
+        ]
+
+        # Không backfill tín hiệu yếu: thiếu setup thì báo "chờ", không bịa
+        # một lệnh chỉ để danh sách trông đầy.
+
+        # 6b. Movers dùng giá 24h + volume có hướng; không lẫn với setup vào lệnh.
+        result.pump_movers, result.dump_movers = self._build_movers(universe, ta_by_symbol)
+
+        # 6c. Fetch order book CHỈ cho shortlist rồi hoàn thiện entry/liquidity.
+        try:
+            result.trade_setups = await self._finalize_trade_setups(result.scores)
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Không thể hoàn thiện setup bằng order book: {e}")
+            result.trade_setups = []
+
+        # 7. Vòng quét scalp (Triple Screen) — CHỈ cho coin đã qua vòng lọc
+        # con nước, xem docstring _run_scalp_pass.
+        try:
+            result.scalp_signals = await self._run_scalp_pass(
+                ta_by_symbol, universe, as_of_ms=result.as_of_ms
+            )
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Scalp pass thất bại toàn bộ (không ảnh hưởng kết quả swing chính): {e}")
+            result.scalp_signals = []
+
+        # Cập nhật cache cho các module khác tái sử dụng (xem docstring __init__)
+        self.last_universe = universe
+        self.last_ta_by_symbol = ta_by_symbol
+
+        # Ghi point-in-time snapshot sau khi setup đã được finalize. Chạy ở
+        # thread riêng để SQLite không block event loop/network scanner.
+        if self.learning is not None:
+            try:
+                result.learning_summary = await asyncio.to_thread(
+                    self.learning.record_cycle,
+                    universe=universe,
+                    scores=result.scores,
+                    ta_by_symbol=ta_by_symbol,
+                    trade_setups=result.trade_setups,
+                )
+                paper_summary = dict(
+                    result.learning_summary.get("paper_tracker") or {}
+                )
+                result.paper_board = dict(paper_summary.get("board") or {})
+                registration = dict(paper_summary.get("registration") or {})
+                update = dict(paper_summary.get("update") or {})
+                result.paper_events = [
+                    *list(registration.get("new_setups") or []),
+                    *list(update.get("transitions") or []),
+                ]
+            except Exception as e:  # learning fail-open; cảnh báo vẫn phải tới người dùng
+                log.warning(f"Không ghi được learning dataset trong chu kỳ này: {e}")
+
+        result.duration_seconds = time.perf_counter() - cycle_start
+        log.info(
+            f"Hoàn tất chu kỳ quét: {result.symbols_scanned} coin đã chấm điểm, "
+            f"{result.symbols_failed} lỗi, {len(result.trade_setups)} setup hợp lệ, "
+            f"{len(result.scalp_signals)} tín hiệu scalp, "
+            f"thời gian {result.duration_seconds:.2f}s"
+        )
+        return result
+
+    async def run_learning_maintenance(self) -> Dict[str, object]:
+        """Train candidate sau khi thông báo đã gửi, tránh làm trễ tín hiệu."""
+        if self.learning is None:
+            return {"status": "disabled"}
+        try:
+            result = await asyncio.to_thread(self.learning.maintenance)
+            if result.get("status") == "trained":
+                log.info(
+                    f"Adaptive learning: run={result.get('run_id')} "
+                    f"promoted={result.get('promoted')} ({result.get('decision_reason')})"
+                )
+            return result
+        except Exception as e:
+            log.warning(f"Adaptive learning maintenance thất bại: {e}")
+            return {"status": "error", "error": str(e)}
