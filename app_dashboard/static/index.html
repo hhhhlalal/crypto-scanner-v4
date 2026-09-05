@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#080d14">
+    <title>Crypto Scanner Training App</title>
+    <meta name="description" content="Dashboard local theo dõi paper trade, PnL và dữ liệu training của Crypto Scanner.">
+    <link rel="stylesheet" href="/assets/app.css">
+    <script defer src="/assets/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand" aria-label="Crypto Scanner Training App">
+        <span class="brand-mark" aria-hidden="true">CS</span>
+        <span>
+          <strong>Crypto Scanner</strong>
+          <small>Training Console</small>
+        </span>
+      </div>
+      <div class="topbar-actions">
+        <span class="mode-pill">PAPER · READ ONLY</span>
+        <span id="connection-pill" class="connection-pill is-loading">
+          <i aria-hidden="true"></i><span>Đang kết nối</span>
+        </span>
+        <label class="auto-refresh">
+          <input id="auto-refresh" type="checkbox" checked>
+          <span>Tự cập nhật</span>
+        </label>
+        <button id="refresh-button" class="button" type="button">Làm mới</button>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="page-heading" aria-labelledby="page-title">
+        <div>
+          <p class="eyebrow">TỔNG QUAN TÀI KHOẢN GIẢ LẬP</p>
+          <h1 id="page-title">Bàn điều khiển paper trading</h1>
+        </div>
+        <div class="as-of">
+          <span>Dữ liệu cập nhật</span>
+          <strong id="last-updated">--</strong>
+        </div>
+      </section>
+
+      <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+      <section class="metric-grid" aria-label="Chỉ số tài khoản">
+        <article class="metric-card metric-primary">
+          <span>Equity hiện tại</span>
+          <strong id="metric-equity">--</strong>
+          <small id="metric-equity-note">Vốn đầu --</small>
+        </article>
+        <article class="metric-card">
+          <span>Tổng PnL</span>
+          <strong id="metric-pnl">--</strong>
+          <small id="metric-return">--</small>
+        </article>
+        <article class="metric-card">
+          <span>Vị thế đang mở</span>
+          <strong id="metric-open">--</strong>
+          <small id="metric-open-note">Long -- · Short --</small>
+        </article>
+        <article class="metric-card">
+          <span>Setup chờ khớp</span>
+          <strong id="metric-waiting">--</strong>
+          <small id="metric-waiting-note">Đang trong vùng entry: --</small>
+        </article>
+        <article class="metric-card">
+          <span>Drawdown</span>
+          <strong id="metric-drawdown">--</strong>
+          <small id="metric-margin">Margin dùng --</small>
+        </article>
+      </section>
+
+      <section class="two-column overview-grid">
+        <article class="panel account-panel">
+          <header class="panel-header">
+            <div>
+              <p class="eyebrow">PAPER ACCOUNT</p>
+              <h2>Dòng vốn giả định</h2>
+            </div>
+            <span id="account-id" class="quiet-pill">--</span>
+          </header>
+          <div class="balance-row">
+            <div><span>Balance đã chốt</span><strong id="account-balance">--</strong></div>
+            <div><span>PnL đang chạy</span><strong id="account-unrealized">--</strong></div>
+            <div><span>Số dư khả dụng</span><strong id="account-free">--</strong></div>
+          </div>
+          <div class="equity-chart-wrap">
+            <svg id="equity-chart" viewBox="0 0 640 120" role="img" aria-label="Đường biến động số dư sau các lệnh đã đóng">
+              <path class="chart-area" d=""></path>
+              <path class="chart-line" d=""></path>
+            </svg>
+            <p id="equity-chart-empty" class="empty-inline">Chưa có lệnh đóng để vẽ equity curve.</p>
+          </div>
+          <footer class="panel-footer" id="account-discipline">Mỗi lệnh: --</footer>
+        </article>
+
+        <article class="panel health-panel">
+          <header class="panel-header">
+            <div>
+              <p class="eyebrow">LEARNING HEALTH</p>
+              <h2>Dữ liệu và model</h2>
+            </div>
+            <span id="model-state" class="quiet-pill">Chưa train</span>
+          </header>
+          <div class="health-grid">
+            <div><span>Nến lưu trữ</span><strong id="health-bars">--</strong></div>
+            <div><span>Sample đã gắn nhãn</span><strong id="health-labeled">--</strong></div>
+            <div><span>Đang chờ nhãn</span><strong id="health-pending">--</strong></div>
+            <div><span>Phủ funding</span><strong id="health-funding">--</strong></div>
+            <div><span>Số ngày dữ liệu</span><strong id="health-days">--</strong></div>
+            <div><span>AUC gần nhất</span><strong id="health-auc">--</strong></div>
+          </div>
+          <div id="model-note" class="model-note">Chưa có lần train nào được ghi nhận.</div>
+        </article>
+      </section>
+
+      <section class="panel positions-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">LIVE PAPER POSITIONS</p>
+            <h2>Lệnh đã khớp đang chạy</h2>
+          </div>
+          <div class="legend"><span class="long-dot">LONG</span><span class="short-dot">SHORT</span></div>
+        </header>
+        <div class="position-columns">
+          <section aria-labelledby="long-heading">
+            <div class="section-heading">
+              <h3 id="long-heading">Đang Long</h3>
+              <span id="long-count">0 lệnh</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Coin</th><th>Entry → Mark</th><th>PnL</th><th>TP1 / SL</th><th>Tài khoản</th></tr></thead>
+                <tbody id="long-positions"></tbody>
+              </table>
+            </div>
+          </section>
+          <section aria-labelledby="short-heading">
+            <div class="section-heading">
+              <h3 id="short-heading">Đang Short</h3>
+              <span id="short-count">0 lệnh</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Coin</th><th>Entry → Mark</th><th>PnL</th><th>TP1 / SL</th><th>Tài khoản</th></tr></thead>
+                <tbody id="short-positions"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="panel waiting-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">ENTRY QUEUE</p>
+            <h2>Setup đang chờ khớp</h2>
+          </div>
+          <span id="waiting-count" class="quiet-pill">0 setup</span>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Coin / hướng</th><th>Trạng thái</th><th>Mark</th><th>Vùng entry</th><th>Khoảng cách</th><th>Còn lại</th><th>Funding</th></tr>
+            </thead>
+            <tbody id="waiting-setups"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="two-column lower-grid">
+        <article class="panel performance-panel">
+          <header class="panel-header">
+            <div>
+              <p class="eyebrow">OUTCOME QUALITY</p>
+              <h2>Hiệu quả tín hiệu</h2>
+            </div>
+          </header>
+          <div class="rate-grid">
+            <div><span>Tỷ lệ khớp entry</span><strong id="rate-fill">--</strong></div>
+            <div><span>Đạt TP sau khớp</span><strong id="rate-tp">--</strong></div>
+            <div><span>Chạm SL sau khớp</span><strong id="rate-sl">--</strong></div>
+            <div><span>Profit factor (net-R)</span><strong id="rate-pf">--</strong></div>
+          </div>
+          <div class="side-comparison">
+            <div><span>LONG</span><b id="long-performance">--</b></div>
+            <div><span>SHORT</span><b id="short-performance">--</b></div>
+          </div>
+        </article>
+
+        <article class="panel events-panel">
+          <header class="panel-header">
+            <div>
+              <p class="eyebrow">LIFECYCLE FEED</p>
+              <h2>Sự kiện gần nhất</h2>
+            </div>
+          </header>
+          <ol id="recent-events" class="event-list"></ol>
+        </article>
+      </section>
+
+      <section class="panel history-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">CLOSED TRADES</p>
+            <h2>Lịch sử PnL tài khoản</h2>
+          </div>
+          <span id="history-count" class="quiet-pill">0 lệnh</span>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Đóng lúc</th><th>Coin</th><th>Hướng</th><th>Kết quả</th><th>Entry → Exit</th><th>Net-R</th><th>PnL</th><th>Balance</th></tr></thead>
+            <tbody id="trade-history"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="event-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-head">
+        <div><p class="eyebrow">TRADE TIMELINE</p><h2 id="dialog-title">Chi tiết lệnh</h2></div>
+        <button id="dialog-close" class="icon-button" type="button" aria-label="Đóng">×</button>
+      </div>
+      <ol id="dialog-events" class="event-list dialog-events"></ol>
+    </dialog>
+
+    <div id="live-region" class="sr-only" aria-live="polite"></div>
+  </body>
+</html>
+

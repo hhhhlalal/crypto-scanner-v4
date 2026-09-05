@@ -1,0 +1,109 @@
+"""aiohttp routes for the local Crypto Scanner training dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+from app_dashboard.service import DashboardService
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+DASHBOARD_SERVICE_KEY = web.AppKey("dashboard_service", DashboardService)
+
+
+def _bounded_int(request: web.Request, name: str, default: int) -> int:
+    raw = request.query.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(
+            text=f"Tham số {name} phải là số nguyên",
+            content_type="text/plain",
+        ) from exc
+    return max(1, min(500, value))
+
+
+@web.middleware
+async def _error_middleware(request: web.Request, handler: Any) -> web.StreamResponse:
+    try:
+        return await handler(request)
+    except web.HTTPException as exc:
+        return exc
+    except ValueError as exc:
+        return web.Response(status=400, text=str(exc), content_type="text/plain")
+    except Exception:  # noqa: BLE001 - API boundary must hide internals
+        return web.Response(
+            status=500,
+            text="Không thể đọc snapshot dashboard lúc này",
+            content_type="text/plain",
+        )
+
+
+@web.middleware
+async def _security_headers(request: web.Request, handler: Any) -> web.StreamResponse:
+    response = await handler(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
+        "style-src 'self'; script-src 'self'; object-src 'none'; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+    )
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def create_web_app(service: DashboardService) -> web.Application:
+    app = web.Application(middlewares=[_security_headers, _error_middleware])
+    app[DASHBOARD_SERVICE_KEY] = service
+
+    async def index(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC_DIR / "index.html")
+
+    async def health(request: web.Request) -> web.Response:
+        payload = await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].health)
+        return web.json_response(payload)
+
+    async def dashboard(request: web.Request) -> web.Response:
+        waiting = _bounded_int(request, "waiting_limit", 100)
+        positions = _bounded_int(request, "position_limit", 100)
+        history = _bounded_int(request, "history_limit", 50)
+        force = request.query.get("fresh", "0").lower() in {"1", "true", "yes"}
+        payload = await asyncio.to_thread(
+            request.app[DASHBOARD_SERVICE_KEY].dashboard,
+            waiting_limit=waiting,
+            position_limit=positions,
+            history_limit=history,
+            force=force,
+        )
+        return web.json_response(payload)
+
+    async def trade_events(request: web.Request) -> web.Response:
+        trade_id = request.match_info["paper_trade_id"]
+        events = await asyncio.to_thread(
+            request.app[DASHBOARD_SERVICE_KEY].trade_events, trade_id
+        )
+        return web.json_response({"paper_trade_id": trade_id, "events": events})
+
+    async def account_history(request: web.Request) -> web.Response:
+        limit = _bounded_int(request, "limit", 50)
+        rows = await asyncio.to_thread(
+            request.app[DASHBOARD_SERVICE_KEY].account_history, limit
+        )
+        return web.json_response({"count": len(rows), "trades": rows})
+
+    app.router.add_get("/", index)
+    app.router.add_get("/api/v1/health", health)
+    app.router.add_get("/api/v1/dashboard", dashboard)
+    app.router.add_get("/api/v1/account/history", account_history)
+    app.router.add_get("/api/v1/trades/{paper_trade_id}/events", trade_events)
+    app.router.add_static("/assets/", STATIC_DIR, show_index=False, append_version=True)
+    return app

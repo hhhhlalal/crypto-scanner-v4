@@ -276,6 +276,8 @@ class LearningStore:
             ON paper_trades(exchange, symbol, signal_time_ms);
         CREATE INDEX IF NOT EXISTS idx_paper_trade_events_trade
             ON paper_trade_events(paper_trade_id, event_time_ms);
+        CREATE INDEX IF NOT EXISTS idx_paper_trade_events_recent
+            ON paper_trade_events(event_time_ms DESC, event_id DESC);
         """
         with self._connect() as conn:
             conn.executescript(schema)
@@ -329,6 +331,7 @@ class LearningStore:
                     conn.execute(
                         f"ALTER TABLE paper_trades ADD COLUMN {name} {column_type}"
                     )
+            conn.execute("PRAGMA optimize")
 
     def append_bars(
         self,

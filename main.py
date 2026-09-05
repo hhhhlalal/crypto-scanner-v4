@@ -29,7 +29,7 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     print(f"Crypto Scanner {APP_VERSION}")
     raise SystemExit(0)
 
-from config import NEWS_MONITOR, PAPER_PORTFOLIO, SCANNER
+from config import NEWS_MONITOR, PAPER_PORTFOLIO, SCANNER, TRAINING_APP
 from learning.paper_dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
@@ -51,6 +51,10 @@ def _print_version_banner() -> None:
     log.info(
         "Dashboard riêng: python paper_board.py --watch | "
         "Tài sản: python paper_account.py --watch"
+    )
+    log.info(
+        "Training App: python training_app.py | "
+        f"http://{TRAINING_APP.host}:{TRAINING_APP.port}"
     )
     log.info("#" * 100)
 

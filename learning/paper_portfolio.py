@@ -135,6 +135,10 @@ class PaperPortfolio:
 
         CREATE INDEX IF NOT EXISTS idx_paper_portfolio_positions_status
             ON paper_portfolio_positions(account_id, allocation_status, opened_at_ms);
+        CREATE INDEX IF NOT EXISTS idx_paper_portfolio_history
+            ON paper_portfolio_positions(
+                account_id, allocation_status, closed_at_ms DESC
+            );
         CREATE INDEX IF NOT EXISTS idx_paper_portfolio_events_time
             ON paper_portfolio_events(account_id, event_time_ms);
         """
@@ -152,6 +156,7 @@ class PaperPortfolio:
                     """,
                     (self.account_id, initial, initial, now_ms, now_ms),
                 )
+            conn.execute("PRAGMA optimize")
 
     def _account(self, conn: Any) -> Optional[Any]:
         return conn.execute(
@@ -529,7 +534,7 @@ class PaperPortfolio:
             account = self._account(conn)
             if account is None:
                 return {"enabled": False, "error": "paper_account_missing"}
-            rows = conn.execute(
+            open_rows = conn.execute(
                 """
                 SELECT p.*,
                        t.status AS tracker_status,
@@ -540,46 +545,62 @@ class PaperPortfolio:
                        t.cost_r AS tracker_cost_r
                 FROM paper_portfolio_positions AS p
                 JOIN paper_trades AS t ON t.paper_trade_id=p.paper_trade_id
-                WHERE p.account_id=?
+                WHERE p.account_id=? AND p.allocation_status='OPEN'
                 ORDER BY COALESCE(p.opened_at_ms, p.created_at_ms), p.paper_trade_id
                 """,
                 (self.account_id,),
             ).fetchall()
-            ledger_rows = conn.execute(
+            position_stats = conn.execute(
                 """
-                SELECT balance_after_usdt FROM paper_portfolio_events
+                SELECT
+                    SUM(CASE WHEN allocation_status='CLOSED' THEN 1 ELSE 0 END)
+                        AS closed_positions,
+                    SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt>0
+                        THEN 1 ELSE 0 END) AS winning_positions,
+                    SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt<0
+                        THEN 1 ELSE 0 END) AS losing_positions,
+                    SUM(CASE WHEN allocation_status='CLOSED'
+                                  AND COALESCE(net_pnl_usdt, 0)=0
+                        THEN 1 ELSE 0 END) AS breakeven_positions,
+                    SUM(CASE WHEN allocation_status NOT IN ('OPEN', 'CLOSED')
+                        THEN 1 ELSE 0 END) AS ignored_positions
+                FROM paper_portfolio_positions
+                WHERE account_id=?
+                """,
+                (self.account_id,),
+            ).fetchone()
+            ledger_peak = conn.execute(
+                """
+                SELECT MAX(balance_after_usdt) AS peak_balance
+                FROM paper_portfolio_events
                 WHERE account_id=? AND balance_after_usdt IS NOT NULL
                 """,
                 (self.account_id,),
-            ).fetchall()
+            ).fetchone()["peak_balance"]
 
         open_positions: List[Dict[str, Any]] = []
-        closed_positions: List[Any] = []
-        ignored_positions: List[Any] = []
-        for row in rows:
-            if row["allocation_status"] == "OPEN":
-                metrics = self._live_metrics(row)
-                open_positions.append(
-                    {
-                        "paper_trade_id": str(row["paper_trade_id"]),
-                        "symbol": str(row["symbol"]),
-                        "side": str(row["side"]),
-                        "entry_price": float(row["entry_price"]),
-                        "stop_loss": float(row["stop_loss"]),
-                        "quantity": float(row["quantity"]),
-                        "max_leverage": float(row["max_leverage"]),
-                        "leverage_source": str(row["leverage_source"]),
-                        "margin_usdt": float(row["margin_usdt"]),
-                        "notional_usdt": float(row["notional_usdt"]),
-                        "risk_budget_usdt": float(row["risk_budget_usdt"]),
-                        "actual_risk_usdt": float(row["actual_risk_usdt"]),
-                        **{key: _round(value) if isinstance(value, float) else value for key, value in metrics.items()},
-                    }
-                )
-            elif row["allocation_status"] == "CLOSED":
-                closed_positions.append(row)
-            else:
-                ignored_positions.append(row)
+        for row in open_rows:
+            metrics = self._live_metrics(row)
+            open_positions.append(
+                {
+                    "paper_trade_id": str(row["paper_trade_id"]),
+                    "symbol": str(row["symbol"]),
+                    "side": str(row["side"]),
+                    "entry_price": float(row["entry_price"]),
+                    "stop_loss": float(row["stop_loss"]),
+                    "quantity": float(row["quantity"]),
+                    "max_leverage": float(row["max_leverage"]),
+                    "leverage_source": str(row["leverage_source"]),
+                    "margin_usdt": float(row["margin_usdt"]),
+                    "notional_usdt": float(row["notional_usdt"]),
+                    "risk_budget_usdt": float(row["risk_budget_usdt"]),
+                    "actual_risk_usdt": float(row["actual_risk_usdt"]),
+                    **{
+                        key: _round(value) if isinstance(value, float) else value
+                        for key, value in metrics.items()
+                    },
+                }
+            )
 
         initial = float(account["initial_balance_usdt"])
         balance = float(account["realized_balance_usdt"])
@@ -588,10 +609,12 @@ class PaperPortfolio:
         realized_pnl = balance - initial
         total_pnl = equity - initial
         reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
-        peaks = [initial, balance, *(float(row["balance_after_usdt"]) for row in ledger_rows)]
-        peak_balance = max(peaks) if peaks else initial
+        peak_balance = max(
+            initial,
+            balance,
+            float(ledger_peak) if ledger_peak is not None else initial,
+        )
         drawdown_pct = (equity / peak_balance - 1.0) * 100.0 if peak_balance > 0 else 0.0
-        closed_net = [float(row["net_pnl_usdt"] or 0.0) for row in closed_positions]
         positions_by_trade_id = {
             item["paper_trade_id"]: item for item in open_positions
         }
@@ -612,11 +635,11 @@ class PaperPortfolio:
             "reserved_margin_usdt": _round(reserved_margin),
             "free_balance_usdt": _round(max(0.0, balance - reserved_margin)),
             "open_positions": len(open_positions),
-            "closed_positions": len(closed_positions),
-            "winning_positions": sum(value > 0 for value in closed_net),
-            "losing_positions": sum(value < 0 for value in closed_net),
-            "breakeven_positions": sum(value == 0 for value in closed_net),
-            "ignored_positions": len(ignored_positions),
+            "closed_positions": int(position_stats["closed_positions"] or 0),
+            "winning_positions": int(position_stats["winning_positions"] or 0),
+            "losing_positions": int(position_stats["losing_positions"] or 0),
+            "breakeven_positions": int(position_stats["breakeven_positions"] or 0),
+            "ignored_positions": int(position_stats["ignored_positions"] or 0),
             "risk_per_trade_pct": float(getattr(self.config, "risk_per_trade_pct", 1.0)),
             "max_margin_per_trade_pct": float(
                 getattr(self.config, "max_margin_per_trade_pct", 1.0)

@@ -1,3 +1,3 @@
 """Một nguồn phiên bản duy nhất để phát hiện chạy nhầm file cũ."""
 
-APP_VERSION = "3.7.0-paper-portfolio"
+APP_VERSION = "4.0.0-alpha.1-training-dashboard"

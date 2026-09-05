@@ -27,7 +27,7 @@ cp .env.example .env
 Giữ `LEARNING_MODE=paper` trong `.env`. Điền `NTFY_TOPIC` nếu muốn nhận
 thông báo. Dữ liệu thị trường public không yêu cầu API key.
 
-Sau khi nâng cấp, kiểm tra chắc chắn PowerShell đang chạy đúng v3.7:
+Sau khi nâng cấp, kiểm tra chắc chắn PowerShell đang chạy đúng v4 alpha:
 
 ```powershell
 python main.py --version
@@ -35,7 +35,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 3.7.0-paper-portfolio`, và phần help
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.1-training-dashboard`, và phần help
 phải có `paper-board` cùng `paper-account`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
 chạy file cũ hoặc đang đứng nhầm thư mục.
 
@@ -105,6 +105,16 @@ LONG đang mở và SHORT đang mở; hiển thị PnL giá so với actual entr
 net-R ước tính, khoảng cách TP1/SL và funding kỳ tới. Dòng `mark live` là giá
 quan sát mới nhất từ scanner; `nến đóng` là fallback. PnL này chưa nhân đòn
 bẩy và không dùng để kết luận TP/SL.
+
+Từ v4 alpha, có thể thay màn hình terminal thứ hai bằng dashboard local:
+
+```powershell
+python training_app.py
+```
+
+App tự mở tại `http://127.0.0.1:8765`, tự refresh và gom account, setup chờ,
+Long/Short đang chạy, lịch sử PnL, lifecycle cùng trạng thái training trên một
+màn hình. App chỉ đọc snapshot; scanner vẫn là tiến trình ghi dữ liệu.
 
 Tài khoản giả định mặc định bắt đầu với 100 USDT. Mở màn hình riêng:
 

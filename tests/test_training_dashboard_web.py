@@ -1,0 +1,51 @@
+import tempfile
+import unittest
+
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+    from app_dashboard.web import create_web_app
+except (ImportError, AttributeError):
+    TestClient = TestServer = create_web_app = None
+
+from app_dashboard.service import DashboardService
+
+
+@unittest.skipUnless(TestClient is not None, "aiohttp chưa được cài trong test runtime")
+class TrainingDashboardWebTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        service = DashboardService(f"{self.tmp.name}/learning.db", cache_seconds=0)
+        self.client = TestClient(TestServer(create_web_app(service)))
+        await self.client.start_server()
+
+    async def asyncTearDown(self):
+        await self.client.close()
+        self.tmp.cleanup()
+
+    async def test_static_app_and_api_contract(self):
+        for path in ("/", "/assets/app.css", "/assets/app.js"):
+            response = await self.client.get(path)
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
+        response = await self.client.get("/api/v1/dashboard?fresh=1")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        payload = await response.json()
+        self.assertTrue(payload["read_only"])
+        self.assertEqual(payload["account"]["initial_balance_usdt"], 100.0)
+
+    async def test_invalid_trade_id_returns_safe_400(self):
+        response = await self.client.get(
+            "/api/v1/trades/%3Cpaper_trade_id%3E/events"
+        )
+        self.assertEqual(response.status, 400)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["X-Frame-Options"], "DENY")
+        body = await response.text()
+        self.assertIn("không hợp lệ", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

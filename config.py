@@ -969,6 +969,32 @@ class PaperPortfolioConfig:
 
 
 # =============================================================================
+# 13. TRAINING APP — DASHBOARD LOCAL, KHÔNG ĐẶT LỆNH
+# =============================================================================
+@dataclass(frozen=True)
+class TrainingAppConfig:
+    """Cấu hình dashboard local đọc cùng SQLite với scanner."""
+
+    # Chỉ bind loopback theo mặc định để dữ liệu paper không lộ ra mạng LAN.
+    host: str = os.getenv("TRAINING_APP_HOST", "127.0.0.1").strip()
+    port: int = int(os.getenv("TRAINING_APP_PORT", "8765"))
+    refresh_seconds: float = float(os.getenv("TRAINING_APP_REFRESH_SECONDS", "5"))
+    cache_seconds: float = float(os.getenv("TRAINING_APP_CACHE_SECONDS", "2"))
+
+    def validate(self) -> None:
+        if not self.host:
+            raise ValueError("TRAINING_APP_HOST không được để trống")
+        if not 1 <= self.port <= 65_535:
+            raise ValueError("TRAINING_APP_PORT phải nằm trong 1..65535")
+        if not 1 <= self.refresh_seconds <= 300:
+            raise ValueError("TRAINING_APP_REFRESH_SECONDS phải nằm trong [1, 300]")
+        if not 0 <= self.cache_seconds <= self.refresh_seconds:
+            raise ValueError(
+                "TRAINING_APP_CACHE_SECONDS phải nằm trong [0, refresh_seconds]"
+            )
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -992,6 +1018,7 @@ SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
+TRAINING_APP = TrainingAppConfig()
 
 # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
 TIMEFRAMES.validate()
@@ -999,3 +1026,4 @@ WEIGHTS.validate()
 LEARNING.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()
+TRAINING_APP.validate()
