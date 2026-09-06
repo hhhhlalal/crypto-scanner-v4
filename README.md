@@ -137,7 +137,7 @@ python main.py
 Bản vá giao diện paper hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.1-training-dashboard
+Crypto Scanner 4.0.0-alpha.2-lifecycle-jobs
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -161,14 +161,25 @@ Trình duyệt sẽ tự mở `http://127.0.0.1:8765`. Có thể double-click
 giây và hiển thị ngay:
 
 - equity, balance, PnL đã chốt/chưa chốt và drawdown;
-- setup đang chờ entry, setup đã vào vùng và số nến còn lại;
+- setup đang chờ entry, live vừa chạm vùng, chờ nến đóng/xác nhận và số nến còn lại;
 - vị thế Long/Short đã khớp, PnL giá, PnL tài khoản, TP/SL và funding;
 - lịch sử lệnh đóng, fill rate, TP/SL rate và profit factor;
-- số nến/sample/nhãn, độ phủ funding và model candidate gần nhất.
+- số nến/sample/nhãn, độ phủ funding, model candidate và nhật ký daily job.
 
 Nhấp vào một setup hoặc lệnh để mở toàn bộ timeline lifecycle. App này chỉ
 đọc snapshot: không đặt lệnh, không tự đóng lệnh, không train và không gọi API
-sàn. `main.py` vẫn là tiến trình cập nhật dữ liệu duy nhất ở mốc alpha này.
+sàn. `main.py` vẫn là tiến trình cập nhật dữ liệu và nhận daily learning job.
+
+Badge trong Entry Queue có nghĩa chính xác:
+
+- `CHỜ ENTRY`: giá chưa chạm vùng;
+- `LIVE CHẠM · CHỜ NẾN ĐÓNG`: giá intrabar đang trong vùng nhưng **chưa khớp**;
+- `ĐÃ CHẠM · CHỜ XÁC NHẬN`: một nến đóng đã chạm vùng nhưng chưa có nến xác nhận;
+- chỉ `OPEN/PARTIAL_OPEN` mới xuất hiện trong **Lệnh đã khớp đang chạy** và có PnL.
+
+Nếu mark quá cũ, app ghi `GIÁ CŨ TRONG VÙNG`; trạng thái này tuyệt đối không
+được coi là fill. Cách tách này giữ backtest causal và tránh biến một lần giá
+intrabar lướt qua vùng thành lệnh paper giả.
 
 Chu kỳ đầu tiên sau khi khởi động gửi theo đúng thứ tự:
 
@@ -573,7 +584,7 @@ self-host một ntfy server riêng.
 
 ### 11.1. Scanner tự thu thập gì?
 
-Khi `LEARNING_ENABLED=true`, mỗi chu kỳ scanner tự động:
+Khi `LEARNING_ENABLED=true`, mỗi chu kỳ scanner tự động ghi dữ liệu:
 
 1. Chỉ lưu các **nến đã đóng** vào `data/learning.db`; nến đang chạy bị
    loại khỏi indicator để tránh repaint.
@@ -587,6 +598,11 @@ Khi `LEARNING_ENABLED=true`, mỗi chu kỳ scanner tự động:
    dữ liệu tương lai chỉ dùng tính PnL, không rò vào feature ra quyết định.
 5. Ghi rõ `TP1`, `SL`, `NO_FILL_EXPIRED`, `OPEN_EXPIRED`; nếu cùng một nến
    chạm cả TP và SL thì tính `SL_CONSERVATIVE`.
+
+Training/backtest nặng không còn được thử ở mọi vòng quét. `main.py` chỉ claim
+một slot UTC mỗi ngày (mặc định `00:15 UTC`) qua SQLite, nên restart hoặc mở
+nhiều process không làm train trùng. Job vẫn tôn trọng số sample tối thiểu,
+số ngày dữ liệu, số nhãn mới, cooldown và toàn bộ promotion gate.
 
 SQLite chạy local và không cần API trả phí. `data/` bị git-ignore để DB lớn
 hoặc dữ liệu cá nhân không bị đóng gói/commit ngoài ý muốn.
@@ -711,6 +727,11 @@ ML và tự theo dõi bằng **nến đã đóng**:
 
 `WAIT_ENTRY → WAIT_CONFIRMATION → OPEN/PARTIAL_OPEN → TP1/SL/BE/TIME_STOP`
 
+Giá live nằm trong vùng chỉ là trạng thái quan sát
+`LIVE_TOUCH_PENDING_CLOSE`; nó không sửa lifecycle trong DB. Chỉ nến đã đóng
+mới có thể chuyển sang `WAIT_CONFIRMATION`, và chỉ nến xác nhận mới tạo
+`OPEN`. Vì vậy coin ở vùng entry có thể chưa xuất hiện ở bảng vị thế đang chạy.
+
 Nếu vùng entry không được chạm hoặc retest không xác nhận trong thời hạn,
 tracker lưu `NO_FILL_EXPIRED` hoặc `NO_CONFIRMATION_EXPIRED`; setup không
 biến mất khỏi thống kê. Trạng thái, policy, funding snapshot, feature tại lúc
@@ -730,6 +751,7 @@ python learning_cli.py paper-board --watch
 python learning_cli.py paper-trades --limit 20
 python learning_cli.py paper-trades --side LONG --status OPEN
 python learning_cli.py paper-events PAPER_TRADE_ID_HERE
+python learning_cli.py training-jobs --limit 20
 ```
 
 `main.py` in một **PAPER SNAPSHOT** ngay khi khởi động, trước khi bắt đầu quét
@@ -777,7 +799,31 @@ Forward outcome từ tracker được gộp vào dataset `train-meta` với ưu 
 hơn replay lịch sử nếu trùng cùng setup. Meta model vẫn chỉ là candidate,
 không tự động can thiệp tín hiệu hoặc vốn thật.
 
-### 11.6. Paper Portfolio — tài khoản giả định mặc định 100 USDT
+### 11.6. Daily learning job và backtest ledger
+
+Mặc định `main.py` nhận một job mỗi ngày lúc `00:15 UTC`. Mỗi job ghi trạng
+thái `RUNNING/SUCCEEDED/SKIPPED/FAILED`, số lần thử, kết quả train candidate,
+promotion decision, backtest active model ngoài mẫu, backtest retest plan và
+outcome report. Dashboard chỉ đọc ledger này; không có nút train/promote.
+
+```powershell
+python learning_cli.py training-jobs --limit 20
+```
+
+Điều chỉnh trong `.env` nếu cần:
+
+```env
+LEARNING_DAILY_MAINTENANCE=true
+LEARNING_DAILY_HOUR_UTC=0
+LEARNING_DAILY_MINUTE_UTC=15
+LEARNING_MAINTENANCE_STALE_HOURS=2
+```
+
+`SKIPPED` không phải lỗi: nó thường có nghĩa chưa đủ nhãn mới, chưa đủ lịch sử
+hoặc đang trong cooldown. Candidate chỉ được promote khi vượt toàn bộ gate đã
+có; `LEARNING_MODE=live` vẫn khóa auto-promotion.
+
+### 11.7. Paper Portfolio — tài khoản giả định mặc định 100 USDT
 
 `learning/paper_portfolio.py` tạo một ledger riêng trong `data/learning.db`.
 Setup đang chờ entry chưa dùng vốn. Chỉ khi tracker xác nhận entry đã khớp,

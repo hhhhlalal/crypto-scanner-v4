@@ -35,8 +35,8 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.1-training-dashboard`, và phần help
-phải có `paper-board` cùng `paper-account`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.2-lifecycle-jobs`, và phần help
+phải có `paper-board`, `paper-account` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
 chạy file cũ hoặc đang đứng nhầm thư mục.
 
 Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;
@@ -193,9 +193,15 @@ python main.py
 
 Mỗi chu kỳ scanner sẽ ghi nến đã đóng và feature point-in-time. Chuỗi thông
 báo đầy đủ chỉ gửi ở vòng đầu; vòng sau chỉ có setup mới/đổi đáng kể. Resolve
-outcome và kiểm tra retrain chạy nền (tối đa một task), nên LightGBM không
-chặn nhịp quét. Mặc định cần thêm 100 nhãn và chờ ít nhất 24 giờ giữa hai lần
-train.
+outcome vẫn chạy theo chu kỳ, còn training/backtest được claim tối đa một
+slot/ngày (mặc định 00:15 UTC) và chạy nền nên LightGBM không chặn nhịp quét.
+Mặc định vẫn cần thêm 100 nhãn và chờ ít nhất 24 giờ giữa hai lần train.
+
+Theo dõi job mà không kích hoạt train thủ công:
+
+```powershell
+python learning_cli.py training-jobs --limit 20
+```
 
 Các file sinh ra:
 

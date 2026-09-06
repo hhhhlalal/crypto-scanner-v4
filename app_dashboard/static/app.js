@@ -110,7 +110,6 @@ function renderMetrics(data) {
   const equity = Number(account.equity_usdt);
   const totalPnl = Number(account.total_pnl_usdt);
   const drawdown = Number(account.current_drawdown_pct);
-  const waiting = board.waiting || [];
 
   setText("#metric-equity", money(equity));
   setText("#metric-equity-note", `Vốn đầu ${money(account.initial_balance_usdt)}`);
@@ -119,7 +118,10 @@ function renderMetrics(data) {
   setText("#metric-open", integer(Number(board.long_open_total || 0) + Number(board.short_open_total || 0)));
   setText("#metric-open-note", `Long ${integer(board.long_open_total || 0)} · Short ${integer(board.short_open_total || 0)}`);
   setText("#metric-waiting", integer(board.waiting_total || 0));
-  setText("#metric-waiting-note", `Đang trong vùng entry: ${waiting.filter((item) => item.entry_zone_position === "IN_ZONE").length}`);
+  setText(
+    "#metric-waiting-note",
+    `Live chạm (chưa khớp) ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)}`,
+  );
   setText("#metric-drawdown", percent(drawdown), drawdown < 0 ? "negative" : "muted");
   setText("#metric-margin", `Margin dùng ${money(account.reserved_margin_usdt)}`);
 }
@@ -225,21 +227,116 @@ function renderWaiting(data) {
   const board = data.board || {};
   const items = board.waiting || [];
   setText("#waiting-count", `${integer(board.waiting_total || 0)} setup`);
+  setText(
+    "#waiting-stage-summary",
+    `Live chạm ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)} · Giá cũ ${integer(board.waiting_stale_in_zone_total || 0)}`,
+  );
   if (!items.length) {
     $("#waiting-setups").innerHTML = emptyRow(7, "Chưa có setup đang chờ entry.");
     return;
   }
   $("#waiting-setups").innerHTML = items.map((item) => {
-    const inZone = item.entry_zone_position === "IN_ZONE";
+    const inZone = Boolean(item.live_in_entry_zone ?? item.entry_zone_position === "IN_ZONE");
+    const stage = String(item.entry_stage || (inZone ? "LIVE_TOUCH_PENDING_CLOSE" : "WAIT_ENTRY"));
+    const stageClass = stage === "WAIT_CONFIRMATION"
+      ? "tag-confirm"
+      : stage === "LIVE_TOUCH_PENDING_CLOSE"
+        ? "tag-zone"
+        : stage === "STALE_MARK_IN_ZONE"
+          ? "tag-stale"
+          : "tag-wait";
+    const stageLabel = item.entry_stage_label || (inZone ? "LIVE CHẠM · CHỜ NẾN ĐÓNG" : "CHỜ ENTRY");
+    const stageDetail = item.entry_stage_detail || "Chưa có fill paper.";
     const side = item.side === "SHORT" ? "SHORT" : "LONG";
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
       <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span> · hạng ${escapeHtml(item.setup_grade || "--")}</small></td>
-      <td><span class="tag ${inZone ? "tag-zone" : "tag-wait"}">${inZone ? "TRONG VÙNG" : escapeHtml(item.status || "WAIT")}</span></td>
+      <td><span class="tag ${stageClass}">${escapeHtml(stageLabel)}</span><small>${escapeHtml(stageDetail)}</small></td>
       <td class="number"><strong>${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${item.mark_stale ? " · giá cũ" : ""}</small></td>
       <td class="number"><strong>${price(item.entry_low)} – ${price(item.entry_high)}</strong><small>kế hoạch ${price(item.planned_entry)}</small></td>
-      <td class="number ${inZone ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
+      <td class="number ${inZone && !item.mark_stale ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
       <td>${integer(item.entry_bars_remaining)} nến</td>
       <td class="number">${item.funding_rate == null ? "--" : percent(Number(item.funding_rate) * 100, 4, true)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function jobStatusLabel(status) {
+  return ({
+    RUNNING: "ĐANG CHẠY",
+    SUCCEEDED: "HOÀN TẤT",
+    SKIPPED: "CHƯA ĐỦ GATE",
+    FAILED: "THẤT BẠI",
+  })[String(status || "").toUpperCase()] || String(status || "--");
+}
+
+function reasonLabel(reason) {
+  return ({
+    not_enough_samples: "chưa đủ sample",
+    not_enough_market_history: "chưa đủ ngày dữ liệu",
+    not_enough_new_labels: "chưa đủ nhãn mới",
+    retrain_cooldown: "đang trong cooldown",
+    auto_train_disabled: "auto-train đang tắt",
+    negative_oos_expectancy: "expectancy OOS âm",
+    all_promotion_gates_passed: "đã vượt mọi promotion gate",
+  })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
+}
+
+function renderAutomation(data) {
+  const automation = data.automation || {};
+  const schedule = automation.schedule || {};
+  const jobs = automation.jobs || [];
+  const latest = schedule.latest_job || jobs[0];
+
+  if (!schedule.enabled) {
+    setText("#schedule-state", "ĐÃ TẮT", "muted");
+    setText("#health-next-job", "Đã tắt", "muted");
+  } else if (schedule.current_job_status === "RUNNING") {
+    setText("#schedule-state", "ĐANG CHẠY", "warning");
+    setText("#health-next-job", "Đang chạy", "warning");
+  } else if (schedule.due_now) {
+    setText("#schedule-state", "ĐẾN HẠN", "warning");
+    setText("#health-next-job", "Chờ main.py nhận job", "warning");
+  } else {
+    setText("#schedule-state", "ĐÃ LÊN LỊCH", "positive");
+    setText("#health-next-job", localTime(schedule.next_run_utc || schedule.next_run_ms));
+  }
+  setText(
+    "#health-last-job",
+    latest ? jobStatusLabel(latest.status) : "Chưa chạy",
+    latest?.status === "FAILED" ? "negative" : latest?.status === "RUNNING" ? "warning" : "muted",
+  );
+  const clock = `${String(schedule.hour_utc ?? 0).padStart(2, "0")}:${String(schedule.minute_utc ?? 0).padStart(2, "0")} UTC`;
+  const latestNote = latest
+    ? `${jobStatusLabel(latest.status)} · ${reasonLabel(latest.model_reason)} · ${relativeTime(latest.started_at_ms)}`
+    : "chưa có job nào trong ledger";
+  setText("#automation-note", `Lịch ${clock} mỗi ngày · ${latestNote}. Main.py là tiến trình nhận job; dashboard chỉ đọc.`);
+
+  if (!jobs.length) {
+    $("#training-jobs").innerHTML = emptyRow(6, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
+    return;
+  }
+  $("#training-jobs").innerHTML = jobs.map((job) => {
+    const status = String(job.status || "").toUpperCase();
+    const statusClass = status === "SUCCEEDED" ? "tag-success" : status === "FAILED" ? "tag-failed" : status === "RUNNING" ? "tag-confirm" : "tag-wait";
+    const model = job.model_status === "trained"
+      ? `${job.model_promoted ? "PROMOTED" : "CANDIDATE"} · ${String(job.model_run_id || "").slice(0, 8)}`
+      : reasonLabel(job.model_reason || job.model_status);
+    const candidate = job.candidate_auc == null
+      ? "--"
+      : `AUC ${number(job.candidate_auc, 4)} · PF ${job.candidate_profit_factor == null ? "--" : number(job.candidate_profit_factor, 3)}`;
+    const active = job.active_backtest_status === "ok"
+      ? `${integer(job.active_oos_trades)} lệnh · PF ${job.active_oos_profit_factor == null ? "--" : number(job.active_oos_profit_factor, 3)}`
+      : reasonLabel(job.active_backtest_status || "chưa có active model");
+    const retest = job.retest_plans == null
+      ? "--"
+      : `${integer(job.retest_plans)} plan · fill ${percent(job.retest_fill_rate_pct)} · TP ${percent(job.retest_tp_rate_pct)}`;
+    return `<tr>
+      <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
+      <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
+      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))}</small></td>
+      <td class="number">${escapeHtml(candidate)}</td>
+      <td class="number">${escapeHtml(active)}</td>
+      <td class="number">${escapeHtml(retest)}</td>
     </tr>`;
   }).join("");
 }
@@ -324,6 +421,7 @@ function render(data) {
   renderLearning(data);
   renderPositions(data);
   renderWaiting(data);
+  renderAutomation(data);
   renderPerformance(data);
   renderEvents(data);
   renderHistory(data);

@@ -837,6 +837,20 @@ class LearningConfig:
     min_training_days: int = int(os.getenv("LEARNING_MIN_TRAINING_DAYS", "30"))
     min_new_labels: int = int(os.getenv("LEARNING_MIN_NEW_LABELS", "100"))
     retrain_interval_hours: int = int(os.getenv("LEARNING_RETRAIN_HOURS", "24"))
+    # Một job audit/nghiên cứu mỗi ngày. Job vẫn tôn trọng min sample,
+    # min labels mới, cooldown và toàn bộ promotion gate của trainer.
+    daily_maintenance_enabled: bool = os.getenv(
+        "LEARNING_DAILY_MAINTENANCE", "true"
+    ).lower() == "true"
+    daily_maintenance_hour_utc: int = int(
+        os.getenv("LEARNING_DAILY_HOUR_UTC", "0")
+    )
+    daily_maintenance_minute_utc: int = int(
+        os.getenv("LEARNING_DAILY_MINUTE_UTC", "15")
+    )
+    maintenance_stale_hours: int = max(
+        1, int(os.getenv("LEARNING_MAINTENANCE_STALE_HOURS", "2"))
+    )
     active_model_path: str = os.getenv(
         "LEARNING_ACTIVE_MODEL_PATH", "models/lgbm_trend_predictor.txt"
     )
@@ -857,6 +871,10 @@ class LearningConfig:
             raise ValueError("ML_SHORT_THRESHOLD phải nằm trong (0, 0.5)")
         if self.label_horizon_bars < 1 or self.label_barrier_atr <= 0 or self.sample_stride_bars < 1:
             raise ValueError("Cấu hình label horizon/barrier không hợp lệ")
+        if not 0 <= self.daily_maintenance_hour_utc <= 23:
+            raise ValueError("LEARNING_DAILY_HOUR_UTC phải nằm trong [0, 23]")
+        if not 0 <= self.daily_maintenance_minute_utc <= 59:
+            raise ValueError("LEARNING_DAILY_MINUTE_UTC phải nằm trong [0, 59]")
 
 
 # =============================================================================

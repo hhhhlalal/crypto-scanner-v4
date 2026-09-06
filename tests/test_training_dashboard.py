@@ -129,16 +129,97 @@ class TrainingDashboardServiceTests(unittest.TestCase):
                 """,
                 (self.start_ms, self.start_ms + 3_600_000),
             )
+            conn.execute(
+                """
+                UPDATE paper_trades
+                SET live_mark_price=100.0, live_mark_time_ms=?,
+                    live_mark_source='futures_mark'
+                WHERE symbol='ETH/USDT:USDT'
+                """,
+                (self.start_ms + 3_600_000,),
+            )
         self.service.tracker.portfolio.sync()
 
         payload = self.service.dashboard(force=True)
         self.assertEqual(payload["board"]["waiting_total"], 1)
         self.assertEqual(payload["board"]["long_open_total"], 1)
         self.assertEqual(payload["board"]["short_open_total"], 0)
+        waiting = payload["board"]["waiting"][0]
+        self.assertEqual(waiting["entry_stage"], "LIVE_TOUCH_PENDING_CLOSE")
+        self.assertTrue(waiting["live_in_entry_zone"])
+        self.assertFalse(waiting["entry_fill_confirmed"])
+        self.assertEqual(payload["board"]["waiting_live_touch_total"], 1)
         position = payload["board"]["long_positions"][0]
         self.assertAlmostEqual(position["pnl_pct"], 2.0)
         self.assertIn("account_unrealized_pnl_usdt", position)
         self.assertEqual(payload["account"]["open_positions"], 1)
+
+    def test_closed_candle_touch_is_waiting_confirmation_not_open(self):
+        score = self._score("ETH/USDT:USDT", "SHORT")
+        self.service.tracker.register_setups(
+            exchange="binance",
+            setups=[score],
+            ta_by_symbol={
+                score.symbol: types.SimpleNamespace(
+                    as_of_ms=self.start_ms,
+                    last_close=101.0,
+                    atr_primary=1.0,
+                )
+            },
+            strategy_version="dashboard-strategy-v1",
+            timeframe="1h",
+        )
+        with self.service.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades
+                SET status='WAIT_CONFIRMATION', entry_touch_time_ms=?,
+                    live_mark_price=100.0, live_mark_time_ms=?,
+                    live_mark_source='futures_mark'
+                """,
+                (self.start_ms, self.start_ms + 3_600_000),
+            )
+        board = self.service.tracker.active_board(
+            now_ms=self.start_ms + 3_600_001
+        )
+        self.assertEqual(board["waiting_confirmation_total"], 1)
+        self.assertEqual(board["short_open_total"], 0)
+        self.assertEqual(board["waiting"][0]["entry_stage"], "WAIT_CONFIRMATION")
+        self.assertIn("chưa khớp", board["waiting"][0]["entry_stage_detail"])
+
+    def test_stale_mark_inside_zone_is_never_presented_as_a_live_fill(self):
+        score = self._score("SOL/USDT:USDT", "LONG")
+        self.service.tracker.register_setups(
+            exchange="binance",
+            setups=[score],
+            ta_by_symbol={
+                score.symbol: types.SimpleNamespace(
+                    as_of_ms=self.start_ms,
+                    last_close=101.0,
+                    atr_primary=1.0,
+                )
+            },
+            strategy_version="dashboard-strategy-v1",
+            timeframe="1h",
+        )
+        with self.service.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades
+                SET live_mark_price=100.0, live_mark_time_ms=?,
+                    live_mark_source='ticker_last'
+                """,
+                (self.start_ms,),
+            )
+        board = self.service.tracker.active_board(
+            now_ms=self.start_ms + 901_000
+        )
+        waiting = board["waiting"][0]
+        self.assertEqual(waiting["entry_stage"], "STALE_MARK_IN_ZONE")
+        self.assertEqual(waiting["entry_stage_label"], "GIÁ CŨ TRONG VÙNG")
+        self.assertFalse(waiting["entry_fill_confirmed"])
+        self.assertEqual(board["waiting_stale_in_zone_total"], 1)
+        self.assertEqual(board["long_open_total"], 0)
 
     def test_dashboard_query_indexes_are_present_and_selected(self):
         with self.service.store._connect() as conn:
@@ -159,6 +240,7 @@ class TrainingDashboardServiceTests(unittest.TestCase):
             ).fetchall()
         self.assertIn("idx_paper_trade_events_recent", indexes)
         self.assertIn("idx_paper_portfolio_history", indexes)
+        self.assertIn("idx_training_jobs_recent", indexes)
         self.assertTrue(
             any(
                 "idx_paper_portfolio_history" in str(row["detail"])
@@ -175,4 +257,3 @@ class TrainingDashboardServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

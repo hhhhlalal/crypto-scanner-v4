@@ -100,10 +100,19 @@ def create_web_app(service: DashboardService) -> web.Application:
         )
         return web.json_response({"count": len(rows), "trades": rows})
 
+    async def training_jobs(request: web.Request) -> web.Response:
+        force = request.query.get("fresh", "0").lower() in {"1", "true", "yes"}
+        payload = await asyncio.to_thread(
+            request.app[DASHBOARD_SERVICE_KEY].automation_summary,
+            force=force,
+        )
+        return web.json_response(payload)
+
     app.router.add_get("/", index)
     app.router.add_get("/api/v1/health", health)
     app.router.add_get("/api/v1/dashboard", dashboard)
     app.router.add_get("/api/v1/account/history", account_history)
+    app.router.add_get("/api/v1/training/jobs", training_jobs)
     app.router.add_get("/api/v1/trades/{paper_trade_id}/events", trade_events)
     app.router.add_static("/assets/", STATIC_DIR, show_index=False, append_version=True)
     return app

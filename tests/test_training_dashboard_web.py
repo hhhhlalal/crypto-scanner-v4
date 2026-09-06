@@ -34,6 +34,14 @@ class TrainingDashboardWebTests(unittest.IsolatedAsyncioTestCase):
         payload = await response.json()
         self.assertTrue(payload["read_only"])
         self.assertEqual(payload["account"]["initial_balance_usdt"], 100.0)
+        self.assertIn("automation", payload)
+        self.assertIn("schedule", payload["automation"])
+
+        response = await self.client.get("/api/v1/training/jobs?fresh=1")
+        self.assertEqual(response.status, 200)
+        jobs_payload = await response.json()
+        self.assertIn("schedule", jobs_payload)
+        self.assertEqual(jobs_payload["jobs"], [])
 
     async def test_invalid_trade_id_returns_safe_400(self):
         response = await self.client.get(
@@ -48,4 +56,3 @@ class TrainingDashboardWebTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

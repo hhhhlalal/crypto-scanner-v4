@@ -5,10 +5,13 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Dict, Optional
 
-from config import EXCHANGE, LEARNING, PAPER_TRACKER
+from config import EXCHANGE, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
+from learning.backtest import CostModel, evaluate_retest_plans
 from learning.meta_label import MetaLabelTrainer
+from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
+from learning.training_jobs import DailyTrainingScheduler
 from learning.trainer import AdaptiveTrainer
 from utils.logger import get_logger
 
@@ -24,6 +27,9 @@ class AdaptiveLearningCoordinator:
         self.trainer = AdaptiveTrainer(self.store, config)
         self.meta_trainer = MetaLabelTrainer(self.store, config)
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
+        self.training_scheduler = DailyTrainingScheduler(
+            self.store, self.maintenance, config
+        )
 
     @staticmethod
     def _quality_summary(universe: Dict[str, Any]) -> Dict[str, Any]:
@@ -114,4 +120,25 @@ class AdaptiveLearningCoordinator:
             result["active_model_reloaded"] = reloaded
         # Chỉ tạo meta candidate để đánh giá; scanner không tự load model này.
         result["meta_label_candidate"] = self.meta_trainer.maybe_train()
+        # Báo cáo hằng ngày dùng đúng dữ liệu OOS/plan-policy hiện tại. Không
+        # có đường nào ở đây tự nới gate hoặc sửa tham số theo mẫu nhỏ.
+        result["active_model_backtest"] = self.trainer.backtest_active()
+        cost = CostModel(
+            self.config.fee_bps_per_side,
+            self.config.slippage_bps_per_side,
+            self.config.funding_bps_per_8h,
+        )
+        plan_frame = self.store.load_plan_outcomes(
+            plan_policy_version=TRADE_LIFECYCLE.policy_version
+        )
+        result["retest_plan_backtest"] = evaluate_retest_plans(plan_frame, cost)
+        result["outcome_analysis"] = analyze_plan_outcomes(
+            plan_frame,
+            cost,
+            minimum_sample=TRADE_LIFECYCLE.outcome_minimum_sample,
+        )
         return result
+
+    def scheduled_maintenance(self) -> Dict[str, Any]:
+        """Chạy tối đa một maintenance slot/ngày, có ledger chống trùng."""
+        return self.training_scheduler.run_due(trigger_source="scanner")

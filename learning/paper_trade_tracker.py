@@ -1060,6 +1060,32 @@ class PaperTradeTracker:
                 else:
                     distance_pct = (mark - entry_high) / mark * 100.0
                     zone_position = "ABOVE_ZONE"
+                mark_stale = bool(common["mark_stale"])
+                persisted_status = str(row["status"])
+                if persisted_status == "WAIT_CONFIRMATION":
+                    entry_stage = "WAIT_CONFIRMATION"
+                    entry_stage_label = "ĐÃ CHẠM · CHỜ XÁC NHẬN"
+                    entry_stage_detail = (
+                        "Nến đóng đã chạm vùng; chưa khớp, đang chờ nến xác nhận."
+                    )
+                elif zone_position == "IN_ZONE" and mark_stale:
+                    entry_stage = "STALE_MARK_IN_ZONE"
+                    entry_stage_label = "GIÁ CŨ TRONG VÙNG"
+                    entry_stage_detail = (
+                        "Giá quan sát đã cũ; cần scanner cập nhật, chưa thể xác nhận khớp."
+                    )
+                elif zone_position == "IN_ZONE":
+                    entry_stage = "LIVE_TOUCH_PENDING_CLOSE"
+                    entry_stage_label = "LIVE CHẠM · CHỜ NẾN ĐÓNG"
+                    entry_stage_detail = (
+                        "Giá live đang trong vùng; chưa khớp cho tới khi nến đóng xác nhận."
+                    )
+                else:
+                    entry_stage = "WAIT_ENTRY"
+                    entry_stage_label = "CHỜ ENTRY"
+                    entry_stage_detail = (
+                        "Giá chưa vào vùng entry; chưa có fill paper."
+                    )
                 wait_bars = int(row["wait_bars"] or 0)
                 waiting.append({
                     **common,
@@ -1072,6 +1098,14 @@ class PaperTradeTracker:
                     "entry_bars_remaining": max(0, int(row["entry_expiry_bars"]) - wait_bars),
                     "entry_distance_pct": round(distance_pct, 4),
                     "entry_zone_position": zone_position,
+                    # Ba tầng trạng thái tách biệt để UI không đánh đồng
+                    # quan sát intrabar với một fill đã được xác nhận causal.
+                    "entry_stage": entry_stage,
+                    "entry_stage_label": entry_stage_label,
+                    "entry_stage_detail": entry_stage_detail,
+                    "live_in_entry_zone": zone_position == "IN_ZONE",
+                    "entry_touch_confirmed": persisted_status == "WAIT_CONFIRMATION",
+                    "entry_fill_confirmed": False,
                 })
                 continue
 
@@ -1126,7 +1160,12 @@ class PaperTradeTracker:
 
         waiting.sort(
             key=lambda item: (
-                0 if item["entry_zone_position"] == "IN_ZONE" else 1,
+                {
+                    "WAIT_CONFIRMATION": 0,
+                    "LIVE_TOUCH_PENDING_CLOSE": 1,
+                    "STALE_MARK_IN_ZONE": 2,
+                    "WAIT_ENTRY": 3,
+                }.get(str(item.get("entry_stage")), 4),
                 item["entry_distance_pct"],
                 -item["signal_time_ms"],
             )
@@ -1161,6 +1200,15 @@ class PaperTradeTracker:
             "generated_at_ms": generated_ms,
             "generated_at_utc": _iso_ms(generated_ms),
             "waiting_total": len(waiting),
+            "waiting_confirmation_total": sum(
+                item["entry_stage"] == "WAIT_CONFIRMATION" for item in waiting
+            ),
+            "waiting_live_touch_total": sum(
+                item["entry_stage"] == "LIVE_TOUCH_PENDING_CLOSE" for item in waiting
+            ),
+            "waiting_stale_in_zone_total": sum(
+                item["entry_stage"] == "STALE_MARK_IN_ZONE" for item in waiting
+            ),
             "long_open_total": len(longs),
             "short_open_total": len(shorts),
             "profitable_open": sum(value > 0 for value in pnl_values),

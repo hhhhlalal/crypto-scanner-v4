@@ -21,9 +21,10 @@ from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
+from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.1"
+API_SCHEMA_VERSION = "4.0-alpha.2"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -62,6 +63,7 @@ class DashboardService:
         learning_config: Any = LEARNING,
     ):
         self.database_path = str(database_path or learning_config.database_path)
+        self.learning_config = learning_config
         self.cache_seconds = max(0.0, float(cache_seconds))
         self.refresh_seconds = max(1.0, float(refresh_seconds))
         self.store = LearningStore(self.database_path)
@@ -162,6 +164,98 @@ class DashboardService:
 
         return self._cached(("tracker",), build, ttl=10.0, force=force)
 
+    @staticmethod
+    def _training_job_summary(job: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(job, dict):
+            return None
+        result = job.get("result")
+        result = result if isinstance(result, dict) else {}
+        candidate = result.get("metrics")
+        candidate = candidate if isinstance(candidate, dict) else {}
+        candidate = candidate.get("candidate")
+        candidate = candidate if isinstance(candidate, dict) else {}
+        candidate_economic = candidate.get("economic")
+        candidate_economic = (
+            candidate_economic if isinstance(candidate_economic, dict) else {}
+        )
+        candidate_portfolio = candidate_economic.get("portfolio_metrics")
+        candidate_portfolio = (
+            candidate_portfolio if isinstance(candidate_portfolio, dict) else {}
+        )
+        active = result.get("active_model_backtest")
+        active = active if isinstance(active, dict) else {}
+        active_report = active.get("report")
+        active_report = active_report if isinstance(active_report, dict) else {}
+        active_portfolio = active_report.get("portfolio_metrics")
+        active_portfolio = active_portfolio if isinstance(active_portfolio, dict) else {}
+        meta = result.get("meta_label_candidate")
+        meta = meta if isinstance(meta, dict) else {}
+        retest = result.get("retest_plan_backtest")
+        retest = retest if isinstance(retest, dict) else {}
+        outcome = result.get("outcome_analysis")
+        outcome = outcome if isinstance(outcome, dict) else {}
+        overall = outcome.get("overall")
+        overall = overall if isinstance(overall, dict) else {}
+        return {
+            "job_id": job.get("job_id"),
+            "job_type": job.get("job_type"),
+            "status": job.get("status"),
+            "trigger_source": job.get("trigger_source"),
+            "attempt_count": job.get("attempt_count"),
+            "scheduled_for_ms": job.get("scheduled_for_ms"),
+            "scheduled_for_utc": _iso_ms(job.get("scheduled_for_ms")),
+            "started_at_ms": job.get("started_at_ms"),
+            "started_at_utc": _iso_ms(job.get("started_at_ms")),
+            "finished_at_ms": job.get("finished_at_ms"),
+            "finished_at_utc": _iso_ms(job.get("finished_at_ms")),
+            "error_message": str(job.get("error_message") or "")[:300] or None,
+            "model_status": result.get("status"),
+            "model_reason": result.get("reason") or result.get("decision_reason"),
+            "model_run_id": result.get("run_id"),
+            "model_promoted": bool(result.get("promoted")),
+            "candidate_auc": _finite(candidate.get("auc")),
+            "candidate_profit_factor": _finite(candidate_portfolio.get("profit_factor")),
+            "active_backtest_status": active.get("status"),
+            "active_oos_trades": active_portfolio.get("trades"),
+            "active_oos_profit_factor": _finite(active_portfolio.get("profit_factor")),
+            "retest_plans": retest.get("plans"),
+            "retest_fill_rate_pct": (
+                round(float(retest["fill_rate"]) * 100.0, 2)
+                if _finite(retest.get("fill_rate")) is not None
+                else None
+            ),
+            "retest_tp_rate_pct": (
+                round(float(retest["tp1_rate_after_fill"]) * 100.0, 2)
+                if _finite(retest.get("tp1_rate_after_fill")) is not None
+                else None
+            ),
+            "outcome_data_sufficient": bool(outcome.get("data_sufficient")),
+            "outcome_filled": overall.get("filled"),
+            "meta_status": meta.get("status"),
+            "meta_reason": meta.get("reason") or meta.get("decision_reason"),
+        }
+
+    def automation_summary(self, *, force: bool = False) -> Dict[str, Any]:
+        def build() -> Dict[str, Any]:
+            current_ms = _now_ms()
+            schedule = dict(
+                training_schedule_snapshot(
+                    self.store, self.learning_config, now_ms=current_ms
+                )
+            )
+            latest_raw = schedule.pop("latest_job", None)
+            jobs = [
+                summary
+                for row in self.store.list_training_jobs(10)
+                if (summary := self._training_job_summary(row)) is not None
+            ]
+            schedule["current_slot_utc"] = _iso_ms(schedule.get("current_slot_ms"))
+            schedule["next_run_utc"] = _iso_ms(schedule.get("next_run_ms"))
+            schedule["latest_job"] = self._training_job_summary(latest_raw)
+            return {"schedule": schedule, "jobs": jobs}
+
+        return self._cached(("automation",), build, ttl=10.0, force=force)
+
     def account_history(self, limit: int = 50, *, force: bool = False) -> list[Dict[str, Any]]:
         safe_limit = max(1, min(500, int(limit)))
 
@@ -207,6 +301,7 @@ class DashboardService:
                 "account": dict(board.get("portfolio") or {}),
                 "tracker": self.tracker_summary(force=force),
                 "learning": self.learning_summary(force=force),
+                "automation": self.automation_summary(force=force),
                 "history": self.account_history(history_limit, force=force),
             }
 

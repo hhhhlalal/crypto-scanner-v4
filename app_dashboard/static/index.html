@@ -113,8 +113,11 @@
             <div><span>Phủ funding</span><strong id="health-funding">--</strong></div>
             <div><span>Số ngày dữ liệu</span><strong id="health-days">--</strong></div>
             <div><span>AUC gần nhất</span><strong id="health-auc">--</strong></div>
+            <div><span>Daily job kế tiếp</span><strong id="health-next-job">--</strong></div>
+            <div><span>Daily job gần nhất</span><strong id="health-last-job">--</strong></div>
           </div>
           <div id="model-note" class="model-note">Chưa có lần train nào được ghi nhận.</div>
+          <div id="automation-note" class="automation-note">Đang đọc lịch tự học…</div>
         </article>
       </section>
 
@@ -126,6 +129,11 @@
           </div>
           <div class="legend"><span class="long-dot">LONG</span><span class="short-dot">SHORT</span></div>
         </header>
+        <div class="lifecycle-explainer" role="note">
+          <strong>Điều kiện xuất hiện tại đây:</strong>
+          <span>Live chạm vùng</span><i>→</i><span>Nến đóng xác nhận</span><i>→</i><span class="is-open">Đã khớp / OPEN</span>
+          <small>Giá intrabar nằm trong vùng chưa được tính là lệnh đã khớp.</small>
+        </div>
         <div class="position-columns">
           <section aria-labelledby="long-heading">
             <div class="section-heading">
@@ -160,7 +168,10 @@
             <p class="eyebrow">ENTRY QUEUE</p>
             <h2>Setup đang chờ khớp</h2>
           </div>
-          <span id="waiting-count" class="quiet-pill">0 setup</span>
+          <div class="queue-summary">
+            <span id="waiting-stage-summary">Live chạm 0 · Chờ xác nhận 0</span>
+            <span id="waiting-count" class="quiet-pill">0 setup</span>
+          </div>
         </header>
         <div class="table-wrap">
           <table>
@@ -203,6 +214,24 @@
         </article>
       </section>
 
+      <section class="panel automation-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">DAILY LEARNING JOBS</p>
+            <h2>Nhật ký tự học và backtest</h2>
+          </div>
+          <span id="schedule-state" class="quiet-pill">Đang tải</span>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th></tr>
+            </thead>
+            <tbody id="training-jobs"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="panel history-panel">
         <header class="panel-header">
           <div>
@@ -231,4 +260,3 @@
     <div id="live-region" class="sr-only" aria-live="polite"></div>
   </body>
 </html>
-

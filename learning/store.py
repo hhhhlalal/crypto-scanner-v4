@@ -260,6 +260,24 @@ class LearningStore:
             updated_at_ms INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS training_jobs (
+            job_id TEXT PRIMARY KEY,
+            job_type TEXT NOT NULL,
+            scheduled_for_ms INTEGER NOT NULL,
+            trigger_source TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(
+                status IN ('RUNNING', 'SUCCEEDED', 'SKIPPED', 'FAILED')
+            ),
+            attempt_count INTEGER NOT NULL DEFAULT 1,
+            started_at_ms INTEGER NOT NULL,
+            finished_at_ms INTEGER,
+            result_json TEXT NOT NULL DEFAULT '{}',
+            error_message TEXT,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            UNIQUE(job_type, scheduled_for_ms)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_bars_lookup
             ON bars(symbol, timeframe, event_time_ms);
         CREATE INDEX IF NOT EXISTS idx_samples_pending
@@ -278,6 +296,8 @@ class LearningStore:
             ON paper_trade_events(paper_trade_id, event_time_ms);
         CREATE INDEX IF NOT EXISTS idx_paper_trade_events_recent
             ON paper_trade_events(event_time_ms DESC, event_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_training_jobs_recent
+            ON training_jobs(scheduled_for_ms DESC);
         """
         with self._connect() as conn:
             conn.executescript(schema)
@@ -1226,6 +1246,169 @@ class LearningStore:
         with self._connect() as conn:
             row = conn.execute("SELECT value FROM learning_metadata WHERE key=?", (key,)).fetchone()
         return str(row["value"]) if row else None
+
+    @staticmethod
+    def _decode_training_job(row: Any) -> Optional[Dict[str, Any]]:
+        if row is None:
+            return None
+        item = dict(row)
+        try:
+            item["result"] = json.loads(item.pop("result_json") or "{}")
+        except (TypeError, json.JSONDecodeError):
+            item["result"] = {}
+            item.pop("result_json", None)
+        return item
+
+    def get_training_job(
+        self, job_type: str, scheduled_for_ms: int
+    ) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM training_jobs
+                WHERE job_type=? AND scheduled_for_ms=?
+                """,
+                (str(job_type), int(scheduled_for_ms)),
+            ).fetchone()
+        return self._decode_training_job(row)
+
+    def claim_training_job(
+        self,
+        *,
+        job_type: str,
+        scheduled_for_ms: int,
+        trigger_source: str,
+        now_ms: Optional[int] = None,
+        stale_after_ms: int = 7_200_000,
+    ) -> Dict[str, Any]:
+        """Claim một slot training một cách atomic giữa nhiều process.
+
+        Một scanner và một dashboard có thể cùng đọc DB, nhưng chỉ process
+        thắng transaction ``BEGIN IMMEDIATE`` được phép chạy job. Job RUNNING
+        bị bỏ dở chỉ được nhận lại sau timeout để tránh khóa vĩnh viễn.
+        """
+        started_ms = int(_now_ms() if now_ms is None else now_ms)
+        safe_type = str(job_type).strip().upper()
+        safe_trigger = str(trigger_source or "scanner").strip()[:64]
+        if not safe_type:
+            raise ValueError("job_type không được để trống")
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                """
+                SELECT * FROM training_jobs
+                WHERE job_type=? AND scheduled_for_ms=?
+                """,
+                (safe_type, int(scheduled_for_ms)),
+            ).fetchone()
+            if existing is not None:
+                recoverable = (
+                    str(existing["status"]) == "RUNNING"
+                    and started_ms - int(existing["started_at_ms"])
+                    >= max(60_000, int(stale_after_ms))
+                )
+                if not recoverable:
+                    return {
+                        "claimed": False,
+                        "job": self._decode_training_job(existing),
+                    }
+                conn.execute(
+                    """
+                    UPDATE training_jobs
+                    SET trigger_source=?, status='RUNNING',
+                        attempt_count=attempt_count+1, started_at_ms=?,
+                        finished_at_ms=NULL, result_json='{}',
+                        error_message=NULL, updated_at_ms=?
+                    WHERE job_id=?
+                    """,
+                    (safe_trigger, started_ms, started_ms, existing["job_id"]),
+                )
+                row = conn.execute(
+                    "SELECT * FROM training_jobs WHERE job_id=?",
+                    (existing["job_id"],),
+                ).fetchone()
+                return {"claimed": True, "recovered": True, "job": self._decode_training_job(row)}
+
+            job_id = uuid.uuid4().hex
+            conn.execute(
+                """
+                INSERT INTO training_jobs(
+                    job_id, job_type, scheduled_for_ms, trigger_source,
+                    status, attempt_count, started_at_ms, created_at_ms,
+                    updated_at_ms
+                ) VALUES (?, ?, ?, ?, 'RUNNING', 1, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    safe_type,
+                    int(scheduled_for_ms),
+                    safe_trigger,
+                    started_ms,
+                    started_ms,
+                    started_ms,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM training_jobs WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return {"claimed": True, "recovered": False, "job": self._decode_training_job(row)}
+
+    def finish_training_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        result: Optional[Dict[str, Any]] = None,
+        error_message: Optional[str] = None,
+        now_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        final_status = str(status).strip().upper()
+        if final_status not in {"SUCCEEDED", "SKIPPED", "FAILED"}:
+            raise ValueError("Trạng thái kết thúc training job không hợp lệ")
+        finished_ms = int(_now_ms() if now_ms is None else now_ms)
+        payload = json.dumps(
+            result or {}, ensure_ascii=False, sort_keys=True, allow_nan=False
+        )
+        safe_error = str(error_message)[:1000] if error_message else None
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE training_jobs
+                SET status=?, finished_at_ms=?, result_json=?,
+                    error_message=?, updated_at_ms=?
+                WHERE job_id=? AND status='RUNNING'
+                """,
+                (
+                    final_status,
+                    finished_ms,
+                    payload,
+                    safe_error,
+                    finished_ms,
+                    str(job_id),
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Training job không tồn tại hoặc đã kết thúc")
+            row = conn.execute(
+                "SELECT * FROM training_jobs WHERE job_id=?", (str(job_id),)
+            ).fetchone()
+        decoded = self._decode_training_job(row)
+        if decoded is None:  # pragma: no cover - guarded by the update above
+            raise RuntimeError("Không đọc lại được training job")
+        return decoded
+
+    def list_training_jobs(self, limit: int = 20) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(100, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM training_jobs
+                ORDER BY scheduled_for_ms DESC, created_at_ms DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        return [self._decode_training_job(row) or {} for row in rows]
 
     def status(self) -> Dict[str, Any]:
         with self._connect() as conn:

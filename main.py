@@ -151,8 +151,8 @@ async def run_forever() -> None:
                 await ntfy.send_paper_updates(cycle)
                 _print_summary(cycle)
 
-                # Training chạy nền, tối đa một task; LightGBM không được
-                # chặn vòng quét tín hiệu tiếp theo.
+                # Scheduler được hỏi ở nền sau mỗi vòng nhưng SQLite chỉ
+                # claim đúng một slot/ngày; LightGBM không chặn vòng quét.
                 if learning_task is not None and learning_task.done():
                     await learning_task
                     learning_task = None

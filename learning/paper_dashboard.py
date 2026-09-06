@@ -161,16 +161,16 @@ def format_paper_transition_lines(events: List[Dict[str, Any]]) -> List[str]:
 
 
 def _waiting_lines(item: Dict[str, Any]) -> List[str]:
-    state = {
+    state = str(item.get("entry_stage_label") or {
         "WAIT_ENTRY": "CHỜ ENTRY",
-        "WAIT_CONFIRMATION": "CHỜ XÁC NHẬN",
-    }.get(str(item.get("status")), str(item.get("status") or "CHỜ"))
+        "WAIT_CONFIRMATION": "ĐÃ CHẠM · CHỜ XÁC NHẬN",
+    }.get(str(item.get("status")), str(item.get("status") or "CHỜ")))
     remaining = item.get("entry_bars_remaining")
     remaining_text = "--" if remaining is None else str(max(0, int(remaining)))
-    return [
+    lines = [
         (
             f"  {str(item.get('side') or '--'):<5} {str(item.get('symbol') or '--'):<18} "
-            f"{state:<15} | giá {format_price(item.get('mark_price'))} ({_mark_note(item)})"
+            f"{state} | giá {format_price(item.get('mark_price'))} ({_mark_note(item)})"
         ),
         (
             f"        vùng entry {format_price(item.get('entry_low'))}–"
@@ -178,6 +178,9 @@ def _waiting_lines(item: Dict[str, Any]) -> List[str]:
             f"| còn {remaining_text} nến"
         ),
     ]
+    if item.get("entry_stage_detail"):
+        lines.append(f"        ↳ {item['entry_stage_detail']}")
+    return lines
 
 
 def _position_lines(item: Dict[str, Any]) -> List[str]:
@@ -266,11 +269,14 @@ def format_paper_board_lines(
     short_total = int(board.get("short_open_total") or 0)
     profitable = int(board.get("profitable_open") or 0)
     losing = int(board.get("losing_open") or 0)
+    live_touch = int(board.get("waiting_live_touch_total") or 0)
+    confirmation = int(board.get("waiting_confirmation_total") or 0)
     lines = [
         "=" * 100,
         (
             f"{title} | CHỜ KHỚP={waiting_total} | LONG MỞ={long_total} "
-            f"| SHORT MỞ={short_total} | ĐANG LÃI/LỖ={profitable}/{losing}"
+            f"| SHORT MỞ={short_total} | LIVE CHẠM/CHỜ XÁC NHẬN="
+            f"{live_touch}/{confirmation} | ĐANG LÃI/LỖ={profitable}/{losing}"
         ),
     ]
     lines.extend(format_paper_account_lines(board.get("portfolio")))

@@ -9,6 +9,7 @@ Ví dụ:
   python learning_cli.py paper-status
   python learning_cli.py paper-board --watch
   python learning_cli.py paper-account
+  python learning_cli.py training-jobs
   python learning_cli.py paper-trades --limit 20
   python learning_cli.py train
   python learning_cli.py status
@@ -374,6 +375,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Lịch sử PnL USDT của các paper position đã đóng",
     )
     account_history.add_argument("--limit", type=int, default=50)
+    training_jobs = sub.add_parser(
+        "training-jobs",
+        help="Xem lịch và nhật ký daily learning/backtest gần nhất",
+    )
+    training_jobs.add_argument("--limit", type=int, default=20)
     sub.add_parser("status", help="Thống kê dataset/model registry")
     return parser
 
@@ -508,6 +514,17 @@ def main() -> None:
                     time.sleep(args.interval_seconds)
             except KeyboardInterrupt:
                 print("\nĐã dừng Paper Position Board.")
+    elif args.command == "training-jobs":
+        from learning.training_jobs import training_schedule_snapshot
+
+        if args.limit < 1:
+            parser.error("--limit phải >= 1")
+        schedule = training_schedule_snapshot(store, LEARNING)
+        schedule.pop("latest_job", None)
+        _print({
+            "schedule": schedule,
+            "jobs": store.list_training_jobs(args.limit),
+        })
     elif args.command == "status":
         from learning.paper_trade_tracker import PaperTradeTracker
 
