@@ -87,6 +87,7 @@
             <div><span>Balance đã chốt</span><strong id="account-balance">--</strong></div>
             <div><span>PnL đang chạy</span><strong id="account-unrealized">--</strong></div>
             <div><span>Số dư khả dụng</span><strong id="account-free">--</strong></div>
+            <div><span>Risk tại SL đang mở</span><strong id="account-open-risk">--</strong></div>
           </div>
           <div class="equity-chart-wrap">
             <svg id="equity-chart" viewBox="0 0 640 120" role="img" aria-label="Đường biến động số dư sau các lệnh đã đóng">
@@ -203,6 +204,23 @@
         </article>
       </section>
 
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">EXIT POLICY LAB · RESEARCH ONLY</p>
+            <h2>Kiểm định cách chốt lời và bảo vệ lệnh</h2>
+          </div>
+          <span id="policy-lab-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Candidate được chọn trên research</span><strong id="policy-lab-candidate">--</strong></div>
+          <div><span>Δ expectancy trên holdout</span><strong id="policy-lab-delta">--</strong></div>
+          <div><span>Mẫu research / holdout</span><strong id="policy-lab-samples">--</strong></div>
+          <div><span>Quyết định</span><strong id="policy-lab-decision">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="policy-lab-note">Lab chỉ đề xuất candidate; không tự đổi TP/SL của bot.</footer>
+      </section>
+
       <section class="panel automation-panel">
         <header class="panel-header">
           <div>
@@ -214,7 +232,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th></tr>
+              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th><th>Exit lab</th></tr>
             </thead>
             <tbody id="training-jobs"></tbody>
           </table>

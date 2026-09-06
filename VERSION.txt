@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.3-portfolio-guard
+Crypto Scanner 4.0.0-alpha.4-risk-exit-lab
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

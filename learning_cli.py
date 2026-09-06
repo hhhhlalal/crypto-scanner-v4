@@ -5,6 +5,7 @@ Ví dụ:
   python learning_cli.py bootstrap --stride 4
   python learning_cli.py replay-plans
   python learning_cli.py analyze-outcomes
+  python learning_cli.py policy-lab
   python learning_cli.py meta-status
   python learning_cli.py paper-status
   python learning_cli.py paper-board --watch
@@ -26,6 +27,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 from app_version import APP_VERSION
 from config import (
     EXCHANGE,
+    EXIT_POLICY_LAB,
     LEARNING,
     PAPER_PORTFOLIO,
     PAPER_TRACKER,
@@ -34,6 +36,7 @@ from config import (
 )
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.data_quality import timeframe_to_milliseconds
+from learning.exit_policy_lab import ExitPolicyLab, load_latest_exit_policy_lab
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.store import LearningStore
 
@@ -318,6 +321,15 @@ def build_parser() -> argparse.ArgumentParser:
     outcomes.add_argument(
         "--policy-version", default=TRADE_LIFECYCLE.policy_version
     )
+    policy_lab = sub.add_parser(
+        "policy-lab",
+        help="Replay TP/SL policy candidate với research/holdout purge; không tự áp dụng",
+    )
+    policy_lab.add_argument(
+        "--latest",
+        action="store_true",
+        help="Chỉ đọc báo cáo lab gần nhất, không chạy replay mới",
+    )
     meta = sub.add_parser(
         "train-meta",
         help="Train bộ lọc chất lượng setup ở chế độ candidate-only",
@@ -446,6 +458,18 @@ def main() -> None:
                 minimum_sample=max(1, args.minimum_sample),
             )
         )
+    elif args.command == "policy-lab":
+        if args.latest:
+            _print(
+                load_latest_exit_policy_lab(store, LEARNING.strategy_version)
+                or {
+                    "status": "not_run",
+                    "lab_version": EXIT_POLICY_LAB.lab_version,
+                    "recommendation": "Chạy: python learning_cli.py policy-lab",
+                }
+            )
+        else:
+            _print(ExitPolicyLab(store).run())
     elif args.command == "train-meta":
         from learning.meta_label import MetaLabelTrainer
 

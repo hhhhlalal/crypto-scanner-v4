@@ -165,8 +165,13 @@ function renderAccount(data) {
   setText("#account-unrealized", money(account.unrealized_pnl_usdt, true), tone(account.unrealized_pnl_usdt));
   setText("#account-free", money(account.free_balance_usdt));
   setText(
+    "#account-open-risk",
+    `${money(account.open_risk_usdt)} / ${money(account.max_total_open_risk_usdt)}`,
+    Number(account.open_risk_usdt) >= Number(account.max_total_open_risk_usdt) ? "warning" : "muted",
+  );
+  setText(
     "#account-discipline",
-    `Risk tại SL ≤ ${percent(account.risk_per_trade_pct)} balance · Margin/lệnh ≤ ${percent(account.max_margin_per_trade_pct)} balance · Cụm corr tối đa ${integer(account.max_correlated_positions || 0)} vị thế · Đã chặn ${integer(account.correlation_blocked_positions || 0)} · Thắng/Thua ${integer(account.winning_positions || 0)}/${integer(account.losing_positions || 0)}`,
+    `Risk/lệnh ≤ ${percent(account.risk_per_trade_pct)} · Tổng risk mở ≤ ${percent(account.max_total_open_risk_pct)} · Cùng hướng ≤ ${percent(account.max_same_side_open_risk_pct)} · Cụm corr ≤ ${integer(account.max_correlated_positions || 0)} vị thế · Thu nhỏ ${integer(account.portfolio_risk_scaled_positions || 0)} · Chặn risk/corr ${integer(account.portfolio_risk_blocked_positions || 0)}/${integer(account.correlation_blocked_positions || 0)}`,
   );
   renderEquityChart(data);
 }
@@ -222,11 +227,17 @@ function positionRows(items) {
     const stale = item.mark_stale ? " · giá cũ" : "";
     const funded = Boolean(item.account_funded);
     const gate = item.account_correlation_gate || {};
+    const portfolioGate = item.account_portfolio_risk_gate || {};
     const clusterSize = Number(item.account_correlation_cluster_size);
     const clusterLimit = Number(gate.max_positions);
     const clusterNote = Number.isFinite(clusterSize) && Number.isFinite(clusterLimit)
       ? `Cụm ${integer(clusterSize)}/${integer(clusterLimit)}`
       : String(item.account_risk_gate_status || "đang đồng bộ");
+    const riskNote = item.account_portfolio_risk_status === "SCALED_PORTFOLIO_RISK"
+      ? `ĐÃ THU NHỎ · risk ${money(item.account_risk_usdt)}`
+      : portfolioGate.status === "BLOCKED_PORTFOLIO_RISK"
+        ? "HẾT NGÂN SÁCH RỦI RO"
+        : `risk ${money(item.account_risk_usdt)}`;
     const alert = intrabarAlertView(item.latest_intrabar_alert);
     const lifecycle = item.status === "PARTIAL_OPEN" ? "PAPER ĐÃ KHỚP · CÒN MỘT PHẦN" : "PAPER ĐÃ KHỚP · ĐANG CHẠY";
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
@@ -236,8 +247,8 @@ function positionRows(items) {
       <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
       <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
       <td>${funded
-        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(clusterNote)}</small>`
-        : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
+        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)}</small>`
+        : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
       </td>
       <td><span class="tag ${alert.className}">${escapeHtml(alert.label)}</span><small>${escapeHtml(alert.detail)}</small></td>
     </tr>`;
@@ -313,7 +324,49 @@ function reasonLabel(reason) {
     auto_train_disabled: "auto-train đang tắt",
     negative_oos_expectancy: "expectancy OOS âm",
     all_promotion_gates_passed: "đã vượt mọi promotion gate",
+    not_enough_filled_outcomes: "chưa đủ lệnh đã khớp",
+    all_oos_gates_passed: "vượt toàn bộ gate holdout",
   })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
+}
+
+function renderPolicyLab(data) {
+  const lab = data.learning?.exit_policy_lab;
+  if (!lab) {
+    setText("#policy-lab-state", "CHƯA CHẠY", "muted");
+    setText("#policy-lab-candidate", "--");
+    setText("#policy-lab-delta", "--");
+    setText("#policy-lab-samples", "--");
+    setText("#policy-lab-decision", "Giữ policy hiện tại");
+    setText("#policy-lab-note", "Chạy tự động trong daily job hoặc dùng: python learning_cli.py policy-lab");
+    return;
+  }
+  const status = String(lab.status || "unknown");
+  const selected = lab.selected_candidate || {};
+  const research = selected.research || lab.baseline?.research || {};
+  const holdout = selected.holdout || lab.baseline?.holdout || {};
+  const ready = status === "candidate_ready";
+  setText(
+    "#policy-lab-state",
+    ready ? "CANDIDATE ĐẠT OOS" : status === "insufficient_data" ? "CHƯA ĐỦ MẪU" : "GIỮ POLICY CŨ",
+    ready ? "positive" : status === "insufficient_data" ? "warning" : "muted",
+  );
+  setText("#policy-lab-candidate", selected.name || "Chưa chọn");
+  setText(
+    "#policy-lab-delta",
+    lab.holdout_average_net_r_delta == null
+      ? "--"
+      : `${Number(lab.holdout_average_net_r_delta) >= 0 ? "+" : ""}${number(lab.holdout_average_net_r_delta, 3)}R/lệnh`,
+    tone(lab.holdout_average_net_r_delta),
+  );
+  setText(
+    "#policy-lab-samples",
+    `${integer(research.filled || 0)} / ${integer(holdout.filled || 0)} lệnh khớp`,
+  );
+  setText("#policy-lab-decision", ready ? "Đề xuất paper-validate" : "Không áp dụng");
+  setText(
+    "#policy-lab-note",
+    `${lab.recommendation || reasonLabel(lab.decision_reason)} Lab không tự thay đổi TP/SL.`,
+  );
 }
 
 function renderAutomation(data) {
@@ -347,7 +400,7 @@ function renderAutomation(data) {
   setText("#automation-note", `Lịch ${clock} mỗi ngày · ${latestNote}. Main.py là tiến trình nhận job; dashboard chỉ đọc.`);
 
   if (!jobs.length) {
-    $("#training-jobs").innerHTML = emptyRow(6, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
+    $("#training-jobs").innerHTML = emptyRow(7, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
     return;
   }
   $("#training-jobs").innerHTML = jobs.map((job) => {
@@ -365,6 +418,9 @@ function renderAutomation(data) {
     const retest = job.retest_plans == null
       ? "--"
       : `${integer(job.retest_plans)} plan · fill ${percent(job.retest_fill_rate_pct)} · TP ${percent(job.retest_tp_rate_pct)}`;
+    const exitLab = job.policy_lab_status
+      ? `${String(job.policy_lab_status).replaceAll("_", " ")} · ${job.policy_lab_candidate || "--"}${job.policy_lab_holdout_delta_r == null ? "" : ` · Δ ${number(job.policy_lab_holdout_delta_r, 3)}R`}`
+      : "--";
     return `<tr>
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
       <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
@@ -372,6 +428,7 @@ function renderAutomation(data) {
       <td class="number">${escapeHtml(candidate)}</td>
       <td class="number">${escapeHtml(active)}</td>
       <td class="number">${escapeHtml(retest)}</td>
+      <td>${escapeHtml(exitLab)}</td>
     </tr>`;
   }).join("");
 }
@@ -385,6 +442,7 @@ function eventLabel(type) {
     INTRABAR_STOP_TOUCH: "Stop chạm intrabar · tạm thời",
     INTRABAR_BOTH_TOUCH: "TP1 và stop cùng chạm · chưa rõ thứ tự",
     POSITION_BLOCKED_CORRELATION: "Tài khoản chặn cấp vốn do tương quan",
+    POSITION_BLOCKED_PORTFOLIO_RISK: "Tài khoản chặn cấp vốn do hết risk budget",
     PARTIAL_TP: "Đã chốt một phần",
     TP1: "Đã đạt TP1",
     SL: "Đã chạm SL",
@@ -462,8 +520,9 @@ function render(data) {
   renderLearning(data);
   renderPositions(data);
   renderWaiting(data);
-  renderAutomation(data);
   renderPerformance(data);
+  renderPolicyLab(data);
+  renderAutomation(data);
   renderEvents(data);
   renderHistory(data);
   setText("#last-updated", localTime(data.generated_at_utc || data.generated_at_ms));

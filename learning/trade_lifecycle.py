@@ -193,6 +193,13 @@ def simulate_retest_plan(
             current_price=float(_value(future[fill_index], "close")),
         )
 
+    # Research-only policies có thể kiểm định một TP gần hơn theo R. Cấu hình
+    # live hiện tại không đặt field này nên target gốc hoàn toàn không đổi.
+    target_r_cap = max(0.0, float(getattr(policy, "take_profit_r_cap", 0.0)))
+    original_target_r = abs(target - actual_entry) / risk
+    if 0 < target_r_cap < original_target_r:
+        target = actual_entry + direction * risk * target_r_cap
+
     target_r = abs(target - actual_entry) / risk
     partial_r = min(float(policy.partial_tp_r), target_r)
     partial_fraction = (

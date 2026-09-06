@@ -19,12 +19,13 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from learning.exit_policy_lab import load_latest_exit_policy_lab
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.3"
+API_SCHEMA_VERSION = "4.0-alpha.4"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -150,6 +151,16 @@ class DashboardService:
                 "label_status": dict(raw.get("label_status") or {}),
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
+                "exit_policy_lab": load_latest_exit_policy_lab(
+                    self.store,
+                    str(
+                        getattr(
+                            self.learning_config,
+                            "strategy_version",
+                            "unknown-strategy",
+                        )
+                    ),
+                ),
             }
 
         # Counts/model registry change slowly and should not compete with the
@@ -196,6 +207,12 @@ class DashboardService:
         outcome = outcome if isinstance(outcome, dict) else {}
         overall = outcome.get("overall")
         overall = overall if isinstance(overall, dict) else {}
+        policy_lab = result.get("exit_policy_lab")
+        policy_lab = policy_lab if isinstance(policy_lab, dict) else {}
+        selected_policy = policy_lab.get("selected_candidate")
+        selected_policy = (
+            selected_policy if isinstance(selected_policy, dict) else {}
+        )
         return {
             "job_id": job.get("job_id"),
             "job_type": job.get("job_type"),
@@ -233,6 +250,11 @@ class DashboardService:
             "outcome_filled": overall.get("filled"),
             "meta_status": meta.get("status"),
             "meta_reason": meta.get("reason") or meta.get("decision_reason"),
+            "policy_lab_status": policy_lab.get("status"),
+            "policy_lab_candidate": selected_policy.get("name"),
+            "policy_lab_holdout_delta_r": _finite(
+                policy_lab.get("holdout_average_net_r_delta")
+            ),
         }
 
     def automation_summary(self, *, force: bool = False) -> Dict[str, Any]:

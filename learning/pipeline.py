@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from config import EXCHANGE, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.backtest import CostModel, evaluate_retest_plans
+from learning.exit_policy_lab import ExitPolicyLab
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.paper_trade_tracker import PaperTradeTracker
@@ -26,6 +27,7 @@ class AdaptiveLearningCoordinator:
         self.store = LearningStore(config.database_path)
         self.trainer = AdaptiveTrainer(self.store, config)
         self.meta_trainer = MetaLabelTrainer(self.store, config)
+        self.exit_policy_lab = ExitPolicyLab(self.store, config)
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
         self.training_scheduler = DailyTrainingScheduler(
             self.store, self.maintenance, config
@@ -137,6 +139,16 @@ class AdaptiveLearningCoordinator:
             cost,
             minimum_sample=TRADE_LIFECYCLE.outcome_minimum_sample,
         )
+        try:
+            result["exit_policy_lab"] = self.exit_policy_lab.run()
+        except Exception as exc:  # optional research không được làm hỏng daily job
+            log.exception("Exit Policy Lab lỗi: %s", exc)
+            result["exit_policy_lab"] = {
+                "status": "error",
+                "decision_reason": type(exc).__name__,
+                "advisory_only": True,
+                "auto_applied": False,
+            }
         return result
 
     def scheduled_maintenance(self) -> Dict[str, Any]:

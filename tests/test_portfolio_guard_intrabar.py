@@ -50,6 +50,8 @@ class PortfolioGuardIntrabarTests(unittest.TestCase):
             initial_balance_usdt=100.0,
             risk_per_trade_pct=1.0,
             max_margin_per_trade_pct=1.0,
+            max_total_open_risk_pct=4.0,
+            max_same_side_open_risk_pct=3.0,
             fallback_max_leverage=20.0,
             hard_max_leverage=125.0,
             include_existing_closed_trades=False,
@@ -189,6 +191,37 @@ class PortfolioGuardIntrabarTests(unittest.TestCase):
         self.assertEqual(len(blocked), 1)
         self.assertFalse(blocked[0]["account_funded"])
         self.assertTrue(blocked[0]["entry_fill_confirmed"])
+
+    def test_total_risk_budget_scales_then_blocks_same_side_positions(self):
+        self.account_config.correlation_limit_enabled = False
+        self.account_config.max_margin_per_trade_pct = 5.0
+        self.account_config.max_total_open_risk_pct = 1.2
+        self.account_config.max_same_side_open_risk_pct = 1.2
+        for symbol in ("BTC/USDT", "ETH/USDT", "SOL/USDT"):
+            self._register_open(symbol)
+
+        result = self.tracker.portfolio.sync()
+        self.assertEqual(result["opened"], 2)
+        self.assertEqual(result["blocked_portfolio_risk"], 1)
+
+        snapshot = self.tracker.portfolio.snapshot()
+        self.assertAlmostEqual(snapshot["open_risk_usdt"], 1.2, places=6)
+        self.assertEqual(snapshot["portfolio_risk_scaled_positions"], 1)
+        self.assertEqual(snapshot["portfolio_risk_blocked_positions"], 1)
+        risks = sorted(row["actual_risk_usdt"] for row in snapshot["positions"])
+        self.assertAlmostEqual(risks[0], 0.2, places=6)
+        self.assertAlmostEqual(risks[1], 1.0, places=6)
+
+        board = self.tracker.active_board(now_ms=self.start_ms)
+        self.assertEqual(len(board["positions"]), 3)
+        self.assertEqual(board["portfolio_allocated_open"], 2)
+        self.assertEqual(board["portfolio_observation_only_open"], 1)
+        blocked = next(
+            row
+            for row in board["positions"]
+            if row["account_allocation_status"] == "BLOCKED_PORTFOLIO_RISK"
+        )
+        self.assertIn("HẾT NGÂN SÁCH", blocked["account_allocation_label"])
 
     def test_correlation_history_excludes_candle_not_closed_at_fill(self):
         symbol = "BTC/USDT"

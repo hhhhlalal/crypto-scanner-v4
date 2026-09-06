@@ -755,6 +755,49 @@ class TradeLifecycleConfig:
     )
 
 
+@dataclass(frozen=True)
+class ExitPolicyLabConfig:
+    """Research-only gate cho các biến thể thoát lệnh.
+
+    Lab chỉ replay policy trên dữ liệu point-in-time và ghi báo cáo candidate.
+    Nó không sửa ``TRADE_LIFECYCLE`` và không được quyền tự áp dụng policy.
+    """
+
+    enabled: bool = os.getenv("EXIT_POLICY_LAB_ENABLED", "true").lower() == "true"
+    lab_version: str = os.getenv("EXIT_POLICY_LAB_VERSION", "exit-lab-v1").strip()
+    research_fraction: float = float(
+        os.getenv("EXIT_POLICY_LAB_RESEARCH_FRACTION", "0.70")
+    )
+    min_total_filled: int = max(
+        20, int(os.getenv("EXIT_POLICY_LAB_MIN_TOTAL_FILLED", "100"))
+    )
+    min_research_filled: int = max(
+        10, int(os.getenv("EXIT_POLICY_LAB_MIN_RESEARCH_FILLED", "60"))
+    )
+    min_holdout_filled: int = max(
+        10, int(os.getenv("EXIT_POLICY_LAB_MIN_HOLDOUT_FILLED", "30"))
+    )
+    min_holdout_improvement_r: float = float(
+        os.getenv("EXIT_POLICY_LAB_MIN_HOLDOUT_IMPROVEMENT_R", "0.05")
+    )
+    min_holdout_profit_factor: float = float(
+        os.getenv("EXIT_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR", "1.0")
+    )
+    max_drawdown_worsening_r: float = max(
+        0.0, float(os.getenv("EXIT_POLICY_LAB_MAX_DRAWDOWN_WORSENING_R", "0.50"))
+    )
+
+    def validate(self) -> None:
+        if not self.lab_version:
+            raise ValueError("EXIT_POLICY_LAB_VERSION không được để trống")
+        if not 0.5 <= self.research_fraction <= 0.9:
+            raise ValueError(
+                "EXIT_POLICY_LAB_RESEARCH_FRACTION phải nằm trong [0.5, 0.9]"
+            )
+        if self.min_holdout_profit_factor < 0:
+            raise ValueError("EXIT_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR phải >= 0")
+
+
 # =============================================================================
 # 9. CẤU HÌNH SCANNER (HIỆU NĂNG / VÒNG QUÉT)
 # =============================================================================
@@ -949,6 +992,14 @@ class PaperPortfolioConfig:
     max_margin_per_trade_pct: float = float(
         os.getenv("PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT", "1")
     )
+    # Trần loss-at-stop của toàn bộ vị thế đang mở. Nếu phần ngân sách còn
+    # lại nhỏ hơn 1%/lệnh, position mới được thu nhỏ thay vì vượt trần.
+    max_total_open_risk_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAX_TOTAL_OPEN_RISK_PCT", "4")
+    )
+    max_same_side_open_risk_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAX_SAME_SIDE_OPEN_RISK_PCT", "3")
+    )
     fallback_max_leverage: float = float(
         os.getenv("PAPER_ACCOUNT_FALLBACK_MAX_LEVERAGE", "20")
     )
@@ -1017,6 +1068,18 @@ class PaperPortfolioConfig:
             raise ValueError(
                 "PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT phải nằm trong (0, 100]"
             )
+        if not 0 < self.max_total_open_risk_pct <= 100:
+            raise ValueError(
+                "PAPER_ACCOUNT_MAX_TOTAL_OPEN_RISK_PCT phải nằm trong (0, 100]"
+            )
+        if not 0 < self.max_same_side_open_risk_pct <= 100:
+            raise ValueError(
+                "PAPER_ACCOUNT_MAX_SAME_SIDE_OPEN_RISK_PCT phải nằm trong (0, 100]"
+            )
+        if self.max_same_side_open_risk_pct > self.max_total_open_risk_pct:
+            raise ValueError(
+                "PAPER_ACCOUNT_MAX_SAME_SIDE_OPEN_RISK_PCT không được vượt trần tổng"
+            )
         if self.fallback_max_leverage < 1 or self.hard_max_leverage < 1:
             raise ValueError("Leverage paper account phải >= 1")
         if not 0 < self.correlation_threshold <= 1:
@@ -1076,6 +1139,7 @@ LIQUIDITY = LiquidityConfig()
 FUNDING = FundingConfig()
 DATA_QUALITY = DataQualityConfig()
 TRADE_LIFECYCLE = TradeLifecycleConfig()
+EXIT_POLICY_LAB = ExitPolicyLabConfig()
 SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
@@ -1086,6 +1150,7 @@ TRAINING_APP = TrainingAppConfig()
 TIMEFRAMES.validate()
 WEIGHTS.validate()
 LEARNING.validate()
+EXIT_POLICY_LAB.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()
 TRAINING_APP.validate()
