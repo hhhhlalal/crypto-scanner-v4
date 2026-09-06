@@ -18,7 +18,7 @@ có xu hướng DI CHUYỂN CÙNG HƯỚNG với BTC (đại đa số altcoin l�
 nhóm này, đặc biệt khi thị trường phản ứng với tin vĩ mô/risk-on-risk-off).
 """
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, List
 
 import numpy as np
 import pandas as pd
@@ -34,26 +34,62 @@ class CorrelationResult:
     correlation: float  # [-1, 1]
 
 
-def _pct_returns(close: pd.Series, lookback: int) -> np.ndarray:
-    tail = close.tail(lookback + 1)
-    return tail.pct_change().dropna().to_numpy()
+def _clean_close(close: pd.Series) -> pd.Series:
+    """Chuẩn hóa một chuỗi close nhưng giữ nguyên timestamp point-in-time."""
+    output = pd.to_numeric(pd.Series(close), errors="coerce")
+    output = output.replace([np.inf, -np.inf], np.nan).dropna()
+    output = output[output > 0]
+    return output[~output.index.duplicated(keep="last")].sort_index()
 
 
-def compute_correlation(btc_close: pd.Series, other_close: pd.Series, lookback: int) -> float:
+def compute_correlation(
+    btc_close: pd.Series,
+    other_close: pd.Series,
+    lookback: int,
+    *,
+    min_observations: int = 10,
+) -> float:
     """
     Hệ số tương quan Pearson giữa % thay đổi giá BTC và coin khác, trên
     `lookback` điểm dữ liệu gần nhất. Trả về NaN nếu không đủ dữ liệu hoặc
     một trong hai chuỗi không có biến động (std=0, vd giá đứng yên).
     """
-    btc_r = _pct_returns(btc_close, lookback)
-    other_r = _pct_returns(other_close, lookback)
-    n = min(len(btc_r), len(other_r))
-    if n < 10:
+    # Ghép theo index thay vì cắt hai mảng theo độ dài. Cách cũ có thể ghép
+    # nhầm hai timestamp nếu một coin bị thiếu nến, làm correlation trông cao
+    # giả. Portfolio gate cần nghiêm ngặt hơn vì nó trực tiếp quyết định cấp vốn.
+    aligned = pd.concat(
+        [_clean_close(btc_close).rename("left"), _clean_close(other_close).rename("right")],
+        axis=1,
+        join="inner",
+    ).dropna()
+    aligned = aligned.tail(max(2, int(lookback)) + 1)
+    returns = aligned.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    if len(returns) < max(2, int(min_observations)):
         return float("nan")
-    btc_r, other_r = btc_r[-n:], other_r[-n:]
-    if np.std(btc_r) == 0 or np.std(other_r) == 0:
+    left_r = returns["left"].to_numpy(dtype=float)
+    right_r = returns["right"].to_numpy(dtype=float)
+    if np.std(left_r) == 0 or np.std(right_r) == 0:
         return float("nan")
-    return float(np.corrcoef(btc_r, other_r)[0, 1])
+    return float(np.corrcoef(left_r, right_r)[0, 1])
+
+
+def exposure_correlation(correlation: float, left_side: str, right_side: str) -> float:
+    """Quy đổi tương quan giá thành tương quan PnL theo hướng vị thế.
+
+    Hai coin tương quan dương nhưng một LONG/một SHORT là hai exposure đối
+    nghịch; ngược lại hai coin tương quan âm với hướng đối nghịch lại có thể
+    cùng lỗ. Giá trị dương cao nghĩa là hai vị thế có nguy cơ cùng thua trong
+    một cú dịch chuyển thị trường.
+    """
+    if not np.isfinite(correlation):
+        return float("nan")
+    direction = {"LONG": 1.0, "SHORT": -1.0}
+    try:
+        return float(correlation) * direction[str(left_side).upper()] * direction[
+            str(right_side).upper()
+        ]
+    except KeyError as exc:
+        raise ValueError("side phải là LONG hoặc SHORT") from exc
 
 
 def rank_by_btc_correlation(

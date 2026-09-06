@@ -166,7 +166,7 @@ function renderAccount(data) {
   setText("#account-free", money(account.free_balance_usdt));
   setText(
     "#account-discipline",
-    `Risk tại SL ≤ ${percent(account.risk_per_trade_pct)} balance · Margin/lệnh ≤ ${percent(account.max_margin_per_trade_pct)} balance · Thắng/Thua ${integer(account.winning_positions || 0)}/${integer(account.losing_positions || 0)}`,
+    `Risk tại SL ≤ ${percent(account.risk_per_trade_pct)} balance · Margin/lệnh ≤ ${percent(account.max_margin_per_trade_pct)} balance · Cụm corr tối đa ${integer(account.max_correlated_positions || 0)} vị thế · Đã chặn ${integer(account.correlation_blocked_positions || 0)} · Thắng/Thua ${integer(account.winning_positions || 0)}/${integer(account.losing_positions || 0)}`,
   );
   renderEquityChart(data);
 }
@@ -197,30 +197,65 @@ function renderLearning(data) {
   setText("#model-note", metrics.join(" · "));
 }
 
-function positionRows(items, side) {
-  if (!items.length) return emptyRow(5, `Chưa có vị thế ${side.toLowerCase()} đang mở.`);
+function intrabarAlertView(alert) {
+  if (!alert) return { label: "Chưa chạm", detail: "Theo dõi mỗi 30–60 giây", className: "tag-muted" };
+  const labels = {
+    TP1_TOUCH: "TP1 CHẠM SỚM",
+    STOP_TOUCH: "STOP CHẠM SỚM",
+    BOTH_TOUCH: "TP + STOP CÙNG CHẠM",
+  };
+  const state = String(alert.state || "PROVISIONAL").toUpperCase();
+  const stateLabel = state === "PROVISIONAL" ? "TẠM THỜI" : state === "CONFIRMED" ? "ĐÃ XÁC NHẬN" : "ĐÃ VÔ HIỆU";
+  return {
+    label: labels[String(alert.alert_type || "").toUpperCase()] || "INTRABAR TOUCH",
+    detail: `${stateLabel} · ${relativeTime(alert.observed_at_ms || alert.event_time_ms)}`,
+    className: String(alert.alert_type || "").toUpperCase() === "TP1_TOUCH" ? "tag-success" : "tag-failed",
+  };
+}
+
+function positionRows(items) {
+  if (!items.length) return emptyRow(7, "Chưa có vị thế paper nào đã được nến đóng xác nhận entry.");
   return items.map((item) => {
+    const side = item.side === "SHORT" ? "SHORT" : "LONG";
     const pnl = Number(item.pnl_pct);
     const accountPnl = Number(item.account_unrealized_pnl_usdt);
     const stale = item.mark_stale ? " · giá cũ" : "";
+    const funded = Boolean(item.account_funded);
+    const gate = item.account_correlation_gate || {};
+    const clusterSize = Number(item.account_correlation_cluster_size);
+    const clusterLimit = Number(gate.max_positions);
+    const clusterNote = Number.isFinite(clusterSize) && Number.isFinite(clusterLimit)
+      ? `Cụm ${integer(clusterSize)}/${integer(clusterLimit)}`
+      : String(item.account_risk_gate_status || "đang đồng bộ");
+    const alert = intrabarAlertView(item.latest_intrabar_alert);
+    const lifecycle = item.status === "PARTIAL_OPEN" ? "PAPER ĐÃ KHỚP · CÒN MỘT PHẦN" : "PAPER ĐÃ KHỚP · ĐANG CHẠY";
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
-      <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span> · ${escapeHtml(item.status || "OPEN")}</small></td>
+      <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small>${integer(item.holding_bars || 0)} nến · ${escapeHtml(item.timeframe || "--")}</small></td>
+      <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span><small class="position-confirmed">${escapeHtml(lifecycle)}</small></td>
       <td class="number"><strong>${price(item.entry_price)} → ${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${escapeHtml(stale)}</small></td>
-      <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~</small></td>
-      <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · SL ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
-      <td><strong class="${tone(accountPnl)}">${money(accountPnl, true)}</strong><small>${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x</small></td>
+      <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
+      <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
+      <td>${funded
+        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(clusterNote)}</small>`
+        : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
+      </td>
+      <td><span class="tag ${alert.className}">${escapeHtml(alert.label)}</span><small>${escapeHtml(alert.detail)}</small></td>
     </tr>`;
   }).join("");
 }
 
 function renderPositions(data) {
   const board = data.board || {};
-  const longs = board.long_positions || [];
-  const shorts = board.short_positions || [];
-  $("#long-positions").innerHTML = positionRows(longs, "LONG");
-  $("#short-positions").innerHTML = positionRows(shorts, "SHORT");
-  setText("#long-count", `${integer(board.long_open_total || 0)} lệnh`);
-  setText("#short-count", `${integer(board.short_open_total || 0)} lệnh`);
+  const items = board.positions || [
+    ...(board.long_positions || []),
+    ...(board.short_positions || []),
+  ];
+  $("#open-positions").innerHTML = positionRows(items);
+  setText("#open-side-summary", `Long ${integer(board.long_open_total || 0)} · Short ${integer(board.short_open_total || 0)}`);
+  setText(
+    "#open-funded-summary",
+    `Tài khoản: cấp vốn ${integer(board.portfolio_allocated_open || 0)} · chỉ theo dõi ${integer(board.portfolio_observation_only_open || 0)}`,
+  );
 }
 
 function renderWaiting(data) {
@@ -346,6 +381,10 @@ function eventLabel(type) {
     SIGNAL_CREATED: "Setup được ghi nhận",
     ENTRY_TOUCHED: "Đã chạm vùng entry",
     ENTRY_FILLED: "Entry đã khớp",
+    INTRABAR_TP1_TOUCH: "TP1 chạm intrabar · tạm thời",
+    INTRABAR_STOP_TOUCH: "Stop chạm intrabar · tạm thời",
+    INTRABAR_BOTH_TOUCH: "TP1 và stop cùng chạm · chưa rõ thứ tự",
+    POSITION_BLOCKED_CORRELATION: "Tài khoản chặn cấp vốn do tương quan",
     PARTIAL_TP: "Đã chốt một phần",
     TP1: "Đã đạt TP1",
     SL: "Đã chạm SL",
@@ -367,6 +406,8 @@ function eventItems(events) {
     const detail = [
       event.symbol ? `${symbolName(event.symbol)} ${event.side || ""}` : "",
       event.price != null ? `giá ${price(event.price)}` : "",
+      event.provisional ? "PROVISIONAL — chờ nến đóng" : "",
+      event.state && event.state !== "PROVISIONAL" ? String(event.state) : "",
       event.r_multiple != null ? rMultiple(event.r_multiple) : "",
       event.account_net_pnl_usdt != null ? money(event.account_net_pnl_usdt, true) : "",
       relativeTime(event.event_time_ms),

@@ -239,6 +239,29 @@ class LearningStore:
             FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
         );
 
+        CREATE TABLE IF NOT EXISTS paper_intrabar_alerts (
+            alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            paper_trade_id TEXT NOT NULL,
+            alert_type TEXT NOT NULL CHECK(
+                alert_type IN ('TP1_TOUCH', 'STOP_TOUCH', 'BOTH_TOUCH')
+            ),
+            candle_open_ms INTEGER NOT NULL,
+            observed_at_ms INTEGER NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            mark_price REAL,
+            state TEXT NOT NULL DEFAULT 'PROVISIONAL' CHECK(
+                state IN ('PROVISIONAL', 'CONFIRMED', 'INVALIDATED')
+            ),
+            resolved_at_ms INTEGER,
+            resolution_event_type TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            UNIQUE(paper_trade_id, alert_type, candle_open_ms),
+            FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+        );
+
         CREATE TABLE IF NOT EXISTS model_runs (
             run_id TEXT PRIMARY KEY,
             created_at_ms INTEGER NOT NULL,
@@ -296,6 +319,10 @@ class LearningStore:
             ON paper_trade_events(paper_trade_id, event_time_ms);
         CREATE INDEX IF NOT EXISTS idx_paper_trade_events_recent
             ON paper_trade_events(event_time_ms DESC, event_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_intrabar_alerts_recent
+            ON paper_intrabar_alerts(observed_at_ms DESC, alert_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_intrabar_alerts_trade
+            ON paper_intrabar_alerts(paper_trade_id, candle_open_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_training_jobs_recent
             ON training_jobs(scheduled_for_ms DESC);
         """

@@ -137,7 +137,7 @@ python main.py
 Bản vá giao diện paper hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.2-lifecycle-jobs
+Crypto Scanner 4.0.0-alpha.3-portfolio-guard
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -162,7 +162,8 @@ giây và hiển thị ngay:
 
 - equity, balance, PnL đã chốt/chưa chốt và drawdown;
 - setup đang chờ entry, live vừa chạm vùng, chờ nến đóng/xác nhận và số nến còn lại;
-- vị thế Long/Short đã khớp, PnL giá, PnL tài khoản, TP/SL và funding;
+- một bảng vị thế đã khớp thống nhất, ghi rõ LONG/SHORT, PnL giá, PnL tài
+  khoản, trạng thái cấp vốn, TP/SL, funding và cảnh báo intrabar;
 - lịch sử lệnh đóng, fill rate, TP/SL rate và profit factor;
 - số nến/sample/nhãn, độ phủ funding, model candidate và nhật ký daily job.
 
@@ -175,7 +176,11 @@ Badge trong Entry Queue có nghĩa chính xác:
 - `CHỜ ENTRY`: giá chưa chạm vùng;
 - `LIVE CHẠM · CHỜ NẾN ĐÓNG`: giá intrabar đang trong vùng nhưng **chưa khớp**;
 - `ĐÃ CHẠM · CHỜ XÁC NHẬN`: một nến đóng đã chạm vùng nhưng chưa có nến xác nhận;
-- chỉ `OPEN/PARTIAL_OPEN` mới xuất hiện trong **Lệnh đã khớp đang chạy** và có PnL.
+- chỉ `OPEN/PARTIAL_OPEN` mới xuất hiện trong **Vị thế paper đã xác nhận
+  khớp** và có PnL giá;
+- `ĐÃ CẤP VỐN` nghĩa là lệnh tác động equity tài khoản 100 USDT;
+- `CHỈ THEO DÕI` nghĩa là tracker vẫn đo outcome để học nhưng tài khoản không
+  cấp vốn (ví dụ cụm tương quan đã đủ ba vị thế).
 
 Nếu mark quá cũ, app ghi `GIÁ CŨ TRONG VÙNG`; trạng thái này tuyệt đối không
 được coi là fill. Cách tách này giữ backtest causal và tránh biến một lần giá
@@ -744,6 +749,16 @@ Tracker là mô phỏng quan sát, **không có code gửi lệnh tới sàn**. 
 theo lifecycle hiện tại là TP1 (mức đóng phần vị thế còn lại); TP2 vẫn được
 lưu cùng plan để nghiên cứu policy tiếp theo.
 
+Từ alpha.3, tài khoản giả định có correlation exposure gate point-in-time.
+Correlation được tính trên return 1h đã đóng, mặc định 72 nến và tối thiểu 24
+quan sát. PnL correlation đã điều chỉnh hướng LONG/SHORT: một LONG và một
+SHORT tương quan dương được coi là hedge. Nếu cụm chứa lệnh mới vượt ba vị
+thế, tracker vẫn giữ lệnh để học nhưng account ghi `BLOCKED_CORRELATION` và
+không cộng lệnh đó vào margin/equity.
+Nếu chưa đủ 24 return đồng bộ, mặc định fail-closed bằng cách gom các vị thế
+cùng hướng vào một cụm tạm thời; có thể đổi qua biến môi trường nhưng không
+khuyến nghị khi mục tiêu là bảo vệ tổng danh mục.
+
 ```powershell
 python learning_cli.py paper-status
 python learning_cli.py paper-board
@@ -781,11 +796,17 @@ bot gửi một thông báo riêng cho `ĐÃ CHẠM ENTRY`, `ENTRY ĐÃ KHỚP`,
 vòng quét tiếp theo.
 
 Terminal thứ hai chỉ đọc SQLite nên không tạo thêm request tới sàn. Giá
-`mark live`/`last live` do `main.py` ghi sau mỗi chu kỳ; nếu quá cũ, bảng sẽ
+`mark live`/`last live` do `main.py` ghi; nếu quá cũ, bảng sẽ
 ghi rõ số phút cũ. `PnL giá %` vẫn là biến động giá theo hướng lệnh; dòng
 `TÀI KHOẢN PnL~` là PnL USDT trên notional đã có leverage. Code không nhân
-leverage lần hai. Giá live chỉ dùng hiển thị; TP/SL và dữ liệu train vẫn được
-xác nhận bằng nến đã đóng để tránh repaint.
+leverage lần hai.
+
+Với trade đã `OPEN`, một REST monitor nhẹ đọc high/low của nến đang chạy mỗi
+45 giây để cảnh báo sớm `INTRABAR_TP1_TOUCH`, `INTRABAR_STOP_TOUCH` hoặc
+`INTRABAR_BOTH_TOUCH`. Cảnh báo mang nhãn **PROVISIONAL**, chống gửi trùng theo
+trade/mức/cây nến và không đổi lifecycle. Khi nến đóng, `trade_lifecycle.py`
+vẫn là nguồn sự thật duy nhất; cảnh báo được đánh dấu `CONFIRMED` hoặc
+`INVALIDATED`. Xác nhận entry hoàn toàn không dùng luồng intrabar này.
 
 `paper-status` tách riêng LONG/SHORT và hiển thị tổng setup, số đang chờ,
 fill rate, no-fill, TP, SL, hòa vốn, time-exit, average net-R và profit factor.

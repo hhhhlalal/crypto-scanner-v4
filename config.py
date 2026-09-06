@@ -902,6 +902,17 @@ class PaperTrackerConfig:
     board_mark_stale_seconds: int = max(
         30, int(os.getenv("PAPER_BOARD_MARK_STALE_SECONDS", "900"))
     )
+    # Vòng REST nhẹ chỉ đọc high/low của nến ĐANG chạy cho các trade đã OPEN.
+    # Nó chỉ tạo cảnh báo tạm thời; outcome/training vẫn chờ nến đóng.
+    intrabar_alert_enabled: bool = os.getenv(
+        "PAPER_INTRABAR_ALERT_ENABLED", "true"
+    ).lower() == "true"
+    intrabar_alert_interval_seconds: int = max(
+        30, int(os.getenv("PAPER_INTRABAR_ALERT_INTERVAL_SECONDS", "45"))
+    )
+    intrabar_alert_max_symbols: int = max(
+        1, int(os.getenv("PAPER_INTRABAR_ALERT_MAX_SYMBOLS", "100"))
+    )
 
     def validate(self) -> None:
         # Đồng thời fail-fast nếu người dùng gõ nhầm timeframe trong .env.
@@ -954,6 +965,30 @@ class PaperPortfolioConfig:
     include_existing_closed_trades: bool = os.getenv(
         "PAPER_ACCOUNT_INCLUDE_EXISTING_CLOSED", "false"
     ).lower() == "true"
+    # Trần exposure theo cụm tương quan, tính trên return của nến đã đóng tại
+    # đúng thời điểm fill. Tracker vẫn theo dõi outcome để học; chỉ tài khoản
+    # giả định từ chối cấp vốn nếu cụm đã đủ vị thế.
+    correlation_limit_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_LIMIT_ENABLED", "true"
+    ).lower() == "true"
+    max_correlated_positions: int = max(
+        1, int(os.getenv("PAPER_ACCOUNT_MAX_CORRELATED_POSITIONS", "3"))
+    )
+    correlation_threshold: float = float(
+        os.getenv("PAPER_ACCOUNT_CORRELATION_THRESHOLD", "0.75")
+    )
+    correlation_timeframe: str = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_TIMEFRAME", "1h"
+    ).strip().lower()
+    correlation_lookback_bars: int = max(
+        10, int(os.getenv("PAPER_ACCOUNT_CORRELATION_LOOKBACK_BARS", "72"))
+    )
+    correlation_min_observations: int = max(
+        5, int(os.getenv("PAPER_ACCOUNT_CORRELATION_MIN_OBSERVATIONS", "24"))
+    )
+    correlation_fail_closed: bool = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_FAIL_CLOSED", "true"
+    ).lower() == "true"
 
     def max_leverage_for(self, symbol: str, exchange_snapshot=None) -> tuple[float, str]:
         base = str(symbol or "").upper().split("/", 1)[0].split(":", 1)[0]
@@ -984,6 +1019,15 @@ class PaperPortfolioConfig:
             )
         if self.fallback_max_leverage < 1 or self.hard_max_leverage < 1:
             raise ValueError("Leverage paper account phải >= 1")
+        if not 0 < self.correlation_threshold <= 1:
+            raise ValueError("PAPER_ACCOUNT_CORRELATION_THRESHOLD phải nằm trong (0, 1]")
+        if self.correlation_min_observations > self.correlation_lookback_bars:
+            raise ValueError(
+                "PAPER_ACCOUNT_CORRELATION_MIN_OBSERVATIONS không được lớn hơn lookback"
+            )
+        from learning.data_quality import timeframe_to_milliseconds
+
+        timeframe_to_milliseconds(self.correlation_timeframe)
 
 
 # =============================================================================

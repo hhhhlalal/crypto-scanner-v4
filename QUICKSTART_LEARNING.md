@@ -35,7 +35,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.2-lifecycle-jobs`, và phần help
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.3-portfolio-guard`, và phần help
 phải có `paper-board`, `paper-account` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
 chạy file cũ hoặc đang đứng nhầm thư mục.
 
@@ -196,6 +196,12 @@ báo đầy đủ chỉ gửi ở vòng đầu; vòng sau chỉ có setup mới/
 outcome vẫn chạy theo chu kỳ, còn training/backtest được claim tối đa một
 slot/ngày (mặc định 00:15 UTC) và chạy nền nên LightGBM không chặn nhịp quét.
 Mặc định vẫn cần thêm 100 nhãn và chờ ít nhất 24 giờ giữa hai lần train.
+
+Trong lúc `main.py` chạy, monitor intrabar riêng chỉ theo dõi các trade đã
+`OPEN` và cảnh báo TP/SL sớm. Nó không xác nhận entry và không ghi outcome
+training trước khi nến đóng. Tài khoản giả định đồng thời giới hạn mặc định
+tối đa ba exposure trong cùng cụm correlation; lệnh bị chặn vẫn được tracker
+theo dõi để giữ dữ liệu nghiên cứu.
 
 Theo dõi job mà không kích hoạt train thủ công:
 

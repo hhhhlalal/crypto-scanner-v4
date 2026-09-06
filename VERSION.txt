@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.2-lifecycle-jobs
+Crypto Scanner 4.0.0-alpha.3-portfolio-guard
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

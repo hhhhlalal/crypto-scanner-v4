@@ -176,6 +176,8 @@ h3 { margin-bottom: 0; font-size: 0.96rem; }
 .lifecycle-explainer small { flex-basis: 100%; color: #a9bfd2; font-size: 0.72rem; }
 .queue-summary { display: flex; align-items: center; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap; }
 .queue-summary > span:first-child { color: var(--muted); font-size: 0.74rem; }
+.position-summary { display: flex; align-items: center; justify-content: flex-end; gap: 0.65rem; flex-wrap: wrap; }
+.position-summary > span:first-child { color: var(--muted); font-size: 0.76rem; font-weight: 700; }
 
 .position-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .position-columns > section + section { border-left: 1px solid var(--line-soft); }
@@ -188,6 +190,10 @@ h3 { margin-bottom: 0; font-size: 0.96rem; }
 
 .table-wrap { width: 100%; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.open-position-table { min-width: 1180px; }
+.open-position-table td:nth-child(2),
+.open-position-table td:nth-child(6),
+.open-position-table td:nth-child(7) { white-space: normal; }
 th, td { padding: 0.72rem 0.8rem; border-bottom: 1px solid var(--line-soft); text-align: left; vertical-align: middle; white-space: nowrap; }
 th { color: var(--muted); background: rgba(8, 13, 20, 0.35); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 tbody tr:last-child td { border-bottom: 0; }
@@ -205,6 +211,10 @@ td small { display: block; margin-top: 0.15rem; color: var(--muted); font-size: 
 .tag-stale { color: var(--amber); border: 1px dashed rgba(245, 189, 79, 0.5); background: transparent; }
 .tag-success { color: var(--green); background: var(--green-soft); }
 .tag-failed { color: var(--red); background: var(--red-soft); }
+.tag-funded { color: var(--green); border: 1px solid rgba(54, 211, 153, 0.35); background: var(--green-soft); }
+.tag-observe { color: var(--amber); border: 1px solid rgba(245, 189, 79, 0.35); background: var(--amber-soft); }
+.tag-muted { color: var(--muted); background: rgba(143, 163, 186, 0.09); }
+.position-confirmed { color: #b8ead7; font-weight: 700; }
 .waiting-panel td:nth-child(2) { min-width: 250px; white-space: normal; }
 .positive { color: var(--green) !important; }
 .negative { color: var(--red) !important; }

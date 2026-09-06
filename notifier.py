@@ -370,6 +370,19 @@ def build_paper_events_text(events: List[dict]) -> str:
     return "\n".join(lines)
 
 
+def build_intrabar_alerts_text(alerts: List[dict]) -> str:
+    lines = ["⚡ PAPER INTRABAR — CẢNH BÁO SỚM, CHƯA CHỐT OUTCOME", ""]
+    lines.extend(format_paper_event_line(alert).strip() for alert in alerts)
+    lines.extend(
+        [
+            "",
+            "High/low lấy từ nến đang chạy. Bot không đổi entry, không đóng paper trade và không dùng cảnh báo này để train.",
+            "Outcome chính thức sẽ được đối chiếu lại bằng nến đã đóng trong trade_lifecycle.py.",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def build_report_text(cycle: "ScanCycleResult") -> str:
     sections = [build_market_news_text(cycle), build_movers_text(cycle)]
     if cycle.trade_setups:
@@ -724,6 +737,33 @@ class NtfyNotifier:
             return 0
         self._paper_event_state.update(keys)
         return len(fresh)
+
+    async def send_intrabar_alerts(self, alerts: List[dict]) -> int:
+        """Push các touch mới đã được SQLite chống trùng theo trade/candle."""
+        fresh = list(alerts or [])
+        if not self.enabled or not fresh:
+            return 0
+        urgent = any(
+            str(alert.get("alert_type") or "") in {"STOP_TOUCH", "BOTH_TOUCH"}
+            for alert in fresh
+        )
+        if len(fresh) == 1:
+            alert = fresh[0]
+            title = (
+                f"{paper_event_label(alert.get('event_type'))} • "
+                f"{_display_symbol(str(alert.get('symbol') or '--'))} "
+                f"{alert.get('side') or '--'}"
+            )
+        else:
+            title = f"Paper intrabar • {len(fresh)} cảnh báo sớm"
+        async with self._send_lock:
+            sent = await self._send_text(
+                build_intrabar_alerts_text(fresh),
+                base_title=title,
+                priority="5" if urgent else "4",
+                tags="zap,warning",
+            )
+        return len(fresh) if sent else 0
 
     async def send_breaking_news(self, alert: "BreakingNewsAlert") -> None:
         """Cảnh báo NGAY LẬP TỨC khi phát hiện tin breaking — ưu tiên cao

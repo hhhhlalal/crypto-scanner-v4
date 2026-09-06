@@ -20,8 +20,12 @@ import math
 import time
 from typing import Any, Dict, Iterable, List, Optional
 
+import pandas as pd
+
 from config import PAPER_PORTFOLIO
+from learning.data_quality import timeframe_to_milliseconds
 from learning.store import LearningStore
+from market_correlation import compute_correlation, exposure_correlation
 
 
 TRACKER_OPEN_STATUSES = frozenset({"OPEN", "PARTIAL_OPEN"})
@@ -111,6 +115,9 @@ class PaperPortfolio:
             cost_usdt REAL,
             net_pnl_usdt REAL,
             balance_after_usdt REAL,
+            risk_gate_status TEXT,
+            correlation_cluster_size INTEGER,
+            correlation_cluster_json TEXT NOT NULL DEFAULT '{}',
             created_at_ms INTEGER NOT NULL,
             updated_at_ms INTEGER NOT NULL,
             PRIMARY KEY (account_id, paper_trade_id),
@@ -146,6 +153,20 @@ class PaperPortfolio:
         initial = float(getattr(self.config, "initial_balance_usdt", 100.0))
         with self.store._connect() as conn:
             conn.executescript(schema)
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(paper_portfolio_positions)")
+            }
+            migrations = {
+                "risk_gate_status": "TEXT",
+                "correlation_cluster_size": "INTEGER",
+                "correlation_cluster_json": "TEXT NOT NULL DEFAULT '{}'",
+            }
+            for name, column_type in migrations.items():
+                if name not in columns:
+                    conn.execute(
+                        f"ALTER TABLE paper_portfolio_positions ADD COLUMN {name} {column_type}"
+                    )
             if self.enabled:
                 conn.execute(
                     """
@@ -182,6 +203,222 @@ class PaperPortfolio:
             (self.account_id,),
         ).fetchone()
         return float(row["total"] or 0.0)
+
+    @staticmethod
+    def _canonical_symbol(symbol: Any) -> str:
+        return str(symbol or "").strip().upper().split(":", 1)[0]
+
+    def _close_series(
+        self,
+        conn: Any,
+        *,
+        exchange: str,
+        symbol: str,
+        timeframe: str,
+        as_of_ms: int,
+        lookback: int,
+    ) -> pd.Series:
+        """Đọc close point-in-time; không dùng bất kỳ nến sau thời điểm fill."""
+        canonical = self._canonical_symbol(symbol)
+        # ``bars.event_time_ms`` là thời điểm MỞ nến. Correlation chỉ được nhìn
+        # thấy một hàng nếu cây đó đã đóng tại thời điểm cấp vốn. Nếu chỉ lọc
+        # ``event_time_ms <= as_of_ms`` thì cây 1h vừa mở đúng lúc fill vẫn lọt
+        # vào gate, tạo look-ahead âm thầm.
+        closed_open_cutoff_ms = int(as_of_ms) - timeframe_to_milliseconds(timeframe)
+        candidates = list(
+            dict.fromkeys(
+                (
+                    str(symbol).strip().upper(),
+                    canonical,
+                    f"{canonical}:USDT",
+                )
+            )
+        )
+        best: Dict[int, float] = {}
+        for candidate in candidates:
+            rows = conn.execute(
+                """
+                SELECT event_time_ms, close
+                FROM bars
+                WHERE exchange=? AND symbol=? AND timeframe=?
+                  AND event_time_ms<=?
+                ORDER BY event_time_ms DESC LIMIT ?
+                """,
+                (
+                    str(exchange),
+                    candidate,
+                    str(timeframe),
+                    closed_open_cutoff_ms,
+                    max(2, int(lookback)) + 1,
+                ),
+            ).fetchall()
+            if len(rows) > len(best):
+                best = {int(row["event_time_ms"]): float(row["close"]) for row in rows}
+        if not best:
+            return pd.Series(dtype=float)
+        return pd.Series(best, dtype=float).sort_index()
+
+    def _correlation_gate(
+        self, conn: Any, trade: Any, event_time_ms: int
+    ) -> Dict[str, Any]:
+        """Giới hạn cụm exposure tương quan tại đúng thời điểm fill.
+
+        Cụm được xây như graph: mỗi cạnh nối hai vị thế có correlation PnL
+        vượt ngưỡng. Vì có điều chỉnh theo LONG/SHORT, một SHORT tương quan
+        dương với một LONG được xem là hedge thay vì cộng dồn rủi ro.
+        """
+        enabled = bool(getattr(self.config, "correlation_limit_enabled", True))
+        limit = max(1, int(getattr(self.config, "max_correlated_positions", 3)))
+        threshold = float(getattr(self.config, "correlation_threshold", 0.75))
+        timeframe = str(getattr(self.config, "correlation_timeframe", "1h"))
+        lookback = max(10, int(getattr(self.config, "correlation_lookback_bars", 72)))
+        min_observations = max(
+            5, int(getattr(self.config, "correlation_min_observations", 24))
+        )
+        fail_closed = bool(
+            getattr(self.config, "correlation_fail_closed", True)
+        )
+        base = {
+            "enabled": enabled,
+            "max_positions": limit,
+            "threshold": threshold,
+            "timeframe": timeframe,
+            "lookback_bars": lookback,
+            "min_observations": min_observations,
+            "fail_closed": fail_closed,
+            "as_of_ms": int(event_time_ms),
+        }
+        if not enabled:
+            return {
+                **base,
+                "allowed": True,
+                "risk_gate_status": "DISABLED",
+                "cluster_size": 1,
+                "cluster_members": [str(trade["symbol"])],
+                "pairwise": [],
+                "insufficient_symbols": [],
+            }
+
+        open_rows = conn.execute(
+            """
+            SELECT p.paper_trade_id, p.symbol, p.side, t.exchange
+            FROM paper_portfolio_positions AS p
+            JOIN paper_trades AS t ON t.paper_trade_id=p.paper_trade_id
+            WHERE p.account_id=? AND p.allocation_status='OPEN'
+            ORDER BY p.opened_at_ms, p.paper_trade_id
+            """,
+            (self.account_id,),
+        ).fetchall()
+        candidate_id = str(trade["paper_trade_id"])
+        nodes = [
+            {
+                "id": candidate_id,
+                "symbol": str(trade["symbol"]),
+                "side": str(trade["side"]),
+                "exchange": str(trade["exchange"]),
+            },
+            *[
+                {
+                    "id": str(row["paper_trade_id"]),
+                    "symbol": str(row["symbol"]),
+                    "side": str(row["side"]),
+                    "exchange": str(row["exchange"]),
+                }
+                for row in open_rows
+            ],
+        ]
+        if len(nodes) == 1:
+            return {
+                **base,
+                "allowed": True,
+                "risk_gate_status": "PASSED_EMPTY",
+                "cluster_size": 1,
+                "cluster_members": [str(trade["symbol"])],
+                "pairwise": [],
+                "insufficient_symbols": [],
+            }
+
+        series = {
+            node["id"]: self._close_series(
+                conn,
+                exchange=node["exchange"],
+                symbol=node["symbol"],
+                timeframe=timeframe,
+                as_of_ms=int(event_time_ms),
+                lookback=lookback,
+            )
+            for node in nodes
+        }
+        adjacency = {node["id"]: set() for node in nodes}
+        pairwise: List[Dict[str, Any]] = []
+        insufficient = set()
+        for left_index, left in enumerate(nodes):
+            for right in nodes[left_index + 1 :]:
+                corr = compute_correlation(
+                    series[left["id"]],
+                    series[right["id"]],
+                    lookback,
+                    min_observations=min_observations,
+                )
+                if not math.isfinite(corr):
+                    insufficient.update((left["symbol"], right["symbol"]))
+                    # Không có đủ return thì không được âm thầm mở vô hạn.
+                    # Fallback bảo thủ gom các vị thế cùng hướng vào một cụm;
+                    # opposite-side vẫn được coi là hedge cho tới khi có data.
+                    if fail_closed and left["side"] == right["side"]:
+                        adjacency[left["id"]].add(right["id"])
+                        adjacency[right["id"]].add(left["id"])
+                    continue
+                effective = exposure_correlation(corr, left["side"], right["side"])
+                if left["id"] == candidate_id or right["id"] == candidate_id:
+                    peer = right if left["id"] == candidate_id else left
+                    pairwise.append(
+                        {
+                            "symbol": peer["symbol"],
+                            "side": peer["side"],
+                            "price_correlation": round(corr, 6),
+                            "exposure_correlation": round(effective, 6),
+                        }
+                    )
+                if effective >= threshold:
+                    adjacency[left["id"]].add(right["id"])
+                    adjacency[right["id"]].add(left["id"])
+
+        component = set()
+        pending = [candidate_id]
+        while pending:
+            node_id = pending.pop()
+            if node_id in component:
+                continue
+            component.add(node_id)
+            pending.extend(adjacency[node_id] - component)
+        by_id = {node["id"]: node for node in nodes}
+        members = [
+            f"{by_id[node_id]['symbol']} {by_id[node_id]['side']}"
+            for node_id in component
+        ]
+        allowed = len(component) <= limit
+        if not allowed:
+            status = "BLOCKED_CORRELATION"
+        elif insufficient and fail_closed:
+            status = "FALLBACK_SAME_SIDE"
+        elif insufficient:
+            status = "INSUFFICIENT_DATA_ALLOWED"
+        else:
+            status = "PASSED_CORRELATION"
+        return {
+            **base,
+            "allowed": allowed,
+            "risk_gate_status": status,
+            "cluster_size": len(component),
+            "cluster_members": sorted(members),
+            "pairwise": sorted(
+                pairwise,
+                key=lambda item: item["exposure_correlation"],
+                reverse=True,
+            ),
+            "insufficient_symbols": sorted(insufficient),
+        }
 
     def _insert_event(
         self,
@@ -227,15 +464,26 @@ class PaperPortfolio:
         hard_cap = float(getattr(self.config, "hard_max_leverage", 125.0))
         return max(1.0, min(raw, hard_cap)), source
 
-    def _mark_ignored(self, conn: Any, trade: Any, reason: str) -> None:
+    def _mark_ignored(
+        self,
+        conn: Any,
+        trade: Any,
+        reason: str,
+        *,
+        gate: Optional[Dict[str, Any]] = None,
+        event_time_ms: Optional[int] = None,
+    ) -> None:
         now_ms = _now_ms()
         trade_id = str(trade["paper_trade_id"])
+        gate = dict(gate or {})
         conn.execute(
             """
             INSERT OR IGNORE INTO paper_portfolio_positions(
                 account_id, paper_trade_id, symbol, side, allocation_status,
-                tracker_exit_status, created_at_ms, updated_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                tracker_exit_status, risk_gate_status,
+                correlation_cluster_size, correlation_cluster_json,
+                created_at_ms, updated_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 self.account_id,
@@ -244,10 +492,36 @@ class PaperPortfolio:
                 trade["side"],
                 reason,
                 trade["status"],
+                gate.get("risk_gate_status"),
+                gate.get("cluster_size"),
+                json.dumps(gate, sort_keys=True, separators=(",", ":")),
                 now_ms,
                 now_ms,
             ),
         )
+        if reason == "BLOCKED_CORRELATION":
+            self._insert_event(
+                conn,
+                trade_id,
+                "POSITION_BLOCKED_CORRELATION",
+                int(event_time_ms or now_ms),
+                metadata=gate,
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO paper_trade_events(
+                    paper_trade_id, event_type, event_time_ms, price,
+                    r_multiple, metadata_json, created_at_ms
+                ) VALUES (?, 'POSITION_BLOCKED_CORRELATION', ?, ?, NULL, ?, ?)
+                """,
+                (
+                    trade_id,
+                    int(event_time_ms or now_ms),
+                    _number(trade["actual_entry_price"]),
+                    json.dumps(gate, sort_keys=True, separators=(",", ":")),
+                    now_ms,
+                ),
+            )
 
     def _allocate(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
         trade_id = str(trade["paper_trade_id"])
@@ -262,6 +536,23 @@ class PaperPortfolio:
         if entry is None or stop is None or entry <= 0 or abs(entry - stop) <= 0:
             self._mark_ignored(conn, trade, "REJECTED_INVALID_GEOMETRY")
             return {"status": "rejected_invalid_geometry", "paper_trade_id": trade_id}
+
+        gate = self._correlation_gate(conn, trade, event_time_ms)
+        if not gate["allowed"]:
+            self._mark_ignored(
+                conn,
+                trade,
+                "BLOCKED_CORRELATION",
+                gate=gate,
+                event_time_ms=event_time_ms,
+            )
+            return {
+                "status": "blocked_correlation",
+                "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]),
+                "side": str(trade["side"]),
+                "risk_gate": gate,
+            }
 
         risk_fraction = float(getattr(self.config, "risk_per_trade_pct", 1.0)) / 100.0
         margin_fraction = (
@@ -292,7 +583,9 @@ class PaperPortfolio:
                 margin_fraction, risk_budget_usdt, actual_risk_usdt,
                 max_leverage, leverage_source, margin_usdt, notional_usdt,
                 quantity, entry_price, stop_loss, created_at_ms, updated_at_ms
-            ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                , risk_gate_status, correlation_cluster_size,
+                correlation_cluster_json
+            ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 self.account_id,
@@ -314,6 +607,9 @@ class PaperPortfolio:
                 stop,
                 now_ms,
                 now_ms,
+                gate["risk_gate_status"],
+                gate["cluster_size"],
+                json.dumps(gate, sort_keys=True, separators=(",", ":")),
             ),
         )
         self._insert_event(
@@ -329,6 +625,7 @@ class PaperPortfolio:
                 "notional_usdt": notional,
                 "max_leverage": max_leverage,
                 "leverage_source": leverage_source,
+                "risk_gate": gate,
             },
         )
         return {
@@ -343,6 +640,7 @@ class PaperPortfolio:
             "quantity": _round(quantity, 10),
             "max_leverage": _round(max_leverage, 2),
             "leverage_source": leverage_source,
+            "risk_gate": gate,
         }
 
     def _settle(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
@@ -477,12 +775,12 @@ class PaperPortfolio:
             for event_time_ms, _priority, kind, trade in event_queue:
                 if kind == "OPEN":
                     result = self._allocate(conn, trade, event_time_ms)
-                    if result["status"] == "opened":
+                    if result["status"] in {"opened", "blocked_correlation"}:
                         allocations.append(result)
                 else:
                     if self._position(conn, str(trade["paper_trade_id"])) is None:
                         opened = self._allocate(conn, trade, event_time_ms)
-                        if opened["status"] == "opened":
+                        if opened["status"] in {"opened", "blocked_correlation"}:
                             allocations.append(opened)
                     result = self._settle(conn, trade, event_time_ms)
                     if result["status"] in {"closed", "voided"}:
@@ -491,6 +789,9 @@ class PaperPortfolio:
         return {
             "enabled": True,
             "opened": sum(item["status"] == "opened" for item in allocations),
+            "blocked_correlation": sum(
+                item["status"] == "blocked_correlation" for item in allocations
+            ),
             "closed": sum(item["status"] == "closed" for item in settlements),
             "voided": sum(item["status"] == "voided" for item in settlements),
             "ignored_pre_account": ignored,
@@ -563,7 +864,9 @@ class PaperPortfolio:
                                   AND COALESCE(net_pnl_usdt, 0)=0
                         THEN 1 ELSE 0 END) AS breakeven_positions,
                     SUM(CASE WHEN allocation_status NOT IN ('OPEN', 'CLOSED')
-                        THEN 1 ELSE 0 END) AS ignored_positions
+                        THEN 1 ELSE 0 END) AS ignored_positions,
+                    SUM(CASE WHEN allocation_status='BLOCKED_CORRELATION'
+                        THEN 1 ELSE 0 END) AS correlation_blocked_positions
                 FROM paper_portfolio_positions
                 WHERE account_id=?
                 """,
@@ -640,9 +943,27 @@ class PaperPortfolio:
             "losing_positions": int(position_stats["losing_positions"] or 0),
             "breakeven_positions": int(position_stats["breakeven_positions"] or 0),
             "ignored_positions": int(position_stats["ignored_positions"] or 0),
+            "correlation_blocked_positions": int(
+                position_stats["correlation_blocked_positions"] or 0
+            ),
             "risk_per_trade_pct": float(getattr(self.config, "risk_per_trade_pct", 1.0)),
             "max_margin_per_trade_pct": float(
                 getattr(self.config, "max_margin_per_trade_pct", 1.0)
+            ),
+            "correlation_limit_enabled": bool(
+                getattr(self.config, "correlation_limit_enabled", True)
+            ),
+            "max_correlated_positions": int(
+                getattr(self.config, "max_correlated_positions", 3)
+            ),
+            "correlation_threshold": float(
+                getattr(self.config, "correlation_threshold", 0.75)
+            ),
+            "correlation_timeframe": str(
+                getattr(self.config, "correlation_timeframe", "1h")
+            ),
+            "correlation_fail_closed": bool(
+                getattr(self.config, "correlation_fail_closed", True)
             ),
             "positions": open_positions,
             "positions_by_trade_id": positions_by_trade_id,
@@ -658,11 +979,67 @@ class PaperPortfolio:
         output["recent_events"] = self.enrich_events(
             list(output.get("recent_events") or [])
         )
+        trade_ids = [
+            str(item.get("paper_trade_id") or "")
+            for section in ("long_positions", "short_positions")
+            for item in list(output.get(section) or [])
+        ]
+        trade_ids = [trade_id for trade_id in trade_ids if trade_id]
+        allocation_rows: Dict[str, Any] = {}
+        if trade_ids:
+            placeholders = ",".join("?" for _ in trade_ids)
+            with self.store._connect() as conn:
+                rows = conn.execute(
+                    f"""
+                    SELECT paper_trade_id, allocation_status, risk_gate_status,
+                           correlation_cluster_size, correlation_cluster_json
+                    FROM paper_portfolio_positions
+                    WHERE account_id=? AND paper_trade_id IN ({placeholders})
+                    """,
+                    (self.account_id, *trade_ids),
+                ).fetchall()
+            allocation_rows = {str(row["paper_trade_id"]): row for row in rows}
+
         for section in ("long_positions", "short_positions"):
             enriched = []
             for raw in list(output.get(section) or []):
                 item = dict(raw)
-                allocation = lookup.get(str(item.get("paper_trade_id") or ""))
+                trade_id = str(item.get("paper_trade_id") or "")
+                allocation = lookup.get(trade_id)
+                allocation_row = allocation_rows.get(trade_id)
+                raw_status = (
+                    str(allocation_row["allocation_status"])
+                    if allocation_row is not None
+                    else "NOT_SYNCED"
+                )
+                item.update(
+                    {
+                        "entry_fill_confirmed": True,
+                        "position_state_label": "PAPER ĐÃ KHỚP · ĐANG CHẠY",
+                        "account_allocation_status": raw_status,
+                        "account_funded": raw_status == "OPEN",
+                        "account_allocation_label": {
+                            "OPEN": "ĐÃ CẤP VỐN",
+                            "BLOCKED_CORRELATION": "CHỈ THEO DÕI · CHẶN TƯƠNG QUAN",
+                            "REJECTED_NO_FREE_MARGIN": "CHỈ THEO DÕI · HẾT MARGIN",
+                            "REJECTED_INVALID_GEOMETRY": "CHỈ THEO DÕI · PLAN KHÔNG HỢP LỆ",
+                            "NOT_SYNCED": "ĐANG ĐỒNG BỘ",
+                        }.get(raw_status, f"CHỈ THEO DÕI · {raw_status}"),
+                    }
+                )
+                if allocation_row is not None:
+                    item["account_risk_gate_status"] = allocation_row[
+                        "risk_gate_status"
+                    ]
+                    item["account_correlation_cluster_size"] = allocation_row[
+                        "correlation_cluster_size"
+                    ]
+                    try:
+                        item["account_correlation_gate"] = json.loads(
+                            allocation_row["correlation_cluster_json"] or "{}"
+                        )
+                    except (TypeError, json.JSONDecodeError):
+                        item["account_correlation_gate"] = {}
                 if allocation:
                     item.update(
                         {
@@ -680,6 +1057,22 @@ class PaperPortfolio:
                     )
                 enriched.append(item)
             output[section] = enriched
+        output["positions"] = sorted(
+            [
+                *list(output.get("long_positions") or []),
+                *list(output.get("short_positions") or []),
+            ],
+            key=lambda item: (
+                float(item.get("distance_to_stop_pct") or 0.0),
+                float(item.get("pnl_pct") or 0.0),
+            ),
+        )
+        output["portfolio_allocated_open"] = sum(
+            bool(item.get("account_funded")) for item in output["positions"]
+        )
+        output["portfolio_observation_only_open"] = sum(
+            not bool(item.get("account_funded")) for item in output["positions"]
+        )
         return output
 
     def enrich_events(self, events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -705,6 +1098,11 @@ class PaperPortfolio:
                 continue
             event.update(
                 {
+                    "account_allocation_status": str(row["allocation_status"]),
+                    "account_risk_gate_status": row["risk_gate_status"],
+                    "account_correlation_cluster_size": row[
+                        "correlation_cluster_size"
+                    ],
                     "account_margin_usdt": _round(_number(row["margin_usdt"])),
                     "account_notional_usdt": _round(_number(row["notional_usdt"])),
                     "account_max_leverage": _round(_number(row["max_leverage"]), 2),
@@ -715,6 +1113,12 @@ class PaperPortfolio:
                     ),
                 }
             )
+            try:
+                event["account_correlation_gate"] = json.loads(
+                    row["correlation_cluster_json"] or "{}"
+                )
+            except (TypeError, json.JSONDecodeError):
+                event["account_correlation_gate"] = {}
         return records
 
     def history(self, limit: int = 50) -> List[Dict[str, Any]]:

@@ -125,40 +125,29 @@
         <header class="panel-header">
           <div>
             <p class="eyebrow">LIVE PAPER POSITIONS</p>
-            <h2>Lệnh đã khớp đang chạy</h2>
+            <h2>Lệnh paper đã khớp entry — đang chạy</h2>
           </div>
-          <div class="legend"><span class="long-dot">LONG</span><span class="short-dot">SHORT</span></div>
+          <div class="position-summary">
+            <span id="open-side-summary">Long 0 · Short 0</span>
+            <span id="open-funded-summary" class="quiet-pill">Cấp vốn 0 · Theo dõi 0</span>
+          </div>
         </header>
         <div class="lifecycle-explainer" role="note">
-          <strong>Điều kiện xuất hiện tại đây:</strong>
-          <span>Live chạm vùng</span><i>→</i><span>Nến đóng xác nhận</span><i>→</i><span class="is-open">Đã khớp / OPEN</span>
-          <small>Giá intrabar nằm trong vùng chưa được tính là lệnh đã khớp.</small>
+          <strong>Vòng đời entry:</strong>
+          <span>Live chạm vùng</span><i>→</i><span>Nến đóng xác nhận</span><i>→</i><span class="is-open">PAPER ĐÃ KHỚP</span>
+          <small><b>ĐÃ CẤP VỐN</b> tác động equity tài khoản; <b>CHỈ THEO DÕI</b> vẫn tạo outcome học nhưng không dùng vốn vì risk gate. Cảnh báo intrabar TP/SL luôn là tạm thời.</small>
         </div>
-        <div class="position-columns">
-          <section aria-labelledby="long-heading">
-            <div class="section-heading">
-              <h3 id="long-heading">Đang Long</h3>
-              <span id="long-count">0 lệnh</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Coin</th><th>Entry → Mark</th><th>PnL</th><th>TP1 / SL</th><th>Tài khoản</th></tr></thead>
-                <tbody id="long-positions"></tbody>
-              </table>
-            </div>
-          </section>
-          <section aria-labelledby="short-heading">
-            <div class="section-heading">
-              <h3 id="short-heading">Đang Short</h3>
-              <span id="short-count">0 lệnh</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Coin</th><th>Entry → Mark</th><th>PnL</th><th>TP1 / SL</th><th>Tài khoản</th></tr></thead>
-                <tbody id="short-positions"></tbody>
-              </table>
-            </div>
-          </section>
+        <div class="table-wrap">
+          <table class="open-position-table">
+            <thead>
+              <tr>
+                <th>Coin</th><th>Hướng / trạng thái lệnh</th><th>Entry → Mark</th>
+                <th>PnL giá (chưa leverage)</th><th>TP1 / SL</th>
+                <th>Vốn giả định / PnL USDT</th><th>Cảnh báo sớm (tạm thời)</th>
+              </tr>
+            </thead>
+            <tbody id="open-positions"></tbody>
+          </table>
         </div>
       </section>
 

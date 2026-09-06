@@ -55,6 +55,7 @@ def _mark_note(item: Dict[str, Any]) -> str:
     source = {
         "futures_mark": "mark live",
         "ticker_last": "last live",
+        "intrabar_kline": "kline intrabar live",
         "last_closed_candle": "nến đóng",
         "signal_price": "giá tín hiệu",
         "planned_entry": "entry kế hoạch",
@@ -89,6 +90,14 @@ def paper_event_label(event_type: Any) -> str:
         return "🟡 ĐÃ CHẠM ENTRY → CHỜ NẾN XÁC NHẬN"
     if event == "ENTRY_FILLED":
         return "✅ ENTRY ĐÃ KHỚP"
+    if event == "INTRABAR_TP1_TOUCH":
+        return "⚡ TP1 ĐÃ CHẠM INTRABAR · TẠM THỜI"
+    if event == "INTRABAR_STOP_TOUCH":
+        return "⚠️ STOP ĐÃ CHẠM INTRABAR · TẠM THỜI"
+    if event == "INTRABAR_BOTH_TOUCH":
+        return "🚨 TP1 VÀ STOP CÙNG CHẠM · CHƯA RÕ THỨ TỰ"
+    if event == "POSITION_BLOCKED_CORRELATION":
+        return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · TRÙNG CỤM"
     if event == "PARTIAL_TP":
         return "💰 ĐÃ CHỐT MỘT PHẦN"
     if event == "TP1":
@@ -124,6 +133,12 @@ def format_paper_event_line(event: Dict[str, Any]) -> str:
             details.append(f"vùng {format_price(low)}–{format_price(high)}")
     elif price is not None:
         details.append(f"giá {format_price(price)}")
+    if event_type.startswith("INTRABAR_"):
+        if event.get("high") is not None and event.get("low") is not None:
+            details.append(
+                f"H/L {format_price(event.get('high'))}/{format_price(event.get('low'))}"
+            )
+        details.append("PROVISIONAL — chờ nến đóng")
     net_r = event.get("net_r")
     if net_r is None:
         net_r = event.get("r_multiple")
@@ -137,6 +152,8 @@ def format_paper_event_line(event: Dict[str, Any]) -> str:
             f"margin {_money(event.get('account_margin_usdt'))} "
             f"@{_unsigned(event.get('account_max_leverage'), 'x', 1)}"
         )
+    elif event_type == "ENTRY_FILLED" and event.get("account_allocation_status"):
+        details.append(f"account {event['account_allocation_status']}")
     previous = event.get("previous_status")
     status = event.get("status")
     if event_type == "STATUS_CHANGED" and previous and status:
@@ -190,7 +207,11 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
     funding = _signed(item.get("funding_cashflow_next_pct"), "%", 4)
     lines = [
         (
-            f"  {result:<3} {str(item.get('symbol') or '--'):<18} "
+            f"  ✅ PAPER ĐÃ KHỚP · {str(item.get('side') or '--')} · "
+            f"{str(item.get('symbol') or '--')} · {str(item.get('status') or 'OPEN')}"
+        ),
+        (
+            f"        {result:<3} "
             f"| entry {format_price(item.get('entry_price'))} → mark {format_price(item.get('mark_price'))} "
             f"| PnL {_signed(item.get('pnl_pct'))} ({_signed(item.get('gross_r_live'), 'R')}) "
             f"| net~ {_signed(item.get('net_r_estimate'), 'R')}{partial}"
@@ -210,6 +231,18 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
             f"| margin {_money(item.get('account_margin_usdt'))} "
             f"@{_unsigned(item.get('account_max_leverage'), 'x', 1)} "
             f"| risk tại SL {_money(item.get('account_risk_usdt'))}"
+        )
+    else:
+        lines.append(
+            "        TÀI KHOẢN "
+            f"{str(item.get('account_allocation_label') or 'chưa cấp vốn')}"
+        )
+    alert = item.get("latest_intrabar_alert") or {}
+    if alert:
+        lines.append(
+            "        CẢNH BÁO SỚM "
+            f"{paper_event_label(alert.get('event_type'))} | trạng thái "
+            f"{alert.get('state') or 'PROVISIONAL'}"
         )
     return lines
 
@@ -247,6 +280,13 @@ def format_paper_account_lines(account: Optional[Dict[str, Any]]) -> List[str]:
         (
             f"  Kỷ luật sizing: risk tại SL ≤ {_unsigned(account.get('risk_per_trade_pct'))} balance "
             f"| margin/lệnh ≤ {_unsigned(account.get('max_margin_per_trade_pct'))} balance"
+        ),
+        (
+            f"  Trần tương quan: tối đa {int(account.get('max_correlated_positions') or 0)} vị thế/cụm "
+            f"(|corr PnL| ≥ {_unsigned((account.get('correlation_threshold') or 0) * 100)}) "
+            f"| đã chặn {int(account.get('correlation_blocked_positions') or 0)}"
+            if account.get("correlation_limit_enabled")
+            else "  Trần tương quan: đang tắt"
         ),
     ]
 
@@ -290,17 +330,26 @@ def format_paper_board_lines(
         if omitted:
             lines.append(f"  ... còn {omitted} setup; tăng PAPER_BOARD_WAITING_LIMIT để xem thêm")
 
-    for key, label in (("long_positions", "[VỊ THẾ ĐANG LONG]"), ("short_positions", "[VỊ THẾ ĐANG SHORT]")):
-        positions = list(board.get(key) or [])
-        total_key = "long_open_total" if key == "long_positions" else "short_open_total"
-        omitted_key = "long_open_omitted" if key == "long_positions" else "short_open_omitted"
-        if int(board.get(total_key) or 0):
-            lines.append(label)
-            for item in positions:
-                lines.extend(_position_lines(item))
-            omitted = int(board.get(omitted_key) or 0)
-            if omitted:
-                lines.append(f"  ... còn {omitted} vị thế; tăng PAPER_BOARD_POSITION_LIMIT để xem thêm")
+    open_positions = list(
+        board.get("positions")
+        or [
+            *list(board.get("long_positions") or []),
+            *list(board.get("short_positions") or []),
+        ]
+    )
+    if long_total + short_total:
+        lines.append(
+            "[VỊ THẾ PAPER ĐÃ XÁC NHẬN KHỚP / ĐANG CHẠY — LONG & SHORT]"
+        )
+        for item in open_positions:
+            lines.extend(_position_lines(item))
+        omitted = int(board.get("long_open_omitted") or 0) + int(
+            board.get("short_open_omitted") or 0
+        )
+        if omitted:
+            lines.append(
+                f"  ... còn {omitted} vị thế; tăng PAPER_BOARD_POSITION_LIMIT để xem thêm"
+            )
 
     recent_events = list(board.get("recent_events") or [])
     if recent_events:
@@ -317,7 +366,8 @@ def format_paper_board_lines(
         )
     lines.append(
         "Ghi chú: PnL giá chưa nhân đòn bẩy; PnL tài khoản dùng notional đã có leverage "
-        "và không nhân leverage lần hai. '~' là ước tính đã trừ chi phí. TP/SL chỉ chốt bằng nến đã đóng."
+        "và không nhân leverage lần hai. '~' là ước tính đã trừ chi phí. "
+        "TP/SL chỉ chốt bằng nến đã đóng; cảnh báo intrabar chỉ tạm thời và không dùng làm outcome training."
     )
     lines.append(
         "Funding + = vị thế dự kiến nhận, - = dự kiến trả; khoảng cách TP/SL âm = giá live đã vượt mức nhưng còn chờ xác nhận."
