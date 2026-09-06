@@ -35,8 +35,8 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.3-portfolio-guard`, và phần help
-phải có `paper-board`, `paper-account` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.4-risk-exit-lab`, và phần help
+phải có `paper-board`, `paper-account`, `policy-lab` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
 chạy file cũ hoặc đang đứng nhầm thư mục.
 
 Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;
@@ -127,6 +127,10 @@ Mỗi lệnh chỉ được cấp vốn sau khi khớp entry. Risk tại SL và 
 lệnh đều bị chặn tối đa 1% balance; PnL USDT đã tính notional theo max leverage
 của coin và đã trừ chi phí/funding qua net-R.
 
+Tổng risk-at-stop của mọi lệnh mở mặc định không vượt 4% balance và riêng
+LONG/SHORT không vượt 3%. Khi còn ít risk, bot thu nhỏ lệnh; khi hết risk,
+setup vẫn được theo dõi outcome nhưng không được cộng vào tài khoản.
+
 Cuối board có các event gần nhất, kể cả khi hiện không còn lệnh sống. Ntfy
 cũng gửi riêng một lần khi entry được chạm/khớp hoặc lệnh đạt TP, SL, hòa vốn,
 time-stop hay hết hạn không khớp.
@@ -148,6 +152,8 @@ vào một bảng policy riêng (không sửa outcome cũ):
 ```powershell
 python learning_cli.py replay-plans
 python learning_cli.py analyze-outcomes
+python learning_cli.py policy-lab
+python learning_cli.py policy-lab --latest
 python learning_cli.py meta-status
 ```
 

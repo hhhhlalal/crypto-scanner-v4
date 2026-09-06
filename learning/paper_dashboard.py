@@ -98,6 +98,8 @@ def paper_event_label(event_type: Any) -> str:
         return "🚨 TP1 VÀ STOP CÙNG CHẠM · CHƯA RÕ THỨ TỰ"
     if event == "POSITION_BLOCKED_CORRELATION":
         return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · TRÙNG CỤM"
+    if event == "POSITION_BLOCKED_PORTFOLIO_RISK":
+        return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · HẾT RISK BUDGET"
     if event == "PARTIAL_TP":
         return "💰 ĐÃ CHỐT MỘT PHẦN"
     if event == "TP1":
@@ -280,6 +282,20 @@ def format_paper_account_lines(account: Optional[Dict[str, Any]]) -> List[str]:
         (
             f"  Kỷ luật sizing: risk tại SL ≤ {_unsigned(account.get('risk_per_trade_pct'))} balance "
             f"| margin/lệnh ≤ {_unsigned(account.get('max_margin_per_trade_pct'))} balance"
+        ),
+        (
+            f"  Risk đang mở {_money(account.get('open_risk_usdt'))}/"
+            f"{_money(account.get('max_total_open_risk_usdt'))} "
+            f"({_unsigned(account.get('open_risk_pct'))}) "
+            f"| trần tổng {_unsigned(account.get('max_total_open_risk_pct'))} "
+            f"| trần cùng hướng {_unsigned(account.get('max_same_side_open_risk_pct'))} "
+            f"| LONG/SHORT {_money(account.get('long_open_risk_usdt'))}/"
+            f"{_money(account.get('short_open_risk_usdt'))}"
+        ),
+        (
+            f"  Portfolio risk gate: thu nhỏ "
+            f"{int(account.get('portfolio_risk_scaled_positions') or 0)} "
+            f"| chặn {int(account.get('portfolio_risk_blocked_positions') or 0)}"
         ),
         (
             f"  Trần tương quan: tối đa {int(account.get('max_correlated_positions') or 0)} vị thế/cụm "

@@ -676,9 +676,15 @@ class LearningStore:
             )
         return inserted
 
-    def _future_bars(self, row: sqlite3.Row, horizon_bars: int) -> List[sqlite3.Row]:
-        with self._connect() as conn:
-            return conn.execute(
+    def _future_bars(
+        self,
+        row: sqlite3.Row,
+        horizon_bars: int,
+        *,
+        conn: Optional[sqlite3.Connection] = None,
+    ) -> List[sqlite3.Row]:
+        def load(active_conn: sqlite3.Connection) -> List[sqlite3.Row]:
+            return active_conn.execute(
                 """
                 SELECT event_time_ms, open, high, low, close, volume
                 FROM bars
@@ -690,6 +696,10 @@ class LearningStore:
                     row["event_time_ms"], horizon_bars,
                 ),
             ).fetchall()
+        if conn is not None:
+            return load(conn)
+        with self._connect() as active_conn:
+            return load(active_conn)
 
     @staticmethod
     def _label_path(row: sqlite3.Row, future: Sequence[sqlite3.Row], barrier_atr: float) -> Dict[str, Any]:
@@ -904,12 +914,13 @@ class LearningStore:
         horizon_bars: int,
         *,
         policy: Any = TRADE_LIFECYCLE,
-    ) -> Dict[str, int]:
+    ) -> Dict[str, Any]:
         """Chấm lại plan lịch sử dưới policy mới mà không sửa outcome cũ.
 
         Chỉ dùng plan/feature đã snapshot tại event_time và các nến kế tiếp.
         PRIMARY KEY(sample_id, policy_version) làm thao tác idempotent.
         """
+        policy_version = str(policy.policy_version)
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -918,39 +929,57 @@ class LearningStore:
                 ORDER BY event_time_ms, sample_id
                 """
             ).fetchall()
+            cached_ids = {
+                int(item["sample_id"])
+                for item in conn.execute(
+                    """
+                    SELECT sample_id FROM plan_evaluations
+                    WHERE policy_version=? AND plan_status!='DATA_GAP'
+                    """,
+                    (policy_version,),
+                ).fetchall()
+            }
 
-        evaluated = waiting = invalid_gap = 0
-        policy_version = str(policy.policy_version)
-        for row in rows:
-            future = self._future_bars(row, horizon_bars)
-            if len(future) < horizon_bars:
-                waiting += 1
-                continue
-            interval_ms = timeframe_to_milliseconds(str(row["timeframe"]))
-            expected = [
-                int(row["event_time_ms"]) + i * interval_ms
-                for i in range(horizon_bars)
-            ]
-            actual = [int(bar["event_time_ms"]) for bar in future]
-            if actual != expected:
-                plan = {"plan_status": "DATA_GAP"}
-                invalid_gap += 1
-            else:
-                plan = simulate_retest_plan(
-                    row,
-                    future,
-                    interval_ms=interval_ms,
-                    policy=policy,
-                )
-            with self._connect() as conn:
+            evaluated = waiting = invalid_gap = computed = cached = 0
+            for row in rows:
+                sample_id = int(row["sample_id"])
+                if sample_id in cached_ids:
+                    evaluated += 1
+                    cached += 1
+                    continue
+                future = self._future_bars(row, horizon_bars, conn=conn)
+                if len(future) < horizon_bars:
+                    waiting += 1
+                    continue
+                interval_ms = timeframe_to_milliseconds(str(row["timeframe"]))
+                expected = [
+                    int(row["event_time_ms"]) + i * interval_ms
+                    for i in range(horizon_bars)
+                ]
+                actual = [int(bar["event_time_ms"]) for bar in future]
+                if actual != expected:
+                    plan = {"plan_status": "DATA_GAP"}
+                    invalid_gap += 1
+                else:
+                    plan = simulate_retest_plan(
+                        row,
+                        future,
+                        interval_ms=interval_ms,
+                        policy=policy,
+                    )
                 self._write_plan_evaluation(
-                    conn, int(row["sample_id"]), policy_version, plan
+                    conn, sample_id, policy_version, plan
                 )
-            evaluated += 1
+                evaluated += 1
+                computed += 1
+                if computed % 250 == 0:
+                    conn.commit()
         return {
             "policy_version": policy_version,
             "eligible": len(rows),
             "evaluated": evaluated,
+            "computed": computed,
+            "cached": cached,
             "waiting": waiting,
             "invalid_gap": invalid_gap,
         }

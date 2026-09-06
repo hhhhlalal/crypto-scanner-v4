@@ -137,7 +137,7 @@ python main.py
 Bản vá giao diện paper hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.3-portfolio-guard
+Crypto Scanner 4.0.0-alpha.4-risk-exit-lab
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -767,6 +767,7 @@ python learning_cli.py paper-trades --limit 20
 python learning_cli.py paper-trades --side LONG --status OPEN
 python learning_cli.py paper-events PAPER_TRADE_ID_HERE
 python learning_cli.py training-jobs --limit 20
+python learning_cli.py policy-lab --latest
 ```
 
 `main.py` in một **PAPER SNAPSHOT** ngay khi khởi động, trước khi bắt đầu quét
@@ -886,3 +887,35 @@ Balance chỉ thay đổi khi lệnh đóng; equity = balance + PnL chưa chốt
 không hồi tố các lệnh đã đóng trước khi cài v3.7, nhưng vị thế đang mở được
 nhận vào account ở chu kỳ đồng bộ kế tiếp. Muốn bắt đầu một ledger mới mà
 không xóa lịch sử, chỉ cần đổi `PAPER_ACCOUNT_ID`.
+
+Từ alpha.4, giới hạn `1%/lệnh` còn nằm bên trong hai trần danh mục:
+
+```dotenv
+PAPER_ACCOUNT_MAX_TOTAL_OPEN_RISK_PCT=4
+PAPER_ACCOUNT_MAX_SAME_SIDE_OPEN_RISK_PCT=3
+```
+
+Ví dụ account 100 USDT chỉ cho tổng loss-at-stop đang mở tối đa 4 USDT và
+tối đa 3 USDT cho riêng LONG hoặc SHORT. Nếu chỉ còn 0.35 USDT risk, lệnh mới
+được thu nhỏ xuống 0.35 USDT; nếu không còn, setup vẫn đi hết lifecycle để tạo
+dữ liệu học nhưng account ghi `BLOCKED_PORTFOLIO_RISK`. Dashboard hiển thị rõ
+`ĐÃ CẤP VỐN`, `ĐÃ THU NHỎ` hoặc `KHÔNG CẤP VỐN`.
+
+### 11.8. Exit Policy Lab — kiểm định TP/SL ngoài mẫu
+
+Lab giải quyết riêng bài toán “đúng hướng nhưng chưa tới TP đã quay lại SL”.
+Nó replay ba candidate cố định (TP theo R, partial TP, break-even và time-stop)
+trên cùng dữ liệu point-in-time. Candidate chỉ được chọn trên đoạn research;
+purge gap bằng toàn bộ horizon ngăn chồng outcome, sau đó mới đánh giá đúng
+candidate đã chọn trên holdout mới hơn.
+
+```powershell
+python learning_cli.py policy-lab
+python learning_cli.py policy-lab --latest
+```
+
+Kết quả `candidate_ready` chỉ là đề xuất đưa sang paper-validation. Lab không
+tự sửa `TRADE_LIFECYCLE`, không tự thay TP/SL đang chạy và không đặt lệnh thật.
+Nếu chưa đủ 100 lệnh đã fill, nó trả `insufficient_data` và không replay hàng
+loạt candidate. Daily learning job tự chạy bước này và dashboard có khối
+`EXIT POLICY LAB · RESEARCH ONLY` để xem delta expectancy trên holdout.

@@ -532,16 +532,32 @@ class StoreOutcomeTests(unittest.TestCase):
         ] + [[101, 101.3, 100.5, 101.1, 10] for _ in range(10)]
         self._write_sample(rows)
         self.store.resolve_pending(horizon_bars=12, barrier_atr=1.0)
-        first = self.store.replay_plan_policy(12)
-        second = self.store.replay_plan_policy(12)
+        # resolve_pending đã cache policy live. Dùng một version research mới
+        # để kiểm tra đúng hai nhánh: lần đầu compute, lần sau cache.
+        replay_policy = replace(
+            TRADE_LIFECYCLE,
+            policy_version="test-replay-policy-v2",
+        )
+        first = self.store.replay_plan_policy(12, policy=replay_policy)
+        second = self.store.replay_plan_policy(12, policy=replay_policy)
         self.assertEqual(first["evaluated"], 1)
         self.assertEqual(second["evaluated"], 1)
+        self.assertEqual(first["computed"], 1)
+        self.assertEqual(second["computed"], 0)
+        self.assertEqual(second["cached"], 1)
         with self.store._connect() as conn:
             count = conn.execute(
                 "SELECT COUNT(*) AS n FROM plan_evaluations"
             ).fetchone()["n"]
-        self.assertEqual(count, 1)
-        self.assertEqual(len(self.store.load_plan_outcomes()), 1)
+        self.assertEqual(count, 2)
+        self.assertEqual(
+            len(
+                self.store.load_plan_outcomes(
+                    plan_policy_version=replay_policy.policy_version
+                )
+            ),
+            1,
+        )
 
 
 class TradeLifecycleTests(unittest.TestCase):
@@ -610,6 +626,24 @@ class TradeLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(result["plan_status"], "SL_AFTER_PARTIAL")
         self.assertAlmostEqual(result["plan_r_multiple"], -0.1, places=6)
+
+    def test_research_policy_can_cap_take_profit_by_r(self):
+        future = self._future([
+            [99.9, 100.2, 99.7, 100.1, 10],
+            [100.1, 101.50, 100.0, 101.3, 10],
+        ])
+        result = simulate_retest_plan(
+            self._row(target=103.5),
+            future,
+            interval_ms=self.interval_ms,
+            policy=self._policy(
+                take_profit_r_cap=1.2,
+                partial_tp_r=0.0,
+                partial_tp_fraction=0.0,
+            ),
+        )
+        self.assertEqual(result["plan_status"], "TP1")
+        self.assertAlmostEqual(result["plan_r_multiple"], 1.2, places=6)
 
     def test_time_stop_closes_stagnant_setup(self):
         future = self._future([
