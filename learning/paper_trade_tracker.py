@@ -762,7 +762,6 @@ class PaperTradeTracker:
                 """,
                 tuple(sorted(ACTIVE_STATUSES)),
             ).fetchall()
-
         counters = Counter()
         transitions: List[Dict[str, Any]] = []
         for trade in trades:
@@ -822,6 +821,7 @@ class PaperTradeTracker:
             counters[f"status:{result.get('plan_status', 'UNKNOWN')}"] += 1
 
         portfolio_update = self.portfolio.sync()
+        intrabar_reconciliation = self._reconcile_intrabar_alerts()
         transitions = self.portfolio.enrich_events(transitions)
         return {
             "evaluated": int(counters["evaluated"]),
@@ -834,6 +834,7 @@ class PaperTradeTracker:
             },
             "transitions": transitions,
             "portfolio": portfolio_update,
+            "intrabar_reconciliation": intrabar_reconciliation,
         }
 
     @staticmethod
@@ -913,8 +914,285 @@ class PaperTradeTracker:
                 updated += 1
         return {"active": len(trades), "updated": updated, "missing": missing}
 
+    def intrabar_watchlist(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Danh sách duy nhất các symbol/timeframe đã fill cần poll nhẹ."""
+        cap = max(
+            1,
+            int(
+                limit
+                if limit is not None
+                else getattr(self.config, "intrabar_alert_max_symbols", 100)
+            ),
+        )
+        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT exchange, symbol, timeframe, MIN(fill_time_ms) AS first_fill_ms
+                FROM paper_trades
+                WHERE status IN ({placeholders}) AND fill_time_ms IS NOT NULL
+                GROUP BY exchange, symbol, timeframe
+                ORDER BY first_fill_ms, symbol
+                LIMIT ?
+                """,
+                (*sorted(OPEN_STATUSES), cap),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _intrabar_key(symbol: Any, timeframe: Any) -> tuple[str, str]:
+        return str(symbol or "").strip().upper(), str(timeframe or "").lower()
+
+    def record_intrabar_extremes(
+        self,
+        candles: Dict[tuple[str, str], Dict[str, Any]],
+        *,
+        observed_at_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Ghi cảnh báo TP/SL sớm mà tuyệt đối không đổi lifecycle.
+
+        ``candles`` chỉ chứa nến đang hình thành. Mỗi mức/cây nến chỉ ghi một
+        lần nhờ unique key; kết quả mang trạng thái PROVISIONAL cho đến khi
+        replay nến đóng xác nhận bằng ``simulate_retest_plan``.
+        """
+        if not bool(getattr(self.config, "intrabar_alert_enabled", True)):
+            return {"enabled": False, "watched": 0, "alerts": []}
+        observed_ms = int(observed_at_ms if observed_at_ms is not None else _now_ms())
+        normalized: Dict[tuple[str, str], Dict[str, Any]] = {}
+        for key, candle in dict(candles or {}).items():
+            if isinstance(key, tuple) and len(key) == 2:
+                symbol, timeframe = key
+            else:
+                symbol = candle.get("symbol", key)
+                timeframe = candle.get("timeframe", self.config.timeframe)
+            payload = dict(candle or {})
+            normalized[self._intrabar_key(symbol, timeframe)] = payload
+            normalized[
+                self._intrabar_key(_canonical_symbol(symbol), timeframe)
+            ] = payload
+
+        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        alerts: List[Dict[str, Any]] = []
+        watched = 0
+        marks_updated = 0
+        with self.store._connect() as conn:
+            trades = conn.execute(
+                f"""
+                SELECT * FROM paper_trades
+                WHERE status IN ({placeholders}) AND fill_time_ms IS NOT NULL
+                ORDER BY fill_time_ms, paper_trade_id
+                """,
+                tuple(sorted(OPEN_STATUSES)),
+            ).fetchall()
+            for trade in trades:
+                exact_key = self._intrabar_key(trade["symbol"], trade["timeframe"])
+                canonical_key = self._intrabar_key(
+                    _canonical_symbol(trade["symbol"]), trade["timeframe"]
+                )
+                candle = normalized.get(exact_key) or normalized.get(canonical_key)
+                if not candle:
+                    continue
+                candle_open_ms = int(_number(candle.get("open_time_ms"), -1) or -1)
+                high = _number(candle.get("high"))
+                low = _number(candle.get("low"))
+                mark = _number(candle.get("close"))
+                candle_observed_ms = int(
+                    _number(candle.get("observed_at_ms"), observed_ms) or observed_ms
+                )
+                if (
+                    candle_open_ms < 0
+                    or candle_open_ms < int(trade["fill_time_ms"])
+                    or high is None
+                    or low is None
+                    or high < low
+                ):
+                    continue
+                watched += 1
+                if mark is not None and mark > 0:
+                    conn.execute(
+                        """
+                        UPDATE paper_trades
+                        SET live_mark_price=?, live_mark_time_ms=?,
+                            live_mark_source='intrabar_kline'
+                        WHERE paper_trade_id=?
+                        """,
+                        (mark, candle_observed_ms, trade["paper_trade_id"]),
+                    )
+                    marks_updated += 1
+
+                target = float(trade["take_profit_1"])
+                stop = float(
+                    _number(trade["active_stop"], float(trade["stop_loss"]))
+                )
+                if trade["side"] == "LONG":
+                    target_touched, stop_touched = high >= target, low <= stop
+                else:
+                    target_touched, stop_touched = low <= target, high >= stop
+                if not target_touched and not stop_touched:
+                    continue
+                alert_type = (
+                    "BOTH_TOUCH"
+                    if target_touched and stop_touched
+                    else "TP1_TOUCH"
+                    if target_touched
+                    else "STOP_TOUCH"
+                )
+                metadata = {
+                    "provisional": True,
+                    "source": "current_intrabar_kline",
+                    "timeframe": str(trade["timeframe"]),
+                    "target": target,
+                    "active_stop": stop,
+                    "message": (
+                        "Cả TP1 và stop cùng nằm trong biên nến; chưa biết thứ tự."
+                        if alert_type == "BOTH_TOUCH"
+                        else "Chờ nến đóng để xác nhận outcome chính thức."
+                    ),
+                }
+                before = conn.total_changes
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO paper_intrabar_alerts(
+                        paper_trade_id, alert_type, candle_open_ms,
+                        observed_at_ms, high, low, mark_price, state,
+                        metadata_json, created_at_ms, updated_at_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PROVISIONAL', ?, ?, ?)
+                    """,
+                    (
+                        trade["paper_trade_id"],
+                        alert_type,
+                        candle_open_ms,
+                        candle_observed_ms,
+                        high,
+                        low,
+                        mark,
+                        json.dumps(metadata, sort_keys=True, separators=(",", ":")),
+                        observed_ms,
+                        observed_ms,
+                    ),
+                )
+                if conn.total_changes == before:
+                    continue
+                event_type = {
+                    "TP1_TOUCH": "INTRABAR_TP1_TOUCH",
+                    "STOP_TOUCH": "INTRABAR_STOP_TOUCH",
+                    "BOTH_TOUCH": "INTRABAR_BOTH_TOUCH",
+                }[alert_type]
+                alerts.append(
+                    {
+                        "paper_trade_id": str(trade["paper_trade_id"]),
+                        "symbol": str(trade["symbol"]),
+                        "side": str(trade["side"]),
+                        "status": str(trade["status"]),
+                        "event_type": event_type,
+                        "alert_type": alert_type,
+                        "event_time_ms": candle_observed_ms,
+                        "candle_open_ms": candle_open_ms,
+                        "price": mark,
+                        "high": high,
+                        "low": low,
+                        "take_profit_1": target,
+                        "active_stop": stop,
+                        "state": "PROVISIONAL",
+                        "provisional": True,
+                        "metadata": metadata,
+                    }
+                )
+        return {
+            "enabled": True,
+            "watched": watched,
+            "marks_updated": marks_updated,
+            "alerts_created": len(alerts),
+            "alerts": alerts,
+        }
+
+    def _reconcile_intrabar_alerts(self) -> Dict[str, int]:
+        """Đóng nhãn cảnh báo tạm thời sau outcome nến đóng của tracker."""
+        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        confirmed = 0
+        invalidated = 0
+        now_ms = _now_ms()
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT a.alert_id, a.alert_type, t.status, t.exit_time_ms
+                FROM paper_intrabar_alerts AS a
+                JOIN paper_trades AS t ON t.paper_trade_id=a.paper_trade_id
+                WHERE a.state='PROVISIONAL' AND t.status NOT IN ({placeholders})
+                """,
+                tuple(sorted(OPEN_STATUSES)),
+            ).fetchall()
+            for row in rows:
+                status = str(row["status"])
+                alert_type = str(row["alert_type"])
+                is_target = status in TP_STATUSES
+                is_stop = status in (SL_STATUSES | BREAKEVEN_STATUSES)
+                matches = (
+                    (alert_type == "TP1_TOUCH" and is_target)
+                    or (alert_type == "STOP_TOUCH" and is_stop)
+                    or (alert_type == "BOTH_TOUCH" and (is_target or is_stop))
+                )
+                state = "CONFIRMED" if matches else "INVALIDATED"
+                conn.execute(
+                    """
+                    UPDATE paper_intrabar_alerts
+                    SET state=?, resolved_at_ms=?, resolution_event_type=?,
+                        updated_at_ms=?
+                    WHERE alert_id=? AND state='PROVISIONAL'
+                    """,
+                    (
+                        state,
+                        int(row["exit_time_ms"] or now_ms),
+                        status,
+                        now_ms,
+                        int(row["alert_id"]),
+                    ),
+                )
+                if matches:
+                    confirmed += 1
+                else:
+                    invalidated += 1
+        return {"confirmed": confirmed, "invalidated": invalidated}
+
+    def intrabar_alerts(
+        self, *, limit: int = 20, paper_trade_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        where = "WHERE a.paper_trade_id=?" if paper_trade_id else ""
+        params: List[Any] = [paper_trade_id] if paper_trade_id else []
+        params.append(max(1, min(200, int(limit))))
+        with self.store._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT a.*, t.symbol, t.side, t.status
+                FROM paper_intrabar_alerts AS a
+                JOIN paper_trades AS t ON t.paper_trade_id=a.paper_trade_id
+                {where}
+                ORDER BY a.observed_at_ms DESC, a.alert_id DESC LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        output: List[Dict[str, Any]] = []
+        for row in rows:
+            record = dict(row)
+            record["event_type"] = {
+                "TP1_TOUCH": "INTRABAR_TP1_TOUCH",
+                "STOP_TOUCH": "INTRABAR_STOP_TOUCH",
+                "BOTH_TOUCH": "INTRABAR_BOTH_TOUCH",
+            }.get(str(record.get("alert_type")), "INTRABAR_TOUCH")
+            record["event_time_ms"] = record["observed_at_ms"]
+            record["event_time_utc"] = _iso_ms(record["observed_at_ms"])
+            record["price"] = record.get("mark_price")
+            record["provisional"] = record.get("state") == "PROVISIONAL"
+            try:
+                record["metadata"] = json.loads(record.pop("metadata_json"))
+            except (TypeError, json.JSONDecodeError):
+                record["metadata"] = {}
+            output.append(record)
+        return output
+
     def recent_events(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Các mốc lifecycle gần nhất của mọi paper trade, mới nhất trước."""
+        safe_limit = max(1, min(100, int(limit)))
         with self.store._connect() as conn:
             rows = conn.execute(
                 """
@@ -929,15 +1207,18 @@ class PaperTradeTracker:
                 ORDER BY e.event_time_ms DESC, e.event_id DESC
                 LIMIT ?
                 """,
-                (max(1, min(100, int(limit))),),
+                (safe_limit,),
             ).fetchall()
-        return [
+        lifecycle = [
             {
                 **dict(row),
                 "event_time_utc": _iso_ms(row["event_time_ms"]),
             }
             for row in rows
         ]
+        combined = [*lifecycle, *self.intrabar_alerts(limit=safe_limit)]
+        combined.sort(key=lambda item: int(item.get("event_time_ms") or 0), reverse=True)
+        return combined[:safe_limit]
 
     def active_board(
         self,
@@ -988,6 +1269,33 @@ class PaperTradeTracker:
                 """,
                 tuple(sorted(ACTIVE_STATUSES)),
             ).fetchall()
+            latest_alert_rows = conn.execute(
+                """
+                SELECT a.*
+                FROM paper_intrabar_alerts AS a
+                JOIN (
+                    SELECT paper_trade_id, MAX(alert_id) AS max_alert_id
+                    FROM paper_intrabar_alerts GROUP BY paper_trade_id
+                ) AS latest ON latest.max_alert_id=a.alert_id
+                """
+            ).fetchall()
+
+        latest_alert_by_trade: Dict[str, Dict[str, Any]] = {}
+        for alert_row in latest_alert_rows:
+            alert = dict(alert_row)
+            alert["event_type"] = {
+                "TP1_TOUCH": "INTRABAR_TP1_TOUCH",
+                "STOP_TOUCH": "INTRABAR_STOP_TOUCH",
+                "BOTH_TOUCH": "INTRABAR_BOTH_TOUCH",
+            }.get(str(alert.get("alert_type")), "INTRABAR_TOUCH")
+            alert["event_time_ms"] = alert["observed_at_ms"]
+            alert["event_time_utc"] = _iso_ms(alert["observed_at_ms"])
+            alert["provisional"] = alert.get("state") == "PROVISIONAL"
+            try:
+                alert["metadata"] = json.loads(alert.pop("metadata_json"))
+            except (TypeError, json.JSONDecodeError):
+                alert["metadata"] = {}
+            latest_alert_by_trade[str(alert["paper_trade_id"])] = alert
 
         waiting: List[Dict[str, Any]] = []
         positions: List[Dict[str, Any]] = []
@@ -1060,6 +1368,32 @@ class PaperTradeTracker:
                 else:
                     distance_pct = (mark - entry_high) / mark * 100.0
                     zone_position = "ABOVE_ZONE"
+                mark_stale = bool(common["mark_stale"])
+                persisted_status = str(row["status"])
+                if persisted_status == "WAIT_CONFIRMATION":
+                    entry_stage = "WAIT_CONFIRMATION"
+                    entry_stage_label = "ĐÃ CHẠM · CHỜ XÁC NHẬN"
+                    entry_stage_detail = (
+                        "Nến đóng đã chạm vùng; chưa khớp, đang chờ nến xác nhận."
+                    )
+                elif zone_position == "IN_ZONE" and mark_stale:
+                    entry_stage = "STALE_MARK_IN_ZONE"
+                    entry_stage_label = "GIÁ CŨ TRONG VÙNG"
+                    entry_stage_detail = (
+                        "Giá quan sát đã cũ; cần scanner cập nhật, chưa thể xác nhận khớp."
+                    )
+                elif zone_position == "IN_ZONE":
+                    entry_stage = "LIVE_TOUCH_PENDING_CLOSE"
+                    entry_stage_label = "LIVE CHẠM · CHỜ NẾN ĐÓNG"
+                    entry_stage_detail = (
+                        "Giá live đang trong vùng; chưa khớp cho tới khi nến đóng xác nhận."
+                    )
+                else:
+                    entry_stage = "WAIT_ENTRY"
+                    entry_stage_label = "CHỜ ENTRY"
+                    entry_stage_detail = (
+                        "Giá chưa vào vùng entry; chưa có fill paper."
+                    )
                 wait_bars = int(row["wait_bars"] or 0)
                 waiting.append({
                     **common,
@@ -1072,6 +1406,14 @@ class PaperTradeTracker:
                     "entry_bars_remaining": max(0, int(row["entry_expiry_bars"]) - wait_bars),
                     "entry_distance_pct": round(distance_pct, 4),
                     "entry_zone_position": zone_position,
+                    # Ba tầng trạng thái tách biệt để UI không đánh đồng
+                    # quan sát intrabar với một fill đã được xác nhận causal.
+                    "entry_stage": entry_stage,
+                    "entry_stage_label": entry_stage_label,
+                    "entry_stage_detail": entry_stage_detail,
+                    "live_in_entry_zone": zone_position == "IN_ZONE",
+                    "entry_touch_confirmed": persisted_status == "WAIT_CONFIRMATION",
+                    "entry_fill_confirmed": False,
                 })
                 continue
 
@@ -1104,6 +1446,9 @@ class PaperTradeTracker:
             funding_rate = _number(row["funding_rate"])
             positions.append({
                 **common,
+                "latest_intrabar_alert": latest_alert_by_trade.get(
+                    str(row["paper_trade_id"])
+                ),
                 "entry_price": entry,
                 "stop_loss": float(row["stop_loss"]),
                 "active_stop": active_stop,
@@ -1126,7 +1471,12 @@ class PaperTradeTracker:
 
         waiting.sort(
             key=lambda item: (
-                0 if item["entry_zone_position"] == "IN_ZONE" else 1,
+                {
+                    "WAIT_CONFIRMATION": 0,
+                    "LIVE_TOUCH_PENDING_CLOSE": 1,
+                    "STALE_MARK_IN_ZONE": 2,
+                    "WAIT_ENTRY": 3,
+                }.get(str(item.get("entry_stage")), 4),
                 item["entry_distance_pct"],
                 -item["signal_time_ms"],
             )
@@ -1161,6 +1511,15 @@ class PaperTradeTracker:
             "generated_at_ms": generated_ms,
             "generated_at_utc": _iso_ms(generated_ms),
             "waiting_total": len(waiting),
+            "waiting_confirmation_total": sum(
+                item["entry_stage"] == "WAIT_CONFIRMATION" for item in waiting
+            ),
+            "waiting_live_touch_total": sum(
+                item["entry_stage"] == "LIVE_TOUCH_PENDING_CLOSE" for item in waiting
+            ),
+            "waiting_stale_in_zone_total": sum(
+                item["entry_stage"] == "STALE_MARK_IN_ZONE" for item in waiting
+            ),
             "long_open_total": len(longs),
             "short_open_total": len(shorts),
             "profitable_open": sum(value > 0 for value in pnl_values),
@@ -1216,6 +1575,15 @@ class PaperTradeTracker:
             event_count = int(
                 conn.execute("SELECT COUNT(*) AS n FROM paper_trade_events").fetchone()["n"]
             )
+            intrabar_states = {
+                str(row["state"]): int(row["n"])
+                for row in conn.execute(
+                    """
+                    SELECT state, COUNT(*) AS n FROM paper_intrabar_alerts
+                    GROUP BY state
+                    """
+                ).fetchall()
+            }
 
         statuses = Counter(str(row["status"]) for row in rows)
         filled = [row for row in rows if row["fill_time_ms"] is not None]
@@ -1234,6 +1602,7 @@ class PaperTradeTracker:
             "policy_version": str(self.policy.policy_version),
             "plans_total": len(rows),
             "events_total": event_count,
+            "intrabar_alerts": intrabar_states,
             "active": sum(row["status"] in ACTIVE_STATUSES for row in rows),
             "waiting_entry": statuses["WAIT_ENTRY"] + statuses["WAIT_CONFIRMATION"],
             "open": statuses["OPEN"] + statuses["PARTIAL_OPEN"],
@@ -1328,4 +1697,8 @@ class PaperTradeTracker:
             except (TypeError, json.JSONDecodeError):
                 record["metadata"] = {}
             output.append(record)
+        output.extend(
+            self.intrabar_alerts(limit=200, paper_trade_id=paper_trade_id)
+        )
+        output.sort(key=lambda item: int(item.get("event_time_ms") or 0))
         return output

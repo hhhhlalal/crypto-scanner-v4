@@ -474,6 +474,83 @@ class DataCollector:
                 log.debug(f"[{symbol}][{timeframe}] Lỗi fetch OHLCV: {e}")
                 return None
 
+    async def fetch_intrabar_candles(
+        self,
+        watchlist: List[Dict[str, Any]],
+        *,
+        as_of_ms: Optional[int] = None,
+    ) -> Dict[Tuple[str, str], Dict[str, Any]]:
+        """Lấy duy nhất nến đang chạy cho các paper position đã OPEN.
+
+        Luồng này cố ý tách khỏi OHLCV cache/quality gate vì nến chưa đóng chỉ
+        được dùng để cảnh báo chạm TP/SL sớm. Nó không bao giờ được đưa vào TA,
+        xác nhận entry, backtest hay nhãn training.
+        """
+        if not watchlist:
+            return {}
+        cutoff_ms = int(as_of_ms) if as_of_ms is not None else await self.get_server_time_ms()
+
+        async def _one(item: Dict[str, Any]):
+            symbol = str(item.get("symbol") or "").strip()
+            timeframe = str(item.get("timeframe") or "").strip().lower()
+            if not symbol or not timeframe:
+                return None
+            try:
+                interval_ms = timeframe_to_milliseconds(timeframe)
+                async with self._limiter:
+                    raw = await self.exchange.fetch_ohlcv(
+                        symbol, timeframe=timeframe, limit=2
+                    )
+                if not raw:
+                    return None
+                candle = raw[-1]
+                if len(candle) < 6:
+                    return None
+                open_ms = int(candle[0])
+                # Endpoint có thể trả cây vừa đóng nếu cây mới chưa được tạo.
+                # Chỉ chấp nhận đúng một current candle đang hình thành.
+                if open_ms > cutoff_ms + DATA_QUALITY.alignment_tolerance_ms:
+                    return None
+                if open_ms + interval_ms <= cutoff_ms - DATA_QUALITY.candle_close_grace_ms:
+                    return None
+                open_price, high, low, close, volume = (
+                    self._optional_float(value) for value in candle[1:6]
+                )
+                if (
+                    open_price is None
+                    or high is None
+                    or low is None
+                    or close is None
+                    or volume is None
+                    or min(open_price, high, low, close) <= 0
+                    or volume < 0
+                    or high < max(open_price, close, low)
+                    or low > min(open_price, close, high)
+                ):
+                    return None
+                return (
+                    (symbol.upper(), timeframe),
+                    {
+                        "symbol": symbol.upper(),
+                        "timeframe": timeframe,
+                        "open_time_ms": open_ms,
+                        "observed_at_ms": cutoff_ms,
+                        "open": open_price,
+                        "high": high,
+                        "low": low,
+                        "close": close,
+                        "volume": volume,
+                        "closed": False,
+                        "purpose": "provisional_tp_sl_alert_only",
+                    },
+                )
+            except Exception as exc:
+                log.debug(f"[{symbol}][{timeframe}] Intrabar paper poll lỗi: {exc}")
+                return None
+
+        results = await asyncio.gather(*(_one(item) for item in watchlist))
+        return {key: payload for result in results if result for key, payload in [result]}
+
     async def _fetch_tickers_snapshot(self) -> Dict[str, Dict]:
         """Một bulk request/chu kỳ, có fallback về snapshot gần nhất nếu lỗi."""
         cached = getattr(self, "_latest_tickers", {})

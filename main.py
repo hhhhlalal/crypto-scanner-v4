@@ -29,7 +29,7 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     print(f"Crypto Scanner {APP_VERSION}")
     raise SystemExit(0)
 
-from config import NEWS_MONITOR, PAPER_PORTFOLIO, SCANNER
+from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, TRAINING_APP
 from learning.paper_dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
@@ -51,6 +51,10 @@ def _print_version_banner() -> None:
     log.info(
         "Dashboard riêng: python paper_board.py --watch | "
         "Tài sản: python paper_account.py --watch"
+    )
+    log.info(
+        "Training App: python training_app.py | "
+        f"http://{TRAINING_APP.host}:{TRAINING_APP.port}"
     )
     log.info("#" * 100)
 
@@ -95,6 +99,48 @@ async def _run_news_monitor_loop(monitor: NewsMonitor, ntfy: NtfyNotifier, stop_
     log.info("News monitor đã dừng")
 
 
+async def _run_paper_intrabar_loop(
+    scanner: ScannerCore, ntfy: NtfyNotifier, stop_event: asyncio.Event
+) -> None:
+    """Cảnh báo TP/SL sớm cho trade OPEN; không xác nhận outcome/entry."""
+    interval = int(PAPER_TRACKER.intrabar_alert_interval_seconds)
+    log.info(
+        f"Paper intrabar monitor bắt đầu (poll mỗi {interval}s; "
+        "chỉ cảnh báo tạm thời TP/SL)"
+    )
+    while not stop_event.is_set():
+        try:
+            tracker = scanner.learning.paper_tracker if scanner.learning else None
+            if tracker is not None:
+                watchlist = await asyncio.to_thread(
+                    tracker.intrabar_watchlist,
+                    PAPER_TRACKER.intrabar_alert_max_symbols,
+                )
+                if watchlist:
+                    candles = await scanner.collector.fetch_intrabar_candles(watchlist)
+                    result = await asyncio.to_thread(
+                        tracker.record_intrabar_extremes, candles
+                    )
+                    alerts = list(result.get("alerts") or [])
+                    if alerts:
+                        alerts = await asyncio.to_thread(
+                            tracker.portfolio.enrich_events, alerts
+                        )
+                        await ntfy.send_intrabar_alerts(alerts)
+                        log.warning(
+                            f"Paper intrabar: {len(alerts)} cảnh báo mới "
+                            "(PROVISIONAL, chờ nến đóng)"
+                        )
+        except Exception as exc:  # một lượt poll lỗi không dừng scanner
+            log.exception(f"Paper intrabar monitor lỗi trong 1 lượt poll: {exc}")
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval)
+        except asyncio.TimeoutError:
+            pass
+    log.info("Paper intrabar monitor đã dừng")
+
+
 async def run_forever() -> None:
     scanner = ScannerCore()
     ntfy = NtfyNotifier()
@@ -123,6 +169,7 @@ async def run_forever() -> None:
     # Chỉ bật breaking monitor SAU báo cáo đầy đủ đầu tiên để notification
     # đầu tiên khi app khởi động luôn là "1 • Tin tức thị trường".
     news_monitor_task = None
+    intrabar_task = None
     learning_task = None
     first_cycle = True
 
@@ -147,8 +194,8 @@ async def run_forever() -> None:
                 await ntfy.send_paper_updates(cycle)
                 _print_summary(cycle)
 
-                # Training chạy nền, tối đa một task; LightGBM không được
-                # chặn vòng quét tín hiệu tiếp theo.
+                # Scheduler được hỏi ở nền sau mỗi vòng nhưng SQLite chỉ
+                # claim đúng một slot/ngày; LightGBM không chặn vòng quét.
                 if learning_task is not None and learning_task.done():
                     await learning_task
                     learning_task = None
@@ -157,6 +204,14 @@ async def run_forever() -> None:
                 if NEWS_MONITOR.enabled and news_monitor_task is None:
                     news_monitor_task = asyncio.create_task(
                         _run_news_monitor_loop(news_monitor, ntfy, stop_event)
+                    )
+                if (
+                    PAPER_TRACKER.intrabar_alert_enabled
+                    and scanner.learning is not None
+                    and intrabar_task is None
+                ):
+                    intrabar_task = asyncio.create_task(
+                        _run_paper_intrabar_loop(scanner, ntfy, stop_event)
                     )
             except Exception as e:  # noqa: BLE001
                 log.exception(f"Chu kỳ quét gặp lỗi không lường trước: {e}")
@@ -173,6 +228,8 @@ async def run_forever() -> None:
         stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
         if news_monitor_task:
             await news_monitor_task
+        if intrabar_task:
+            await intrabar_task
         if learning_task:
             await learning_task
         await news_monitor.close()

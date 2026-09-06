@@ -629,15 +629,18 @@ class ScannerCore:
         return result
 
     async def run_learning_maintenance(self) -> Dict[str, object]:
-        """Train candidate sau khi thông báo đã gửi, tránh làm trễ tín hiệu."""
+        """Chạy daily learning job nền sau khi thông báo đã gửi."""
         if self.learning is None:
             return {"status": "disabled"}
         try:
-            result = await asyncio.to_thread(self.learning.maintenance)
-            if result.get("status") == "trained":
+            result = await asyncio.to_thread(self.learning.scheduled_maintenance)
+            job = dict(result.get("job") or {})
+            job_result = dict(job.get("result") or {})
+            if job_result.get("status") == "trained":
                 log.info(
-                    f"Adaptive learning: run={result.get('run_id')} "
-                    f"promoted={result.get('promoted')} ({result.get('decision_reason')})"
+                    f"Adaptive learning: run={job_result.get('run_id')} "
+                    f"promoted={job_result.get('promoted')} "
+                    f"({job_result.get('decision_reason')})"
                 )
             return result
         except Exception as e:

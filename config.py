@@ -837,6 +837,20 @@ class LearningConfig:
     min_training_days: int = int(os.getenv("LEARNING_MIN_TRAINING_DAYS", "30"))
     min_new_labels: int = int(os.getenv("LEARNING_MIN_NEW_LABELS", "100"))
     retrain_interval_hours: int = int(os.getenv("LEARNING_RETRAIN_HOURS", "24"))
+    # Một job audit/nghiên cứu mỗi ngày. Job vẫn tôn trọng min sample,
+    # min labels mới, cooldown và toàn bộ promotion gate của trainer.
+    daily_maintenance_enabled: bool = os.getenv(
+        "LEARNING_DAILY_MAINTENANCE", "true"
+    ).lower() == "true"
+    daily_maintenance_hour_utc: int = int(
+        os.getenv("LEARNING_DAILY_HOUR_UTC", "0")
+    )
+    daily_maintenance_minute_utc: int = int(
+        os.getenv("LEARNING_DAILY_MINUTE_UTC", "15")
+    )
+    maintenance_stale_hours: int = max(
+        1, int(os.getenv("LEARNING_MAINTENANCE_STALE_HOURS", "2"))
+    )
     active_model_path: str = os.getenv(
         "LEARNING_ACTIVE_MODEL_PATH", "models/lgbm_trend_predictor.txt"
     )
@@ -857,6 +871,10 @@ class LearningConfig:
             raise ValueError("ML_SHORT_THRESHOLD phải nằm trong (0, 0.5)")
         if self.label_horizon_bars < 1 or self.label_barrier_atr <= 0 or self.sample_stride_bars < 1:
             raise ValueError("Cấu hình label horizon/barrier không hợp lệ")
+        if not 0 <= self.daily_maintenance_hour_utc <= 23:
+            raise ValueError("LEARNING_DAILY_HOUR_UTC phải nằm trong [0, 23]")
+        if not 0 <= self.daily_maintenance_minute_utc <= 59:
+            raise ValueError("LEARNING_DAILY_MINUTE_UTC phải nằm trong [0, 59]")
 
 
 # =============================================================================
@@ -883,6 +901,17 @@ class PaperTrackerConfig:
     )
     board_mark_stale_seconds: int = max(
         30, int(os.getenv("PAPER_BOARD_MARK_STALE_SECONDS", "900"))
+    )
+    # Vòng REST nhẹ chỉ đọc high/low của nến ĐANG chạy cho các trade đã OPEN.
+    # Nó chỉ tạo cảnh báo tạm thời; outcome/training vẫn chờ nến đóng.
+    intrabar_alert_enabled: bool = os.getenv(
+        "PAPER_INTRABAR_ALERT_ENABLED", "true"
+    ).lower() == "true"
+    intrabar_alert_interval_seconds: int = max(
+        30, int(os.getenv("PAPER_INTRABAR_ALERT_INTERVAL_SECONDS", "45"))
+    )
+    intrabar_alert_max_symbols: int = max(
+        1, int(os.getenv("PAPER_INTRABAR_ALERT_MAX_SYMBOLS", "100"))
     )
 
     def validate(self) -> None:
@@ -936,6 +965,30 @@ class PaperPortfolioConfig:
     include_existing_closed_trades: bool = os.getenv(
         "PAPER_ACCOUNT_INCLUDE_EXISTING_CLOSED", "false"
     ).lower() == "true"
+    # Trần exposure theo cụm tương quan, tính trên return của nến đã đóng tại
+    # đúng thời điểm fill. Tracker vẫn theo dõi outcome để học; chỉ tài khoản
+    # giả định từ chối cấp vốn nếu cụm đã đủ vị thế.
+    correlation_limit_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_LIMIT_ENABLED", "true"
+    ).lower() == "true"
+    max_correlated_positions: int = max(
+        1, int(os.getenv("PAPER_ACCOUNT_MAX_CORRELATED_POSITIONS", "3"))
+    )
+    correlation_threshold: float = float(
+        os.getenv("PAPER_ACCOUNT_CORRELATION_THRESHOLD", "0.75")
+    )
+    correlation_timeframe: str = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_TIMEFRAME", "1h"
+    ).strip().lower()
+    correlation_lookback_bars: int = max(
+        10, int(os.getenv("PAPER_ACCOUNT_CORRELATION_LOOKBACK_BARS", "72"))
+    )
+    correlation_min_observations: int = max(
+        5, int(os.getenv("PAPER_ACCOUNT_CORRELATION_MIN_OBSERVATIONS", "24"))
+    )
+    correlation_fail_closed: bool = os.getenv(
+        "PAPER_ACCOUNT_CORRELATION_FAIL_CLOSED", "true"
+    ).lower() == "true"
 
     def max_leverage_for(self, symbol: str, exchange_snapshot=None) -> tuple[float, str]:
         base = str(symbol or "").upper().split("/", 1)[0].split(":", 1)[0]
@@ -966,6 +1019,41 @@ class PaperPortfolioConfig:
             )
         if self.fallback_max_leverage < 1 or self.hard_max_leverage < 1:
             raise ValueError("Leverage paper account phải >= 1")
+        if not 0 < self.correlation_threshold <= 1:
+            raise ValueError("PAPER_ACCOUNT_CORRELATION_THRESHOLD phải nằm trong (0, 1]")
+        if self.correlation_min_observations > self.correlation_lookback_bars:
+            raise ValueError(
+                "PAPER_ACCOUNT_CORRELATION_MIN_OBSERVATIONS không được lớn hơn lookback"
+            )
+        from learning.data_quality import timeframe_to_milliseconds
+
+        timeframe_to_milliseconds(self.correlation_timeframe)
+
+
+# =============================================================================
+# 13. TRAINING APP — DASHBOARD LOCAL, KHÔNG ĐẶT LỆNH
+# =============================================================================
+@dataclass(frozen=True)
+class TrainingAppConfig:
+    """Cấu hình dashboard local đọc cùng SQLite với scanner."""
+
+    # Chỉ bind loopback theo mặc định để dữ liệu paper không lộ ra mạng LAN.
+    host: str = os.getenv("TRAINING_APP_HOST", "127.0.0.1").strip()
+    port: int = int(os.getenv("TRAINING_APP_PORT", "8765"))
+    refresh_seconds: float = float(os.getenv("TRAINING_APP_REFRESH_SECONDS", "5"))
+    cache_seconds: float = float(os.getenv("TRAINING_APP_CACHE_SECONDS", "2"))
+
+    def validate(self) -> None:
+        if not self.host:
+            raise ValueError("TRAINING_APP_HOST không được để trống")
+        if not 1 <= self.port <= 65_535:
+            raise ValueError("TRAINING_APP_PORT phải nằm trong 1..65535")
+        if not 1 <= self.refresh_seconds <= 300:
+            raise ValueError("TRAINING_APP_REFRESH_SECONDS phải nằm trong [1, 300]")
+        if not 0 <= self.cache_seconds <= self.refresh_seconds:
+            raise ValueError(
+                "TRAINING_APP_CACHE_SECONDS phải nằm trong [0, refresh_seconds]"
+            )
 
 
 # =============================================================================
@@ -992,6 +1080,7 @@ SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
+TRAINING_APP = TrainingAppConfig()
 
 # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
 TIMEFRAMES.validate()
@@ -999,3 +1088,4 @@ WEIGHTS.validate()
 LEARNING.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()
+TRAINING_APP.validate()

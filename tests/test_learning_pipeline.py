@@ -257,6 +257,40 @@ class FundingCollectorParsingTests(unittest.TestCase):
         self.assertAlmostEqual(context["mark_index_basis_pct"], -0.95238095)
         self.assertAlmostEqual(context["funding_floor_rate"], -0.015)
 
+    def test_intrabar_fetch_returns_only_current_candle_for_open_watchlist(self):
+        now_ms = 1_700_000_300_000
+        current_open_ms = 1_700_000_000_000
+
+        class FakeLimiter:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        class FakeExchange:
+            async def fetch_ohlcv(self, symbol, timeframe, limit):
+                self.request = (symbol, timeframe, limit)
+                return [
+                    [current_open_ms - 900_000, 99, 101, 98, 100, 1_000],
+                    [current_open_ms, 100, 104, 99, 103, 2_000],
+                ]
+
+        collector = DataCollector.__new__(DataCollector)
+        collector.exchange = FakeExchange()
+        collector._limiter = FakeLimiter()
+        result = asyncio.run(
+            collector.fetch_intrabar_candles(
+                [{"symbol": "BTC/USDT", "timeframe": "15m"}],
+                as_of_ms=now_ms,
+            )
+        )
+        candle = result[("BTC/USDT", "15m")]
+        self.assertFalse(candle["closed"])
+        self.assertEqual(candle["open_time_ms"], current_open_ms)
+        self.assertEqual(candle["purpose"], "provisional_tp_sl_alert_only")
+        self.assertEqual(collector.exchange.request, ("BTC/USDT", "15m", 2))
+
 
 class LearningCliSelectionTests(unittest.TestCase):
     def test_powershell_decimal_suffix_is_recovered_as_daily_timeframe(self):
@@ -913,8 +947,12 @@ class PaperTradeTrackerTests(unittest.TestCase):
         lines = format_paper_board_lines(board)
         rendered = "\n".join(lines)
         self.assertIn("[SETUP ĐANG CHỜ KHỚP ENTRY / XÁC NHẬN]", rendered)
-        self.assertIn("[VỊ THẾ ĐANG LONG]", rendered)
-        self.assertIn("[VỊ THẾ ĐANG SHORT]", rendered)
+        self.assertIn(
+            "[VỊ THẾ PAPER ĐÃ XÁC NHẬN KHỚP / ĐANG CHẠY — LONG & SHORT]",
+            rendered,
+        )
+        self.assertIn("PAPER ĐÃ KHỚP · LONG", rendered)
+        self.assertIn("PAPER ĐÃ KHỚP · SHORT", rendered)
         self.assertIn("PnL +2.00%", rendered)
         self.assertIn("TP/SL chỉ chốt bằng nến đã đóng", rendered)
         self.assertIn("[SỰ KIỆN PAPER GẦN NHẤT", rendered)

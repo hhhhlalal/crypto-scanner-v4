@@ -1,0 +1,552 @@
+"use strict";
+
+const state = {
+  refreshMs: 5000,
+  timer: null,
+  loading: false,
+  auto: true,
+};
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function number(value, digits = 2) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "--";
+  return new Intl.NumberFormat("vi-VN", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(parsed);
+}
+
+function integer(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? new Intl.NumberFormat("vi-VN").format(parsed) : "--";
+}
+
+function money(value, signed = false) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "--";
+  const prefix = signed && parsed > 0 ? "+" : "";
+  return `${prefix}${number(parsed, 2)} USDT`;
+}
+
+function percent(value, digits = 2, signed = false) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "--";
+  const prefix = signed && parsed > 0 ? "+" : "";
+  return `${prefix}${number(parsed, digits)}%`;
+}
+
+function rMultiple(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "--";
+  return `${parsed > 0 ? "+" : ""}${number(parsed, 2)}R`;
+}
+
+function price(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return "--";
+  if (Math.abs(parsed) >= 1000) return number(parsed, 2);
+  if (Math.abs(parsed) >= 1) return number(parsed, 4).replace(/([,.]\d*?)0+$/, "$1").replace(/[,.]$/, "");
+  if (Math.abs(parsed) >= 0.01) return number(parsed, 6).replace(/([,.]\d*?)0+$/, "$1").replace(/[,.]$/, "");
+  return number(parsed, 8).replace(/([,.]\d*?)0+$/, "$1").replace(/[,.]$/, "");
+}
+
+function tone(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed === 0) return "muted";
+  return parsed > 0 ? "positive" : "negative";
+}
+
+function localTime(value) {
+  if (!value) return "--";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "--";
+  return new Intl.DateTimeFormat("vi-VN", {
+    day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).format(date);
+}
+
+function relativeTime(milliseconds) {
+  const parsed = Number(milliseconds);
+  if (!Number.isFinite(parsed)) return "--";
+  const seconds = Math.max(0, Math.round((Date.now() - parsed) / 1000));
+  if (seconds < 60) return `${seconds} giây trước`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} phút trước`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} giờ trước`;
+  return `${Math.floor(seconds / 86400)} ngày trước`;
+}
+
+function symbolName(value) {
+  return String(value || "--").split(":", 1)[0];
+}
+
+function setText(selector, value, className = "") {
+  const node = $(selector);
+  if (!node) return;
+  node.textContent = value;
+  node.classList.remove("positive", "negative", "warning", "muted");
+  if (className) node.classList.add(className);
+}
+
+function emptyRow(columns, message) {
+  return `<tr><td class="empty-cell" colspan="${columns}">${escapeHtml(message)}</td></tr>`;
+}
+
+function renderMetrics(data) {
+  const account = data.account || {};
+  const board = data.board || {};
+  const equity = Number(account.equity_usdt);
+  const totalPnl = Number(account.total_pnl_usdt);
+  const drawdown = Number(account.current_drawdown_pct);
+
+  setText("#metric-equity", money(equity));
+  setText("#metric-equity-note", `Vốn đầu ${money(account.initial_balance_usdt)}`);
+  setText("#metric-pnl", money(totalPnl, true), tone(totalPnl));
+  setText("#metric-return", percent(account.total_return_pct, 2, true), tone(account.total_return_pct));
+  setText("#metric-open", integer(Number(board.long_open_total || 0) + Number(board.short_open_total || 0)));
+  setText("#metric-open-note", `Long ${integer(board.long_open_total || 0)} · Short ${integer(board.short_open_total || 0)}`);
+  setText("#metric-waiting", integer(board.waiting_total || 0));
+  setText(
+    "#metric-waiting-note",
+    `Live chạm (chưa khớp) ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)}`,
+  );
+  setText("#metric-drawdown", percent(drawdown), drawdown < 0 ? "negative" : "muted");
+  setText("#metric-margin", `Margin dùng ${money(account.reserved_margin_usdt)}`);
+}
+
+function renderEquityChart(data) {
+  const account = data.account || {};
+  const history = Array.from(data.history || []).reverse();
+  const values = [Number(account.initial_balance_usdt), ...history.map((row) => Number(row.balance_after_usdt))]
+    .filter(Number.isFinite);
+  const svg = $("#equity-chart");
+  const line = svg.querySelector(".chart-line");
+  const area = svg.querySelector(".chart-area");
+  const empty = $("#equity-chart-empty");
+  if (values.length < 2) {
+    line.setAttribute("d", "");
+    area.setAttribute("d", "");
+    empty.hidden = false;
+    return;
+  }
+  empty.hidden = true;
+  const width = 640;
+  const height = 120;
+  const pad = 8;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = max - min || 1;
+  const points = values.map((value, index) => {
+    const x = pad + (index / Math.max(1, values.length - 1)) * (width - pad * 2);
+    const y = height - pad - ((value - min) / range) * (height - pad * 2);
+    return [x, y];
+  });
+  const path = points.map(([x, y], index) => `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+  line.setAttribute("d", path);
+  area.setAttribute("d", `${path} L${points.at(-1)[0].toFixed(2)},${height} L${points[0][0].toFixed(2)},${height} Z`);
+}
+
+function renderAccount(data) {
+  const account = data.account || {};
+  setText("#account-id", account.account_id || "paper account");
+  setText("#account-balance", money(account.realized_balance_usdt));
+  setText("#account-unrealized", money(account.unrealized_pnl_usdt, true), tone(account.unrealized_pnl_usdt));
+  setText("#account-free", money(account.free_balance_usdt));
+  setText(
+    "#account-discipline",
+    `Risk tại SL ≤ ${percent(account.risk_per_trade_pct)} balance · Margin/lệnh ≤ ${percent(account.max_margin_per_trade_pct)} balance · Cụm corr tối đa ${integer(account.max_correlated_positions || 0)} vị thế · Đã chặn ${integer(account.correlation_blocked_positions || 0)} · Thắng/Thua ${integer(account.winning_positions || 0)}/${integer(account.losing_positions || 0)}`,
+  );
+  renderEquityChart(data);
+}
+
+function renderLearning(data) {
+  const learning = data.learning || {};
+  const model = learning.last_model_run;
+  setText("#health-bars", integer(learning.bars));
+  setText("#health-labeled", `${integer(learning.labeled)} / ${integer(learning.samples)}`);
+  setText("#health-pending", integer(learning.pending));
+  setText("#health-funding", percent(learning.funding_coverage_pct));
+  setText("#health-days", learning.training_days == null ? "--" : `${number(learning.training_days, 1)} ngày`);
+  setText("#health-auc", model?.auc == null ? "--" : number(model.auc, 4));
+  if (!model) {
+    setText("#model-state", "Chưa train", "warning");
+    setText("#model-note", "Chưa có lần train nào được ghi nhận.");
+    return;
+  }
+  const promoted = Boolean(model.promoted);
+  setText("#model-state", promoted ? "Đã promote" : "Candidate", promoted ? "positive" : "warning");
+  const metrics = [
+    `Run ${String(model.run_id || "--").slice(0, 8)}`,
+    `${integer(model.sample_count)} samples`,
+    `AUC ${model.auc == null ? "--" : number(model.auc, 4)}`,
+    `PF ${model.portfolio_profit_factor == null ? "--" : number(model.portfolio_profit_factor, 3)}`,
+    model.decision_reason || "chưa có quyết định",
+  ];
+  setText("#model-note", metrics.join(" · "));
+}
+
+function intrabarAlertView(alert) {
+  if (!alert) return { label: "Chưa chạm", detail: "Theo dõi mỗi 30–60 giây", className: "tag-muted" };
+  const labels = {
+    TP1_TOUCH: "TP1 CHẠM SỚM",
+    STOP_TOUCH: "STOP CHẠM SỚM",
+    BOTH_TOUCH: "TP + STOP CÙNG CHẠM",
+  };
+  const state = String(alert.state || "PROVISIONAL").toUpperCase();
+  const stateLabel = state === "PROVISIONAL" ? "TẠM THỜI" : state === "CONFIRMED" ? "ĐÃ XÁC NHẬN" : "ĐÃ VÔ HIỆU";
+  return {
+    label: labels[String(alert.alert_type || "").toUpperCase()] || "INTRABAR TOUCH",
+    detail: `${stateLabel} · ${relativeTime(alert.observed_at_ms || alert.event_time_ms)}`,
+    className: String(alert.alert_type || "").toUpperCase() === "TP1_TOUCH" ? "tag-success" : "tag-failed",
+  };
+}
+
+function positionRows(items) {
+  if (!items.length) return emptyRow(7, "Chưa có vị thế paper nào đã được nến đóng xác nhận entry.");
+  return items.map((item) => {
+    const side = item.side === "SHORT" ? "SHORT" : "LONG";
+    const pnl = Number(item.pnl_pct);
+    const accountPnl = Number(item.account_unrealized_pnl_usdt);
+    const stale = item.mark_stale ? " · giá cũ" : "";
+    const funded = Boolean(item.account_funded);
+    const gate = item.account_correlation_gate || {};
+    const clusterSize = Number(item.account_correlation_cluster_size);
+    const clusterLimit = Number(gate.max_positions);
+    const clusterNote = Number.isFinite(clusterSize) && Number.isFinite(clusterLimit)
+      ? `Cụm ${integer(clusterSize)}/${integer(clusterLimit)}`
+      : String(item.account_risk_gate_status || "đang đồng bộ");
+    const alert = intrabarAlertView(item.latest_intrabar_alert);
+    const lifecycle = item.status === "PARTIAL_OPEN" ? "PAPER ĐÃ KHỚP · CÒN MỘT PHẦN" : "PAPER ĐÃ KHỚP · ĐANG CHẠY";
+    return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
+      <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small>${integer(item.holding_bars || 0)} nến · ${escapeHtml(item.timeframe || "--")}</small></td>
+      <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span><small class="position-confirmed">${escapeHtml(lifecycle)}</small></td>
+      <td class="number"><strong>${price(item.entry_price)} → ${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${escapeHtml(stale)}</small></td>
+      <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
+      <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
+      <td>${funded
+        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(clusterNote)}</small>`
+        : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
+      </td>
+      <td><span class="tag ${alert.className}">${escapeHtml(alert.label)}</span><small>${escapeHtml(alert.detail)}</small></td>
+    </tr>`;
+  }).join("");
+}
+
+function renderPositions(data) {
+  const board = data.board || {};
+  const items = board.positions || [
+    ...(board.long_positions || []),
+    ...(board.short_positions || []),
+  ];
+  $("#open-positions").innerHTML = positionRows(items);
+  setText("#open-side-summary", `Long ${integer(board.long_open_total || 0)} · Short ${integer(board.short_open_total || 0)}`);
+  setText(
+    "#open-funded-summary",
+    `Tài khoản: cấp vốn ${integer(board.portfolio_allocated_open || 0)} · chỉ theo dõi ${integer(board.portfolio_observation_only_open || 0)}`,
+  );
+}
+
+function renderWaiting(data) {
+  const board = data.board || {};
+  const items = board.waiting || [];
+  setText("#waiting-count", `${integer(board.waiting_total || 0)} setup`);
+  setText(
+    "#waiting-stage-summary",
+    `Live chạm ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)} · Giá cũ ${integer(board.waiting_stale_in_zone_total || 0)}`,
+  );
+  if (!items.length) {
+    $("#waiting-setups").innerHTML = emptyRow(7, "Chưa có setup đang chờ entry.");
+    return;
+  }
+  $("#waiting-setups").innerHTML = items.map((item) => {
+    const inZone = Boolean(item.live_in_entry_zone ?? item.entry_zone_position === "IN_ZONE");
+    const stage = String(item.entry_stage || (inZone ? "LIVE_TOUCH_PENDING_CLOSE" : "WAIT_ENTRY"));
+    const stageClass = stage === "WAIT_CONFIRMATION"
+      ? "tag-confirm"
+      : stage === "LIVE_TOUCH_PENDING_CLOSE"
+        ? "tag-zone"
+        : stage === "STALE_MARK_IN_ZONE"
+          ? "tag-stale"
+          : "tag-wait";
+    const stageLabel = item.entry_stage_label || (inZone ? "LIVE CHẠM · CHỜ NẾN ĐÓNG" : "CHỜ ENTRY");
+    const stageDetail = item.entry_stage_detail || "Chưa có fill paper.";
+    const side = item.side === "SHORT" ? "SHORT" : "LONG";
+    return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
+      <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span> · hạng ${escapeHtml(item.setup_grade || "--")}</small></td>
+      <td><span class="tag ${stageClass}">${escapeHtml(stageLabel)}</span><small>${escapeHtml(stageDetail)}</small></td>
+      <td class="number"><strong>${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${item.mark_stale ? " · giá cũ" : ""}</small></td>
+      <td class="number"><strong>${price(item.entry_low)} – ${price(item.entry_high)}</strong><small>kế hoạch ${price(item.planned_entry)}</small></td>
+      <td class="number ${inZone && !item.mark_stale ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
+      <td>${integer(item.entry_bars_remaining)} nến</td>
+      <td class="number">${item.funding_rate == null ? "--" : percent(Number(item.funding_rate) * 100, 4, true)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function jobStatusLabel(status) {
+  return ({
+    RUNNING: "ĐANG CHẠY",
+    SUCCEEDED: "HOÀN TẤT",
+    SKIPPED: "CHƯA ĐỦ GATE",
+    FAILED: "THẤT BẠI",
+  })[String(status || "").toUpperCase()] || String(status || "--");
+}
+
+function reasonLabel(reason) {
+  return ({
+    not_enough_samples: "chưa đủ sample",
+    not_enough_market_history: "chưa đủ ngày dữ liệu",
+    not_enough_new_labels: "chưa đủ nhãn mới",
+    retrain_cooldown: "đang trong cooldown",
+    auto_train_disabled: "auto-train đang tắt",
+    negative_oos_expectancy: "expectancy OOS âm",
+    all_promotion_gates_passed: "đã vượt mọi promotion gate",
+  })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
+}
+
+function renderAutomation(data) {
+  const automation = data.automation || {};
+  const schedule = automation.schedule || {};
+  const jobs = automation.jobs || [];
+  const latest = schedule.latest_job || jobs[0];
+
+  if (!schedule.enabled) {
+    setText("#schedule-state", "ĐÃ TẮT", "muted");
+    setText("#health-next-job", "Đã tắt", "muted");
+  } else if (schedule.current_job_status === "RUNNING") {
+    setText("#schedule-state", "ĐANG CHẠY", "warning");
+    setText("#health-next-job", "Đang chạy", "warning");
+  } else if (schedule.due_now) {
+    setText("#schedule-state", "ĐẾN HẠN", "warning");
+    setText("#health-next-job", "Chờ main.py nhận job", "warning");
+  } else {
+    setText("#schedule-state", "ĐÃ LÊN LỊCH", "positive");
+    setText("#health-next-job", localTime(schedule.next_run_utc || schedule.next_run_ms));
+  }
+  setText(
+    "#health-last-job",
+    latest ? jobStatusLabel(latest.status) : "Chưa chạy",
+    latest?.status === "FAILED" ? "negative" : latest?.status === "RUNNING" ? "warning" : "muted",
+  );
+  const clock = `${String(schedule.hour_utc ?? 0).padStart(2, "0")}:${String(schedule.minute_utc ?? 0).padStart(2, "0")} UTC`;
+  const latestNote = latest
+    ? `${jobStatusLabel(latest.status)} · ${reasonLabel(latest.model_reason)} · ${relativeTime(latest.started_at_ms)}`
+    : "chưa có job nào trong ledger";
+  setText("#automation-note", `Lịch ${clock} mỗi ngày · ${latestNote}. Main.py là tiến trình nhận job; dashboard chỉ đọc.`);
+
+  if (!jobs.length) {
+    $("#training-jobs").innerHTML = emptyRow(6, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
+    return;
+  }
+  $("#training-jobs").innerHTML = jobs.map((job) => {
+    const status = String(job.status || "").toUpperCase();
+    const statusClass = status === "SUCCEEDED" ? "tag-success" : status === "FAILED" ? "tag-failed" : status === "RUNNING" ? "tag-confirm" : "tag-wait";
+    const model = job.model_status === "trained"
+      ? `${job.model_promoted ? "PROMOTED" : "CANDIDATE"} · ${String(job.model_run_id || "").slice(0, 8)}`
+      : reasonLabel(job.model_reason || job.model_status);
+    const candidate = job.candidate_auc == null
+      ? "--"
+      : `AUC ${number(job.candidate_auc, 4)} · PF ${job.candidate_profit_factor == null ? "--" : number(job.candidate_profit_factor, 3)}`;
+    const active = job.active_backtest_status === "ok"
+      ? `${integer(job.active_oos_trades)} lệnh · PF ${job.active_oos_profit_factor == null ? "--" : number(job.active_oos_profit_factor, 3)}`
+      : reasonLabel(job.active_backtest_status || "chưa có active model");
+    const retest = job.retest_plans == null
+      ? "--"
+      : `${integer(job.retest_plans)} plan · fill ${percent(job.retest_fill_rate_pct)} · TP ${percent(job.retest_tp_rate_pct)}`;
+    return `<tr>
+      <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
+      <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
+      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))}</small></td>
+      <td class="number">${escapeHtml(candidate)}</td>
+      <td class="number">${escapeHtml(active)}</td>
+      <td class="number">${escapeHtml(retest)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function eventLabel(type) {
+  const labels = {
+    SIGNAL_CREATED: "Setup được ghi nhận",
+    ENTRY_TOUCHED: "Đã chạm vùng entry",
+    ENTRY_FILLED: "Entry đã khớp",
+    INTRABAR_TP1_TOUCH: "TP1 chạm intrabar · tạm thời",
+    INTRABAR_STOP_TOUCH: "Stop chạm intrabar · tạm thời",
+    INTRABAR_BOTH_TOUCH: "TP1 và stop cùng chạm · chưa rõ thứ tự",
+    POSITION_BLOCKED_CORRELATION: "Tài khoản chặn cấp vốn do tương quan",
+    PARTIAL_TP: "Đã chốt một phần",
+    TP1: "Đã đạt TP1",
+    SL: "Đã chạm SL",
+    SL_CONSERVATIVE: "Đóng SL bảo thủ",
+    SL_AFTER_PARTIAL: "SL sau chốt một phần",
+    BREAKEVEN: "Đóng hòa vốn",
+    BREAKEVEN_AFTER_PARTIAL: "Hòa vốn sau chốt một phần",
+    NO_FILL_EXPIRED: "Hết hạn, không khớp",
+    NO_CONFIRMATION_EXPIRED: "Hết hạn xác nhận",
+    TIME_STOP: "Đóng do hết thời gian",
+    TIME_STOP_AFTER_PARTIAL: "Time-stop sau chốt một phần",
+  };
+  return labels[String(type || "").toUpperCase()] || String(type || "Sự kiện").replaceAll("_", " ");
+}
+
+function eventItems(events) {
+  if (!events.length) return `<li><strong>Chưa có sự kiện</strong><p>Lifecycle mới sẽ xuất hiện tại đây.</p></li>`;
+  return events.map((event) => {
+    const detail = [
+      event.symbol ? `${symbolName(event.symbol)} ${event.side || ""}` : "",
+      event.price != null ? `giá ${price(event.price)}` : "",
+      event.provisional ? "PROVISIONAL — chờ nến đóng" : "",
+      event.state && event.state !== "PROVISIONAL" ? String(event.state) : "",
+      event.r_multiple != null ? rMultiple(event.r_multiple) : "",
+      event.account_net_pnl_usdt != null ? money(event.account_net_pnl_usdt, true) : "",
+      relativeTime(event.event_time_ms),
+    ].filter(Boolean).join(" · ");
+    return `<li><strong>${escapeHtml(eventLabel(event.event_type))}</strong><p>${escapeHtml(detail)}</p></li>`;
+  }).join("");
+}
+
+function renderEvents(data) {
+  $("#recent-events").innerHTML = eventItems(data.board?.recent_events || []);
+}
+
+function renderPerformance(data) {
+  const tracker = data.tracker || {};
+  setText("#rate-fill", percent(tracker.fill_rate_pct));
+  setText("#rate-tp", percent(tracker.tp_rate_after_fill_pct), Number(tracker.tp_rate_after_fill_pct) >= 50 ? "positive" : "warning");
+  setText("#rate-sl", percent(tracker.sl_rate_after_fill_pct), Number(tracker.sl_rate_after_fill_pct) > 50 ? "negative" : "muted");
+  const infinitePf = tracker.profit_factor_net_r === "inf";
+  setText("#rate-pf", infinitePf ? "∞" : number(tracker.profit_factor_net_r, 3), infinitePf || Number(tracker.profit_factor_net_r) >= 1 ? "positive" : "negative");
+  const long = tracker.by_side?.LONG || {};
+  const short = tracker.by_side?.SHORT || {};
+  setText("#long-performance", `${integer(long.filled)} khớp · TP ${integer(long.tp)} · SL ${integer(long.sl)} · hit ${percent(long.tp_rate_after_fill_pct)}`);
+  setText("#short-performance", `${integer(short.filled)} khớp · TP ${integer(short.tp)} · SL ${integer(short.sl)} · hit ${percent(short.tp_rate_after_fill_pct)}`);
+}
+
+function renderHistory(data) {
+  const rows = data.history || [];
+  setText("#history-count", `${integer(rows.length)} lệnh`);
+  if (!rows.length) {
+    $("#trade-history").innerHTML = emptyRow(8, "Chưa có lệnh paper nào được đóng trong tài khoản này.");
+    return;
+  }
+  $("#trade-history").innerHTML = rows.map((row) => {
+    const pnl = Number(row.net_pnl_usdt);
+    const side = row.side === "SHORT" ? "SHORT" : "LONG";
+    return `<tr data-trade-id="${escapeHtml(row.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(row.symbol))}">
+      <td><strong>${escapeHtml(localTime(row.closed_at_utc || row.closed_at_ms))}</strong><small>${escapeHtml(relativeTime(row.closed_at_ms))}</small></td>
+      <td><strong>${escapeHtml(symbolName(row.symbol))}</strong></td>
+      <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span></td>
+      <td>${escapeHtml(row.tracker_exit_status || "--")}</td>
+      <td class="number">${price(row.entry_price)} → ${price(row.exit_price)}</td>
+      <td class="number ${tone(row.net_r)}">${rMultiple(row.net_r)}</td>
+      <td class="number ${tone(pnl)}"><strong>${money(pnl, true)}</strong></td>
+      <td class="number">${money(row.balance_after_usdt)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function render(data) {
+  renderMetrics(data);
+  renderAccount(data);
+  renderLearning(data);
+  renderPositions(data);
+  renderWaiting(data);
+  renderAutomation(data);
+  renderPerformance(data);
+  renderEvents(data);
+  renderHistory(data);
+  setText("#last-updated", localTime(data.generated_at_utc || data.generated_at_ms));
+  if (Number(data.refresh_seconds) >= 1) state.refreshMs = Number(data.refresh_seconds) * 1000;
+}
+
+function setConnection(mode, text) {
+  const pill = $("#connection-pill");
+  pill.classList.remove("is-live", "is-error", "is-loading");
+  pill.classList.add(`is-${mode}`);
+  pill.querySelector("span").textContent = text;
+}
+
+function schedule() {
+  clearTimeout(state.timer);
+  if (state.auto) state.timer = setTimeout(() => loadDashboard(false), state.refreshMs);
+}
+
+async function loadDashboard(fresh = false) {
+  if (state.loading) return;
+  state.loading = true;
+  setConnection("loading", "Đang cập nhật");
+  $("#refresh-button").disabled = true;
+  try {
+    const response = await fetch(`/api/v1/dashboard${fresh ? "?fresh=1" : ""}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+    const data = await response.json();
+    render(data);
+    $("#error-banner").hidden = true;
+    setConnection("live", "Đang hoạt động");
+    $("#live-region").textContent = "Dashboard đã cập nhật";
+  } catch (error) {
+    const banner = $("#error-banner");
+    banner.textContent = `Không thể cập nhật dashboard: ${error.message}`;
+    banner.hidden = false;
+    setConnection("error", "Mất kết nối");
+  } finally {
+    state.loading = false;
+    $("#refresh-button").disabled = false;
+    schedule();
+  }
+}
+
+async function showTradeEvents(tradeId) {
+  if (!tradeId) return;
+  const dialog = $("#event-dialog");
+  setText("#dialog-title", `Timeline ${tradeId.slice(0, 8)}`);
+  $("#dialog-events").innerHTML = `<li><strong>Đang tải…</strong></li>`;
+  if (!dialog.open) dialog.showModal();
+  try {
+    const response = await fetch(`/api/v1/trades/${encodeURIComponent(tradeId)}/events`, { cache: "no-store" });
+    if (!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    $("#dialog-events").innerHTML = eventItems(data.events || []);
+  } catch (error) {
+    $("#dialog-events").innerHTML = `<li><strong>Không tải được timeline</strong><p>${escapeHtml(error.message)}</p></li>`;
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-trade-id]");
+  if (row) showTradeEvents(row.dataset.tradeId);
+});
+
+document.addEventListener("keydown", (event) => {
+  const row = event.target.closest?.("[data-trade-id]");
+  if (row && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    showTradeEvents(row.dataset.tradeId);
+  }
+});
+
+$("#refresh-button").addEventListener("click", () => loadDashboard(true));
+$("#auto-refresh").addEventListener("change", (event) => {
+  state.auto = event.target.checked;
+  schedule();
+});
+$("#dialog-close").addEventListener("click", () => $("#event-dialog").close());
+$("#event-dialog").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) event.currentTarget.close();
+});
+
+loadDashboard(true);
