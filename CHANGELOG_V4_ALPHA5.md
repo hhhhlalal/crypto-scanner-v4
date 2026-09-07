@@ -83,6 +83,14 @@ Chuỗi phiên bản đúng là:
 Crypto Scanner 4.0.0-alpha.5-truth-execution
 ```
 
+### Tương thích Windows
+
+Connection SQLite nay được đóng tường minh sau mọi transaction. Context
+manager mặc định của `sqlite3.Connection` chỉ commit/rollback chứ không đóng
+file handle; Linux có thể che lỗi này, còn Windows báo `WinError 32` khi bộ
+test xóa database tạm. Test regression và CI Windows/Python 3.13 đã được thêm
+để chặn lỗi quay lại.
+
 ## 7. Giới hạn còn chủ ý giữ lại
 
 - Execution snapshot hiện lấy tại lúc phát hiện setup, chưa phải order book tại
