@@ -35,7 +35,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.6-economic-shadow`,
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.7-entry-policy-lab`,
 và phần help phải có `paper-board`, `paper-account`, `policy-lab`,
 `economic-status` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó
 là dấu hiệu đang chạy file cũ hoặc đang đứng nhầm thư mục.
@@ -198,6 +198,18 @@ python learning_cli.py backtest-economic
 
 Kết quả chỉ chạy shadow và được lưu cùng paper trade để forward-validate. Nó
 không lọc/rerank setup, không đổi Entry/TP/SL và không tác động vốn giả định.
+
+Kiểm tra nút thắt entry và candidate research-only:
+
+```powershell
+python learning_cli.py entry-policy-lab
+python learning_cli.py entry-policy-lab --latest
+```
+
+`observed_active` cho biết tỷ lệ không chạm vùng, chạm nhưng không xác nhận và
+đã fill. Dưới 300 outcome terminal hoặc 30 ngày quan sát, lab chỉ chẩn đoán và
+không replay/chọn candidate. Kể cả khi candidate vượt holdout, kết quả vẫn chỉ
+là đề xuất paper; bot không tự đổi quy tắc entry live.
 
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về

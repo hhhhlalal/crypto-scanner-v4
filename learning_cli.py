@@ -5,6 +5,7 @@ Ví dụ:
   python learning_cli.py bootstrap --stride 4
   python learning_cli.py replay-plans
   python learning_cli.py analyze-outcomes
+  python learning_cli.py entry-policy-lab
   python learning_cli.py policy-lab
   python learning_cli.py meta-status
   python learning_cli.py economic-status
@@ -28,6 +29,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
 from app_version import APP_VERSION
 from config import (
+    ENTRY_POLICY_LAB,
     EXCHANGE,
     EXIT_POLICY_LAB,
     LEARNING,
@@ -38,6 +40,7 @@ from config import (
 )
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.data_quality import timeframe_to_milliseconds
+from learning.entry_policy_lab import EntryPolicyLab, load_latest_entry_policy_lab
 from learning.exit_policy_lab import ExitPolicyLab, load_latest_exit_policy_lab
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.store import LearningStore
@@ -332,6 +335,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Chỉ đọc báo cáo lab gần nhất, không chạy replay mới",
     )
+    entry_policy_lab = sub.add_parser(
+        "entry-policy-lab",
+        help=(
+            "Đo no-touch/no-confirmation và kiểm định entry candidate bằng "
+            "research/holdout; không tự áp dụng"
+        ),
+    )
+    entry_policy_lab.add_argument(
+        "--latest",
+        action="store_true",
+        help="Chỉ đọc báo cáo entry lab gần nhất, không chạy replay mới",
+    )
     meta = sub.add_parser(
         "train-meta",
         help="Train bộ lọc chất lượng setup ở chế độ candidate-only",
@@ -492,6 +507,20 @@ def main() -> None:
             )
         else:
             _print(ExitPolicyLab(store).run())
+    elif args.command == "entry-policy-lab":
+        if args.latest:
+            _print(
+                load_latest_entry_policy_lab(store, LEARNING.strategy_version)
+                or {
+                    "status": "not_run",
+                    "lab_version": ENTRY_POLICY_LAB.lab_version,
+                    "recommendation": (
+                        "Chạy: python learning_cli.py entry-policy-lab"
+                    ),
+                }
+            )
+        else:
+            _print(EntryPolicyLab(store).run())
     elif args.command == "train-meta":
         from learning.meta_label import MetaLabelTrainer
 
@@ -597,6 +626,9 @@ def main() -> None:
         payload["funding_series"] = store.list_funding_series()
         payload["paper_tracker"] = PaperTradeTracker(store, PAPER_TRACKER).status()
         payload["economic_shadow"] = EconomicSetupTrainer(store).status()
+        payload["entry_policy_lab"] = load_latest_entry_policy_lab(
+            store, LEARNING.strategy_version
+        )
         _print(payload)
 
 

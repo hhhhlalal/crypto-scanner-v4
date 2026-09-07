@@ -812,6 +812,73 @@ class ExitPolicyLabConfig:
             raise ValueError("EXIT_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR phải >= 0")
 
 
+@dataclass(frozen=True)
+class EntryPolicyLabConfig:
+    """Research-only gate cho các biến thể xác nhận entry.
+
+    Candidate chỉ được chọn trên research và kiểm tra đúng một lần trên
+    holdout có purge gap. Lab không sửa ``TRADE_LIFECYCLE``, không đổi setup
+    live và không được quyền cấp vốn/đặt lệnh.
+    """
+
+    enabled: bool = os.getenv("ENTRY_POLICY_LAB_ENABLED", "true").lower() == "true"
+    lab_version: str = os.getenv(
+        "ENTRY_POLICY_LAB_VERSION", "entry-lab-v1"
+    ).strip()
+    research_fraction: float = float(
+        os.getenv("ENTRY_POLICY_LAB_RESEARCH_FRACTION", "0.70")
+    )
+    min_total_terminal: int = max(
+        100, int(os.getenv("ENTRY_POLICY_LAB_MIN_TOTAL_TERMINAL", "300"))
+    )
+    min_observation_days: float = max(
+        7.0, float(os.getenv("ENTRY_POLICY_LAB_MIN_OBSERVATION_DAYS", "30"))
+    )
+    min_research_terminal: int = max(
+        50, int(os.getenv("ENTRY_POLICY_LAB_MIN_RESEARCH_TERMINAL", "120"))
+    )
+    min_holdout_terminal: int = max(
+        25, int(os.getenv("ENTRY_POLICY_LAB_MIN_HOLDOUT_TERMINAL", "60"))
+    )
+    min_research_filled: int = max(
+        20, int(os.getenv("ENTRY_POLICY_LAB_MIN_RESEARCH_FILLED", "40"))
+    )
+    min_holdout_filled: int = max(
+        10, int(os.getenv("ENTRY_POLICY_LAB_MIN_HOLDOUT_FILLED", "20"))
+    )
+    min_holdout_fill_rate_lift: float = float(
+        os.getenv("ENTRY_POLICY_LAB_MIN_HOLDOUT_FILL_RATE_LIFT", "0.02")
+    )
+    min_holdout_utility_improvement_r: float = float(
+        os.getenv("ENTRY_POLICY_LAB_MIN_HOLDOUT_UTILITY_IMPROVEMENT_R", "0.01")
+    )
+    max_holdout_filled_expectancy_degradation_r: float = max(
+        0.0,
+        float(
+            os.getenv(
+                "ENTRY_POLICY_LAB_MAX_FILLED_EXPECTANCY_DEGRADATION_R", "0.05"
+            )
+        ),
+    )
+    min_holdout_profit_factor: float = float(
+        os.getenv("ENTRY_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR", "1.0")
+    )
+    max_drawdown_worsening_r: float = max(
+        0.0,
+        float(os.getenv("ENTRY_POLICY_LAB_MAX_DRAWDOWN_WORSENING_R", "0.50")),
+    )
+
+    def validate(self) -> None:
+        if not self.lab_version:
+            raise ValueError("ENTRY_POLICY_LAB_VERSION không được để trống")
+        if not 0.5 <= self.research_fraction <= 0.9:
+            raise ValueError(
+                "ENTRY_POLICY_LAB_RESEARCH_FRACTION phải nằm trong [0.5, 0.9]"
+            )
+        if self.min_holdout_profit_factor < 0:
+            raise ValueError("ENTRY_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR phải >= 0")
+
+
 # =============================================================================
 # 9. CẤU HÌNH SCANNER (HIỆU NĂNG / VÒNG QUÉT)
 # =============================================================================
@@ -1287,6 +1354,7 @@ FUNDING = FundingConfig()
 DATA_QUALITY = DataQualityConfig()
 TRADE_LIFECYCLE = TradeLifecycleConfig()
 EXIT_POLICY_LAB = ExitPolicyLabConfig()
+ENTRY_POLICY_LAB = EntryPolicyLabConfig()
 SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
@@ -1300,6 +1368,7 @@ WEIGHTS.validate()
 LEARNING.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
+ENTRY_POLICY_LAB.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()
 TRAINING_APP.validate()

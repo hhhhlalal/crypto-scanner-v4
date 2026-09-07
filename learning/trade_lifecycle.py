@@ -85,6 +85,18 @@ def simulate_retest_plan(
     if not direction:
         return _result("INVALID_PLAN")
 
+    # Field này chỉ được Entry Policy Lab truyền vào. Policy live hiện tại
+    # không có field nên mặc định giữ nguyên tuyệt đối quy tắc cũ: nến phải
+    # đóng đúng hướng và reclaim/reject qua planned entry (midpoint).
+    confirmation_mode = str(
+        getattr(policy, "entry_confirmation_mode", "directional_midpoint")
+    ).strip().lower()
+    if bool(policy.require_retest_confirmation) and confirmation_mode not in {
+        "directional_midpoint",
+        "directional_zone",
+    }:
+        return _result("INVALID_PLAN")
+
     entry_low = float(_value(row, "entry_low"))
     entry_high = float(_value(row, "entry_high"))
     planned_entry = float(
@@ -138,13 +150,12 @@ def simulate_retest_plan(
         if touch_index is None:
             continue
         closes_inside_zone = entry_low <= close <= entry_high
-        confirms = (
-            closes_inside_zone
-            and (
-                close >= planned_entry and close > open_price
-                if side == "LONG"
-                else close <= planned_entry and close < open_price
-            )
+        directional_close = close > open_price if side == "LONG" else close < open_price
+        midpoint_reclaimed = (
+            close >= planned_entry if side == "LONG" else close <= planned_entry
+        )
+        confirms = closes_inside_zone and directional_close and (
+            confirmation_mode == "directional_zone" or midpoint_reclaimed
         )
         if confirms:
             confirmation_index = fill_index = index

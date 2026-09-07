@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from learning.entry_policy_lab import load_latest_entry_policy_lab
 from learning.economic_learning import EconomicSetupTrainer
 from learning.exit_policy_lab import load_latest_exit_policy_lab
 from learning.paper_trade_tracker import PaperTradeTracker
@@ -26,7 +27,7 @@ from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.6"
+API_SCHEMA_VERSION = "4.0-alpha.7"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -156,6 +157,16 @@ class DashboardService:
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
                 "economic_shadow": self.economic_trainer.status(),
+                "entry_policy_lab": load_latest_entry_policy_lab(
+                    self.store,
+                    str(
+                        getattr(
+                            self.learning_config,
+                            "strategy_version",
+                            "unknown-strategy",
+                        )
+                    ),
+                ),
                 "exit_policy_lab": load_latest_exit_policy_lab(
                     self.store,
                     str(
@@ -222,6 +233,10 @@ class DashboardService:
         selected_policy = (
             selected_policy if isinstance(selected_policy, dict) else {}
         )
+        entry_lab = result.get("entry_policy_lab")
+        entry_lab = entry_lab if isinstance(entry_lab, dict) else {}
+        selected_entry = entry_lab.get("selected_candidate")
+        selected_entry = selected_entry if isinstance(selected_entry, dict) else {}
         return {
             "job_id": job.get("job_id"),
             "job_type": job.get("job_type"),
@@ -268,6 +283,14 @@ class DashboardService:
             "policy_lab_candidate": selected_policy.get("name"),
             "policy_lab_holdout_delta_r": _finite(
                 policy_lab.get("holdout_average_net_r_delta")
+            ),
+            "entry_lab_status": entry_lab.get("status"),
+            "entry_lab_candidate": selected_entry.get("name"),
+            "entry_lab_holdout_utility_delta_r": _finite(
+                entry_lab.get("holdout_utility_delta_r_per_setup")
+            ),
+            "entry_lab_holdout_fill_delta": _finite(
+                entry_lab.get("holdout_fill_rate_delta")
             ),
         }
 
