@@ -1,10 +1,12 @@
 import json
+import tempfile
 import types
 import unittest
 
 import pandas as pd
 
 from learning.entry_policy_lab import EntryPolicyLab
+from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
 
@@ -241,6 +243,69 @@ class EntryPolicyLabTests(unittest.TestCase):
         )
         self.assertLess(report["observed_active"]["span_days"], 30)
         self.assertEqual(store.load_bars_calls, 0)
+
+    def test_real_store_loader_and_batched_bar_replay(self):
+        rows = _paper_rows(40)
+        with tempfile.TemporaryDirectory() as directory:
+            store = LearningStore(f"{directory}/learning.db")
+            with store._connect() as conn:
+                for row in rows:
+                    conn.execute(
+                        """
+                        INSERT INTO paper_trades (
+                            paper_trade_id, exchange, symbol, timeframe,
+                            signal_time_ms, strategy_version, policy_version,
+                            tracking_horizon_bars,
+                            require_retest_confirmation, entry_expiry_bars,
+                            confirmation_max_bars, partial_tp_r,
+                            partial_tp_fraction, break_even_trigger_r,
+                            time_stop_bars, time_stop_min_mfe_r, side,
+                            entry_low, entry_high, planned_entry, stop_loss,
+                            take_profit_1, status, gross_r, exit_time_ms,
+                            created_at_ms, updated_at_ms
+                        ) VALUES (
+                            :paper_trade_id, :exchange, :symbol, :timeframe,
+                            :event_time_ms, :strategy_version,
+                            :source_policy_version, :tracking_horizon_bars,
+                            1, 1, 1, 0.8, 0.5, 1.0, 6, 0.3, :side,
+                            :entry_low, :entry_high, :entry_price, :stop_loss,
+                            :take_profit_1, :observed_plan_status,
+                            :observed_plan_r_multiple,
+                            :observed_outcome_time_ms,
+                            :event_time_ms, :event_time_ms
+                        )
+                        """,
+                        row,
+                    )
+                    for bar in _future(int(row["event_time_ms"])):
+                        conn.execute(
+                            """
+                            INSERT INTO bars (
+                                exchange, symbol, timeframe, event_time_ms,
+                                open, high, low, close, volume, ingested_at_ms
+                            ) VALUES (
+                                'binance', 'BTC/USDT', '1h', :event_time_ms,
+                                :open, :high, :low, :close, :volume,
+                                :event_time_ms
+                            )
+                            """,
+                            bar,
+                        )
+
+            loaded = store.load_paper_trade_plans(
+                strategy_version="strategy-v1", policy_version="active-v1"
+            )
+            self.assertEqual(len(loaded), 40)
+            report = self._lab(store, minimum=20).run()
+
+            self.assertEqual(report["status"], "candidate_ready")
+            self.assertEqual(
+                report["selected_candidate"]["name"], "directional_zone"
+            )
+            self.assertEqual(
+                report["selected_candidate"]["research_replay"]["bar_coverage"],
+                1.0,
+            )
 
 
 if __name__ == "__main__":
