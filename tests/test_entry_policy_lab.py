@@ -5,7 +5,7 @@ import unittest
 
 import pandas as pd
 
-from learning.entry_policy_lab import EntryPolicyLab
+from learning.entry_policy_lab import EntryPolicyLab, _diagnostics
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
@@ -178,6 +178,24 @@ def _paper_rows(count=60, *, spacing_ms=86_400_000):
 
 
 class EntryPolicyLabTests(unittest.TestCase):
+    def test_diagnostics_report_both_no_touch_and_confirmation_bottlenecks(self):
+        notes = _diagnostics(
+            {
+                "terminal_plans": 170,
+                "filled": 9,
+                "fill_rate": 9 / 170,
+                "no_touch_rate": 87 / 170,
+                "touched_no_confirmation": 74,
+                "touched_no_confirmation_rate": 74 / 170,
+                "confirmation_rate_after_touch": 9 / 83,
+                "average_net_r": 0.34,
+            }
+        )
+
+        self.assertTrue(any("không chạm vùng entry" in note for note in notes))
+        self.assertTrue(any("Gate xác nhận" in note for note in notes))
+        self.assertTrue(any("Fill dưới 10%" in note for note in notes))
+
     def _lab(self, store, *, minimum=40):
         learning = types.SimpleNamespace(
             strategy_version="strategy-v1",

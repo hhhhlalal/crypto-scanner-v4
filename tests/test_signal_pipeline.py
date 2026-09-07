@@ -2,6 +2,7 @@ import sys
 import time
 import types
 import unittest
+from unittest.mock import patch
 
 import pandas as pd
 
@@ -438,6 +439,31 @@ class FundingAwareSetupTests(unittest.TestCase):
 
 
 class NotificationOrderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ntfy_is_opt_in_and_disabled_mode_never_sends(self):
+        with patch.dict(
+            "os.environ",
+            {"NTFY_ENABLED": "false", "NTFY_TOPIC": "saved-old-topic"},
+        ):
+            notifier = NtfyNotifier()
+
+        calls = []
+
+        async def fake_send(*_args, **_kwargs):
+            calls.append(True)
+            return True
+
+        notifier._send_text = fake_send
+        cycle = types.SimpleNamespace(trade_setups=[], paper_events=[])
+        self.assertFalse(notifier.enabled)
+        self.assertTrue(await notifier.send_report(cycle))
+        self.assertEqual(await notifier.send_setup_updates(cycle), 0)
+        self.assertEqual(await notifier.send_paper_updates(cycle), 0)
+        self.assertEqual(calls, [])
+
+    async def test_explicit_topic_remains_an_intentional_test_opt_in(self):
+        notifier = NtfyNotifier(topic="unit-test-topic")
+        self.assertTrue(notifier.enabled)
+
     async def test_cycle_messages_are_sent_news_then_movers_then_setups(self):
         plan = RetestPlanTests()._signal()
         trade_plan = build_smart_trade_plan("LONG", 102.0, 2.0, {"1h": plan})
