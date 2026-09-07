@@ -212,6 +212,23 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">ENTRY POLICY LAB · RESEARCH ONLY</p>
+            <h2>Kiểm định vùng chờ và điều kiện xác nhận entry</h2>
+          </div>
+          <span id="entry-lab-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>No-touch / chạm nhưng chưa xác nhận</span><strong id="entry-lab-bottleneck">--</strong></div>
+          <div><span>Candidate chọn trên research</span><strong id="entry-lab-candidate">--</strong></div>
+          <div><span>Δ fill-rate trên holdout</span><strong id="entry-lab-fill-delta">--</strong></div>
+          <div><span>Δ net-R / setup trên holdout</span><strong id="entry-lab-utility-delta">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="entry-lab-note">Lab chỉ chẩn đoán và đề xuất; không tự đổi entry live.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">EXIT POLICY LAB · RESEARCH ONLY</p>
             <h2>Kiểm định cách chốt lời và bảo vệ lệnh</h2>
           </div>
@@ -237,7 +254,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th><th>Exit lab</th></tr>
+              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th><th>Entry lab</th><th>Exit lab</th></tr>
             </thead>
             <tbody id="training-jobs"></tbody>
           </table>

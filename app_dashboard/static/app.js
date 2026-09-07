@@ -377,7 +377,62 @@ function reasonLabel(reason) {
     not_enough_new_economic_outcomes: "economic chưa đủ outcome mới",
     economic_retrain_cooldown: "economic đang trong cooldown",
     all_shadow_promotion_gates_passed: "economic đã vượt gate shadow",
+    not_enough_terminal_entry_outcomes: "entry lab chưa đủ outcome terminal",
+    entry_split_too_small_after_purge: "entry lab chưa đủ mẫu sau purge",
+    not_enough_research_entry_fills: "entry lab chưa đủ fill ở research",
+    all_entry_oos_gates_passed: "entry candidate vượt mọi gate holdout",
   })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
+}
+
+function renderEntryPolicyLab(data) {
+  const lab = data.learning?.entry_policy_lab;
+  if (!lab) {
+    setText("#entry-lab-state", "CHƯA CHẠY", "muted");
+    setText("#entry-lab-bottleneck", "--");
+    setText("#entry-lab-candidate", "--");
+    setText("#entry-lab-fill-delta", "--");
+    setText("#entry-lab-utility-delta", "--");
+    setText("#entry-lab-note", "Chạy tự động trong daily job hoặc dùng: python learning_cli.py entry-policy-lab");
+    return;
+  }
+  const status = String(lab.status || "unknown");
+  const ready = status === "candidate_ready";
+  const observed = lab.observed_active || {};
+  const selected = lab.selected_candidate || {};
+  const noTouch = Number(observed.no_touch_rate || 0) * 100;
+  const noConfirm = Number(observed.touched_no_confirmation_rate || 0) * 100;
+  const fillDelta = lab.holdout_fill_rate_delta == null
+    ? null
+    : Number(lab.holdout_fill_rate_delta) * 100;
+  const utilityDelta = lab.holdout_utility_delta_r_per_setup;
+  setText(
+    "#entry-lab-state",
+    ready ? "CANDIDATE ĐẠT OOS" : status === "insufficient_data" ? "CHƯA ĐỦ MẪU" : "GIỮ ENTRY CŨ",
+    ready ? "positive" : status === "insufficient_data" ? "warning" : "muted",
+  );
+  setText(
+    "#entry-lab-bottleneck",
+    `${percent(noTouch)} / ${percent(noConfirm)}`,
+    noTouch + noConfirm >= 70 ? "warning" : "muted",
+  );
+  setText("#entry-lab-candidate", selected.name || "Chưa chọn");
+  setText(
+    "#entry-lab-fill-delta",
+    fillDelta == null ? "--" : percent(fillDelta, 2, true),
+    tone(fillDelta),
+  );
+  setText(
+    "#entry-lab-utility-delta",
+    utilityDelta == null
+      ? "--"
+      : `${Number(utilityDelta) >= 0 ? "+" : ""}${number(utilityDelta, 3)}R/setup`,
+    tone(utilityDelta),
+  );
+  const firstDiagnostic = Array.isArray(lab.diagnostics) ? lab.diagnostics[0] : "";
+  setText(
+    "#entry-lab-note",
+    `${lab.recommendation || reasonLabel(lab.decision_reason)}${firstDiagnostic ? ` ${firstDiagnostic}` : ""} Lab không tự thay đổi entry live.`,
+  );
 }
 
 function renderPolicyLab(data) {
@@ -451,7 +506,7 @@ function renderAutomation(data) {
   setText("#automation-note", `Lịch ${clock} mỗi ngày · ${latestNote}. Main.py là tiến trình nhận job; dashboard chỉ đọc.`);
 
   if (!jobs.length) {
-    $("#training-jobs").innerHTML = emptyRow(7, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
+    $("#training-jobs").innerHTML = emptyRow(8, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
     return;
   }
   $("#training-jobs").innerHTML = jobs.map((job) => {
@@ -475,6 +530,9 @@ function renderAutomation(data) {
     const exitLab = job.policy_lab_status
       ? `${String(job.policy_lab_status).replaceAll("_", " ")} · ${job.policy_lab_candidate || "--"}${job.policy_lab_holdout_delta_r == null ? "" : ` · Δ ${number(job.policy_lab_holdout_delta_r, 3)}R`}`
       : "--";
+    const entryLab = job.entry_lab_status
+      ? `${String(job.entry_lab_status).replaceAll("_", " ")} · ${job.entry_lab_candidate || "--"}${job.entry_lab_holdout_fill_delta == null ? "" : ` · fill Δ ${percent(Number(job.entry_lab_holdout_fill_delta) * 100, 2, true)}`}${job.entry_lab_holdout_utility_delta_r == null ? "" : ` · EV Δ ${number(job.entry_lab_holdout_utility_delta_r, 3)}R`}`
+      : "--";
     return `<tr>
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
       <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
@@ -482,6 +540,7 @@ function renderAutomation(data) {
       <td class="number">${escapeHtml(candidate)}</td>
       <td class="number">${escapeHtml(active)}</td>
       <td class="number">${escapeHtml(retest)}</td>
+      <td>${escapeHtml(entryLab)}</td>
       <td>${escapeHtml(exitLab)}</td>
     </tr>`;
   }).join("");
@@ -580,6 +639,7 @@ function render(data) {
   renderPositions(data);
   renderWaiting(data);
   renderPerformance(data);
+  renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);
   renderEvents(data);

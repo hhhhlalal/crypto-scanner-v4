@@ -138,7 +138,7 @@ python main.py
 Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.6-economic-shadow
+Crypto Scanner 4.0.0-alpha.7-entry-policy-lab
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -992,3 +992,27 @@ Alpha.6 cũng audit order book ngay sau khi nến đóng xác nhận entry. Snap
 này đo spread/depth và khả năng fill giả định tại thời điểm bot nhận biết,
 nhưng không hồi tố execution hay PnL của paper account. Xem chi tiết tại
 `CHANGELOG_V4_ALPHA6.md`.
+
+### 11.11. Entry Policy Lab — research-only (alpha.7)
+
+Alpha.7 tách failure của entry thành ba nhóm: giá không chạm vùng, giá đã
+chạm nhưng nến không xác nhận, và lệnh đã fill nhưng net-R không tốt. Lab dùng
+paper plan terminal cùng nến point-in-time trong SQLite để replay ba policy
+cố định: chờ midpoint lâu hơn, xác nhận directional ở bất kỳ vị trí nào trong
+vùng, và touch-only làm trần fill-rate chẩn đoán (không đủ điều kiện được chọn).
+
+Candidate được chọn bằng **net-R trên mỗi setup**, trong đó no-fill bằng 0R,
+trên đoạn research cũ hơn. Sau purge gap bằng toàn bộ tracking horizon, chỉ
+candidate đã chọn mới được mở kết quả holdout. Candidate phải đồng thời tăng
+fill-rate, tăng utility sau phí/funding, giữ expectancy sau fill, profit factor
+và drawdown. Lab không tự đổi entry live, không rerank setup và không tác động
+vốn paper.
+
+```powershell
+python learning_cli.py entry-policy-lab
+python learning_cli.py entry-policy-lab --latest
+```
+
+Mặc định lab chỉ replay candidate khi có ít nhất 300 outcome terminal của đúng
+`STRATEGY_VERSION` và `PLAN_POLICY_VERSION`. Trước ngưỡng đó, lệnh vẫn trả về
+chẩn đoán no-touch/no-confirmation để biết dữ liệu đang thiếu ở đâu.

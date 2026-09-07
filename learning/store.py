@@ -728,6 +728,42 @@ class LearningStore:
         frame.index = pd.to_datetime(frame.pop("event_time_ms"), unit="ms", utc=True)
         return frame
 
+    def load_bar_ranges(
+        self,
+        ranges: Dict[tuple, tuple],
+    ) -> Dict[tuple, List[Dict[str, Any]]]:
+        """Đọc nhiều series/range qua một SQLite connection.
+
+        Entry Policy Lab có thể chứa hàng trăm symbol. Dùng một connection
+        ngắn cho toàn batch tránh chi phí mở/đóng WAL connection theo từng
+        coin, nhưng mỗi query vẫn bám primary-key index của bảng ``bars``.
+        """
+        output: Dict[tuple, List[Dict[str, Any]]] = {}
+        if not ranges:
+            return output
+        with self._connect() as conn:
+            for key, bounds in ranges.items():
+                exchange, symbol, timeframe = key
+                start_ms, end_ms = bounds
+                rows = conn.execute(
+                    """
+                    SELECT event_time_ms, open, high, low, close, volume
+                    FROM bars
+                    WHERE exchange=? AND symbol=? AND timeframe=?
+                      AND event_time_ms>=? AND event_time_ms<=?
+                    ORDER BY event_time_ms
+                    """,
+                    (
+                        str(exchange),
+                        str(symbol),
+                        str(timeframe),
+                        int(start_ms),
+                        int(end_ms),
+                    ),
+                ).fetchall()
+                output[key] = [dict(row) for row in rows]
+        return output
+
     def list_series(self, exchange: Optional[str] = None) -> List[Dict[str, Any]]:
         where, params = ("WHERE exchange=?", [exchange]) if exchange else ("", [])
         with self._connect() as conn:
@@ -1447,6 +1483,78 @@ class LearningStore:
                 else None
             )
         return pd.DataFrame.from_records(records)
+
+    def load_paper_trade_plans(
+        self,
+        *,
+        strategy_version: Optional[str] = None,
+        policy_version: Optional[str] = None,
+        terminal_only: bool = True,
+    ) -> pd.DataFrame:
+        """Nạp snapshot plan paper để replay policy entry research-only.
+
+        Khác ``load_paper_trade_outcomes``, hàm này giữ cả policy snapshot và
+        outcome quan sát dưới prefix ``observed_``. Caller có thể replay cùng
+        một plan bằng nến point-in-time mà không ghi đè sự thật paper đã lưu.
+        """
+        terminal_statuses = (
+            "'TP1', 'SL', 'SL_CONSERVATIVE', 'SL_AFTER_PARTIAL', "
+            "'BREAKEVEN', 'BREAKEVEN_AFTER_PARTIAL', 'TIME_STOP', "
+            "'TIME_STOP_AFTER_PARTIAL', 'OPEN_EXPIRED', "
+            "'OPEN_EXPIRED_PARTIAL', 'NO_FILL_EXPIRED', "
+            "'NO_CONFIRMATION_EXPIRED'"
+        )
+        clauses: List[str] = []
+        params: List[Any] = []
+        if terminal_only:
+            clauses.append(f"status IN ({terminal_statuses})")
+        if strategy_version:
+            clauses.append("strategy_version=?")
+            params.append(strategy_version)
+        if policy_version:
+            clauses.append("policy_version=?")
+            params.append(policy_version)
+        where = "WHERE " + " AND ".join(clauses) if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT paper_trade_id, exchange, symbol, timeframe,
+                       signal_time_ms AS event_time_ms, strategy_version,
+                       policy_version AS source_policy_version,
+                       tracking_horizon_bars, require_retest_confirmation,
+                       entry_expiry_bars, confirmation_max_bars,
+                       partial_tp_r, partial_tp_fraction,
+                       break_even_trigger_r, time_stop_bars,
+                       time_stop_min_mfe_r, side, entry_low, entry_high,
+                       planned_entry AS entry_price, stop_loss, take_profit_1,
+                       take_profit_2, current_price_at_signal AS current_price,
+                       atr_at_signal AS atr, setup_score, setup_grade,
+                       total_score, verdict, feature_json, funding_rate,
+                       funding_rate_mean, funding_interval_hours,
+                       next_funding_time_ms, funding_cost_pct,
+                       funding_adjusted_rr1, mark_index_basis_pct,
+                       status AS observed_plan_status,
+                       gross_r AS observed_plan_r_multiple,
+                       fill_time_ms AS observed_fill_time_ms,
+                       actual_entry_price AS observed_actual_entry_price,
+                       entry_touch_time_ms AS observed_entry_touch_time_ms,
+                       confirmation_time_ms AS observed_confirmation_time_ms,
+                       partial_time_ms AS observed_partial_time_ms,
+                       wait_bars AS observed_wait_bars,
+                       holding_bars AS observed_holding_bars,
+                       mfe_pct AS observed_mfe_pct,
+                       mae_pct AS observed_mae_pct,
+                       mfe_r AS observed_mfe_r, mae_r AS observed_mae_r,
+                       exit_time_ms AS observed_outcome_time_ms,
+                       realized_funding_rate_sum_long AS
+                           observed_realized_funding_rate_sum_long
+                FROM paper_trades
+                {where}
+                ORDER BY signal_time_ms, symbol, paper_trade_id
+                """,
+                params,
+            ).fetchall()
+        return pd.DataFrame.from_records([dict(row) for row in rows])
 
     def label_stats(self, strategy_version: str) -> Dict[str, Optional[int]]:
         """Đếm riêng schema/strategy hiện tại để không train trộn phiên bản."""

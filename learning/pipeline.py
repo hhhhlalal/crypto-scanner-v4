@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from config import EXCHANGE, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.backtest import CostModel, evaluate_retest_plans
+from learning.entry_policy_lab import EntryPolicyLab
 from learning.exit_policy_lab import ExitPolicyLab
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
@@ -35,6 +36,7 @@ class AdaptiveLearningCoordinator:
         self.trainer = AdaptiveTrainer(self.store, config)
         self.meta_trainer = MetaLabelTrainer(self.store, config)
         self.economic_trainer = EconomicSetupTrainer(self.store, config)
+        self.entry_policy_lab = EntryPolicyLab(self.store, config)
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
         self.training_scheduler = DailyTrainingScheduler(
@@ -158,6 +160,16 @@ class AdaptiveLearningCoordinator:
             cost,
             minimum_sample=TRADE_LIFECYCLE.outcome_minimum_sample,
         )
+        try:
+            result["entry_policy_lab"] = self.entry_policy_lab.run()
+        except Exception as exc:  # research tùy chọn không được phá daily job
+            log.exception("Entry Policy Lab lỗi: %s", exc)
+            result["entry_policy_lab"] = {
+                "status": "error",
+                "decision_reason": type(exc).__name__,
+                "advisory_only": True,
+                "auto_applied": False,
+            }
         try:
             result["exit_policy_lab"] = self.exit_policy_lab.run()
         except Exception as exc:  # optional research không được làm hỏng daily job
