@@ -195,7 +195,15 @@ def _combine_terminal_outcomes(
         policy_version=policy_version,
         include_no_fill=True,
     )
-    parts = [frame for frame in (historical, paper) if not frame.empty]
+    # pandas 2.2+ cảnh báo khi concat frame có cột toàn NA vì quy tắc suy luận
+    # dtype sẽ đổi ở phiên bản tương lai. Mỗi nguồn có schema hơi khác nhau;
+    # bỏ riêng các cột không mang một giá trị nào trước khi lấy union vừa giữ
+    # nguyên dữ liệu thật, vừa làm dtype deterministic trên pandas 2.x/3.x.
+    parts = [
+        frame.dropna(axis="columns", how="all")
+        for frame in (historical, paper)
+        if not frame.empty
+    ]
     if not parts:
         return pd.DataFrame()
     raw = pd.concat(parts, ignore_index=True, sort=False)

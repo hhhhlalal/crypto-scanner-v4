@@ -3,7 +3,9 @@ import sys
 import tempfile
 import types
 import unittest
+import warnings
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -216,6 +218,42 @@ class EconomicLearningTests(unittest.TestCase):
         self.assertNotIn("mfe_r", ECONOMIC_FEATURE_ORDER)
         self.assertNotIn("plan_status", ECONOMIC_FEATURE_ORDER)
         self.assertNotIn("fill_time_ms", ECONOMIC_FEATURE_ORDER)
+
+    def test_mixed_outcome_sources_do_not_emit_concat_future_warning(self):
+        historical = pd.DataFrame(
+            {
+                "event_time_ms": [self.start_ms],
+                "outcome_time_ms": [self.start_ms + 3_600_000],
+                "plan_status": ["NO_FILL_EXPIRED"],
+                "outcome_source": ["historical_replay"],
+                "all_na_historical": [None],
+            }
+        )
+        paper = pd.DataFrame(
+            {
+                "event_time_ms": [self.start_ms + 7_200_000],
+                "outcome_time_ms": [self.start_ms + 10_800_000],
+                "plan_status": ["TP1"],
+                "outcome_source": ["paper_tracker"],
+                "paper_value": [1.0],
+            }
+        )
+        with mock.patch.object(
+            self.store, "load_plan_outcomes", return_value=historical
+        ), mock.patch.object(
+            self.store, "load_paper_trade_outcomes", return_value=paper
+        ), warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", FutureWarning)
+            from learning.economic_learning import _combine_terminal_outcomes
+
+            combined = _combine_terminal_outcomes(
+                self.store,
+                strategy_version="economic-strategy-v1",
+                policy_version="economic-policy-v1",
+            )
+        self.assertEqual(len(combined), 2)
+        self.assertNotIn("all_na_historical", combined.columns)
+        self.assertFalse(any(issubclass(item.category, FutureWarning) for item in caught))
 
     def test_shadow_predictor_never_changes_decision_fields(self):
         predictor = EconomicSetupPredictor.__new__(EconomicSetupPredictor)
