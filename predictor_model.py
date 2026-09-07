@@ -121,6 +121,11 @@ class TradePlan:
     liquidity_target_notional: Optional[float] = None
     liquidity_target_basis: Optional[str] = None
     order_book_imbalance: Optional[float] = None
+    liquidity_support: Optional[float] = None
+    liquidity_support_notional: Optional[float] = None
+    liquidity_persistence_confirmed: bool = False
+    liquidity_persistence_observations: int = 0
+    liquidity_price_adjustment_applied: bool = False
     # Kinh tế sau funding. cost_pct > 0 nghĩa phía của plan phải trả;
     # cost_pct < 0 nghĩa dự kiến được nhận. Đây là ước tính theo horizon,
     # không phải khoản phí chắc chắn vì rate có thể đổi trước settlement.
@@ -546,37 +551,71 @@ def build_smart_trade_plan(
 def enrich_trade_plan_with_liquidity(
     plan: TradePlan, liquidity: Optional[OrderBookLiquidity]
 ) -> TradePlan:
-    """Bổ sung wall hỗ trợ entry và mục tiêu hút thanh khoản từ order book live."""
+    """Gắn visible-depth wall; chỉ wall bền mới được dịch entry/TP.
+
+    Một snapshot đơn lẻ vẫn có ích như feature xác nhận phụ nhưng không còn
+    quyền sửa mức giá, vì resting order có thể bị hủy hoặc spoof ngay sau đó.
+    """
     if liquidity is None or plan.atr <= 0:
         return plan
     plan.order_book_imbalance = liquidity.imbalance
     support_clusters = liquidity.bid_clusters if plan.side == "LONG" else liquidity.ask_clusters
     support_wall = strongest_cluster_near(support_clusters, plan.entry, max_distance=0.75 * plan.atr)
+    persistence = dict(getattr(liquidity, "persistence", {}) or {})
+    support_side = "bid" if plan.side == "LONG" else "ask"
+    target_side = "ask" if plan.side == "LONG" else "bid"
+    support_state = dict(persistence.get(support_side) or {})
+    target_state = dict(persistence.get(target_side) or {})
+    support_confirmed = bool(support_state.get("confirmed"))
+    target_confirmed = bool(target_state.get("confirmed"))
+    allow_adjustment = bool(LIQUIDITY.persistent_wall_price_adjustment_enabled)
+    plan.liquidity_persistence_confirmed = support_confirmed or target_confirmed
+    plan.liquidity_persistence_observations = max(
+        int(support_state.get("matching_observations") or 0),
+        int(target_state.get("matching_observations") or 0),
+    )
     if support_wall:
-        # Giữ vùng lịch sử làm neo chính, chỉ kéo 25% về wall live để tránh
-        # một lệnh spoof đơn lẻ làm thay đổi entry quá mạnh.
-        blended = 0.75 * plan.entry + 0.25 * support_wall.price
-        shift = blended - plan.entry
-        plan.entry = blended
-        plan.entry_low += shift
-        plan.entry_high += shift
-        plan.entry_basis += " + order-book wall"
-        plan.entry_reason += f"; wall {support_wall.side} live gần vùng entry"
-        plan.entry_score = _clip(plan.entry_score + min(15.0, support_wall.share_of_side * 100.0))
+        plan.liquidity_support = support_wall.price
+        plan.liquidity_support_notional = support_wall.notional
+        if support_confirmed and allow_adjustment:
+            # Vùng lịch sử vẫn là neo chính; wall đã bền chỉ được kéo 25%.
+            blended = 0.75 * plan.entry + 0.25 * support_wall.price
+            shift = blended - plan.entry
+            plan.entry = blended
+            plan.entry_low += shift
+            plan.entry_high += shift
+            plan.entry_basis += " + persistent visible-depth wall"
+            plan.entry_reason += (
+                f"; wall {support_wall.side} bền qua "
+                f"{support_state.get('matching_observations', 0)} snapshot"
+            )
+            plan.entry_score = _clip(
+                plan.entry_score + min(15.0, support_wall.share_of_side * 100.0)
+            )
+            plan.liquidity_price_adjustment_applied = True
+        else:
+            plan.entry_reason += (
+                f"; wall {support_wall.side} visible mới quan sát, chưa dùng để dịch entry"
+            )
+            plan.entry_score = _clip(
+                plan.entry_score + min(3.0, support_wall.share_of_side * 20.0)
+            )
 
     risk = abs(plan.entry - plan.stop_loss)
     target = best_target_cluster(liquidity, plan.side, plan.entry, min_distance=max(0.5 * plan.atr, risk))
     if target:
         plan.liquidity_target = target.price
         plan.liquidity_target_notional = target.notional
-        plan.liquidity_target_basis = f"order_book_{target.side.lower()}_cluster"
+        plan.liquidity_target_basis = f"visible_depth_{target.side.lower()}_wall"
         target_rr = abs(target.price - plan.entry) / risk if risk > 0 else 0.0
         # Chỉ dùng wall làm TP1 nếu R:R hợp lệ và vẫn giữ đúng thứ tự TP2.
-        if target_rr >= _VP_TP1_MIN_RR:
+        if target_confirmed and allow_adjustment and target_rr >= _VP_TP1_MIN_RR:
             if plan.side == "LONG" and plan.entry < target.price < plan.take_profit_2:
-                plan.take_profit_1, plan.tp1_basis = target.price, "order_book_liquidity"
+                plan.take_profit_1, plan.tp1_basis = target.price, "persistent_visible_depth"
+                plan.liquidity_price_adjustment_applied = True
             elif plan.side == "SHORT" and plan.entry > target.price > plan.take_profit_2:
-                plan.take_profit_1, plan.tp1_basis = target.price, "order_book_liquidity"
+                plan.take_profit_1, plan.tp1_basis = target.price, "persistent_visible_depth"
+                plan.liquidity_price_adjustment_applied = True
 
     risk = abs(plan.entry - plan.stop_loss)
     if risk > 0:

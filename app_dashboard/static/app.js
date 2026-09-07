@@ -163,6 +163,7 @@ function renderAccount(data) {
   setText("#account-id", account.account_id || "paper account");
   setText("#account-balance", money(account.realized_balance_usdt));
   setText("#account-unrealized", money(account.unrealized_pnl_usdt, true), tone(account.unrealized_pnl_usdt));
+  setText("#account-risk-equity", money(account.risk_equity_usdt));
   setText("#account-free", money(account.free_balance_usdt));
   setText(
     "#account-open-risk",
@@ -171,7 +172,16 @@ function renderAccount(data) {
   );
   setText(
     "#account-discipline",
-    `Risk/lệnh ≤ ${percent(account.risk_per_trade_pct)} · Tổng risk mở ≤ ${percent(account.max_total_open_risk_pct)} · Cùng hướng ≤ ${percent(account.max_same_side_open_risk_pct)} · Cụm corr ≤ ${integer(account.max_correlated_positions || 0)} vị thế · Thu nhỏ ${integer(account.portfolio_risk_scaled_positions || 0)} · Chặn risk/corr ${integer(account.portfolio_risk_blocked_positions || 0)}/${integer(account.correlation_blocked_positions || 0)}`,
+    `Sizing dùng min(balance đã chốt, equity live) · Risk/lệnh ≤ ${percent(account.risk_per_trade_pct)} · Tổng risk mở ≤ ${percent(account.max_total_open_risk_pct)} · Cùng hướng ≤ ${percent(account.max_same_side_open_risk_pct)} · Cụm corr ≤ ${integer(account.max_correlated_positions || 0)} vị thế · Thu nhỏ ${integer(account.portfolio_risk_scaled_positions || 0)} · Chặn risk/corr ${integer(account.portfolio_risk_blocked_positions || 0)}/${integer(account.correlation_blocked_positions || 0)}`,
+  );
+  const breaker = account.circuit_breaker || {};
+  const breakerAllowed = breaker.allowed !== false;
+  setText(
+    "#account-circuit",
+    breakerAllowed
+      ? `Circuit breaker: SẴN SÀNG · lỗ ngày ${percent(breaker.daily_realized_loss_pct || 0)} · drawdown ${percent(breaker.drawdown_pct || 0)} · chuỗi thua ${integer(breaker.consecutive_losses || 0)}`
+      : `Circuit breaker: ĐANG CHẶN CẤP VỐN · ${(breaker.reasons || []).join(", ")}`,
+    breakerAllowed ? "positive" : "negative",
   );
   renderEquityChart(data);
 }
@@ -239,7 +249,13 @@ function positionRows(items) {
         ? "HẾT NGÂN SÁCH RỦI RO"
         : `risk ${money(item.account_risk_usdt)}`;
     const alert = intrabarAlertView(item.latest_intrabar_alert);
-    const lifecycle = item.status === "PARTIAL_OPEN" ? "PAPER ĐÃ KHỚP · CÒN MỘT PHẦN" : "PAPER ĐÃ KHỚP · ĐANG CHẠY";
+    const repairing = item.data_integrity_status === "DATA_REPAIR_PENDING";
+    const lifecycle = repairing
+      ? "ĐÃ KHỚP · TẠM DỪNG KẾT LUẬN (THIẾU NẾN)"
+      : item.status === "PARTIAL_OPEN" ? "PAPER ĐÃ KHỚP · CÒN MỘT PHẦN" : "PAPER ĐÃ KHỚP · ĐANG CHẠY";
+    const executionNote = item.account_execution_status
+      ? `execution ${item.account_execution_status} ${percent((item.account_execution_fill_fraction || 0) * 100, 1)}`
+      : "execution legacy";
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
       <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small>${integer(item.holding_bars || 0)} nến · ${escapeHtml(item.timeframe || "--")}</small></td>
       <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span><small class="position-confirmed">${escapeHtml(lifecycle)}</small></td>
@@ -247,7 +263,7 @@ function positionRows(items) {
       <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
       <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
       <td>${funded
-        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)}</small>`
+        ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · ${escapeHtml(executionNote)}</small>`
         : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
       </td>
       <td><span class="tag ${alert.className}">${escapeHtml(alert.label)}</span><small>${escapeHtml(alert.detail)}</small></td>
@@ -265,7 +281,7 @@ function renderPositions(data) {
   setText("#open-side-summary", `Long ${integer(board.long_open_total || 0)} · Short ${integer(board.short_open_total || 0)}`);
   setText(
     "#open-funded-summary",
-    `Tài khoản: cấp vốn ${integer(board.portfolio_allocated_open || 0)} · chỉ theo dõi ${integer(board.portfolio_observation_only_open || 0)}`,
+    `Tài khoản: cấp vốn ${integer(board.portfolio_allocated_open || 0)} · chỉ theo dõi ${integer(board.portfolio_observation_only_open || 0)} · sửa data ${integer(board.data_repair_open_total || 0)}`,
   );
 }
 
@@ -275,7 +291,7 @@ function renderWaiting(data) {
   setText("#waiting-count", `${integer(board.waiting_total || 0)} setup`);
   setText(
     "#waiting-stage-summary",
-    `Live chạm ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)} · Giá cũ ${integer(board.waiting_stale_in_zone_total || 0)}`,
+    `Live chạm ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)} · Sửa data ${integer(board.data_repair_waiting_total || 0)} · Giá cũ ${integer(board.waiting_stale_in_zone_total || 0)}`,
   );
   if (!items.length) {
     $("#waiting-setups").innerHTML = emptyRow(7, "Chưa có setup đang chờ entry.");
@@ -286,6 +302,8 @@ function renderWaiting(data) {
     const stage = String(item.entry_stage || (inZone ? "LIVE_TOUCH_PENDING_CLOSE" : "WAIT_ENTRY"));
     const stageClass = stage === "WAIT_CONFIRMATION"
       ? "tag-confirm"
+      : stage === "DATA_REPAIR_PENDING"
+        ? "tag-failed"
       : stage === "LIVE_TOUCH_PENDING_CLOSE"
         ? "tag-zone"
         : stage === "STALE_MARK_IN_ZONE"
@@ -443,6 +461,10 @@ function eventLabel(type) {
     INTRABAR_BOTH_TOUCH: "TP1 và stop cùng chạm · chưa rõ thứ tự",
     POSITION_BLOCKED_CORRELATION: "Tài khoản chặn cấp vốn do tương quan",
     POSITION_BLOCKED_PORTFOLIO_RISK: "Tài khoản chặn cấp vốn do hết risk budget",
+    POSITION_BLOCKED_CIRCUIT_BREAKER: "Tài khoản chặn cấp vốn do circuit breaker",
+    POSITION_REJECTED_EXCHANGE_RULES: "Không cấp vốn vì không đạt rule sàn",
+    DATA_REPAIR_PENDING: "Thiếu nến · giữ trạng thái chờ backfill",
+    DATA_REPAIR_RECOVERED: "Đã bù đủ nến · tracker tiếp tục",
     PARTIAL_TP: "Đã chốt một phần",
     TP1: "Đã đạt TP1",
     SL: "Đã chạm SL",

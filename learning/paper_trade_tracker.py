@@ -19,15 +19,20 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
+from learning.execution_simulator import effective_slippage_bps
 from learning.paper_portfolio import PaperPortfolio
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
+DATA_REPAIR_STATUS = "DATA_REPAIR_PENDING"
 ACTIVE_STATUSES = frozenset(
-    {"WAIT_ENTRY", "WAIT_CONFIRMATION", "OPEN", "PARTIAL_OPEN"}
+    {"WAIT_ENTRY", "WAIT_CONFIRMATION", "OPEN", "PARTIAL_OPEN", DATA_REPAIR_STATUS}
 )
 WAITING_STATUSES = frozenset({"WAIT_ENTRY", "WAIT_CONFIRMATION"})
 OPEN_STATUSES = frozenset({"OPEN", "PARTIAL_OPEN"})
+# DATA_REPAIR_PENDING có thể là một vị thế đã fill. Nó vẫn phải được giữ mở
+# trong sổ vốn và không được vô hiệu hóa cảnh báo intrabar trong lúc chờ bù nến.
+OPEN_LIKE_STATUSES = OPEN_STATUSES | frozenset({DATA_REPAIR_STATUS})
 NO_FILL_STATUSES = frozenset({"NO_FILL_EXPIRED", "NO_CONFIRMATION_EXPIRED"})
 TP_STATUSES = frozenset({"TP1"})
 SL_STATUSES = frozenset({"SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL"})
@@ -234,6 +239,10 @@ class PaperTradeTracker:
             max_leverage = _number(getattr(score, "max_leverage", None))
             if max_leverage is None and bundle is not None:
                 max_leverage = _number(getattr(bundle, "max_leverage", None))
+            liquidity = getattr(score, "liquidity", None)
+            execution_rules = dict(
+                getattr(bundle, "execution_rules", {}) or {}
+            ) if bundle is not None else {}
 
             with self.store._connect() as conn:
                 if conn.execute(
@@ -267,7 +276,13 @@ class PaperTradeTracker:
                         feature_json, funding_rate, funding_rate_mean,
                         funding_interval_hours, next_funding_time_ms,
                         mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
-                        max_leverage_at_signal, status, active_stop,
+                        max_leverage_at_signal, best_bid_at_signal,
+                        best_ask_at_signal, spread_bps_at_signal,
+                        order_book_observed_at_ms, bid_depth_notional_at_signal,
+                        ask_depth_notional_at_signal,
+                        order_book_imbalance_at_signal,
+                        liquidity_persistence_json, exchange_rules_json,
+                        status, active_stop,
                         created_at_ms, updated_at_ms
                     ) VALUES (
                         :paper_trade_id, :exchange, :symbol, :timeframe,
@@ -283,6 +298,12 @@ class PaperTradeTracker:
                         :funding_interval_hours, :next_funding_time_ms,
                         :mark_index_basis_pct, :funding_cost_pct,
                         :funding_adjusted_rr1, :max_leverage_at_signal,
+                        :best_bid_at_signal, :best_ask_at_signal,
+                        :spread_bps_at_signal, :order_book_observed_at_ms,
+                        :bid_depth_notional_at_signal,
+                        :ask_depth_notional_at_signal,
+                        :order_book_imbalance_at_signal,
+                        :liquidity_persistence_json, :exchange_rules_json,
                         'WAIT_ENTRY', :active_stop,
                         :created_at_ms, :updated_at_ms
                     )
@@ -345,6 +366,35 @@ class PaperTradeTracker:
                             getattr(plan, "funding_adjusted_rr1", None)
                         ),
                         "max_leverage_at_signal": max_leverage,
+                        "best_bid_at_signal": _number(
+                            getattr(liquidity, "best_bid", None)
+                        ),
+                        "best_ask_at_signal": _number(
+                            getattr(liquidity, "best_ask", None)
+                        ),
+                        "spread_bps_at_signal": _number(
+                            getattr(liquidity, "spread_bps", None)
+                        ),
+                        "order_book_observed_at_ms": _number(
+                            getattr(liquidity, "observed_at_ms", None)
+                        ),
+                        "bid_depth_notional_at_signal": _number(
+                            getattr(liquidity, "bid_notional", None)
+                        ),
+                        "ask_depth_notional_at_signal": _number(
+                            getattr(liquidity, "ask_notional", None)
+                        ),
+                        "order_book_imbalance_at_signal": _number(
+                            getattr(liquidity, "imbalance", None)
+                        ),
+                        "liquidity_persistence_json": json.dumps(
+                            dict(getattr(liquidity, "persistence", {}) or {}),
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                        "exchange_rules_json": json.dumps(
+                            execution_rules, sort_keys=True, separators=(",", ":")
+                        ),
                         "active_stop": stop,
                         "created_at_ms": now_ms,
                         "updated_at_ms": now_ms,
@@ -364,6 +414,10 @@ class PaperTradeTracker:
                         "take_profit_1": target_1,
                         "take_profit_2": target_2,
                         "max_leverage_at_signal": max_leverage,
+                        "spread_bps_at_signal": _number(
+                            getattr(liquidity, "spread_bps", None)
+                        ),
+                        "exchange_rules": execution_rules,
                     },
                 )
                 counters["registered"] += 1
@@ -511,7 +565,15 @@ class PaperTradeTracker:
             int(fill_time_ms),
             funding_exit_ms,
         )
-        cost_pct = self.cost_model.round_trip_cost_pct(
+        dynamic_cost_model = CostModel(
+            self.cost_model.fee_bps_per_side,
+            effective_slippage_bps(
+                self.cost_model.slippage_bps_per_side,
+                trade["spread_bps_at_signal"],
+            ),
+            self.cost_model.funding_bps_per_8h,
+        )
+        cost_pct = dynamic_cost_model.round_trip_cost_pct(
             holding_hours,
             side=trade["side"],
             funding_rate=trade["funding_rate"],
@@ -599,6 +661,49 @@ class PaperTradeTracker:
         )
 
         with self.store._connect() as conn:
+            if status == DATA_REPAIR_STATUS:
+                expected_ms = result.get("data_gap_expected_ms")
+                conn.execute(
+                    """
+                    UPDATE paper_trades SET
+                        data_gap_expected_ms=?,
+                        data_gap_detected_at_ms=COALESCE(data_gap_detected_at_ms, ?),
+                        data_gap_repair_attempts=COALESCE(data_gap_repair_attempts, 0) + 1
+                    WHERE paper_trade_id=?
+                    """,
+                    (expected_ms, now_ms, trade_id),
+                )
+                if trade["status"] != DATA_REPAIR_STATUS:
+                    self._insert_event(
+                        conn,
+                        trade_id,
+                        DATA_REPAIR_STATUS,
+                        int(expected_ms or evaluated_ms),
+                        price=result.get("current_price"),
+                        metadata={
+                            "expected_ms": expected_ms,
+                            "actual_ms": result.get("data_gap_actual_ms"),
+                            "missing_bars": result.get("data_gap_missing_bars"),
+                            "retryable": True,
+                        },
+                    )
+            elif trade["status"] == DATA_REPAIR_STATUS:
+                conn.execute(
+                    """
+                    UPDATE paper_trades SET data_gap_expected_ms=NULL,
+                        data_gap_recovered_at_ms=?
+                    WHERE paper_trade_id=?
+                    """,
+                    (now_ms, trade_id),
+                )
+                self._insert_event(
+                    conn,
+                    trade_id,
+                    "DATA_REPAIR_RECOVERED",
+                    evaluated_ms,
+                    price=result.get("current_price"),
+                    metadata={"resumed_status": status},
+                )
             if trade["entry_touch_time_ms"] is None and result.get("entry_touch_time_ms") is not None:
                 self._insert_event(
                     conn,
@@ -698,7 +803,18 @@ class PaperTradeTracker:
         """Tạo một thông báo duy nhất cho thay đổi quan trọng nhất của lượt replay."""
         previous_status = str(trade["status"])
         status = str(result.get("plan_status") or "INVALID_PLAN")
-        if status not in ACTIVE_STATUSES:
+        if status == DATA_REPAIR_STATUS:
+            event_type = DATA_REPAIR_STATUS
+            event_time_ms = result.get("data_gap_expected_ms")
+            price = result.get("current_price")
+        elif previous_status == DATA_REPAIR_STATUS and status in ACTIVE_STATUSES:
+            event_type = "DATA_REPAIR_RECOVERED"
+            event_time_ms = (
+                int(bars[-1]["event_time_ms"]) + interval_ms
+                if bars else trade["signal_time_ms"]
+            )
+            price = result.get("current_price")
+        elif status not in ACTIVE_STATUSES:
             event_type = status
             event_time_ms = result.get("outcome_time_ms")
             price = result.get("exit_price") or result.get("current_price")
@@ -782,10 +898,23 @@ class PaperTradeTracker:
                     ),
                     0,
                 )
+                expected_ms = (
+                    expected[mismatch_index]
+                    if expected else int(trade["signal_time_ms"])
+                )
+                actual_ms = (
+                    actual[mismatch_index]
+                    if mismatch_index < len(actual) else None
+                )
+                gap_width = (
+                    max(1, (int(actual_ms) - int(expected_ms)) // interval_ms)
+                    if actual_ms is not None and actual_ms > expected_ms else 1
+                )
                 result = {
-                    "plan_status": "DATA_GAP",
-                    "outcome_time_ms": expected[mismatch_index]
-                    if expected else int(trade["signal_time_ms"]),
+                    "plan_status": DATA_REPAIR_STATUS,
+                    "data_gap_expected_ms": expected_ms,
+                    "data_gap_actual_ms": actual_ms,
+                    "data_gap_missing_bars": gap_width,
                     "entry_touch_time_ms": trade["entry_touch_time_ms"],
                     "confirmation_time_ms": trade["confirmation_time_ms"],
                     "fill_time_ms": trade["fill_time_ms"],
@@ -1108,7 +1237,7 @@ class PaperTradeTracker:
 
     def _reconcile_intrabar_alerts(self) -> Dict[str, int]:
         """Đóng nhãn cảnh báo tạm thời sau outcome nến đóng của tracker."""
-        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         confirmed = 0
         invalidated = 0
         now_ms = _now_ms()
@@ -1120,7 +1249,7 @@ class PaperTradeTracker:
                 JOIN paper_trades AS t ON t.paper_trade_id=a.paper_trade_id
                 WHERE a.state='PROVISIONAL' AND t.status NOT IN ({placeholders})
                 """,
-                tuple(sorted(OPEN_STATUSES)),
+                tuple(sorted(OPEN_LIKE_STATUSES)),
             ).fetchall()
             for row in rows:
                 status = str(row["status"])
@@ -1354,9 +1483,18 @@ class PaperTradeTracker:
                 "setup_grade": row["setup_grade"],
                 "setup_score": _number(row["setup_score"]),
                 "funding_rate": _number(row["funding_rate"]),
+                "data_integrity_status": (
+                    DATA_REPAIR_STATUS
+                    if row["status"] == DATA_REPAIR_STATUS else "OK"
+                ),
+                "data_gap_expected_ms": row["data_gap_expected_ms"],
+                "data_gap_repair_attempts": int(row["data_gap_repair_attempts"] or 0),
             }
 
-            if row["status"] in WAITING_STATUSES:
+            repair_pending = row["status"] == DATA_REPAIR_STATUS
+            if row["status"] in WAITING_STATUSES or (
+                repair_pending and row["fill_time_ms"] is None
+            ):
                 entry_low = float(row["entry_low"])
                 entry_high = float(row["entry_high"])
                 if entry_low <= mark <= entry_high:
@@ -1370,7 +1508,13 @@ class PaperTradeTracker:
                     zone_position = "ABOVE_ZONE"
                 mark_stale = bool(common["mark_stale"])
                 persisted_status = str(row["status"])
-                if persisted_status == "WAIT_CONFIRMATION":
+                if repair_pending:
+                    entry_stage = DATA_REPAIR_STATUS
+                    entry_stage_label = "THIẾU NẾN · CHỜ BÙ DỮ LIỆU"
+                    entry_stage_detail = (
+                        "Tracker giữ nguyên setup và sẽ tự chạy lại sau khi nến thiếu được backfill."
+                    )
+                elif persisted_status == "WAIT_CONFIRMATION":
                     entry_stage = "WAIT_CONFIRMATION"
                     entry_stage_label = "ĐÃ CHẠM · CHỜ XÁC NHẬN"
                     entry_stage_detail = (
@@ -1417,7 +1561,9 @@ class PaperTradeTracker:
                 })
                 continue
 
-            if row["status"] not in OPEN_STATUSES:
+            if row["status"] not in OPEN_STATUSES and not (
+                repair_pending and row["fill_time_ms"] is not None
+            ):
                 continue
             entry = _number(row["actual_entry_price"])
             if entry is None or entry <= 0:
@@ -1519,6 +1665,14 @@ class PaperTradeTracker:
             ),
             "waiting_stale_in_zone_total": sum(
                 item["entry_stage"] == "STALE_MARK_IN_ZONE" for item in waiting
+            ),
+            "data_repair_waiting_total": sum(
+                item["data_integrity_status"] == DATA_REPAIR_STATUS
+                for item in waiting
+            ),
+            "data_repair_open_total": sum(
+                item["data_integrity_status"] == DATA_REPAIR_STATUS
+                for item in positions
             ),
             "long_open_total": len(longs),
             "short_open_total": len(shorts),

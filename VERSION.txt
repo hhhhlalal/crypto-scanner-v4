@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.4-risk-exit-lab
+Crypto Scanner 4.0.0-alpha.5-truth-execution
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

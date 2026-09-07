@@ -103,6 +103,10 @@ class SymbolMarketData:
     # Max leverage lấy từ market metadata công khai nếu sàn/ccxt có cung cấp.
     # Paper Portfolio còn áp hard cap và fallback riêng, không tin mù field này.
     max_leverage: Optional[float] = None
+    # Snapshot rule công khai của contract tại chu kỳ phát tín hiệu. Paper
+    # account dùng chúng để làm tròn quantity và kiểm tra minQty/minNotional;
+    # tuyệt đối không phải thông tin tài khoản hay API giao dịch riêng tư.
+    execution_rules: Dict[str, Any] = field(default_factory=dict)
 
     fetched_at: float = field(default_factory=time.time)
     errors: List[str] = field(default_factory=list)
@@ -198,6 +202,59 @@ class DataCollector:
         if margin_pct is not None and margin_pct > 0:
             return 100.0 / margin_pct
         return None
+
+    def _market_execution_rules(self, symbol: str) -> Dict[str, Any]:
+        """Chuẩn hóa PRICE/LOT/NOTIONAL filters từ metadata đã load.
+
+        Ưu tiên raw Binance filters vì ``precision`` của CCXT có thể mang
+        semantics khác nhau theo precisionMode. Unified limits chỉ làm
+        fallback cho sàn khác hoặc metadata thiếu filter.
+        """
+        try:
+            market = self.exchange.market(symbol) or {}
+        except Exception:
+            market = (getattr(self.exchange, "markets", {}) or {}).get(symbol, {})
+        info = market.get("info") or {}
+        filters = {
+            str(item.get("filterType") or "").upper(): item
+            for item in (info.get("filters") or [])
+            if isinstance(item, dict)
+        }
+        lot = filters.get("MARKET_LOT_SIZE") or filters.get("LOT_SIZE") or {}
+        price_filter = filters.get("PRICE_FILTER") or {}
+        notional_filter = filters.get("NOTIONAL") or filters.get("MIN_NOTIONAL") or {}
+        limits = market.get("limits") or {}
+        amount_limits = limits.get("amount") or {}
+        cost_limits = limits.get("cost") or {}
+
+        def first_positive(*values: Any) -> Optional[float]:
+            for value in values:
+                parsed = self._optional_float(value)
+                if parsed is not None and parsed > 0:
+                    return parsed
+            return None
+
+        contract_size = first_positive(market.get("contractSize"), 1.0) or 1.0
+        return {
+            "price_tick": first_positive(price_filter.get("tickSize")),
+            "quantity_step": first_positive(lot.get("stepSize")),
+            "min_quantity": first_positive(
+                lot.get("minQty"), amount_limits.get("min")
+            ),
+            "max_quantity": first_positive(
+                lot.get("maxQty"), amount_limits.get("max")
+            ),
+            "min_notional": first_positive(
+                notional_filter.get("minNotional"),
+                notional_filter.get("notional"),
+                cost_limits.get("min"),
+            ),
+            "max_notional": first_positive(
+                notional_filter.get("maxNotional"), cost_limits.get("max")
+            ),
+            "contract_size": contract_size,
+            "source": "exchange_metadata",
+        }
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -1015,6 +1072,7 @@ class DataCollector:
             ),
         )
         data.max_leverage = self._market_max_leverage(symbol)
+        data.execution_rules = self._market_execution_rules(symbol)
 
         # OHLCV chạy song song. Ticker ưu tiên snapshot bulk; phái sinh có
         # thể trì hoãn tới sau vòng shortlist để giảm hàng trăm request.

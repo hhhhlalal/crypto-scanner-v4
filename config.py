@@ -632,6 +632,20 @@ class LiquidityConfig:
     min_qualified_setup_score: float = float(os.getenv("MIN_QUALIFIED_SETUP_SCORE", "62"))
     min_qualified_risk_reward: float = float(os.getenv("MIN_QUALIFIED_RR", "1.20"))
     top_setups_count: int = int(os.getenv("TOP_SETUPS_COUNT", "10"))
+    # Resting wall có thể bị rút/spoof. Chỉ cho phép nó dịch entry/TP sau khi
+    # xuất hiện ổn định qua nhiều snapshot độc lập trong một cửa sổ ngắn.
+    persistence_min_observations: int = max(
+        2, int(os.getenv("LIQUIDITY_PERSISTENCE_MIN_OBSERVATIONS", "3"))
+    )
+    persistence_tolerance_bps: float = max(
+        1.0, float(os.getenv("LIQUIDITY_PERSISTENCE_TOLERANCE_BPS", "35"))
+    )
+    persistence_max_age_seconds: int = max(
+        60, int(os.getenv("LIQUIDITY_PERSISTENCE_MAX_AGE_SECONDS", "600"))
+    )
+    persistent_wall_price_adjustment_enabled: bool = os.getenv(
+        "LIQUIDITY_PERSISTENT_WALL_PRICE_ADJUSTMENT", "true"
+    ).lower() == "true"
 
 
 # =============================================================================
@@ -1006,6 +1020,25 @@ class PaperPortfolioConfig:
     hard_max_leverage: float = float(
         os.getenv("PAPER_ACCOUNT_HARD_MAX_LEVERAGE", "125")
     )
+    # Không cho một paper fill giả định ăn quá phần này của tổng depth phía
+    # đối ứng đã quan sát ở signal snapshot. 1.0 nghĩa tối đa 1% visible depth.
+    max_depth_participation_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT", "1")
+    )
+    # Circuit breakers của tài khoản PAPER. Các ngưỡng chặn cấp vốn mới nhưng
+    # tracker vẫn tiếp tục ghi outcome để dataset không bị selection bias.
+    circuit_breakers_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_CIRCUIT_BREAKERS_ENABLED", "true"
+    ).lower() == "true"
+    max_daily_realized_loss_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAX_DAILY_LOSS_PCT", "3")
+    )
+    max_equity_drawdown_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAX_DRAWDOWN_PCT", "10")
+    )
+    max_consecutive_losses: int = max(
+        1, int(os.getenv("PAPER_ACCOUNT_MAX_CONSECUTIVE_LOSSES", "4"))
+    )
     leverage_overrides: Dict[str, float] = field(
         default_factory=lambda: _parse_leverage_overrides(
             os.getenv("PAPER_ACCOUNT_LEVERAGE_OVERRIDES", "")
@@ -1082,6 +1115,14 @@ class PaperPortfolioConfig:
             )
         if self.fallback_max_leverage < 1 or self.hard_max_leverage < 1:
             raise ValueError("Leverage paper account phải >= 1")
+        if not 0 < self.max_depth_participation_pct <= 100:
+            raise ValueError(
+                "PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT phải nằm trong (0, 100]"
+            )
+        if not 0 < self.max_daily_realized_loss_pct <= 100:
+            raise ValueError("PAPER_ACCOUNT_MAX_DAILY_LOSS_PCT phải nằm trong (0, 100]")
+        if not 0 < self.max_equity_drawdown_pct <= 100:
+            raise ValueError("PAPER_ACCOUNT_MAX_DRAWDOWN_PCT phải nằm trong (0, 100]")
         if not 0 < self.correlation_threshold <= 1:
             raise ValueError("PAPER_ACCOUNT_CORRELATION_THRESHOLD phải nằm trong (0, 1]")
         if self.correlation_min_observations > self.correlation_lookback_bars:
