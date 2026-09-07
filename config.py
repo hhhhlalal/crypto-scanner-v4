@@ -831,6 +831,9 @@ class EntryPolicyLabConfig:
     min_total_terminal: int = max(
         100, int(os.getenv("ENTRY_POLICY_LAB_MIN_TOTAL_TERMINAL", "300"))
     )
+    min_observation_days: float = max(
+        7.0, float(os.getenv("ENTRY_POLICY_LAB_MIN_OBSERVATION_DAYS", "30"))
+    )
     min_research_terminal: int = max(
         50, int(os.getenv("ENTRY_POLICY_LAB_MIN_RESEARCH_TERMINAL", "120"))
     )

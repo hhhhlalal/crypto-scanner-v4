@@ -207,9 +207,9 @@ python learning_cli.py entry-policy-lab --latest
 ```
 
 `observed_active` cho biết tỷ lệ không chạm vùng, chạm nhưng không xác nhận và
-đã fill. Dưới 300 outcome terminal, lab chỉ chẩn đoán và không replay/chọn
-candidate. Kể cả khi candidate vượt holdout, kết quả vẫn chỉ là đề xuất paper;
-bot không tự đổi quy tắc entry live.
+đã fill. Dưới 300 outcome terminal hoặc 30 ngày quan sát, lab chỉ chẩn đoán và
+không replay/chọn candidate. Kể cả khi candidate vượt holdout, kết quả vẫn chỉ
+là đề xuất paper; bot không tự đổi quy tắc entry live.
 
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về

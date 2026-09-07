@@ -95,6 +95,7 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
             "average_net_r_per_setup": None,
             "profit_factor_r": None,
             "max_drawdown_r": None,
+            "span_days": 0.0,
         }
 
     valid_statuses = FILLED_STATUSES | NO_FILL_STATUSES
@@ -113,6 +114,7 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
             "average_net_r_per_setup": None,
             "profit_factor_r": None,
             "max_drawdown_r": None,
+            "span_days": 0.0,
             "status": status,
         }
 
@@ -138,6 +140,11 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
     curve = np.concatenate(([0.0], np.cumsum(by_time)))
     drawdown = curve - np.maximum.accumulate(curve)
     net = pd.to_numeric(filled.get("net_r"), errors="coerce").dropna()
+    event_times = pd.to_numeric(
+        enriched.get("event_time_ms"), errors="coerce"
+    ).dropna()
+    first_ms = int(event_times.min()) if len(event_times) else None
+    last_ms = int(event_times.max()) if len(event_times) else None
     return {
         "plans": int(len(frame)),
         "terminal_plans": int(len(enriched)),
@@ -177,6 +184,13 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
         "cumulative_net_r": float(utility.sum()),
         "profit_factor_r": _profit_factor(net),
         "max_drawdown_r": float(drawdown.min()) if len(drawdown) else 0.0,
+        "first_ms": first_ms,
+        "last_ms": last_ms,
+        "span_days": (
+            float((last_ms - first_ms) / 86_400_000.0)
+            if first_ms is not None and last_ms is not None
+            else 0.0
+        ),
         "average_wait_bars_after_fill": (
             _finite(filled["wait_bars"].mean()) if len(filled) else None
         ),
@@ -531,13 +545,21 @@ class EntryPolicyLab:
         observed = _metrics(_observed_outcomes(plans), self.cost)
         diagnosis = _diagnostics(observed)
         minimum_total = int(getattr(self.config, "min_total_terminal", 300))
-        if int(observed.get("terminal_plans") or 0) < minimum_total:
+        minimum_days = float(getattr(self.config, "min_observation_days", 30.0))
+        terminal_short = int(observed.get("terminal_plans") or 0) < minimum_total
+        history_short = float(observed.get("span_days") or 0.0) < minimum_days
+        if terminal_short or history_short:
             return self._persist(
                 {
                     **common,
                     "status": "insufficient_data",
-                    "decision_reason": "not_enough_terminal_entry_outcomes",
+                    "decision_reason": (
+                        "not_enough_terminal_entry_outcomes"
+                        if terminal_short
+                        else "not_enough_entry_observation_days"
+                    ),
                     "minimum_total_terminal": minimum_total,
+                    "minimum_observation_days": minimum_days,
                     "observed_active": observed,
                     "diagnostics": diagnosis,
                     "recommendation": (
@@ -772,6 +794,7 @@ class EntryPolicyLab:
                 "gates": gates,
                 "thresholds": {
                     "min_total_terminal": minimum_total,
+                    "min_observation_days": minimum_days,
                     "min_research_terminal": min_research_terminal,
                     "min_holdout_terminal": min_holdout_terminal,
                     "min_research_filled": min_research_filled,

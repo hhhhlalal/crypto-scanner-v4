@@ -1013,6 +1013,7 @@ python learning_cli.py entry-policy-lab
 python learning_cli.py entry-policy-lab --latest
 ```
 
-Mặc định lab chỉ replay candidate khi có ít nhất 300 outcome terminal của đúng
-`STRATEGY_VERSION` và `PLAN_POLICY_VERSION`. Trước ngưỡng đó, lệnh vẫn trả về
-chẩn đoán no-touch/no-confirmation để biết dữ liệu đang thiếu ở đâu.
+Mặc định lab chỉ replay candidate khi có ít nhất 300 outcome terminal và 30
+ngày quan sát của đúng `STRATEGY_VERSION` và `PLAN_POLICY_VERSION`. Trước các
+ngưỡng đó, lệnh vẫn trả về chẩn đoán no-touch/no-confirmation để biết dữ liệu
+đang thiếu ở đâu.

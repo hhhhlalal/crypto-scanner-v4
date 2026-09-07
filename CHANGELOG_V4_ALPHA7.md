@@ -36,7 +36,7 @@ thành `INVALID_PLAN`.
 - Chia thời gian 70/30; purge gap bằng tracking horizon lớn nhất.
 - Chỉ chọn candidate trên research. Chỉ đúng candidate được chọn mới được mở
   holdout.
-- Mặc định chưa replay candidate trước 300 outcome terminal.
+- Mặc định chưa replay candidate trước 300 outcome terminal và 30 ngày quan sát.
 - Yêu cầu coverage nến tối thiểu 95% ở research và holdout.
 
 Mục tiêu chọn là `average_net_r_per_setup`: lệnh không fill nhận 0R. Gate

@@ -378,6 +378,7 @@ function reasonLabel(reason) {
     economic_retrain_cooldown: "economic đang trong cooldown",
     all_shadow_promotion_gates_passed: "economic đã vượt gate shadow",
     not_enough_terminal_entry_outcomes: "entry lab chưa đủ outcome terminal",
+    not_enough_entry_observation_days: "entry lab chưa đủ 30 ngày quan sát",
     entry_split_too_small_after_purge: "entry lab chưa đủ mẫu sau purge",
     not_enough_research_entry_fills: "entry lab chưa đủ fill ở research",
     all_entry_oos_gates_passed: "entry candidate vượt mọi gate holdout",

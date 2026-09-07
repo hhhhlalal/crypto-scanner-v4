@@ -156,11 +156,11 @@ class _MemoryStore:
         return self.metadata.get(key)
 
 
-def _paper_rows(count=60):
+def _paper_rows(count=60, *, spacing_ms=86_400_000):
     start = 1_700_000_000_000
     rows = []
     for index in range(count):
-        event_ms = start + index * 86_400_000
+        event_ms = start + index * spacing_ms
         row = {
             **_plan(event_ms),
             "paper_trade_id": f"trade-{index}",
@@ -229,6 +229,17 @@ class EntryPolicyLabTests(unittest.TestCase):
             report["decision_reason"], "not_enough_terminal_entry_outcomes"
         )
         self.assertEqual(report["observed_active"]["touched_no_confirmation"], 8)
+        self.assertEqual(store.load_bars_calls, 0)
+
+    def test_enough_events_from_one_short_regime_still_does_not_replay(self):
+        store = _MemoryStore(_paper_rows(60, spacing_ms=6 * 3_600_000))
+        report = self._lab(store).run()
+
+        self.assertEqual(report["status"], "insufficient_data")
+        self.assertEqual(
+            report["decision_reason"], "not_enough_entry_observation_days"
+        )
+        self.assertLess(report["observed_active"]["span_days"], 30)
         self.assertEqual(store.load_bars_calls, 0)
 
 
