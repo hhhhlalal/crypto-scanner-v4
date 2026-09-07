@@ -57,3 +57,13 @@ Daily maintenance tự chạy lab và Training App hiển thị no-touch,
 no-confirmation, candidate cùng delta fill/utility. Báo cáo có invariant
 `advisory_only=true`, `auto_applied=false`; không đổi Entry/TP/SL, ranking hay
 vốn paper.
+
+## 5. Hotfix thông báo và chẩn đoán entry
+
+- Thêm `NTFY_ENABLED=false` theo cơ chế opt-in. Khi tắt, bot không POST và
+  không retry HTTP 429; scanner, paper tracker và Training App vẫn chạy.
+- File `.env` cũ chỉ có `NTFY_TOPIC` nhưng chưa có công tắc mới cũng mặc định
+  không gửi, tránh tự phát sinh một loạt request sau khi nâng cấp.
+- Entry Lab nay xét `confirmation_rate_after_touch` thay vì che mất lỗi xác
+  nhận khi `no_touch` đồng thời cao. Dashboard hiện tối đa hai chẩn đoán để
+  phản ánh cả vùng entry lẫn confirmation gate.

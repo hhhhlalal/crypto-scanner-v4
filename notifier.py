@@ -1,7 +1,7 @@
 """
 notifier.py
 ============
-Định dạng và gửi kết quả quét qua ntfy (HTTP push notification).
+Định dạng và gửi kết quả quét qua ntfy (HTTP push notification, tùy chọn).
 
 Luồng:
     Scanner -> build_report_text() -> NtfyNotifier -> HTTPS POST -> ntfy.sh/app/phone
@@ -500,6 +500,7 @@ class NtfyNotifier:
     """Gửi push notification qua ntfy.sh hoặc một ntfy server tự host.
 
     Cấu hình qua biến môi trường:
+      NTFY_ENABLED       mặc định: false; phải bật rõ ràng mới gửi HTTP
       NTFY_BASE_URL      mặc định: https://ntfy.sh
       NTFY_TOPIC         topic bí mật, nên dùng chuỗi khó đoán
       NTFY_ACCESS_TOKEN  tùy chọn nếu server/topic yêu cầu xác thực
@@ -514,15 +515,34 @@ class NtfyNotifier:
         access_token: Optional[str] = None,
         timeout_seconds: Optional[float] = None,
         retries: Optional[int] = None,
+        enabled: Optional[bool] = None,
     ):
         import os
 
         self.base_url = (base_url or os.getenv("NTFY_BASE_URL", "https://ntfy.sh")).rstrip("/")
-        self.topic = topic or os.getenv("NTFY_TOPIC", "")
+        # Truyền ``topic=...`` trực tiếp là một opt-in có chủ đích (hữu ích
+        # cho test/integration). Luồng production gọi constructor không đối
+        # số và chỉ được gửi khi NTFY_ENABLED=true. Vì vậy file .env cũ có
+        # topic nhưng chưa có công tắc mới cũng tự chuyển sang trạng thái tắt.
+        explicit_topic = topic is not None
+        self.topic = (topic if explicit_topic else os.getenv("NTFY_TOPIC", "")).strip()
         self.access_token = access_token or os.getenv("NTFY_ACCESS_TOKEN", "")
         self.timeout_seconds = float(timeout_seconds or os.getenv("NTFY_TIMEOUT_SEC", "10"))
         self.retries = max(0, int(retries if retries is not None else os.getenv("NTFY_RETRIES", "3")))
-        self.url = f"{self.base_url}/{self.topic}" if self.topic else ""
+        if enabled is None:
+            self._enabled = (
+                bool(self.topic)
+                if explicit_topic
+                else os.getenv("NTFY_ENABLED", "false").strip().lower()
+                in {"1", "true", "yes", "on"}
+            )
+        else:
+            self._enabled = bool(enabled)
+        self.url = (
+            f"{self.base_url}/{self.topic}"
+            if self._enabled and self.topic
+            else ""
+        )
         # Giữ nguyên cả chuỗi 1 -> 2 -> 3+; breaking news không được chen
         # giữa các message của cùng một báo cáo định kỳ.
         self._send_lock = asyncio.Lock()
@@ -538,12 +558,17 @@ class NtfyNotifier:
             os.getenv("SETUP_NOTIFY_FUNDING_DELTA_BPS", "5")
         ) / 10_000.0
 
-        if not self.topic:
+        if not self._enabled:
+            log.info(
+                "Thông báo ntfy đang TẮT (NTFY_ENABLED=false); "
+                "scanner/paper/training vẫn hoạt động"
+            )
+        elif not self.topic:
             log.warning("NTFY_TOPIC chưa được cấu hình -> ntfy notifier đang tắt")
 
     @property
     def enabled(self) -> bool:
-        return bool(self.url)
+        return self._enabled and bool(self.url)
 
     @staticmethod
     def _snapshot(score: ScoreResult) -> Optional[_SetupSnapshot]:

@@ -24,8 +24,10 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Giữ `LEARNING_MODE=paper` trong `.env`. Điền `NTFY_TOPIC` nếu muốn nhận
-thông báo. Dữ liệu thị trường public không yêu cầu API key.
+Giữ `LEARNING_MODE=paper` trong `.env`. Push điện thoại mặc định tắt; scanner,
+paper tracker và Training App vẫn chạy bình thường. Chỉ khi muốn nhận ntfy mới
+đặt `NTFY_ENABLED=true` và điền `NTFY_TOPIC`. Dữ liệu thị trường public không
+yêu cầu API key.
 
 Sau khi nâng cấp, kiểm tra chắc chắn PowerShell đang chạy đúng v4 alpha:
 

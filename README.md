@@ -2,14 +2,14 @@
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc
-**order book live** và gửi chuỗi thông báo có thứ tự bằng **ntfy**. Telegram
-đã được loại bỏ khỏi luồng chính.
+**order book live** và có thể gửi chuỗi thông báo có thứ tự bằng **ntfy**.
+Push điện thoại mặc định tắt; Telegram đã được loại bỏ khỏi luồng chính.
 
 > ⚠️ Đây là công cụ hỗ trợ phân tích định lượng, không phải lời khuyên đầu tư.
 
 ## 1. Có cần server public không?
 
-**Không.** Thông báo vẫn dùng `ntfy.sh`: scanner chỉ POST
+**Không.** Nếu bạn bật thông báo, scanner chỉ POST qua `ntfy.sh`
 nội dung vào `https://ntfy.sh/<topic>`, còn bạn nhận push trên điện thoại bằng
 app ntfy hoặc xem trực tiếp trên web app.
 
@@ -17,7 +17,7 @@ Dashboard v4 chạy **local** tại `http://127.0.0.1:8765`, đọc cùng SQLite
 scanner và không cần port-forward, domain hay VPS. Mặc định máy khác trong
 mạng cũng không truy cập được dashboard này.
 
-Bạn chỉ cần:
+Nếu muốn dùng push điện thoại, bạn chỉ cần:
 
 1. Cài app ntfy trên điện thoại.
 2. Subscribe vào đúng `NTFY_TOPIC`.
@@ -102,9 +102,18 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Mở `.env` và đổi:
+Mặc định hệ thống không gửi ra app:
 
 ```env
+NTFY_ENABLED=false
+NTFY_TOPIC=
+```
+
+Scanner, paper tracker, tài khoản giả định và Training App vẫn hoạt động đầy
+đủ ở chế độ này. Nếu muốn bật lại push ntfy, đổi:
+
+```env
+NTFY_ENABLED=true
 NTFY_TOPIC=replace-with-your-private-random-topic
 ```
 
@@ -556,7 +565,7 @@ TP1/TP2 (vốn đã tính theo Volume Profile/ATR), không thay thế chúng.
 
 ## 7. Retry và chống mất tín hiệu
 
-`NtfyNotifier` có:
+Khi `NTFY_ENABLED=true`, `NtfyNotifier` có:
 
 - timeout mặc định 10 giây;
 - tối đa 3 lần retry sau lần gửi đầu;
@@ -573,6 +582,10 @@ TP1/TP2 (vốn đã tính theo Volume Profile/ATR), không thay thế chúng.
 ntfy.sh hiện cho phép sử dụng miễn phí không cần tạo tài khoản. Dịch vụ có
 rate limit; vì scanner chỉ gửi một báo cáo mỗi chu kỳ nên mức sử dụng thông
 thường thấp hơn rất nhiều so với giới hạn này.
+
+Nếu gặp HTTP 429 hoặc không muốn gửi ra app, đặt `NTFY_ENABLED=false` rồi
+khởi động lại `main.py`. Bot sẽ không tạo request ntfy và cũng không chạy vòng
+retry; việc thu thập dữ liệu, paper lifecycle và học máy không bị ảnh hưởng.
 
 ## 9. Giữ webhook JSON
 

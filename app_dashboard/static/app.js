@@ -429,10 +429,12 @@ function renderEntryPolicyLab(data) {
       : `${Number(utilityDelta) >= 0 ? "+" : ""}${number(utilityDelta, 3)}R/setup`,
     tone(utilityDelta),
   );
-  const firstDiagnostic = Array.isArray(lab.diagnostics) ? lab.diagnostics[0] : "";
+  const diagnostics = Array.isArray(lab.diagnostics)
+    ? lab.diagnostics.slice(0, 2).join(" ")
+    : "";
   setText(
     "#entry-lab-note",
-    `${lab.recommendation || reasonLabel(lab.decision_reason)}${firstDiagnostic ? ` ${firstDiagnostic}` : ""} Lab không tự thay đổi entry live.`,
+    `${lab.recommendation || reasonLabel(lab.decision_reason)}${diagnostics ? ` ${diagnostics}` : ""} Lab không tự thay đổi entry live.`,
   );
 }
 

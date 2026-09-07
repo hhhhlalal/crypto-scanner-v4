@@ -240,15 +240,28 @@ def _diagnostics(metrics: Dict[str, Any]) -> List[str]:
         return ["Chưa có paper outcome terminal của đúng strategy/policy hiện tại."]
     no_touch = float(metrics.get("no_touch_rate") or 0.0)
     no_confirmation = float(metrics.get("touched_no_confirmation_rate") or 0.0)
+    touched = int(metrics.get("touched_no_confirmation") or 0) + int(
+        metrics.get("filled") or 0
+    )
+    confirmation_after_touch = float(
+        metrics.get("confirmation_rate_after_touch") or 0.0
+    )
     fill_rate = float(metrics.get("fill_rate") or 0.0)
     average = _finite(metrics.get("average_net_r"))
     if no_touch >= 0.50:
         notes.append(
             "Nút thắt chính là giá không chạm vùng entry; cần kiểm định thời gian chờ dài hơn trước khi nới xác nhận."
         )
-    if no_confirmation >= max(0.20, no_touch):
+    # Không so tỷ lệ no-confirmation trên toàn bộ setup với no-touch: khi cả
+    # hai cùng lớn, phép so đó che mất một gate xác nhận quá chặt. Thước đo
+    # đúng ở đây là conversion có điều kiện trên những setup ĐÃ chạm vùng.
+    if (
+        no_confirmation >= 0.20
+        and touched >= 10
+        and confirmation_after_touch < 0.25
+    ):
         notes.append(
-            "Nhiều setup đã chạm vùng nhưng hết hạn xác nhận; directional-zone là candidate cần kiểm định."
+            "Gate xác nhận cũng là nút thắt: dưới 25% setup đã chạm vùng được xác nhận; directional-zone là candidate cần kiểm định."
         )
     if fill_rate < 0.10:
         notes.append(
