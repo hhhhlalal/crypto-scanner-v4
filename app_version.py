@@ -1,3 +1,3 @@
 """Một nguồn phiên bản duy nhất để phát hiện chạy nhầm file cũ."""
 
-APP_VERSION = "4.0.0-alpha.4-risk-exit-lab"
+APP_VERSION = "4.0.0-alpha.5-truth-execution"

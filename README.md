@@ -134,10 +134,10 @@ python main.py --version
 python main.py
 ```
 
-Bản vá giao diện paper hiện tại phải in đúng:
+Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.4-risk-exit-lab
+Crypto Scanner 4.0.0-alpha.5-truth-execution
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -919,3 +919,45 @@ tự sửa `TRADE_LIFECYCLE`, không tự thay TP/SL đang chạy và không đ�
 Nếu chưa đủ 100 lệnh đã fill, nó trả `insufficient_data` và không replay hàng
 loạt candidate. Daily learning job tự chạy bước này và dashboard có khối
 `EXIT POLICY LAB · RESEARCH ONLY` để xem delta expectancy trên holdout.
+
+### 11.9. Truth & Execution Integrity (alpha.5)
+
+Alpha.5 tách rõ ba khái niệm dễ bị nhầm trên dashboard:
+
+- `TRONG VÙNG` chỉ là mark live chạm vùng; chưa phải một paper fill;
+- `DATA_REPAIR_PENDING` là lifecycle tạm dừng vì thiếu nến và sẽ tự thử lại,
+  không phải một lệnh thua hay kết quả cuối;
+- `OPEN/PARTIAL_OPEN` mới là entry đã được nến đóng xác nhận. Paper account
+  sau đó còn có thể từ chối cấp vốn vì quy tắc sàn, trần danh mục, tương quan
+  hoặc circuit breaker; tracker vẫn theo dõi outcome của setup đó.
+
+Kích thước position được kiểm tra thêm bằng snapshot exchange filters
+(`stepSize`, min quantity/notional, contract size), giới hạn visible-depth và
+spread quan sát. Đây là audit paper bảo thủ; bot vẫn không đặt lệnh thật.
+
+Sizing dùng `risk equity = min(balance đã chốt, equity point-in-time)`. Nhờ
+vậy lỗ chưa chốt làm giảm size lệnh tiếp theo, còn lãi chưa chốt không được
+dùng để tăng rủi ro. Các circuit breaker mặc định chỉ ngừng **cấp vốn paper
+mới**, không dừng thu thập outcome:
+
+```dotenv
+PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT=1
+PAPER_ACCOUNT_CIRCUIT_BREAKERS_ENABLED=true
+PAPER_ACCOUNT_MAX_DAILY_LOSS_PCT=3
+PAPER_ACCOUNT_MAX_DRAWDOWN_PCT=10
+PAPER_ACCOUNT_MAX_CONSECUTIVE_LOSSES=4
+```
+
+Order-book wall từ một lần fetch có thể bị rút ngay sau đó, nên không còn được
+phép tự dịch Entry/TP. Chỉ wall visible-depth tồn tại qua nhiều snapshot mới
+được dùng cho price adjustment:
+
+```dotenv
+LIQUIDITY_PERSISTENCE_MIN_OBSERVATIONS=3
+LIQUIDITY_PERSISTENCE_TOLERANCE_BPS=35
+LIQUIDITY_PERSISTENCE_MAX_AGE_SECONDS=600
+LIQUIDITY_PERSISTENT_WALL_PRICE_ADJUSTMENT=true
+```
+
+Chi tiết migration và giới hạn mô phỏng nằm trong
+`CHANGELOG_V4_ALPHA5.md`.

@@ -291,15 +291,36 @@ class RetestPlanTests(unittest.TestCase):
 
     def test_live_liquidity_enriches_entry_and_target(self):
         plan = build_smart_trade_plan("LONG", 102.0, 2.0, {"1h": self._signal()})
+        original_entry = plan.entry
         book = {
             "bids": [[99.25, 80], [99.1, 50], [98.5, 5]],
             "asks": [[102.1, 5], [104.0, 70], [106.0, 20]],
         }
         liquidity = analyze_order_book("TEST/USDT", book, depth_range_pct=0.08, cluster_width_bps=20)
         enriched = enrich_trade_plan_with_liquidity(plan, liquidity)
-        self.assertIn("order-book wall", enriched.entry_basis)
+        self.assertAlmostEqual(enriched.entry, original_entry)
+        self.assertNotIn("persistent visible-depth wall", enriched.entry_basis)
         self.assertIsNotNone(enriched.liquidity_target)
         self.assertGreater(enriched.entry_score, 0)
+
+    def test_only_persistent_visible_wall_can_adjust_entry_or_target(self):
+        plan = build_smart_trade_plan("LONG", 102.0, 2.0, {"1h": self._signal()})
+        book = {
+            "bids": [[99.25, 80], [99.1, 50], [98.5, 5]],
+            "asks": [[102.1, 5], [104.0, 70], [106.0, 20]],
+        }
+        liquidity = analyze_order_book(
+            "TEST/USDT", book, depth_range_pct=0.08, cluster_width_bps=20
+        )
+        liquidity.persistence = {
+            "bid": {"confirmed": True, "matching_observations": 3},
+            "ask": {"confirmed": True, "matching_observations": 3},
+        }
+        enriched = enrich_trade_plan_with_liquidity(plan, liquidity)
+        self.assertIn("persistent visible-depth wall", enriched.entry_basis)
+        self.assertTrue(enriched.liquidity_persistence_confirmed)
+        self.assertTrue(enriched.liquidity_price_adjustment_applied)
+        self.assertEqual(enriched.liquidity_persistence_observations, 3)
 
     def test_actionable_setup_keeps_volume_as_main_factor(self):
         plan = build_smart_trade_plan("LONG", 102.0, 2.0, {"1h": self._signal()})

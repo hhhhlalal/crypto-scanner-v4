@@ -25,11 +25,13 @@ import pandas as pd
 
 from config import PAPER_PORTFOLIO
 from learning.data_quality import timeframe_to_milliseconds
+from learning.execution_simulator import simulate_order_size
 from learning.store import LearningStore
 from market_correlation import compute_correlation, exposure_correlation
 
 
 TRACKER_OPEN_STATUSES = frozenset({"OPEN", "PARTIAL_OPEN"})
+TRACKER_REPAIR_STATUS = "DATA_REPAIR_PENDING"
 TRUSTED_EXIT_STATUSES = frozenset(
     {
         "TP1",
@@ -104,6 +106,15 @@ class PaperPortfolio:
             margin_usdt REAL,
             notional_usdt REAL,
             quantity REAL,
+            requested_notional_usdt REAL,
+            requested_quantity REAL,
+            filled_contracts REAL,
+            execution_status TEXT,
+            execution_reason TEXT,
+            execution_fill_fraction REAL,
+            execution_json TEXT NOT NULL DEFAULT '{}',
+            circuit_breaker_status TEXT,
+            circuit_breaker_json TEXT NOT NULL DEFAULT '{}',
             entry_price REAL,
             stop_loss REAL,
             tracker_exit_status TEXT,
@@ -166,12 +177,40 @@ class PaperPortfolio:
                 "correlation_cluster_json": "TEXT NOT NULL DEFAULT '{}'",
                 "portfolio_risk_status": "TEXT",
                 "portfolio_risk_json": "TEXT NOT NULL DEFAULT '{}'",
+                "requested_notional_usdt": "REAL",
+                "requested_quantity": "REAL",
+                "filled_contracts": "REAL",
+                "execution_status": "TEXT",
+                "execution_reason": "TEXT",
+                "execution_fill_fraction": "REAL",
+                "execution_json": "TEXT NOT NULL DEFAULT '{}'",
+                "circuit_breaker_status": "TEXT",
+                "circuit_breaker_json": "TEXT NOT NULL DEFAULT '{}'",
             }
             for name, column_type in migrations.items():
                 if name not in columns:
                     conn.execute(
                         f"ALTER TABLE paper_portfolio_positions ADD COLUMN {name} {column_type}"
                     )
+            # Khôi phục allocation từng bị void nhầm bởi lỗi DATA_GAP terminal.
+            # Lần void cũ không đổi balance (PnL=0), nên mở lại là idempotent.
+            conn.execute(
+                """
+                UPDATE paper_portfolio_positions
+                SET allocation_status='OPEN', tracker_exit_status=NULL,
+                    closed_at_ms=NULL, exit_price=NULL, gross_r=NULL,
+                    cost_r=NULL, net_r=NULL, gross_pnl_usdt=NULL,
+                    cost_usdt=NULL, net_pnl_usdt=NULL,
+                    balance_after_usdt=NULL, updated_at_ms=?
+                WHERE allocation_status='VOID_UNTRUSTED_OUTCOME'
+                  AND tracker_exit_status='DATA_GAP'
+                  AND paper_trade_id IN (
+                      SELECT paper_trade_id FROM paper_trades
+                      WHERE status='DATA_REPAIR_PENDING'
+                  )
+                """,
+                (now_ms,),
+            )
             if self.enabled:
                 conn.execute(
                     """
@@ -222,6 +261,228 @@ class PaperPortfolio:
             params,
         ).fetchone()
         return float(row["total"] or 0.0)
+
+    def _position_mark_at(
+        self, conn: Any, row: Any, as_of_ms: int, *, prefer_live: bool
+    ) -> tuple[float, str, bool]:
+        """Giá mark causal tại thời điểm cấp vốn; live chỉ dùng cho snapshot hiện tại."""
+        entry = float(row["entry_price"])
+        if prefer_live:
+            live = _number(row["tracker_live_mark_price"])
+            live_ms = _number(row["tracker_live_mark_time_ms"])
+            if live is not None and (live_ms is None or live_ms <= as_of_ms):
+                return float(live), str(row["tracker_live_mark_source"] or "live"), False
+
+        timeframe = str(row["timeframe"])
+        cutoff_ms = int(as_of_ms) - timeframe_to_milliseconds(timeframe)
+        canonical = self._canonical_symbol(row["symbol"])
+        candidates = list(
+            dict.fromkeys(
+                (
+                    str(row["symbol"]).strip().upper(),
+                    canonical,
+                    f"{canonical}:USDT",
+                )
+            )
+        )
+        for symbol in candidates:
+            mark = conn.execute(
+                """
+                SELECT close FROM bars
+                WHERE exchange=? AND symbol=? AND timeframe=?
+                  AND event_time_ms<=?
+                ORDER BY event_time_ms DESC LIMIT 1
+                """,
+                (row["exchange"], symbol, timeframe, cutoff_ms),
+            ).fetchone()
+            if mark is not None:
+                return float(mark["close"]), "closed_candle_asof", False
+
+        last_closed = _number(row["tracker_last_mark_price"])
+        last_evaluated = _number(row["tracker_last_evaluated_ms"])
+        if (
+            last_closed is not None
+            and last_evaluated is not None
+            and last_evaluated <= as_of_ms
+        ):
+            return float(last_closed), "tracker_closed_mark", False
+        return entry, "entry_fallback_missing_mark", True
+
+    def _equity_state(
+        self, conn: Any, as_of_ms: int, *, prefer_live: bool = False
+    ) -> Dict[str, Any]:
+        """Tái dựng balance/equity point-in-time cho sizing không nhìn tương lai."""
+        account = self._account(conn)
+        initial = float(account["initial_balance_usdt"])
+        realized_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(net_pnl_usdt), 0.0) AS pnl
+            FROM paper_portfolio_positions
+            WHERE account_id=? AND allocation_status='CLOSED'
+              AND closed_at_ms IS NOT NULL AND closed_at_ms<=?
+            """,
+            (self.account_id, int(as_of_ms)),
+        ).fetchone()
+        realized_balance = initial + float(realized_row["pnl"] or 0.0)
+        rows = conn.execute(
+            """
+            SELECT p.*, t.exchange, t.timeframe,
+                   t.status AS tracker_status, t.partial_time_ms,
+                   t.partial_tp_r, t.partial_tp_fraction,
+                   t.live_mark_price AS tracker_live_mark_price,
+                   t.live_mark_time_ms AS tracker_live_mark_time_ms,
+                   t.live_mark_source AS tracker_live_mark_source,
+                   t.last_mark_price AS tracker_last_mark_price,
+                   t.last_evaluated_ms AS tracker_last_evaluated_ms,
+                   t.cost_r AS tracker_cost_r
+            FROM paper_portfolio_positions AS p
+            JOIN paper_trades AS t ON t.paper_trade_id=p.paper_trade_id
+            WHERE p.account_id=? AND p.opened_at_ms IS NOT NULL
+              AND p.opened_at_ms<=?
+              AND (p.closed_at_ms IS NULL OR p.closed_at_ms>?)
+              AND p.allocation_status IN ('OPEN', 'CLOSED')
+            ORDER BY p.opened_at_ms, p.paper_trade_id
+            """,
+            (self.account_id, int(as_of_ms), int(as_of_ms)),
+        ).fetchall()
+        unrealized = 0.0
+        missing_marks = 0
+        marks: List[Dict[str, Any]] = []
+        for row in rows:
+            mark, source, missing = self._position_mark_at(
+                conn, row, int(as_of_ms), prefer_live=prefer_live
+            )
+            missing_marks += int(missing)
+            entry = float(row["entry_price"])
+            stop = float(row["stop_loss"])
+            unit_risk = abs(entry - stop)
+            direction = 1.0 if str(row["side"]).upper() == "LONG" else -1.0
+            current_r = direction * (mark - entry) / unit_risk if unit_risk else 0.0
+            partial_before_asof = (
+                row["partial_time_ms"] is not None
+                and int(row["partial_time_ms"]) <= int(as_of_ms)
+            )
+            if partial_before_asof:
+                fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
+                gross_r = float(row["partial_tp_r"] or 0.0) * fraction + current_r * (1.0 - fraction)
+            else:
+                gross_r = current_r
+            cost_r = 0.0
+            evaluated_ms = _number(row["tracker_last_evaluated_ms"])
+            if prefer_live or (evaluated_ms is not None and evaluated_ms <= as_of_ms):
+                cost_r = _number(row["tracker_cost_r"], 0.0) or 0.0
+            pnl = float(row["actual_risk_usdt"] or 0.0) * (gross_r - cost_r)
+            unrealized += pnl
+            marks.append(
+                {
+                    "paper_trade_id": str(row["paper_trade_id"]),
+                    "mark_price": mark,
+                    "mark_source": source,
+                    "unrealized_pnl_usdt": pnl,
+                }
+            )
+        equity = realized_balance + unrealized
+        risk_equity = max(0.0, min(realized_balance, equity))
+        return {
+            "as_of_ms": int(as_of_ms),
+            "realized_balance_usdt": realized_balance,
+            "unrealized_pnl_usdt": unrealized,
+            "equity_usdt": equity,
+            "risk_equity_usdt": risk_equity,
+            "reserved_margin_usdt": sum(float(row["margin_usdt"] or 0.0) for row in rows),
+            "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
+            "missing_marks": missing_marks,
+            "marks": marks,
+        }
+
+    def _circuit_breaker_gate(
+        self, conn: Any, event_time_ms: int, equity_state: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        enabled = bool(getattr(self.config, "circuit_breakers_enabled", True))
+        daily_limit = float(getattr(self.config, "max_daily_realized_loss_pct", 3.0))
+        drawdown_limit = float(getattr(self.config, "max_equity_drawdown_pct", 10.0))
+        streak_limit = max(1, int(getattr(self.config, "max_consecutive_losses", 4)))
+        base = {
+            "enabled": enabled,
+            "as_of_ms": int(event_time_ms),
+            "max_daily_realized_loss_pct": daily_limit,
+            "max_equity_drawdown_pct": drawdown_limit,
+            "max_consecutive_losses": streak_limit,
+        }
+        if not enabled:
+            return {**base, "allowed": True, "status": "DISABLED", "reasons": []}
+
+        day_start_ms = int(event_time_ms) // 86_400_000 * 86_400_000
+        daily = conn.execute(
+            """
+            SELECT COALESCE(SUM(net_pnl_usdt), 0.0) AS pnl
+            FROM paper_portfolio_positions
+            WHERE account_id=? AND allocation_status='CLOSED'
+              AND closed_at_ms>=? AND closed_at_ms<=?
+            """,
+            (self.account_id, day_start_ms, int(event_time_ms)),
+        ).fetchone()
+        daily_pnl = float(daily["pnl"] or 0.0)
+        realized = float(equity_state["realized_balance_usdt"])
+        day_start_balance = max(1e-12, realized - daily_pnl)
+        daily_loss_pct = max(0.0, -daily_pnl / day_start_balance * 100.0)
+
+        account = self._account(conn)
+        peak_row = conn.execute(
+            """
+            SELECT MAX(balance_after_usdt) AS peak
+            FROM paper_portfolio_positions
+            WHERE account_id=? AND allocation_status='CLOSED'
+              AND closed_at_ms IS NOT NULL AND closed_at_ms<=?
+            """,
+            (self.account_id, int(event_time_ms)),
+        ).fetchone()
+        peak = max(
+            float(account["initial_balance_usdt"]),
+            float(peak_row["peak"] or account["initial_balance_usdt"]),
+        )
+        equity = float(equity_state["equity_usdt"])
+        drawdown_pct = max(0.0, (peak - equity) / peak * 100.0) if peak > 0 else 100.0
+
+        losses = conn.execute(
+            """
+            SELECT net_pnl_usdt FROM paper_portfolio_positions
+            WHERE account_id=? AND allocation_status='CLOSED'
+              AND closed_at_ms IS NOT NULL AND closed_at_ms<=?
+            ORDER BY closed_at_ms DESC, paper_trade_id DESC
+            """,
+            (self.account_id, int(event_time_ms)),
+        ).fetchall()
+        consecutive_losses = 0
+        for row in losses:
+            if float(row["net_pnl_usdt"] or 0.0) < 0:
+                consecutive_losses += 1
+            else:
+                break
+
+        reasons = []
+        if daily_loss_pct >= daily_limit:
+            reasons.append("DAILY_LOSS_LIMIT")
+        if drawdown_pct >= drawdown_limit:
+            reasons.append("DRAWDOWN_LIMIT")
+        if consecutive_losses >= streak_limit:
+            reasons.append("CONSECUTIVE_LOSS_LIMIT")
+        if float(equity_state["risk_equity_usdt"]) <= 0:
+            reasons.append("NO_RISK_EQUITY")
+        return {
+            **base,
+            "allowed": not reasons,
+            "status": "PASSED" if not reasons else "BLOCKED_" + "+".join(reasons),
+            "reasons": reasons,
+            "daily_realized_pnl_usdt": _round(daily_pnl),
+            "daily_realized_loss_pct": _round(daily_loss_pct, 4),
+            "peak_balance_usdt": _round(peak),
+            "equity_usdt": _round(equity),
+            "drawdown_pct": _round(drawdown_pct, 4),
+            "consecutive_losses": consecutive_losses,
+            "risk_equity_usdt": _round(equity_state["risk_equity_usdt"]),
+            "missing_marks": int(equity_state["missing_marks"]),
+        }
 
     def _portfolio_risk_gate(
         self,
@@ -543,12 +804,16 @@ class PaperPortfolio:
         *,
         gate: Optional[Dict[str, Any]] = None,
         portfolio_gate: Optional[Dict[str, Any]] = None,
+        execution: Optional[Dict[str, Any]] = None,
+        circuit_breaker: Optional[Dict[str, Any]] = None,
         event_time_ms: Optional[int] = None,
     ) -> None:
         now_ms = _now_ms()
         trade_id = str(trade["paper_trade_id"])
         gate = dict(gate or {})
         portfolio_gate = dict(portfolio_gate or {})
+        execution = dict(execution or {})
+        circuit_breaker = dict(circuit_breaker or {})
         conn.execute(
             """
             INSERT OR IGNORE INTO paper_portfolio_positions(
@@ -556,8 +821,11 @@ class PaperPortfolio:
                 tracker_exit_status, risk_gate_status,
                 correlation_cluster_size, correlation_cluster_json,
                 portfolio_risk_status, portfolio_risk_json,
+                requested_notional_usdt, requested_quantity, filled_contracts,
+                execution_status, execution_reason, execution_fill_fraction,
+                execution_json, circuit_breaker_status, circuit_breaker_json,
                 created_at_ms, updated_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 self.account_id,
@@ -573,6 +841,15 @@ class PaperPortfolio:
                 json.dumps(
                     portfolio_gate, sort_keys=True, separators=(",", ":")
                 ),
+                _number(execution.get("requested_notional_usdt")),
+                _number(execution.get("requested_quantity")),
+                _number(execution.get("filled_quantity")),
+                execution.get("status"),
+                execution.get("reason"),
+                _number(execution.get("fill_fraction")),
+                json.dumps(execution, sort_keys=True, separators=(",", ":")),
+                circuit_breaker.get("status"),
+                json.dumps(circuit_breaker, sort_keys=True, separators=(",", ":")),
                 now_ms,
                 now_ms,
             ),
@@ -580,9 +857,19 @@ class PaperPortfolio:
         event_type = {
             "BLOCKED_CORRELATION": "POSITION_BLOCKED_CORRELATION",
             "BLOCKED_PORTFOLIO_RISK": "POSITION_BLOCKED_PORTFOLIO_RISK",
+            "REJECTED_EXCHANGE_RULES": "POSITION_REJECTED_EXCHANGE_RULES",
+            "BLOCKED_CIRCUIT_BREAKER": "POSITION_BLOCKED_CIRCUIT_BREAKER",
         }.get(reason)
         if event_type:
-            metadata = portfolio_gate if reason == "BLOCKED_PORTFOLIO_RISK" else gate
+            metadata = (
+                execution
+                if reason == "REJECTED_EXCHANGE_RULES"
+                else circuit_breaker
+                if reason == "BLOCKED_CIRCUIT_BREAKER"
+                else portfolio_gate
+                if reason == "BLOCKED_PORTFOLIO_RISK"
+                else gate
+            )
             self._insert_event(
                 conn,
                 trade_id,
@@ -612,13 +899,33 @@ class PaperPortfolio:
         if existing is not None:
             return {"status": "exists", "paper_trade_id": trade_id}
 
-        account = self._account(conn)
-        balance = float(account["realized_balance_usdt"])
+        equity_state = self._equity_state(conn, int(event_time_ms))
+        balance = float(equity_state["risk_equity_usdt"])
+        realized_balance = float(equity_state["realized_balance_usdt"])
         entry = _number(trade["actual_entry_price"])
         stop = _number(trade["stop_loss"])
         if entry is None or stop is None or entry <= 0 or abs(entry - stop) <= 0:
             self._mark_ignored(conn, trade, "REJECTED_INVALID_GEOMETRY")
             return {"status": "rejected_invalid_geometry", "paper_trade_id": trade_id}
+
+        circuit_breaker = self._circuit_breaker_gate(
+            conn, int(event_time_ms), equity_state
+        )
+        if not circuit_breaker["allowed"]:
+            self._mark_ignored(
+                conn,
+                trade,
+                "BLOCKED_CIRCUIT_BREAKER",
+                circuit_breaker=circuit_breaker,
+                event_time_ms=event_time_ms,
+            )
+            return {
+                "status": "blocked_circuit_breaker",
+                "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]),
+                "side": str(trade["side"]),
+                "circuit_breaker": circuit_breaker,
+            }
 
         gate = self._correlation_gate(conn, trade, event_time_ms)
         if not gate["allowed"]:
@@ -627,6 +934,7 @@ class PaperPortfolio:
                 trade,
                 "BLOCKED_CORRELATION",
                 gate=gate,
+                circuit_breaker=circuit_breaker,
                 event_time_ms=event_time_ms,
             )
             return {
@@ -656,6 +964,7 @@ class PaperPortfolio:
                 "BLOCKED_PORTFOLIO_RISK",
                 gate=gate,
                 portfolio_gate=portfolio_gate,
+                circuit_breaker=circuit_breaker,
                 event_time_ms=event_time_ms,
             )
             return {
@@ -672,14 +981,53 @@ class PaperPortfolio:
         stop_fraction = abs(entry - stop) / entry
         notional_by_risk = risk_budget / stop_fraction
         notional_by_margin = margin_budget * max_leverage
-        notional = min(notional_by_risk, notional_by_margin)
+        requested_notional = min(notional_by_risk, notional_by_margin)
 
-        if notional <= 0 or margin_budget <= 0:
+        if requested_notional <= 0 or margin_budget <= 0:
             self._mark_ignored(conn, trade, "REJECTED_NO_FREE_MARGIN")
             return {"status": "rejected_no_free_margin", "paper_trade_id": trade_id}
 
+        try:
+            exchange_rules = json.loads(trade["exchange_rules_json"] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            exchange_rules = {}
+        visible_depth = (
+            trade["ask_depth_notional_at_signal"]
+            if str(trade["side"]).upper() == "LONG"
+            else trade["bid_depth_notional_at_signal"]
+        )
+        decision = simulate_order_size(
+            requested_notional_usdt=requested_notional,
+            reference_price=entry,
+            rules=exchange_rules,
+            visible_depth_notional_usdt=visible_depth,
+            max_depth_participation_pct=float(
+                getattr(self.config, "max_depth_participation_pct", 1.0)
+            ),
+        )
+        execution = decision.to_dict()
+        if decision.status == "REJECTED":
+            self._mark_ignored(
+                conn,
+                trade,
+                "REJECTED_EXCHANGE_RULES",
+                gate=gate,
+                portfolio_gate=portfolio_gate,
+                execution=execution,
+                circuit_breaker=circuit_breaker,
+                event_time_ms=event_time_ms,
+            )
+            return {
+                "status": "rejected_exchange_rules",
+                "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]),
+                "side": str(trade["side"]),
+                "execution": execution,
+            }
+
+        notional = float(decision.approved_notional_usdt)
         margin = notional / max_leverage
-        quantity = notional / entry
+        quantity = float(decision.base_quantity)
         actual_risk = quantity * abs(entry - stop)
         now_ms = _now_ms()
         conn.execute(
@@ -689,11 +1037,15 @@ class PaperPortfolio:
                 opened_at_ms, equity_at_open_usdt, risk_fraction,
                 margin_fraction, risk_budget_usdt, actual_risk_usdt,
                 max_leverage, leverage_source, margin_usdt, notional_usdt,
-                quantity, entry_price, stop_loss, created_at_ms, updated_at_ms
+                quantity, requested_notional_usdt, requested_quantity,
+                filled_contracts, execution_status, execution_reason,
+                execution_fill_fraction, execution_json,
+                circuit_breaker_status, circuit_breaker_json,
+                entry_price, stop_loss, created_at_ms, updated_at_ms
                 , risk_gate_status, correlation_cluster_size,
                 correlation_cluster_json, portfolio_risk_status,
                 portfolio_risk_json
-            ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 self.account_id,
@@ -711,6 +1063,15 @@ class PaperPortfolio:
                 margin,
                 notional,
                 quantity,
+                requested_notional,
+                decision.requested_quantity,
+                decision.filled_quantity,
+                decision.status,
+                decision.reason,
+                decision.fill_fraction,
+                json.dumps(execution, sort_keys=True, separators=(",", ":")),
+                circuit_breaker["status"],
+                json.dumps(circuit_breaker, sort_keys=True, separators=(",", ":")),
                 entry,
                 stop,
                 now_ms,
@@ -729,7 +1090,7 @@ class PaperPortfolio:
             trade_id,
             "POSITION_OPENED",
             int(event_time_ms),
-            balance_after_usdt=balance,
+            balance_after_usdt=realized_balance,
             metadata={
                 "risk_budget_usdt": risk_budget,
                 "requested_risk_budget_usdt": requested_risk_budget,
@@ -740,6 +1101,10 @@ class PaperPortfolio:
                 "leverage_source": leverage_source,
                 "risk_gate": gate,
                 "portfolio_risk_gate": portfolio_gate,
+                "execution": execution,
+                "risk_equity_usdt": balance,
+                "realized_balance_usdt": realized_balance,
+                "circuit_breaker": circuit_breaker,
             },
         )
         return {
@@ -753,6 +1118,9 @@ class PaperPortfolio:
             "margin_usdt": _round(margin),
             "notional_usdt": _round(notional),
             "quantity": _round(quantity, 10),
+            "execution": execution,
+            "risk_equity_usdt": _round(balance),
+            "circuit_breaker": circuit_breaker,
             "max_leverage": _round(max_leverage, 2),
             "leverage_source": leverage_source,
             "risk_gate": gate,
@@ -870,7 +1238,10 @@ class PaperPortfolio:
             for trade in rows:
                 trade_id = str(trade["paper_trade_id"])
                 portfolio_status = trade["portfolio_status"]
-                tracker_open = str(trade["status"]) in TRACKER_OPEN_STATUSES
+                tracker_open = (
+                    str(trade["status"]) in TRACKER_OPEN_STATUSES
+                    or str(trade["status"]) == TRACKER_REPAIR_STATUS
+                )
                 created_before_account = int(trade["created_at_ms"]) < account_started
 
                 if portfolio_status is None:
@@ -905,6 +1276,8 @@ class PaperPortfolio:
                         "opened",
                         "blocked_correlation",
                         "blocked_portfolio_risk",
+                        "blocked_circuit_breaker",
+                        "rejected_exchange_rules",
                     }:
                         allocations.append(result)
                 else:
@@ -914,6 +1287,8 @@ class PaperPortfolio:
                             "opened",
                             "blocked_correlation",
                             "blocked_portfolio_risk",
+                            "blocked_circuit_breaker",
+                            "rejected_exchange_rules",
                         }:
                             allocations.append(opened)
                     result = self._settle(conn, trade, event_time_ms)
@@ -928,6 +1303,12 @@ class PaperPortfolio:
             ),
             "blocked_portfolio_risk": sum(
                 item["status"] == "blocked_portfolio_risk" for item in allocations
+            ),
+            "blocked_circuit_breaker": sum(
+                item["status"] == "blocked_circuit_breaker" for item in allocations
+            ),
+            "rejected_exchange_rules": sum(
+                item["status"] == "rejected_exchange_rules" for item in allocations
             ),
             "closed": sum(item["status"] == "closed" for item in settlements),
             "voided": sum(item["status"] == "voided" for item in settlements),
@@ -1006,6 +1387,10 @@ class PaperPortfolio:
                         THEN 1 ELSE 0 END) AS correlation_blocked_positions,
                     SUM(CASE WHEN allocation_status='BLOCKED_PORTFOLIO_RISK'
                         THEN 1 ELSE 0 END) AS portfolio_risk_blocked_positions,
+                    SUM(CASE WHEN allocation_status='BLOCKED_CIRCUIT_BREAKER'
+                        THEN 1 ELSE 0 END) AS circuit_breaker_blocked_positions,
+                    SUM(CASE WHEN allocation_status='REJECTED_EXCHANGE_RULES'
+                        THEN 1 ELSE 0 END) AS exchange_rule_rejected_positions,
                     SUM(CASE WHEN allocation_status='OPEN'
                                   AND portfolio_risk_status='SCALED_PORTFOLIO_RISK'
                         THEN 1 ELSE 0 END) AS portfolio_risk_scaled_positions
@@ -1022,6 +1407,13 @@ class PaperPortfolio:
                 """,
                 (self.account_id,),
             ).fetchone()["peak_balance"]
+            snapshot_ms = _now_ms()
+            equity_state = self._equity_state(
+                conn, snapshot_ms, prefer_live=True
+            )
+            circuit_breaker = self._circuit_breaker_gate(
+                conn, snapshot_ms, equity_state
+            )
 
         open_positions: List[Dict[str, Any]] = []
         for row in open_rows:
@@ -1034,6 +1426,20 @@ class PaperPortfolio:
                     "entry_price": float(row["entry_price"]),
                     "stop_loss": float(row["stop_loss"]),
                     "quantity": float(row["quantity"]),
+                    "requested_notional_usdt": _round(
+                        _number(row["requested_notional_usdt"])
+                    ),
+                    "requested_quantity": _round(
+                        _number(row["requested_quantity"]), 10
+                    ),
+                    "filled_contracts": _round(
+                        _number(row["filled_contracts"]), 10
+                    ),
+                    "execution_status": str(row["execution_status"] or "LEGACY"),
+                    "execution_reason": str(row["execution_reason"] or "legacy"),
+                    "execution_fill_fraction": _round(
+                        _number(row["execution_fill_fraction"])
+                    ),
                     "max_leverage": float(row["max_leverage"]),
                     "leverage_source": str(row["leverage_source"]),
                     "margin_usdt": float(row["margin_usdt"]),
@@ -1054,6 +1460,7 @@ class PaperPortfolio:
         balance = float(account["realized_balance_usdt"])
         unrealized = sum(float(item["unrealized_pnl_usdt"]) for item in open_positions)
         equity = balance + unrealized
+        risk_equity = max(0.0, min(balance, equity))
         realized_pnl = balance - initial
         total_pnl = equity - initial
         reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
@@ -1074,8 +1481,8 @@ class PaperPortfolio:
         max_same_side_open_risk_pct = float(
             getattr(self.config, "max_same_side_open_risk_pct", 3.0)
         )
-        max_total_open_risk = balance * max_total_open_risk_pct / 100.0
-        max_same_side_open_risk = balance * max_same_side_open_risk_pct / 100.0
+        max_total_open_risk = risk_equity * max_total_open_risk_pct / 100.0
+        max_same_side_open_risk = risk_equity * max_same_side_open_risk_pct / 100.0
         peak_balance = max(
             initial,
             balance,
@@ -1095,15 +1502,17 @@ class PaperPortfolio:
             "unrealized_pnl_usdt": _round(unrealized),
             "realized_pnl_usdt": _round(realized_pnl),
             "equity_usdt": _round(equity),
+            "risk_equity_usdt": _round(risk_equity),
+            "sizing_equity_policy": "min(realized_balance, live_equity)",
             "total_pnl_usdt": _round(total_pnl),
             "total_return_pct": _round(total_pnl / initial * 100.0 if initial else 0.0, 4),
             "peak_balance_usdt": _round(peak_balance),
             "current_drawdown_pct": _round(drawdown_pct, 4),
             "reserved_margin_usdt": _round(reserved_margin),
-            "free_balance_usdt": _round(max(0.0, balance - reserved_margin)),
+            "free_balance_usdt": _round(max(0.0, risk_equity - reserved_margin)),
             "open_risk_usdt": _round(open_risk),
             "open_risk_pct": _round(
-                open_risk / balance * 100.0 if balance > 0 else 0.0, 4
+                open_risk / risk_equity * 100.0 if risk_equity > 0 else 0.0, 4
             ),
             "long_open_risk_usdt": _round(long_open_risk),
             "short_open_risk_usdt": _round(short_open_risk),
@@ -1125,6 +1534,12 @@ class PaperPortfolio:
             ),
             "portfolio_risk_blocked_positions": int(
                 position_stats["portfolio_risk_blocked_positions"] or 0
+            ),
+            "circuit_breaker_blocked_positions": int(
+                position_stats["circuit_breaker_blocked_positions"] or 0
+            ),
+            "exchange_rule_rejected_positions": int(
+                position_stats["exchange_rule_rejected_positions"] or 0
             ),
             "portfolio_risk_scaled_positions": int(
                 position_stats["portfolio_risk_scaled_positions"] or 0
@@ -1148,6 +1563,7 @@ class PaperPortfolio:
             "correlation_fail_closed": bool(
                 getattr(self.config, "correlation_fail_closed", True)
             ),
+            "circuit_breaker": circuit_breaker,
             "positions": open_positions,
             "positions_by_trade_id": positions_by_trade_id,
         }
@@ -1176,7 +1592,10 @@ class PaperPortfolio:
                     f"""
                     SELECT paper_trade_id, allocation_status, risk_gate_status,
                            correlation_cluster_size, correlation_cluster_json,
-                           portfolio_risk_status, portfolio_risk_json
+                           portfolio_risk_status, portfolio_risk_json,
+                           execution_status, execution_reason,
+                           execution_fill_fraction, execution_json,
+                           circuit_breaker_status, circuit_breaker_json
                     FROM paper_portfolio_positions
                     WHERE account_id=? AND paper_trade_id IN ({placeholders})
                     """,
@@ -1206,6 +1625,8 @@ class PaperPortfolio:
                             "OPEN": "ĐÃ CẤP VỐN",
                             "BLOCKED_CORRELATION": "CHỈ THEO DÕI · CHẶN TƯƠNG QUAN",
                             "BLOCKED_PORTFOLIO_RISK": "CHỈ THEO DÕI · HẾT NGÂN SÁCH RỦI RO",
+                            "BLOCKED_CIRCUIT_BREAKER": "CHỈ THEO DÕI · CIRCUIT BREAKER",
+                            "REJECTED_EXCHANGE_RULES": "CHỈ THEO DÕI · KHÔNG ĐẠT RULE SÀN",
                             "REJECTED_NO_FREE_MARGIN": "CHỈ THEO DÕI · HẾT MARGIN",
                             "REJECTED_INVALID_GEOMETRY": "CHỈ THEO DÕI · PLAN KHÔNG HỢP LỆ",
                             "NOT_SYNCED": "ĐANG ĐỒNG BỘ",
@@ -1222,6 +1643,18 @@ class PaperPortfolio:
                     item["account_portfolio_risk_status"] = allocation_row[
                         "portfolio_risk_status"
                     ]
+                    item["account_execution_status"] = allocation_row[
+                        "execution_status"
+                    ]
+                    item["account_execution_reason"] = allocation_row[
+                        "execution_reason"
+                    ]
+                    item["account_execution_fill_fraction"] = allocation_row[
+                        "execution_fill_fraction"
+                    ]
+                    item["account_circuit_breaker_status"] = allocation_row[
+                        "circuit_breaker_status"
+                    ]
                     try:
                         item["account_correlation_gate"] = json.loads(
                             allocation_row["correlation_cluster_json"] or "{}"
@@ -1234,6 +1667,18 @@ class PaperPortfolio:
                         )
                     except (TypeError, json.JSONDecodeError):
                         item["account_portfolio_risk_gate"] = {}
+                    try:
+                        item["account_execution"] = json.loads(
+                            allocation_row["execution_json"] or "{}"
+                        )
+                    except (TypeError, json.JSONDecodeError):
+                        item["account_execution"] = {}
+                    try:
+                        item["account_circuit_breaker"] = json.loads(
+                            allocation_row["circuit_breaker_json"] or "{}"
+                        )
+                    except (TypeError, json.JSONDecodeError):
+                        item["account_circuit_breaker"] = {}
                 if allocation:
                     item.update(
                         {

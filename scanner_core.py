@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 
 from config import (
     CONSENSUS,
+    EXCHANGE,
     LEARNING,
     LIQUIDITY,
     MOVERS,
@@ -363,6 +364,17 @@ class ScannerCore:
         finalized: List[ScoreResult] = []
         for score in candidates:
             liquidity = analyze_order_book(score.symbol, books[score.symbol]) if score.symbol in books else None
+            if liquidity is not None and self.learning is not None:
+                try:
+                    liquidity.persistence = self.learning.store.record_liquidity_snapshot(
+                        EXCHANGE.exchange_id,
+                        liquidity,
+                        min_observations=LIQUIDITY.persistence_min_observations,
+                        tolerance_bps=LIQUIDITY.persistence_tolerance_bps,
+                        max_age_seconds=LIQUIDITY.persistence_max_age_seconds,
+                    )
+                except Exception as exc:  # persistence lỗi chỉ vô hiệu hóa price influence
+                    log.debug(f"[{score.symbol}] Không lưu được liquidity snapshot: {exc}")
             finalized_score = finalize_setup_score(score, liquidity, taker_flows.get(score.symbol))
             if finalized_score.actionable:
                 finalized.append(finalized_score)

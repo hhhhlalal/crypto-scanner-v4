@@ -35,7 +35,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.4-risk-exit-lab`, và phần help
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.5-truth-execution`, và phần help
 phải có `paper-board`, `paper-account`, `policy-lab` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
 chạy file cũ hoặc đang đứng nhầm thư mục.
 

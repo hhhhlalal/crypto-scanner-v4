@@ -192,6 +192,15 @@ class LearningStore:
             mark_index_basis_pct REAL,
             funding_cost_pct REAL,
             funding_adjusted_rr1 REAL,
+            best_bid_at_signal REAL,
+            best_ask_at_signal REAL,
+            spread_bps_at_signal REAL,
+            order_book_observed_at_ms INTEGER,
+            bid_depth_notional_at_signal REAL,
+            ask_depth_notional_at_signal REAL,
+            order_book_imbalance_at_signal REAL,
+            liquidity_persistence_json TEXT NOT NULL DEFAULT '{}',
+            exchange_rules_json TEXT NOT NULL DEFAULT '{}',
             status TEXT NOT NULL DEFAULT 'WAIT_ENTRY',
             entry_touch_time_ms INTEGER,
             confirmation_time_ms INTEGER,
@@ -217,6 +226,10 @@ class LearningStore:
             max_leverage_at_signal REAL,
             active_stop REAL,
             break_even_armed INTEGER NOT NULL DEFAULT 0,
+            data_gap_expected_ms INTEGER,
+            data_gap_detected_at_ms INTEGER,
+            data_gap_repair_attempts INTEGER NOT NULL DEFAULT 0,
+            data_gap_recovered_at_ms INTEGER,
             last_evaluated_ms INTEGER,
             created_at_ms INTEGER NOT NULL,
             updated_at_ms INTEGER NOT NULL,
@@ -260,6 +273,25 @@ class LearningStore:
             updated_at_ms INTEGER NOT NULL,
             UNIQUE(paper_trade_id, alert_type, candle_open_ms),
             FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS liquidity_snapshots (
+            exchange TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            observed_at_ms INTEGER NOT NULL,
+            mid_price REAL NOT NULL,
+            best_bid REAL NOT NULL,
+            best_ask REAL NOT NULL,
+            spread_bps REAL NOT NULL,
+            bid_notional REAL NOT NULL,
+            ask_notional REAL NOT NULL,
+            imbalance REAL NOT NULL,
+            bid_wall_price REAL,
+            bid_wall_notional REAL,
+            ask_wall_price REAL,
+            ask_wall_notional REAL,
+            ingested_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (exchange, symbol, observed_at_ms)
         );
 
         CREATE TABLE IF NOT EXISTS model_runs (
@@ -323,6 +355,8 @@ class LearningStore:
             ON paper_intrabar_alerts(observed_at_ms DESC, alert_id DESC);
         CREATE INDEX IF NOT EXISTS idx_paper_intrabar_alerts_trade
             ON paper_intrabar_alerts(paper_trade_id, candle_open_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_liquidity_snapshots_recent
+            ON liquidity_snapshots(exchange, symbol, observed_at_ms DESC);
         CREATE INDEX IF NOT EXISTS idx_training_jobs_recent
             ON training_jobs(scheduled_for_ms DESC);
         """
@@ -372,12 +406,41 @@ class LearningStore:
                 "live_mark_time_ms": "INTEGER",
                 "live_mark_source": "TEXT",
                 "max_leverage_at_signal": "REAL",
+                "data_gap_expected_ms": "INTEGER",
+                "data_gap_detected_at_ms": "INTEGER",
+                "data_gap_repair_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "data_gap_recovered_at_ms": "INTEGER",
+                "best_bid_at_signal": "REAL",
+                "best_ask_at_signal": "REAL",
+                "spread_bps_at_signal": "REAL",
+                "order_book_observed_at_ms": "INTEGER",
+                "bid_depth_notional_at_signal": "REAL",
+                "ask_depth_notional_at_signal": "REAL",
+                "order_book_imbalance_at_signal": "REAL",
+                "liquidity_persistence_json": "TEXT NOT NULL DEFAULT '{}'",
+                "exchange_rules_json": "TEXT NOT NULL DEFAULT '{}'",
             }
             for name, column_type in paper_migrations.items():
                 if name not in paper_columns:
                     conn.execute(
                         f"ALTER TABLE paper_trades ADD COLUMN {name} {column_type}"
                     )
+            # v4 alpha.5: DATA_GAP từng bị ghi như outcome terminal, khiến trade
+            # biến mất khỏi tracker và không bao giờ được thử lại sau backfill.
+            # Chuyển bản ghi cũ sang trạng thái repair có thể retry; exit giả do
+            # lỗi dữ liệu được xóa nhưng event DATA_GAP cũ vẫn giữ làm audit.
+            conn.execute(
+                """
+                UPDATE paper_trades
+                SET data_gap_expected_ms=COALESCE(data_gap_expected_ms, exit_time_ms),
+                    data_gap_detected_at_ms=COALESCE(data_gap_detected_at_ms, updated_at_ms),
+                    data_gap_repair_attempts=MAX(COALESCE(data_gap_repair_attempts, 0), 1),
+                    status='DATA_REPAIR_PENDING', exit_time_ms=NULL,
+                    exit_price=NULL, updated_at_ms=?
+                WHERE status='DATA_GAP'
+                """,
+                (_now_ms(),),
+            )
             conn.execute("PRAGMA optimize")
 
     def append_bars(
@@ -468,6 +531,101 @@ class LearningStore:
                 values,
             )
             return conn.total_changes - before
+
+    def record_liquidity_snapshot(
+        self,
+        exchange: str,
+        liquidity: Any,
+        *,
+        min_observations: int = 3,
+        tolerance_bps: float = 35.0,
+        max_age_seconds: int = 600,
+    ) -> Dict[str, Any]:
+        """Lưu depth snapshot và xác nhận wall tồn tại qua nhiều lần quét.
+
+        Một wall được coi là bền khi strongest wall cùng phía xuất hiện ít
+        nhất ``min_observations`` snapshot trong cửa sổ thời gian và nằm trong
+        ``tolerance_bps`` so với wall hiện tại. Không gọi đây là liquidation
+        heatmap: đây vẫn chỉ là visible resting depth có thể bị hủy.
+        """
+        observed_ms = int(getattr(liquidity, "observed_at_ms"))
+        symbol = str(getattr(liquidity, "symbol")).upper()
+        bid_clusters = list(getattr(liquidity, "bid_clusters", []) or [])
+        ask_clusters = list(getattr(liquidity, "ask_clusters", []) or [])
+        bid_wall = max(bid_clusters, key=lambda item: item.notional) if bid_clusters else None
+        ask_wall = max(ask_clusters, key=lambda item: item.notional) if ask_clusters else None
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO liquidity_snapshots(
+                    exchange, symbol, observed_at_ms, mid_price, best_bid,
+                    best_ask, spread_bps, bid_notional, ask_notional, imbalance,
+                    bid_wall_price, bid_wall_notional,
+                    ask_wall_price, ask_wall_notional, ingested_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(exchange), symbol, observed_ms,
+                    float(liquidity.mid_price), float(liquidity.best_bid),
+                    float(liquidity.best_ask), float(liquidity.spread_bps),
+                    float(liquidity.bid_notional), float(liquidity.ask_notional),
+                    float(liquidity.imbalance),
+                    _finite(getattr(bid_wall, "price", None)),
+                    _finite(getattr(bid_wall, "notional", None)),
+                    _finite(getattr(ask_wall, "price", None)),
+                    _finite(getattr(ask_wall, "notional", None)),
+                    _now_ms(),
+                ),
+            )
+            cutoff = observed_ms - max(1, int(max_age_seconds)) * 1000
+            rows = conn.execute(
+                """
+                SELECT * FROM liquidity_snapshots
+                WHERE exchange=? AND symbol=? AND observed_at_ms>=?
+                  AND observed_at_ms<=?
+                ORDER BY observed_at_ms DESC LIMIT ?
+                """,
+                (
+                    str(exchange), symbol, cutoff, observed_ms,
+                    max(int(min_observations) * 4, int(min_observations)),
+                ),
+            ).fetchall()
+
+        def side_result(side: str, current_wall: Any) -> Dict[str, Any]:
+            price_field = f"{side}_wall_price"
+            current = _finite(getattr(current_wall, "price", None))
+            matches = []
+            if current is not None:
+                for row in rows:
+                    historical = _finite(row[price_field])
+                    if historical is None:
+                        continue
+                    distance_bps = abs(historical / current - 1.0) * 10_000.0
+                    if distance_bps <= float(tolerance_bps):
+                        matches.append(
+                            {
+                                "observed_at_ms": int(row["observed_at_ms"]),
+                                "price": historical,
+                                "distance_bps": round(distance_bps, 4),
+                            }
+                        )
+            return {
+                "confirmed": len(matches) >= max(1, int(min_observations)),
+                "matching_observations": len(matches),
+                "required_observations": max(1, int(min_observations)),
+                "current_wall_price": current,
+                "matches": matches,
+            }
+
+        return {
+            "source": "visible_depth_wall",
+            "observed_at_ms": observed_ms,
+            "window_snapshots": len(rows),
+            "max_age_seconds": int(max_age_seconds),
+            "tolerance_bps": float(tolerance_bps),
+            "bid": side_result("bid", bid_wall),
+            "ask": side_result("ask", ask_wall),
+        }
 
     def list_funding_series(self, exchange: Optional[str] = None) -> List[Dict[str, Any]]:
         where, params = ("WHERE exchange=?", [exchange]) if exchange else ("", [])

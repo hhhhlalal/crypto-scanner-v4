@@ -8,6 +8,7 @@ cho biết nơi lệnh chờ ĐANG tập trung. Hai khái niệm không giống 
 không được gọi nhầm là "liquidation heatmap". Module này gom các mức giá
 gần nhau thành cụm để một lệnh lớn bị chia nhỏ không làm sai kết quả.
 """
+import time
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence
 
@@ -27,12 +28,17 @@ class LiquidityCluster:
 class OrderBookLiquidity:
     symbol: str
     mid_price: float
+    best_bid: float
+    best_ask: float
+    spread_bps: float
+    observed_at_ms: int
     bid_notional: float
     ask_notional: float
     imbalance: float             # [-1, 1], dương = bid dày hơn
     bid_clusters: List[LiquidityCluster] = field(default_factory=list)
     ask_clusters: List[LiquidityCluster] = field(default_factory=list)
     dominant_cluster: Optional[LiquidityCluster] = None
+    persistence: Dict[str, object] = field(default_factory=dict)
 
     @property
     def directional_score(self) -> float:
@@ -124,6 +130,10 @@ def analyze_order_book(
     return OrderBookLiquidity(
         symbol=symbol,
         mid_price=mid,
+        best_bid=best_bid,
+        best_ask=best_ask,
+        spread_bps=(best_ask - best_bid) / mid * 10_000.0,
+        observed_at_ms=int(order_book.get("timestamp") or time.time() * 1000),
         bid_notional=bid_total,
         ask_notional=ask_total,
         imbalance=(bid_total - ask_total) / total,

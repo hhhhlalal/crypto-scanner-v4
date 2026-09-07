@@ -51,6 +51,7 @@ except ImportError:
 
 from learning.backtest import CostModel, EventDrivenBacktester, evaluate_probability_signals
 from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
+from learning.execution_simulator import simulate_order_size
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.meta_label import META_FEATURE_ORDER, build_meta_label_frame
 from learning.paper_dashboard import format_paper_account_lines, format_paper_board_lines
@@ -63,6 +64,7 @@ from learning_cli import _fully_covered_symbols, _select_collection_symbols, _ti
 from config import LEARNING, TRADE_LIFECYCLE
 import ta_engine
 from data_collector import DataCollector
+from liquidity_engine import analyze_order_book
 
 
 def _frame(start_ms, rows):
@@ -229,6 +231,33 @@ class DataQualityTests(unittest.TestCase):
             result = ta_engine._calculate_vwap(frame)
         self.assertIsNotNone(result.index.tz)
         self.assertEqual(list(result), [100.0, 100.2, 100.3])
+
+
+class LiquidityPersistenceTests(unittest.TestCase):
+    def test_wall_requires_multiple_independent_snapshots(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = LearningStore(f"{directory}/learning.db")
+            last = None
+            for index, timestamp in enumerate((1_000_000, 1_060_000, 1_120_000), 1):
+                liquidity = analyze_order_book(
+                    "TEST/USDT",
+                    {
+                        "timestamp": timestamp,
+                        "bids": [[99.2, 100], [98.5, 5]],
+                        "asks": [[100.2, 10], [104.0, 80]],
+                    },
+                    depth_range_pct=0.08,
+                )
+                last = store.record_liquidity_snapshot(
+                    "binance",
+                    liquidity,
+                    min_observations=3,
+                    tolerance_bps=35,
+                    max_age_seconds=600,
+                )
+                self.assertEqual(last["bid"]["confirmed"], index >= 3)
+                self.assertEqual(last["ask"]["confirmed"], index >= 3)
+            self.assertEqual(last["window_snapshots"], 3)
 
 
 class FundingCollectorParsingTests(unittest.TestCase):
@@ -901,6 +930,79 @@ class PaperTradeTrackerTests(unittest.TestCase):
         )
         self.assertEqual(result["blocked_active"], 1)
 
+    def test_data_gap_is_retryable_and_does_not_void_open_position(self):
+        score = self._score("BTC/USDT", "LONG")
+        ta = {
+            score.symbol: types.SimpleNamespace(
+                as_of_ms=self.start_ms, last_close=101.0, atr_primary=1.0
+            )
+        }
+        registered = self.tracker.register_setups(
+            exchange="binance",
+            setups=[score],
+            ta_by_symbol=ta,
+            strategy_version="strategy-gap-repair-v1",
+            timeframe="1h",
+        )
+        trade_id = registered["new_setups"][0]["paper_trade_id"]
+
+        # Nến đầu xác nhận entry và mở allocation paper.
+        first_bar = _frame(
+            self.start_ms,
+            [[99.5, 101.0, 99.0, 100.5, 10]],
+        )
+        self.store.append_bars("binance", score.symbol, "1h", first_bar)
+        first = self.tracker.update_active()
+        self.assertEqual(first["current_status"], {"OPEN": 1})
+        self.assertEqual(first["portfolio"]["opened"], 1)
+
+        # Nhận nến thứ ba trước nến thứ hai: đây là lỗi dữ liệu có thể sửa,
+        # không phải outcome và tuyệt đối không được void vị thế đã mở.
+        third_bar = _frame(
+            self.start_ms + 2 * self.interval_ms,
+            [[100.6, 101.2, 100.0, 100.8, 11]],
+        )
+        self.store.append_bars("binance", score.symbol, "1h", third_bar)
+        gap = self.tracker.update_active()
+        self.assertEqual(gap["current_status"], {"DATA_REPAIR_PENDING": 1})
+        self.assertEqual(gap["portfolio"]["voided"], 0)
+        with self.store._connect() as conn:
+            trade = conn.execute(
+                "SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
+            ).fetchone()
+            allocation = conn.execute(
+                """
+                SELECT allocation_status FROM paper_portfolio_positions
+                WHERE paper_trade_id=?
+                """,
+                (trade_id,),
+            ).fetchone()
+        self.assertEqual(trade["status"], "DATA_REPAIR_PENDING")
+        self.assertIsNotNone(trade["fill_time_ms"])
+        self.assertEqual(trade["data_gap_expected_ms"], self.start_ms + self.interval_ms)
+        self.assertGreaterEqual(trade["data_gap_repair_attempts"], 1)
+        self.assertEqual(allocation["allocation_status"], "OPEN")
+
+        # Backfill nến thiếu: cùng trade tự replay và quay lại OPEN.
+        missing_bar = _frame(
+            self.start_ms + self.interval_ms,
+            [[100.5, 101.0, 100.1, 100.6, 9]],
+        )
+        self.store.append_bars("binance", score.symbol, "1h", missing_bar)
+        repaired = self.tracker.update_active()
+        self.assertEqual(repaired["current_status"], {"OPEN": 1})
+        self.assertIn(
+            "DATA_REPAIR_RECOVERED",
+            {item["event_type"] for item in repaired["transitions"]},
+        )
+        with self.store._connect() as conn:
+            trade = conn.execute(
+                "SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
+            ).fetchone()
+        self.assertEqual(trade["status"], "OPEN")
+        self.assertIsNone(trade["data_gap_expected_ms"])
+        self.assertIsNotNone(trade["data_gap_recovered_at_ms"])
+
     def test_active_board_separates_waiting_long_short_and_calculates_live_pnl(self):
         scores = [
             self._score("BTC/USDT:USDT", "LONG"),
@@ -994,6 +1096,7 @@ class PaperTradeTrackerTests(unittest.TestCase):
 
 class PaperPortfolioTests(unittest.TestCase):
     start_ms = 1_900_000_000_000
+    interval_ms = 3_600_000
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1225,6 +1328,155 @@ class PaperPortfolioTests(unittest.TestCase):
             self.tracker.portfolio.snapshot()["realized_balance_usdt"], 100.95
         )
 
+    def test_new_position_sizes_from_drawn_down_point_in_time_equity(self):
+        first_id = self._register(symbol="BTC/USDT:USDT", max_leverage=50.0)
+        with self.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
+                    actual_entry_price=100.0, last_mark_price=100.0
+                WHERE paper_trade_id=?
+                """,
+                (self.start_ms, first_id),
+            )
+        self.assertEqual(self.tracker.portfolio.sync()["opened"], 1)
+
+        # Tại lúc fill thứ hai, vị thế đầu đang lỗ $0.50. Sizing phải dùng
+        # risk-equity $99.50, không tiếp tục dùng realized balance $100.
+        self.store.append_bars(
+            "binance",
+            "BTC/USDT:USDT",
+            "1h",
+            _frame(self.start_ms, [[100.0, 100.2, 98.8, 99.0, 10]]),
+        )
+        second = self._score(symbol="ETH/USDT:USDT")
+        second_signal_ms = self.start_ms + 2 * self.interval_ms
+        registered = self.tracker.register_setups(
+            exchange="binance",
+            setups=[second],
+            ta_by_symbol={
+                second.symbol: types.SimpleNamespace(
+                    as_of_ms=second_signal_ms, last_close=100.0, atr_primary=1.0
+                )
+            },
+            strategy_version="portfolio-strategy-v1",
+            timeframe="1h",
+            universe={
+                second.symbol: types.SimpleNamespace(
+                    symbol=second.symbol, max_leverage=50.0
+                )
+            },
+        )
+        second_id = registered["new_setups"][0]["paper_trade_id"]
+        with self.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
+                    actual_entry_price=100.0, last_mark_price=100.0
+                WHERE paper_trade_id=?
+                """,
+                (second_signal_ms, second_id),
+            )
+        self.assertEqual(self.tracker.portfolio.sync()["opened"], 1)
+        with self.store._connect() as conn:
+            position = conn.execute(
+                """
+                SELECT equity_at_open_usdt, risk_budget_usdt
+                FROM paper_portfolio_positions WHERE paper_trade_id=?
+                """,
+                (second_id,),
+            ).fetchone()
+        self.assertAlmostEqual(position["equity_at_open_usdt"], 99.5, places=6)
+        self.assertAlmostEqual(position["risk_budget_usdt"], 0.995, places=6)
+
+    def test_daily_loss_circuit_breaker_blocks_funding_but_keeps_tracking(self):
+        self.account_config.correlation_limit_enabled = False
+        self.account_config.circuit_breakers_enabled = True
+        self.account_config.max_daily_realized_loss_pct = 1.5
+        self.account_config.max_equity_drawdown_pct = 100.0
+        self.account_config.max_consecutive_losses = 10
+        base_ms = (self.start_ms // 86_400_000) * 86_400_000 + 3_600_000
+
+        for index, symbol in enumerate(("BTC/USDT:USDT", "ETH/USDT:USDT")):
+            score = self._score(symbol=symbol)
+            event_ms = base_ms + index * 2 * self.interval_ms
+            registered = self.tracker.register_setups(
+                exchange="binance",
+                setups=[score],
+                ta_by_symbol={
+                    symbol: types.SimpleNamespace(
+                        as_of_ms=event_ms, last_close=100.0, atr_primary=1.0
+                    )
+                },
+                strategy_version="circuit-test-v1",
+                timeframe="1h",
+                universe={symbol: types.SimpleNamespace(symbol=symbol, max_leverage=50.0)},
+            )
+            trade_id = registered["new_setups"][0]["paper_trade_id"]
+            with self.store._connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
+                        actual_entry_price=100.0, gross_r=0, cost_r=0, net_r=0
+                    WHERE paper_trade_id=?
+                    """,
+                    (event_ms, trade_id),
+                )
+            self.assertEqual(self.tracker.portfolio.sync()["opened"], 1)
+            with self.store._connect() as conn:
+                conn.execute(
+                    """
+                    UPDATE paper_trades SET status='SL', exit_time_ms=?,
+                        exit_price=98.0, gross_r=-1, cost_r=0, net_r=-1
+                    WHERE paper_trade_id=?
+                    """,
+                    (event_ms + self.interval_ms, trade_id),
+                )
+            self.assertEqual(self.tracker.portfolio.sync()["closed"], 1)
+
+        third_symbol = "SOL/USDT:USDT"
+        third_event = base_ms + 4 * self.interval_ms
+        third_score = self._score(symbol=third_symbol)
+        registered = self.tracker.register_setups(
+            exchange="binance",
+            setups=[third_score],
+            ta_by_symbol={
+                third_symbol: types.SimpleNamespace(
+                    as_of_ms=third_event, last_close=100.0, atr_primary=1.0
+                )
+            },
+            strategy_version="circuit-test-v1",
+            timeframe="1h",
+            universe={third_symbol: types.SimpleNamespace(symbol=third_symbol, max_leverage=50.0)},
+        )
+        third_id = registered["new_setups"][0]["paper_trade_id"]
+        with self.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
+                    actual_entry_price=100.0 WHERE paper_trade_id=?
+                """,
+                (third_event, third_id),
+            )
+        blocked = self.tracker.portfolio.sync()
+        self.assertEqual(blocked["blocked_circuit_breaker"], 1)
+        with self.store._connect() as conn:
+            allocation = conn.execute(
+                """
+                SELECT allocation_status, circuit_breaker_status
+                FROM paper_portfolio_positions WHERE paper_trade_id=?
+                """,
+                (third_id,),
+            ).fetchone()
+        self.assertEqual(allocation["allocation_status"], "BLOCKED_CIRCUIT_BREAKER")
+        self.assertIn("DAILY_LOSS_LIMIT", allocation["circuit_breaker_status"])
+        # Tracker lifecycle vẫn OPEN để tiếp tục thu outcome cho training.
+        with self.store._connect() as conn:
+            tracker_status = conn.execute(
+                "SELECT status FROM paper_trades WHERE paper_trade_id=?", (third_id,)
+            ).fetchone()["status"]
+        self.assertEqual(tracker_status, "OPEN")
+
     def test_market_metadata_leverage_and_margin_percentage_fallback(self):
         collector = DataCollector.__new__(DataCollector)
         collector.exchange = types.SimpleNamespace(
@@ -1235,6 +1487,102 @@ class PaperPortfolioTests(unittest.TestCase):
             market=lambda _symbol: {"info": {"requiredMarginPercent": "2.5"}}
         )
         self.assertEqual(collector._market_max_leverage("TEST/USDT:USDT"), 40.0)
+
+    def test_execution_rules_round_quantity_and_reject_exchange_minimum(self):
+        rules = {
+            "quantity_step": 0.01,
+            "min_quantity": 0.05,
+            "min_notional": 5.0,
+            "contract_size": 1.0,
+        }
+        partial = simulate_order_size(
+            requested_notional_usdt=10.09,
+            reference_price=100.0,
+            rules=rules,
+        )
+        self.assertEqual(partial.status, "PARTIAL")
+        self.assertAlmostEqual(partial.filled_quantity, 0.10)
+        self.assertAlmostEqual(partial.approved_notional_usdt, 10.0)
+
+        rejected = simulate_order_size(
+            requested_notional_usdt=4.9,
+            reference_price=100.0,
+            rules=rules,
+        )
+        self.assertEqual(rejected.status, "REJECTED")
+        self.assertEqual(rejected.reason, "below_min_quantity")
+
+    def test_portfolio_keeps_observing_trade_rejected_by_exchange_rules(self):
+        score = self._score(symbol="MIN/USDT:USDT")
+        result = self.tracker.register_setups(
+            exchange="binance",
+            setups=[score],
+            ta_by_symbol={
+                score.symbol: types.SimpleNamespace(
+                    as_of_ms=self.start_ms, last_close=100.0, atr_primary=1.0
+                )
+            },
+            strategy_version="exchange-rule-test-v1",
+            timeframe="1h",
+            universe={
+                score.symbol: types.SimpleNamespace(
+                    symbol=score.symbol,
+                    max_leverage=50.0,
+                    execution_rules={
+                        "quantity_step": 0.001,
+                        "min_quantity": 0.001,
+                        "min_notional": 60.0,
+                        "contract_size": 1.0,
+                    },
+                )
+            },
+        )
+        trade_id = result["new_setups"][0]["paper_trade_id"]
+        with self.store._connect() as conn:
+            conn.execute(
+                """
+                UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
+                    actual_entry_price=100.0 WHERE paper_trade_id=?
+                """,
+                (self.start_ms, trade_id),
+            )
+        synced = self.tracker.portfolio.sync()
+        self.assertEqual(synced["rejected_exchange_rules"], 1)
+        with self.store._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT allocation_status, execution_reason
+                FROM paper_portfolio_positions WHERE paper_trade_id=?
+                """,
+                (trade_id,),
+            ).fetchone()
+        self.assertEqual(row["allocation_status"], "REJECTED_EXCHANGE_RULES")
+        self.assertEqual(row["execution_reason"], "below_min_notional")
+
+    def test_binance_filters_are_snapshotted_without_private_api(self):
+        collector = DataCollector.__new__(DataCollector)
+        collector.exchange = types.SimpleNamespace(
+            market=lambda _symbol: {
+                "contractSize": 1,
+                "limits": {"amount": {"min": 0.001}, "cost": {"min": 5}},
+                "info": {
+                    "filters": [
+                        {"filterType": "PRICE_FILTER", "tickSize": "0.10"},
+                        {
+                            "filterType": "MARKET_LOT_SIZE",
+                            "minQty": "0.001",
+                            "maxQty": "1000",
+                            "stepSize": "0.001",
+                        },
+                        {"filterType": "MIN_NOTIONAL", "notional": "5"},
+                    ]
+                },
+            }
+        )
+        rules = collector._market_execution_rules("BTC/USDT:USDT")
+        self.assertEqual(rules["price_tick"], 0.1)
+        self.assertEqual(rules["quantity_step"], 0.001)
+        self.assertEqual(rules["min_notional"], 5.0)
 
     def test_account_formatter_displays_realized_and_unrealized_pnl(self):
         lines = format_paper_account_lines(

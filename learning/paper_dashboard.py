@@ -8,6 +8,7 @@ không truy cập sàn, không thay đổi trạng thái lệnh và không dùng
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 
@@ -49,6 +50,15 @@ def _money(value: Any, *, signed: bool = False) -> str:
     if number is None:
         return "--"
     return f"{number:+,.2f} USDT" if signed else f"{number:,.2f} USDT"
+
+
+def _time_utc(value: Any) -> str:
+    number = _number(value)
+    if number is None:
+        return "--"
+    return datetime.fromtimestamp(number / 1000.0, tz=timezone.utc).strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
 
 
 def _mark_note(item: Dict[str, Any]) -> str:
@@ -100,6 +110,14 @@ def paper_event_label(event_type: Any) -> str:
         return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · TRÙNG CỤM"
     if event == "POSITION_BLOCKED_PORTFOLIO_RISK":
         return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · HẾT RISK BUDGET"
+    if event == "POSITION_BLOCKED_CIRCUIT_BREAKER":
+        return "🚨 TÀI KHOẢN TỪ CHỐI CẤP VỐN · CIRCUIT BREAKER"
+    if event == "POSITION_REJECTED_EXCHANGE_RULES":
+        return "📏 TÀI KHOẢN KHÔNG CẤP VỐN · KHÔNG ĐẠT RULE SÀN"
+    if event == "DATA_REPAIR_PENDING":
+        return "🛠️ THIẾU NẾN · GIỮ LỆNH VÀ CHỜ BACKFILL"
+    if event == "DATA_REPAIR_RECOVERED":
+        return "✅ ĐÃ BÙ ĐỦ NẾN · TRACKER TIẾP TỤC"
     if event == "PARTIAL_TP":
         return "💰 ĐÃ CHỐT MỘT PHẦN"
     if event == "TP1":
@@ -113,7 +131,7 @@ def paper_event_label(event_type: Any) -> str:
     if event in {"NO_FILL_EXPIRED", "NO_CONFIRMATION_EXPIRED"}:
         return "⌛ SETUP HẾT HẠN, KHÔNG KHỚP"
     if event == "DATA_GAP":
-        return "⚠️ DỮ LIỆU ĐỨT QUÃNG"
+        return "⚠️ DỮ LIỆU ĐỨT QUÃNG (LEGACY)"
     if event == "STATUS_CHANGED":
         return "🔄 TRẠNG THÁI ĐÃ THAY ĐỔI"
     return event.replace("_", " ")
@@ -207,9 +225,10 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
     result = "LÃI" if pnl is not None and pnl > 0 else "LỖ" if pnl is not None and pnl < 0 else "HÒA"
     partial = " | ĐÃ CHỐT 1 PHẦN" if item.get("status") == "PARTIAL_OPEN" else ""
     funding = _signed(item.get("funding_cashflow_next_pct"), "%", 4)
+    repair = item.get("data_integrity_status") == "DATA_REPAIR_PENDING"
     lines = [
         (
-            f"  ✅ PAPER ĐÃ KHỚP · {str(item.get('side') or '--')} · "
+            f"  {'🛠️' if repair else '✅'} PAPER ĐÃ KHỚP · {str(item.get('side') or '--')} · "
             f"{str(item.get('symbol') or '--')} · {str(item.get('status') or 'OPEN')}"
         ),
         (
@@ -225,6 +244,12 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
             f"| {_mark_note(item)}"
         ),
     ]
+    if repair:
+        lines.append(
+            "        DỮ LIỆU TẠM DỪNG KẾT LUẬN "
+            f"| thiếu từ {_time_utc(item.get('data_gap_expected_ms'))} "
+            f"| đã thử bù {int(item.get('data_gap_repair_attempts') or 0)} lần"
+        )
     if item.get("account_margin_usdt") is not None:
         lines.append(
             "        TÀI KHOẢN "
@@ -234,6 +259,12 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
             f"@{_unsigned(item.get('account_max_leverage'), 'x', 1)} "
             f"| risk tại SL {_money(item.get('account_risk_usdt'))}"
         )
+        if item.get("account_execution_status"):
+            lines.append(
+                "        EXECUTION "
+                f"{item.get('account_execution_status')} "
+                f"| fill {_unsigned((_number(item.get('account_execution_fill_fraction')) or 0) * 100)}"
+            )
     else:
         lines.append(
             "        TÀI KHOẢN "
@@ -263,6 +294,7 @@ def format_paper_account_lines(account: Optional[Dict[str, Any]]) -> List[str]:
             f"  Vốn đầu {_money(account.get('initial_balance_usdt'))} "
             f"| Balance {_money(account.get('realized_balance_usdt'))} "
             f"| Equity~ {_money(account.get('equity_usdt'))} "
+            f"| Risk-equity {_money(account.get('risk_equity_usdt'))} "
             f"| Tổng PnL {_money(account.get('total_pnl_usdt'), signed=True)} "
             f"({_signed(account.get('total_return_pct'))})"
         ),
@@ -280,8 +312,9 @@ def format_paper_account_lines(account: Optional[Dict[str, Any]]) -> List[str]:
             f"{int(account.get('losing_positions') or 0)}"
         ),
         (
-            f"  Kỷ luật sizing: risk tại SL ≤ {_unsigned(account.get('risk_per_trade_pct'))} balance "
-            f"| margin/lệnh ≤ {_unsigned(account.get('max_margin_per_trade_pct'))} balance"
+            f"  Kỷ luật sizing: dùng min(balance, equity live) "
+            f"| risk tại SL ≤ {_unsigned(account.get('risk_per_trade_pct'))} "
+            f"| margin/lệnh ≤ {_unsigned(account.get('max_margin_per_trade_pct'))}"
         ),
         (
             f"  Risk đang mở {_money(account.get('open_risk_usdt'))}/"
@@ -303,6 +336,15 @@ def format_paper_account_lines(account: Optional[Dict[str, Any]]) -> List[str]:
             f"| đã chặn {int(account.get('correlation_blocked_positions') or 0)}"
             if account.get("correlation_limit_enabled")
             else "  Trần tương quan: đang tắt"
+        ),
+        (
+            "  Circuit breaker: "
+            + (
+                "SẴN SÀNG"
+                if (account.get("circuit_breaker") or {}).get("allowed", True)
+                else "ĐANG CHẶN · "
+                + ", ".join((account.get("circuit_breaker") or {}).get("reasons") or [])
+            )
         ),
     ]
 
