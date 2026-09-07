@@ -116,10 +116,13 @@
             <div><span>Phủ funding</span><strong id="health-funding">--</strong></div>
             <div><span>Số ngày dữ liệu</span><strong id="health-days">--</strong></div>
             <div><span>AUC gần nhất</span><strong id="health-auc">--</strong></div>
+            <div><span>Economic shadow</span><strong id="health-economic">--</strong></div>
+            <div><span>Outcome economic</span><strong id="health-economic-samples">--</strong></div>
             <div><span>Daily job kế tiếp</span><strong id="health-next-job">--</strong></div>
             <div><span>Daily job gần nhất</span><strong id="health-last-job">--</strong></div>
           </div>
           <div id="model-note" class="model-note">Chưa có lần train nào được ghi nhận.</div>
+          <div id="economic-note" class="economic-note">Model economic chỉ quan sát, chưa lọc setup.</div>
           <div id="automation-note" class="automation-note">Đang đọc lịch tự học…</div>
         </article>
       </section>
@@ -146,7 +149,7 @@
               <tr>
                 <th>Coin</th><th>Hướng / trạng thái lệnh</th><th>Entry → Mark</th>
                 <th>PnL giá (chưa leverage)</th><th>TP1 / SL</th>
-                <th>Vốn giả định / PnL USDT</th><th>Cảnh báo sớm (tạm thời)</th>
+                <th>Vốn giả định / PnL USDT</th><th>Economic ML (shadow)</th><th>Cảnh báo sớm (tạm thời)</th>
               </tr>
             </thead>
             <tbody id="open-positions"></tbody>
@@ -168,7 +171,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Coin / hướng</th><th>Trạng thái</th><th>Mark</th><th>Vùng entry</th><th>Khoảng cách</th><th>Còn lại</th><th>Funding</th></tr>
+              <tr><th>Coin / hướng</th><th>Trạng thái</th><th>Mark</th><th>Vùng entry</th><th>Khoảng cách</th><th>Còn lại</th><th>Funding</th><th>Economic ML (shadow)</th></tr>
             </thead>
             <tbody id="waiting-setups"></tbody>
           </table>

@@ -935,7 +935,99 @@ class LearningConfig:
 
 
 # =============================================================================
-# 11. PAPER TRADE TRACKER — THEO DÕI SETUP THẬT, KHÔNG GỬI LỆNH
+# 11. ECONOMIC LEARNING — HỌC KHẢ NĂNG FILL VÀ NET-R, SHADOW-ONLY
+# =============================================================================
+@dataclass(frozen=True)
+class EconomicLearningConfig:
+    """Model hai tầng đánh giá chất lượng setup sau khi hướng đã được chọn.
+
+    Alpha.6 chỉ cho phép ``disabled`` hoặc ``shadow``. Model được phép học,
+    promote vào đường dẫn shadow và ghi dự đoán để forward-test, nhưng không
+    được quyền loại/rerank setup hay tác động tới tài khoản paper.
+    """
+
+    enabled: bool = os.getenv("ECONOMIC_LEARNING_ENABLED", "true").lower() == "true"
+    mode: str = os.getenv("ECONOMIC_LEARNING_MODE", "shadow").strip().lower()
+    target_version: str = os.getenv(
+        "ECONOMIC_TARGET_VERSION", "two-stage-fill-net-r-v1"
+    ).strip()
+    auto_train: bool = os.getenv("ECONOMIC_AUTO_TRAIN", "true").lower() == "true"
+    auto_promote_shadow: bool = (
+        os.getenv("ECONOMIC_AUTO_PROMOTE_SHADOW", "true").lower() == "true"
+    )
+    min_terminal_samples: int = max(
+        100, int(os.getenv("ECONOMIC_MIN_TERMINAL_SAMPLES", "300"))
+    )
+    min_filled_samples: int = max(
+        80, int(os.getenv("ECONOMIC_MIN_FILLED_SAMPLES", "200"))
+    )
+    min_training_days: int = max(
+        1, int(os.getenv("ECONOMIC_MIN_TRAINING_DAYS", "30"))
+    )
+    min_new_outcomes: int = max(
+        1, int(os.getenv("ECONOMIC_MIN_NEW_OUTCOMES", "100"))
+    )
+    retrain_interval_hours: int = max(
+        1, int(os.getenv("ECONOMIC_RETRAIN_HOURS", "24"))
+    )
+
+    min_fill_probability: float = float(
+        os.getenv("ECONOMIC_MIN_FILL_PROBABILITY", "0.35")
+    )
+    min_profit_probability: float = float(
+        os.getenv("ECONOMIC_MIN_PROFIT_PROBABILITY", "0.55")
+    )
+    min_expected_net_r: float = float(
+        os.getenv("ECONOMIC_MIN_EXPECTED_NET_R", "0.05")
+    )
+    min_fill_auc: float = float(os.getenv("ECONOMIC_MIN_FILL_AUC", "0.52"))
+    min_profit_auc: float = float(os.getenv("ECONOMIC_MIN_PROFIT_AUC", "0.52"))
+    max_fill_brier: float = float(os.getenv("ECONOMIC_MAX_FILL_BRIER", "0.26"))
+    max_profit_brier: float = float(os.getenv("ECONOMIC_MAX_PROFIT_BRIER", "0.26"))
+    min_oos_selected: int = max(
+        10, int(os.getenv("ECONOMIC_MIN_OOS_SELECTED", "20"))
+    )
+    min_oos_profit_factor: float = float(
+        os.getenv("ECONOMIC_MIN_OOS_PROFIT_FACTOR", "1.05")
+    )
+    min_oos_average_utility_r: float = float(
+        os.getenv("ECONOMIC_MIN_OOS_AVERAGE_UTILITY_R", "0.02")
+    )
+    min_oos_coverage: float = float(
+        os.getenv("ECONOMIC_MIN_OOS_COVERAGE", "0.05")
+    )
+    max_oos_coverage: float = float(
+        os.getenv("ECONOMIC_MAX_OOS_COVERAGE", "0.60")
+    )
+
+    active_fill_model_path: str = os.getenv(
+        "ECONOMIC_ACTIVE_FILL_MODEL_PATH", "models/economic_fill_shadow.txt"
+    )
+    active_profit_model_path: str = os.getenv(
+        "ECONOMIC_ACTIVE_PROFIT_MODEL_PATH", "models/economic_profit_shadow.txt"
+    )
+
+    def validate(self) -> None:
+        if self.mode not in {"disabled", "shadow"}:
+            raise ValueError(
+                "ECONOMIC_LEARNING_MODE alpha.6 chỉ hỗ trợ disabled hoặc shadow"
+            )
+        if not self.target_version:
+            raise ValueError("ECONOMIC_TARGET_VERSION không được để trống")
+        probabilities = (
+            self.min_fill_probability,
+            self.min_profit_probability,
+            self.min_oos_coverage,
+            self.max_oos_coverage,
+        )
+        if any(value < 0.0 or value > 1.0 for value in probabilities):
+            raise ValueError("Các ngưỡng xác suất/coverage economic phải nằm trong [0, 1]")
+        if self.min_oos_coverage > self.max_oos_coverage:
+            raise ValueError("ECONOMIC_MIN_OOS_COVERAGE không được lớn hơn MAX")
+
+
+# =============================================================================
+# 12. PAPER TRADE TRACKER — THEO DÕI SETUP THẬT, KHÔNG GỬI LỆNH
 # =============================================================================
 @dataclass(frozen=True)
 class PaperTrackerConfig:
@@ -970,6 +1062,20 @@ class PaperTrackerConfig:
     intrabar_alert_max_symbols: int = max(
         1, int(os.getenv("PAPER_INTRABAR_ALERT_MAX_SYMBOLS", "100"))
     )
+    # Snapshot order book ngay sau khi nến đóng xác nhận entry. Đây chỉ là
+    # audit hậu xác nhận, không được hồi tố execution/PnL của tài khoản paper.
+    fill_execution_audit_enabled: bool = os.getenv(
+        "PAPER_FILL_EXECUTION_AUDIT_ENABLED", "true"
+    ).lower() == "true"
+    fill_execution_audit_max_symbols: int = max(
+        1, int(os.getenv("PAPER_FILL_EXECUTION_AUDIT_MAX_SYMBOLS", "30"))
+    )
+    fill_execution_audit_max_age_seconds: int = max(
+        60, int(os.getenv("PAPER_FILL_EXECUTION_AUDIT_MAX_AGE_SECONDS", "21600"))
+    )
+    fill_execution_audit_max_attempts: int = max(
+        1, int(os.getenv("PAPER_FILL_EXECUTION_AUDIT_MAX_ATTEMPTS", "3"))
+    )
 
     def validate(self) -> None:
         # Đồng thời fail-fast nếu người dùng gõ nhầm timeframe trong .env.
@@ -987,7 +1093,7 @@ class PaperTrackerConfig:
 
 
 # =============================================================================
-# 12. PAPER PORTFOLIO — TÀI SẢN GIẢ ĐỊNH, KHÔNG ĐẶT LỆNH THẬT
+# 13. PAPER PORTFOLIO — TÀI SẢN GIẢ ĐỊNH, KHÔNG ĐẶT LỆNH THẬT
 # =============================================================================
 @dataclass(frozen=True)
 class PaperPortfolioConfig:
@@ -1183,6 +1289,7 @@ TRADE_LIFECYCLE = TradeLifecycleConfig()
 EXIT_POLICY_LAB = ExitPolicyLabConfig()
 SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
+ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
 TRAINING_APP = TrainingAppConfig()
@@ -1191,6 +1298,7 @@ TRAINING_APP = TrainingAppConfig()
 TIMEFRAMES.validate()
 WEIGHTS.validate()
 LEARNING.validate()
+ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()

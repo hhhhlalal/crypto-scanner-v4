@@ -340,6 +340,8 @@ class AdaptiveTrainer:
         booster.save_model(str(candidate_path))
         metadata = {
             "run_id": run_id,
+            "model_role": "direction_probability",
+            "target_version": "symmetric-triple-barrier-v1",
             "feature_order": self.feature_order,
             "calibration": {"method": "platt", "coef": coef, "intercept": intercept},
             "strategy_version": self.config.strategy_version,

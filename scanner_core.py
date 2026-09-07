@@ -36,6 +36,7 @@ from config import (
 )
 from data_collector import DataCollector, SymbolMarketData
 from liquidity_engine import analyze_order_book
+from learning.economic_learning import EconomicSetupPredictor
 from market_data import MarketDataProvider
 from predictor_model import (
     DerivativesSignal,
@@ -97,12 +98,17 @@ class ScannerCore:
                 expected_strategy_version=LEARNING.strategy_version,
             )
         )
+        self.economic_predictor = EconomicSetupPredictor(
+            expected_strategy_version=LEARNING.strategy_version,
+        )
         self.learning = None
         if LEARNING.enabled:
             try:
                 from learning.pipeline import AdaptiveLearningCoordinator
 
-                self.learning = AdaptiveLearningCoordinator(self.scorer)
+                self.learning = AdaptiveLearningCoordinator(
+                    self.scorer, economic_predictor=self.economic_predictor
+                )
             except Exception as e:  # recorder lỗi không được chặn scanner chính
                 log.warning(f"Không khởi tạo được adaptive learning: {e}")
         # ThreadPoolExecutor riêng cho tính toán TA (CPU-bound), tách khỏi
@@ -136,6 +142,30 @@ class ScannerCore:
         except Exception as e:  # bảng lỗi không được làm scanner ngừng chạy
             log.warning(f"Không đọc được Paper Position Board: {e}")
             return {"enabled": True, "error": str(e)}
+
+    async def _audit_new_paper_fills(self) -> Dict[str, object]:
+        """Chụp order book nhẹ sau fill-confirmation, chỉ để audit execution."""
+        if self.learning is None:
+            return {"enabled": False, "requested": 0, "audited": 0}
+        requests = await asyncio.to_thread(
+            self.learning.paper_tracker.pending_fill_execution_audits
+        )
+        if not requests:
+            return {"enabled": True, "requested": 0, "audited": 0, "audit_only": True}
+        symbols = list(dict.fromkeys(str(item["symbol"]) for item in requests))
+        books = await self.collector.fetch_order_books(
+            symbols, limit=LIQUIDITY.order_book_limit
+        )
+        liquidity_by_symbol = {
+            symbol: liquidity
+            for symbol, book in books.items()
+            if (liquidity := analyze_order_book(symbol, book)) is not None
+        }
+        return await asyncio.to_thread(
+            self.learning.paper_tracker.record_fill_execution_audits,
+            requests,
+            liquidity_by_symbol,
+        )
 
     # ------------------------------------------------------------------
     async def _compute_ta_pool(self, universe: Dict[str, SymbolMarketData]) -> Dict[str, TAResult]:
@@ -376,6 +406,7 @@ class ScannerCore:
                 except Exception as exc:  # persistence lỗi chỉ vô hiệu hóa price influence
                     log.debug(f"[{score.symbol}] Không lưu được liquidity snapshot: {exc}")
             finalized_score = finalize_setup_score(score, liquidity, taker_flows.get(score.symbol))
+            finalized_score = self.economic_predictor.annotate(finalized_score)
             if finalized_score.actionable:
                 finalized.append(finalized_score)
 
@@ -621,6 +652,24 @@ class ScannerCore:
                 paper_summary = dict(
                     result.learning_summary.get("paper_tracker") or {}
                 )
+                try:
+                    fill_audit = await self._audit_new_paper_fills()
+                except Exception as audit_exc:  # audit không được chặn scanner
+                    log.warning(f"Không ghi được fill execution audit: {audit_exc}")
+                    fill_audit = {
+                        "enabled": True,
+                        "requested": 0,
+                        "audited": 0,
+                        "error": str(audit_exc),
+                        "audit_only": True,
+                    }
+                paper_summary["fill_execution_audit"] = fill_audit
+                if int(fill_audit.get("audited") or 0) > 0:
+                    paper_summary["board"] = await asyncio.to_thread(
+                        self.learning.paper_tracker.active_board,
+                        universe=universe,
+                    )
+                result.learning_summary["paper_tracker"] = paper_summary
                 result.paper_board = dict(paper_summary.get("board") or {})
                 registration = dict(paper_summary.get("registration") or {})
                 update = dict(paper_summary.get("update") or {})

@@ -19,13 +19,14 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from learning.economic_learning import EconomicSetupTrainer
 from learning.exit_policy_lab import load_latest_exit_policy_lab
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.5"
+API_SCHEMA_VERSION = "4.0-alpha.6"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -74,6 +75,9 @@ class DashboardService:
             policy,
             learning_config,
             portfolio_config,
+        )
+        self.economic_trainer = EconomicSetupTrainer(
+            self.store, learning_config
         )
         self._lock = threading.RLock()
         self._cache: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
@@ -151,6 +155,7 @@ class DashboardService:
                 "label_status": dict(raw.get("label_status") or {}),
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
+                "economic_shadow": self.economic_trainer.status(),
                 "exit_policy_lab": load_latest_exit_policy_lab(
                     self.store,
                     str(
@@ -201,6 +206,10 @@ class DashboardService:
         active_portfolio = active_portfolio if isinstance(active_portfolio, dict) else {}
         meta = result.get("meta_label_candidate")
         meta = meta if isinstance(meta, dict) else {}
+        economic_shadow = result.get("economic_setup_shadow")
+        economic_shadow = (
+            economic_shadow if isinstance(economic_shadow, dict) else {}
+        )
         retest = result.get("retest_plan_backtest")
         retest = retest if isinstance(retest, dict) else {}
         outcome = result.get("outcome_analysis")
@@ -250,6 +259,11 @@ class DashboardService:
             "outcome_filled": overall.get("filled"),
             "meta_status": meta.get("status"),
             "meta_reason": meta.get("reason") or meta.get("decision_reason"),
+            "economic_status": economic_shadow.get("status"),
+            "economic_reason": economic_shadow.get("reason")
+            or economic_shadow.get("decision_reason"),
+            "economic_promoted": bool(economic_shadow.get("promoted")),
+            "economic_run_id": economic_shadow.get("run_id"),
             "policy_lab_status": policy_lab.get("status"),
             "policy_lab_candidate": selected_policy.get("name"),
             "policy_lab_holdout_delta_r": _finite(

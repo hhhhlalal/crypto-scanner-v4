@@ -198,6 +198,14 @@ class ScoreResult:
     # Vector point-in-time đúng như model nhìn thấy; recorder lưu lại để
     # gắn nhãn sau này, không tái tính bằng dữ liệu tương lai.
     ml_features: Dict[str, float] = field(default_factory=dict)
+    # Economic model alpha.6 là SHADOW: các trường này chỉ dùng để ghi/audit
+    # và hiển thị. Chúng không được tham gia verdict, actionable hay ranking.
+    economic_fill_probability: Optional[float] = None
+    economic_profit_probability: Optional[float] = None
+    economic_expected_net_r: Optional[float] = None
+    economic_model_run_id: Optional[str] = None
+    economic_target_version: Optional[str] = None
+    economic_prediction_mode: Optional[str] = None
 
 
 def _clip(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -953,6 +961,11 @@ class MLTrendPredictor:
                 with open(meta_path, "r", encoding="utf-8") as handle:
                     metadata = json.load(handle)
                 model_strategy = metadata.get("strategy_version")
+                model_role = metadata.get("model_role")
+                if model_role not in (None, "direction_probability"):
+                    raise ValueError(
+                        f"model_role={model_role!r} không phải model dự đoán hướng"
+                    )
                 if (
                     self.expected_strategy_version
                     and model_strategy

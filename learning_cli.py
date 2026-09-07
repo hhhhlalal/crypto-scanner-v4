@@ -7,6 +7,8 @@ Ví dụ:
   python learning_cli.py analyze-outcomes
   python learning_cli.py policy-lab
   python learning_cli.py meta-status
+  python learning_cli.py economic-status
+  python learning_cli.py train-economic
   python learning_cli.py paper-status
   python learning_cli.py paper-board --watch
   python learning_cli.py paper-account
@@ -339,6 +341,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cho phép kiểm tra pipeline từ 80 filled outcome; không dùng để kết luận edge",
     )
     sub.add_parser("meta-status", help="Kiểm tra độ sẵn sàng của dataset meta-label")
+    economic = sub.add_parser(
+        "train-economic",
+        help="Train hai head P(fill)/P(lãi|fill) và chỉ promote vào shadow",
+    )
+    economic.add_argument(
+        "--force", action="store_true",
+        help="Cho phép kiểm tra pipeline từ 80 terminal/40 filled outcomes",
+    )
+    economic.add_argument(
+        "--candidate-only", action="store_true",
+        help="Chỉ lưu candidate, không cập nhật model shadow đang quan sát",
+    )
+    sub.add_parser(
+        "economic-status",
+        help="Kiểm tra dataset và active economic shadow model",
+    )
+    sub.add_parser(
+        "backtest-economic",
+        help="Backtest active economic shadow trên OOS + outcome forward mới",
+    )
     sub.add_parser(
         "paper-update",
         help="Cập nhật thủ công mọi paper trade từ nến đã đóng trong DB",
@@ -478,6 +500,23 @@ def main() -> None:
         from learning.meta_label import MetaLabelTrainer
 
         _print(MetaLabelTrainer(store).status())
+    elif args.command == "train-economic":
+        from learning.economic_learning import EconomicSetupTrainer
+
+        _print(
+            EconomicSetupTrainer(store).train(
+                force=args.force,
+                promote=not args.candidate_only,
+            )
+        )
+    elif args.command == "economic-status":
+        from learning.economic_learning import EconomicSetupTrainer
+
+        _print(EconomicSetupTrainer(store).status())
+    elif args.command == "backtest-economic":
+        from learning.economic_learning import EconomicSetupTrainer
+
+        _print(EconomicSetupTrainer(store).backtest_active())
     elif args.command in {
         "paper-update", "paper-status", "paper-trades", "paper-events", "paper-board",
         "paper-account", "paper-account-history"
@@ -550,12 +589,14 @@ def main() -> None:
             "jobs": store.list_training_jobs(args.limit),
         })
     elif args.command == "status":
+        from learning.economic_learning import EconomicSetupTrainer
         from learning.paper_trade_tracker import PaperTradeTracker
 
         payload = store.status()
         payload["series"] = store.list_series()
         payload["funding_series"] = store.list_funding_series()
         payload["paper_tracker"] = PaperTradeTracker(store, PAPER_TRACKER).status()
+        payload["economic_shadow"] = EconomicSetupTrainer(store).status()
         _print(payload)
 
 

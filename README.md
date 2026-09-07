@@ -65,6 +65,7 @@ crypto_scanner/
 │   ├── trade_lifecycle.py # Confirmation/expiry/partial/BE/time-stop causal
 │   ├── outcome_analyzer.py# MFE/MAE/net-R và failure-mode report
 │   ├── meta_label.py      # Candidate filter nhận/bỏ setup; chưa nối live
+│   ├── economic_learning.py # P(fill), P(lãi|fill), expected net-R shadow
 │   ├── paper_portfolio.py # Sizing 1%, leverage, ledger và PnL USDT
 │   ├── trainer.py         # Purged walk-forward + calibration/promotion
 │   └── pipeline.py        # Tích hợp vòng lặp tự học vào scanner
@@ -137,7 +138,7 @@ python main.py
 Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.5-truth-execution
+Crypto Scanner 4.0.0-alpha.6-economic-shadow
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -961,3 +962,33 @@ LIQUIDITY_PERSISTENT_WALL_PRICE_ADJUSTMENT=true
 
 Chi tiết migration và giới hạn mô phỏng nằm trong
 `CHANGELOG_V4_ALPHA5.md`.
+
+### 11.10. Economic Setup Learning — shadow-only (alpha.6)
+
+Alpha.6 không thay model hướng `P(up)`. Một module độc lập học hai câu hỏi sát
+với hiệu quả giao dịch hơn:
+
+- `P(fill trước expiry)` học trên cả setup đã fill và setup hết hạn không fill;
+- `P(net-R > 0 | đã fill)` chỉ học trên lệnh thực sự khớp;
+- expected net-R kết hợp hai xác suất với mức lời/lỗ R quan sát trong tập train.
+
+Mọi feature đều được chụp tại thời điểm phát hiện setup. Outcome, MFE/MAE,
+giá tương lai và fill-audit sau xác nhận không được đưa ngược vào feature.
+Model chỉ được promote vào **SHADOW**: dự đoán xuất hiện trên thông báo,
+terminal và Training App nhưng không loại/rerank setup, không đổi Entry/TP/SL
+và không tác động cấp vốn paper.
+
+```powershell
+python learning_cli.py economic-status
+python learning_cli.py train-economic
+python learning_cli.py backtest-economic
+```
+
+Daily maintenance tự thử retrain khi đủ outcome mới, đủ thời gian và hết
+cooldown. Candidate chỉ trở thành active shadow khi vượt đồng thời các gate
+AUC, Brier, số setup ngoài mẫu, coverage, average utility-R và profit factor.
+
+Alpha.6 cũng audit order book ngay sau khi nến đóng xác nhận entry. Snapshot
+này đo spread/depth và khả năng fill giả định tại thời điểm bot nhận biết,
+nhưng không hồi tố execution hay PnL của paper account. Xem chi tiết tại
+`CHANGELOG_V4_ALPHA6.md`.

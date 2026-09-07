@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
-from learning.execution_simulator import effective_slippage_bps
+from learning.execution_simulator import effective_slippage_bps, simulate_order_size
 from learning.paper_portfolio import PaperPortfolio
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
@@ -67,6 +67,16 @@ def _iso_ms(value: Any) -> Optional[str]:
 def _canonical_symbol(symbol: Any) -> str:
     """Gộp BTC/USDT và BTC/USDT:USDT khi ghép DB với universe ccxt."""
     return str(symbol or "").strip().upper().split(":", 1)[0]
+
+
+def _json_dict(value: Any) -> Dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    try:
+        decoded = json.loads(str(value or "{}"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return dict(decoded) if isinstance(decoded, dict) else {}
 
 
 class PaperTradeTracker:
@@ -282,6 +292,9 @@ class PaperTradeTracker:
                         ask_depth_notional_at_signal,
                         order_book_imbalance_at_signal,
                         liquidity_persistence_json, exchange_rules_json,
+                        economic_target_version, economic_model_run_id,
+                        economic_fill_probability, economic_profit_probability,
+                        economic_expected_net_r, economic_prediction_mode,
                         status, active_stop,
                         created_at_ms, updated_at_ms
                     ) VALUES (
@@ -304,6 +317,9 @@ class PaperTradeTracker:
                         :ask_depth_notional_at_signal,
                         :order_book_imbalance_at_signal,
                         :liquidity_persistence_json, :exchange_rules_json,
+                        :economic_target_version, :economic_model_run_id,
+                        :economic_fill_probability, :economic_profit_probability,
+                        :economic_expected_net_r, :economic_prediction_mode,
                         'WAIT_ENTRY', :active_stop,
                         :created_at_ms, :updated_at_ms
                     )
@@ -395,6 +411,24 @@ class PaperTradeTracker:
                         "exchange_rules_json": json.dumps(
                             execution_rules, sort_keys=True, separators=(",", ":")
                         ),
+                        "economic_target_version": str(
+                            getattr(score, "economic_target_version", "") or ""
+                        ) or None,
+                        "economic_model_run_id": str(
+                            getattr(score, "economic_model_run_id", "") or ""
+                        ) or None,
+                        "economic_fill_probability": _number(
+                            getattr(score, "economic_fill_probability", None)
+                        ),
+                        "economic_profit_probability": _number(
+                            getattr(score, "economic_profit_probability", None)
+                        ),
+                        "economic_expected_net_r": _number(
+                            getattr(score, "economic_expected_net_r", None)
+                        ),
+                        "economic_prediction_mode": str(
+                            getattr(score, "economic_prediction_mode", "") or ""
+                        ) or None,
                         "active_stop": stop,
                         "created_at_ms": now_ms,
                         "updated_at_ms": now_ms,
@@ -417,6 +451,20 @@ class PaperTradeTracker:
                         "spread_bps_at_signal": _number(
                             getattr(liquidity, "spread_bps", None)
                         ),
+                        "economic_shadow": {
+                            "fill_probability": _number(
+                                getattr(score, "economic_fill_probability", None)
+                            ),
+                            "profit_probability": _number(
+                                getattr(score, "economic_profit_probability", None)
+                            ),
+                            "expected_net_r": _number(
+                                getattr(score, "economic_expected_net_r", None)
+                            ),
+                            "model_run_id": getattr(
+                                score, "economic_model_run_id", None
+                            ),
+                        },
                         "exchange_rules": execution_rules,
                     },
                 )
@@ -1043,6 +1091,235 @@ class PaperTradeTracker:
                 updated += 1
         return {"active": len(trades), "updated": updated, "missing": missing}
 
+    def pending_fill_execution_audits(
+        self,
+        *,
+        limit: Optional[int] = None,
+        now_ms: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Lấy vị thế vừa fill nhưng chưa có snapshot depth hậu xác nhận.
+
+        Snapshot này không phải order book lịch sử tại tick fill. Nó được ghi
+        rõ là quan sát *sau xác nhận nến đóng* và chỉ dùng để đo độ trễ/chất
+        lượng execution proxy, không sửa allocation hay PnL đã tính.
+        """
+        if not bool(getattr(self.config, "fill_execution_audit_enabled", True)):
+            return []
+        current_ms = int(now_ms if now_ms is not None else _now_ms())
+        cap = max(
+            1,
+            int(
+                limit
+                if limit is not None
+                else getattr(self.config, "fill_execution_audit_max_symbols", 30)
+            ),
+        )
+        max_age_ms = max(
+            60_000,
+            int(getattr(self.config, "fill_execution_audit_max_age_seconds", 21_600))
+            * 1000,
+        )
+        max_attempts = max(
+            1, int(getattr(self.config, "fill_execution_audit_max_attempts", 3))
+        )
+        auditable_statuses = tuple(sorted(OPEN_LIKE_STATUSES))
+        placeholders = ",".join("?" for _ in auditable_statuses)
+        with self.store._connect() as conn:
+            # Các fill cũ/đã terminal không thể được mô tả trung thực như một
+            # snapshot gần fill. Đánh dấu rõ coverage gap thay vì giả dữ liệu.
+            conn.execute(
+                f"""
+                UPDATE paper_trades
+                SET fill_audit_status='MISSED_TERMINAL',
+                    fill_audit_last_attempt_ms=?, updated_at_ms=?
+                WHERE fill_time_ms IS NOT NULL AND fill_audit_status IS NULL
+                  AND status NOT IN ({placeholders})
+                """,
+                (current_ms, current_ms, *auditable_statuses),
+            )
+            conn.execute(
+                f"""
+                UPDATE paper_trades
+                SET fill_audit_status='MISSED_MAX_AGE',
+                    fill_audit_last_attempt_ms=?, updated_at_ms=?
+                WHERE fill_time_ms IS NOT NULL AND fill_audit_status IS NULL
+                  AND status IN ({placeholders}) AND fill_time_ms<?
+                """,
+                (current_ms, current_ms, *auditable_statuses, current_ms - max_age_ms),
+            )
+            rows = conn.execute(
+                f"""
+                SELECT t.paper_trade_id, t.exchange, t.symbol, t.side,
+                       t.fill_time_ms, t.actual_entry_price,
+                       t.exchange_rules_json, t.fill_audit_attempts,
+                       p.requested_notional_usdt,
+                       p.notional_usdt AS allocated_notional_usdt,
+                       p.allocation_status
+                FROM paper_trades AS t
+                LEFT JOIN paper_portfolio_positions AS p
+                  ON p.paper_trade_id=t.paper_trade_id
+                 AND p.account_id=?
+                WHERE t.fill_time_ms IS NOT NULL
+                  AND t.fill_audit_status IS NULL
+                  AND t.status IN ({placeholders})
+                  AND COALESCE(t.fill_audit_attempts, 0)<?
+                ORDER BY t.fill_time_ms, t.paper_trade_id
+                LIMIT ?
+                """,
+                (
+                    self.portfolio.account_id,
+                    *auditable_statuses,
+                    max_attempts,
+                    cap,
+                ),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_fill_execution_audits(
+        self,
+        requests: Sequence[Dict[str, Any]],
+        liquidity_by_symbol: Dict[str, Any],
+        *,
+        observed_at_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Lưu execution proxy hậu xác nhận; không gọi ``portfolio.sync``."""
+        fallback_observed_ms = int(
+            observed_at_ms if observed_at_ms is not None else _now_ms()
+        )
+        lookup: Dict[str, Any] = {}
+        for symbol, liquidity in dict(liquidity_by_symbol or {}).items():
+            lookup[str(symbol).strip().upper()] = liquidity
+            lookup[_canonical_symbol(symbol)] = liquidity
+
+        counters = Counter()
+        audited: List[Dict[str, Any]] = []
+        participation = float(
+            getattr(self.portfolio.config, "max_depth_participation_pct", 1.0)
+        )
+        for request in requests:
+            trade_id = str(request.get("paper_trade_id") or "")
+            symbol = str(request.get("symbol") or "").strip().upper()
+            liquidity = lookup.get(symbol) or lookup.get(_canonical_symbol(symbol))
+            attempt_ms = fallback_observed_ms
+            if not trade_id:
+                counters["invalid"] += 1
+                continue
+            if liquidity is None:
+                with self.store._connect() as conn:
+                    conn.execute(
+                        """
+                        UPDATE paper_trades
+                        SET fill_audit_attempts=COALESCE(fill_audit_attempts, 0)+1,
+                            fill_audit_last_attempt_ms=?, updated_at_ms=?
+                        WHERE paper_trade_id=? AND fill_audit_status IS NULL
+                        """,
+                        (attempt_ms, attempt_ms, trade_id),
+                    )
+                counters["missing_book"] += 1
+                continue
+
+            observed_ms = int(
+                _number(getattr(liquidity, "observed_at_ms", None), attempt_ms)
+                or attempt_ms
+            )
+            fill_ms = int(_number(request.get("fill_time_ms"), observed_ms) or observed_ms)
+            side = str(request.get("side") or "").upper()
+            requested_notional = _number(request.get("requested_notional_usdt"))
+            if requested_notional is None or requested_notional <= 0:
+                requested_notional = _number(request.get("allocated_notional_usdt"))
+            execution: Dict[str, Any]
+            if requested_notional is not None and requested_notional > 0:
+                visible_depth = (
+                    getattr(liquidity, "ask_notional", None)
+                    if side == "LONG"
+                    else getattr(liquidity, "bid_notional", None)
+                )
+                decision = simulate_order_size(
+                    requested_notional_usdt=requested_notional,
+                    reference_price=float(request.get("actual_entry_price") or 0.0),
+                    rules=_json_dict(request.get("exchange_rules_json")),
+                    visible_depth_notional_usdt=visible_depth,
+                    max_depth_participation_pct=participation,
+                )
+                execution = decision.to_dict()
+            else:
+                execution = {
+                    "status": "OBSERVED_NO_ALLOCATION",
+                    "reason": "paper_position_not_funded",
+                    "requested_notional_usdt": 0.0,
+                }
+            latency_ms = max(0, observed_ms - fill_ms)
+            metadata = {
+                "audit_role": "post_confirmation_execution_proxy",
+                "audit_only": True,
+                "portfolio_rewritten": False,
+                "latency_ms": latency_ms,
+                "spread_bps": _number(getattr(liquidity, "spread_bps", None)),
+                "execution": execution,
+            }
+            with self.store._connect() as conn:
+                cursor = conn.execute(
+                    """
+                    UPDATE paper_trades SET
+                        fill_audit_status='POST_CONFIRMATION_OBSERVED',
+                        fill_audit_observed_at_ms=?, fill_audit_latency_ms=?,
+                        fill_audit_best_bid=?, fill_audit_best_ask=?,
+                        fill_audit_spread_bps=?,
+                        fill_audit_bid_depth_notional=?,
+                        fill_audit_ask_depth_notional=?, fill_audit_imbalance=?,
+                        fill_audit_execution_json=?,
+                        fill_audit_attempts=COALESCE(fill_audit_attempts, 0)+1,
+                        fill_audit_last_attempt_ms=?, updated_at_ms=?
+                    WHERE paper_trade_id=? AND fill_audit_status IS NULL
+                    """,
+                    (
+                        observed_ms,
+                        latency_ms,
+                        _number(getattr(liquidity, "best_bid", None)),
+                        _number(getattr(liquidity, "best_ask", None)),
+                        _number(getattr(liquidity, "spread_bps", None)),
+                        _number(getattr(liquidity, "bid_notional", None)),
+                        _number(getattr(liquidity, "ask_notional", None)),
+                        _number(getattr(liquidity, "imbalance", None)),
+                        json.dumps(execution, sort_keys=True, separators=(",", ":")),
+                        attempt_ms,
+                        attempt_ms,
+                        trade_id,
+                    ),
+                )
+                if cursor.rowcount:
+                    self._insert_event(
+                        conn,
+                        trade_id,
+                        "FILL_EXECUTION_AUDITED",
+                        observed_ms,
+                        price=request.get("actual_entry_price"),
+                        metadata=metadata,
+                    )
+                    counters["audited"] += 1
+                    audited.append(
+                        {
+                            "paper_trade_id": trade_id,
+                            "symbol": symbol,
+                            "side": side,
+                            "status": "POST_CONFIRMATION_OBSERVED",
+                            "latency_ms": latency_ms,
+                            "execution": execution,
+                        }
+                    )
+                else:
+                    counters["duplicate"] += 1
+        return {
+            "requested": len(requests),
+            "audited": int(counters["audited"]),
+            "missing_book": int(counters["missing_book"]),
+            "duplicate": int(counters["duplicate"]),
+            "invalid": int(counters["invalid"]),
+            "audit_only": True,
+            "portfolio_rewritten": False,
+            "items": audited,
+        }
+
     def intrabar_watchlist(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Danh sách duy nhất các symbol/timeframe đã fill cần poll nhẹ."""
         cap = max(
@@ -1483,6 +1760,21 @@ class PaperTradeTracker:
                 "setup_grade": row["setup_grade"],
                 "setup_score": _number(row["setup_score"]),
                 "funding_rate": _number(row["funding_rate"]),
+                "economic_target_version": row["economic_target_version"],
+                "economic_model_run_id": row["economic_model_run_id"],
+                "economic_fill_probability": _number(
+                    row["economic_fill_probability"]
+                ),
+                "economic_profit_probability": _number(
+                    row["economic_profit_probability"]
+                ),
+                "economic_expected_net_r": _number(row["economic_expected_net_r"]),
+                "economic_prediction_mode": row["economic_prediction_mode"],
+                "fill_audit_status": row["fill_audit_status"],
+                "fill_audit_observed_at_ms": row["fill_audit_observed_at_ms"],
+                "fill_audit_latency_ms": row["fill_audit_latency_ms"],
+                "fill_audit_spread_bps": _number(row["fill_audit_spread_bps"]),
+                "fill_audit_execution": _json_dict(row["fill_audit_execution_json"]),
                 "data_integrity_status": (
                     DATA_REPAIR_STATUS
                     if row["status"] == DATA_REPAIR_STATUS else "OK"
@@ -1738,6 +2030,26 @@ class PaperTradeTracker:
                     """
                 ).fetchall()
             }
+            fill_audit_states = {
+                str(row["fill_audit_status"] or "PENDING"): int(row["n"])
+                for row in conn.execute(
+                    """
+                    SELECT fill_audit_status, COUNT(*) AS n
+                    FROM paper_trades WHERE fill_time_ms IS NOT NULL
+                    GROUP BY fill_audit_status
+                    """
+                ).fetchall()
+            }
+            economic_prediction_count = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) AS n FROM paper_trades
+                    WHERE economic_prediction_mode='shadow'
+                      AND economic_fill_probability IS NOT NULL
+                      AND economic_profit_probability IS NOT NULL
+                    """
+                ).fetchone()["n"]
+            )
 
         statuses = Counter(str(row["status"]) for row in rows)
         filled = [row for row in rows if row["fill_time_ms"] is not None]
@@ -1757,6 +2069,8 @@ class PaperTradeTracker:
             "plans_total": len(rows),
             "events_total": event_count,
             "intrabar_alerts": intrabar_states,
+            "fill_execution_audit": fill_audit_states,
+            "economic_shadow_predictions": economic_prediction_count,
             "active": sum(row["status"] in ACTIVE_STATUSES for row in rows),
             "waiting_entry": statuses["WAIT_ENTRY"] + statuses["WAIT_CONFIRMATION"],
             "open": statuses["OPEN"] + statuses["PARTIAL_OPEN"],

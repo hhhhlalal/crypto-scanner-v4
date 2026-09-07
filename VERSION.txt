@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.5-truth-execution
+Crypto Scanner 4.0.0-alpha.6-economic-shadow
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

@@ -189,12 +189,29 @@ function renderAccount(data) {
 function renderLearning(data) {
   const learning = data.learning || {};
   const model = learning.last_model_run;
+  const economic = learning.economic_shadow || {};
   setText("#health-bars", integer(learning.bars));
   setText("#health-labeled", `${integer(learning.labeled)} / ${integer(learning.samples)}`);
   setText("#health-pending", integer(learning.pending));
   setText("#health-funding", percent(learning.funding_coverage_pct));
   setText("#health-days", learning.training_days == null ? "--" : `${number(learning.training_days, 1)} ngày`);
   setText("#health-auc", model?.auc == null ? "--" : number(model.auc, 4));
+  const activeShadow = economic.active_shadow || null;
+  setText(
+    "#health-economic",
+    activeShadow ? "SHADOW ACTIVE" : economic.ready ? "SẴN SÀNG TRAIN" : "ĐANG THU THẬP",
+    activeShadow ? "positive" : "warning",
+  );
+  setText(
+    "#health-economic-samples",
+    `${integer(economic.terminal_outcomes || 0)} terminal · ${integer(economic.filled_outcomes || 0)} filled`,
+  );
+  setText(
+    "#economic-note",
+    activeShadow
+      ? `Run ${String(activeShadow.run_id || "--").slice(0, 8)} · target ${economic.target_version || "--"}. Chỉ ghi P(fill), P(lãi|fill), EV-R; chưa lọc/rerank setup.`
+      : `Cần tối thiểu ${integer(economic.minimum_terminal_samples || 0)} terminal và ${integer(economic.minimum_filled_samples || 0)} filled. Model vẫn chỉ quan sát, không tác động lệnh.`,
+  );
   if (!model) {
     setText("#model-state", "Chưa train", "warning");
     setText("#model-note", "Chưa có lần train nào được ghi nhận.");
@@ -228,8 +245,18 @@ function intrabarAlertView(alert) {
   };
 }
 
+function economicShadowCell(item) {
+  if (item.economic_prediction_mode !== "shadow" || item.economic_fill_probability == null) {
+    return `<span class="tag tag-muted">CHƯA CÓ MODEL</span><small>Không ảnh hưởng setup</small>`;
+  }
+  const fill = Number(item.economic_fill_probability) * 100;
+  const profit = Number(item.economic_profit_probability) * 100;
+  const expected = Number(item.economic_expected_net_r);
+  return `<span class="tag tag-observe">SHADOW</span><strong class="${tone(expected)}">EV ${rMultiple(expected)}</strong><small>Fill ${percent(fill, 1)} · Lãi|fill ${percent(profit, 1)}</small>`;
+}
+
 function positionRows(items) {
-  if (!items.length) return emptyRow(7, "Chưa có vị thế paper nào đã được nến đóng xác nhận entry.");
+  if (!items.length) return emptyRow(8, "Chưa có vị thế paper nào đã được nến đóng xác nhận entry.");
   return items.map((item) => {
     const side = item.side === "SHORT" ? "SHORT" : "LONG";
     const pnl = Number(item.pnl_pct);
@@ -266,6 +293,7 @@ function positionRows(items) {
         ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · ${escapeHtml(executionNote)}</small>`
         : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
       </td>
+      <td>${economicShadowCell(item)}<small>Fill audit: ${escapeHtml(item.fill_audit_status || "đang chờ")}${item.fill_audit_latency_ms == null ? "" : ` · trễ ${number(Number(item.fill_audit_latency_ms) / 1000, 1)}s`}${item.fill_audit_spread_bps == null ? "" : ` · spread ${number(item.fill_audit_spread_bps, 2)} bps`}</small></td>
       <td><span class="tag ${alert.className}">${escapeHtml(alert.label)}</span><small>${escapeHtml(alert.detail)}</small></td>
     </tr>`;
   }).join("");
@@ -294,7 +322,7 @@ function renderWaiting(data) {
     `Live chạm ${integer(board.waiting_live_touch_total || 0)} · Chờ xác nhận ${integer(board.waiting_confirmation_total || 0)} · Sửa data ${integer(board.data_repair_waiting_total || 0)} · Giá cũ ${integer(board.waiting_stale_in_zone_total || 0)}`,
   );
   if (!items.length) {
-    $("#waiting-setups").innerHTML = emptyRow(7, "Chưa có setup đang chờ entry.");
+    $("#waiting-setups").innerHTML = emptyRow(8, "Chưa có setup đang chờ entry.");
     return;
   }
   $("#waiting-setups").innerHTML = items.map((item) => {
@@ -320,6 +348,7 @@ function renderWaiting(data) {
       <td class="number ${inZone && !item.mark_stale ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
       <td>${integer(item.entry_bars_remaining)} nến</td>
       <td class="number">${item.funding_rate == null ? "--" : percent(Number(item.funding_rate) * 100, 4, true)}</td>
+      <td>${economicShadowCell(item)}</td>
     </tr>`;
   }).join("");
 }
@@ -344,6 +373,10 @@ function reasonLabel(reason) {
     all_promotion_gates_passed: "đã vượt mọi promotion gate",
     not_enough_filled_outcomes: "chưa đủ lệnh đã khớp",
     all_oos_gates_passed: "vượt toàn bộ gate holdout",
+    economic_dataset_not_ready: "economic chưa đủ terminal/filled outcome",
+    not_enough_new_economic_outcomes: "economic chưa đủ outcome mới",
+    economic_retrain_cooldown: "economic đang trong cooldown",
+    all_shadow_promotion_gates_passed: "economic đã vượt gate shadow",
   })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
 }
 
@@ -427,6 +460,9 @@ function renderAutomation(data) {
     const model = job.model_status === "trained"
       ? `${job.model_promoted ? "PROMOTED" : "CANDIDATE"} · ${String(job.model_run_id || "").slice(0, 8)}`
       : reasonLabel(job.model_reason || job.model_status);
+    const economic = job.economic_status
+      ? `${job.economic_promoted ? "SHADOW ACTIVE" : "SHADOW"} · ${reasonLabel(job.economic_reason || job.economic_status)}`
+      : "economic chưa chạy";
     const candidate = job.candidate_auc == null
       ? "--"
       : `AUC ${number(job.candidate_auc, 4)} · PF ${job.candidate_profit_factor == null ? "--" : number(job.candidate_profit_factor, 3)}`;
@@ -442,7 +478,7 @@ function renderAutomation(data) {
     return `<tr>
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
       <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
-      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))}</small></td>
+      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))} · ${escapeHtml(economic)}</small></td>
       <td class="number">${escapeHtml(candidate)}</td>
       <td class="number">${escapeHtml(active)}</td>
       <td class="number">${escapeHtml(retest)}</td>
@@ -456,6 +492,7 @@ function eventLabel(type) {
     SIGNAL_CREATED: "Setup được ghi nhận",
     ENTRY_TOUCHED: "Đã chạm vùng entry",
     ENTRY_FILLED: "Entry đã khớp",
+    FILL_EXECUTION_AUDITED: "Đã chụp thanh khoản sau xác nhận entry",
     INTRABAR_TP1_TOUCH: "TP1 chạm intrabar · tạm thời",
     INTRABAR_STOP_TOUCH: "Stop chạm intrabar · tạm thời",
     INTRABAR_BOTH_TOUCH: "TP1 và stop cùng chạm · chưa rõ thứ tự",

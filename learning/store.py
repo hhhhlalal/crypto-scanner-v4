@@ -215,6 +215,12 @@ class LearningStore:
             order_book_imbalance_at_signal REAL,
             liquidity_persistence_json TEXT NOT NULL DEFAULT '{}',
             exchange_rules_json TEXT NOT NULL DEFAULT '{}',
+            economic_target_version TEXT,
+            economic_model_run_id TEXT,
+            economic_fill_probability REAL,
+            economic_profit_probability REAL,
+            economic_expected_net_r REAL,
+            economic_prediction_mode TEXT,
             status TEXT NOT NULL DEFAULT 'WAIT_ENTRY',
             entry_touch_time_ms INTEGER,
             confirmation_time_ms INTEGER,
@@ -244,6 +250,18 @@ class LearningStore:
             data_gap_detected_at_ms INTEGER,
             data_gap_repair_attempts INTEGER NOT NULL DEFAULT 0,
             data_gap_recovered_at_ms INTEGER,
+            fill_audit_status TEXT,
+            fill_audit_observed_at_ms INTEGER,
+            fill_audit_latency_ms INTEGER,
+            fill_audit_best_bid REAL,
+            fill_audit_best_ask REAL,
+            fill_audit_spread_bps REAL,
+            fill_audit_bid_depth_notional REAL,
+            fill_audit_ask_depth_notional REAL,
+            fill_audit_imbalance REAL,
+            fill_audit_execution_json TEXT NOT NULL DEFAULT '{}',
+            fill_audit_attempts INTEGER NOT NULL DEFAULT 0,
+            fill_audit_last_attempt_ms INTEGER,
             last_evaluated_ms INTEGER,
             created_at_ms INTEGER NOT NULL,
             updated_at_ms INTEGER NOT NULL,
@@ -433,12 +451,38 @@ class LearningStore:
                 "order_book_imbalance_at_signal": "REAL",
                 "liquidity_persistence_json": "TEXT NOT NULL DEFAULT '{}'",
                 "exchange_rules_json": "TEXT NOT NULL DEFAULT '{}'",
+                "economic_target_version": "TEXT",
+                "economic_model_run_id": "TEXT",
+                "economic_fill_probability": "REAL",
+                "economic_profit_probability": "REAL",
+                "economic_expected_net_r": "REAL",
+                "economic_prediction_mode": "TEXT",
+                "fill_audit_status": "TEXT",
+                "fill_audit_observed_at_ms": "INTEGER",
+                "fill_audit_latency_ms": "INTEGER",
+                "fill_audit_best_bid": "REAL",
+                "fill_audit_best_ask": "REAL",
+                "fill_audit_spread_bps": "REAL",
+                "fill_audit_bid_depth_notional": "REAL",
+                "fill_audit_ask_depth_notional": "REAL",
+                "fill_audit_imbalance": "REAL",
+                "fill_audit_execution_json": "TEXT NOT NULL DEFAULT '{}'",
+                "fill_audit_attempts": "INTEGER NOT NULL DEFAULT 0",
+                "fill_audit_last_attempt_ms": "INTEGER",
             }
             for name, column_type in paper_migrations.items():
                 if name not in paper_columns:
                     conn.execute(
                         f"ALTER TABLE paper_trades ADD COLUMN {name} {column_type}"
                     )
+            # Tạo sau migration để DB alpha.5 cũ không lỗi vì cột audit chưa có
+            # tại thời điểm executescript chạy.
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_paper_fill_audit_pending
+                ON paper_trades(fill_audit_status, fill_time_ms)
+                """
+            )
             # v4 alpha.5: DATA_GAP từng bị ghi như outcome terminal, khiến trade
             # biến mất khỏi tracker và không bao giờ được thử lại sau backfill.
             # Chuyển bản ghi cũ sang trạng thái repair có thể retry; exit giả do
@@ -1334,14 +1378,23 @@ class LearningStore:
         *,
         strategy_version: Optional[str] = None,
         policy_version: Optional[str] = None,
+        include_no_fill: bool = False,
     ) -> pd.DataFrame:
-        """Nạp outcome forward-test thật theo schema của meta-label dataset."""
-        clauses = [
-            "fill_time_ms IS NOT NULL",
-            "status IN ('TP1', 'SL', 'SL_CONSERVATIVE', 'SL_AFTER_PARTIAL', "
+        """Nạp outcome forward theo schema chung.
+
+        Mặc định giữ hành vi cũ (chỉ filled) cho meta-label. Economic learner
+        truyền ``include_no_fill=True`` để học riêng xác suất entry được fill.
+        """
+        terminal_statuses = (
+            "'TP1', 'SL', 'SL_CONSERVATIVE', 'SL_AFTER_PARTIAL', "
             "'BREAKEVEN', 'BREAKEVEN_AFTER_PARTIAL', 'TIME_STOP', "
-            "'TIME_STOP_AFTER_PARTIAL', 'OPEN_EXPIRED', 'OPEN_EXPIRED_PARTIAL')",
-        ]
+            "'TIME_STOP_AFTER_PARTIAL', 'OPEN_EXPIRED', 'OPEN_EXPIRED_PARTIAL'"
+        )
+        if include_no_fill:
+            terminal_statuses += ", 'NO_FILL_EXPIRED', 'NO_CONFIRMATION_EXPIRED'"
+        clauses = [f"status IN ({terminal_statuses})"]
+        if not include_no_fill:
+            clauses.insert(0, "fill_time_ms IS NOT NULL")
         params: List[Any] = []
         if strategy_version:
             clauses.append("strategy_version=?")
@@ -1359,7 +1412,7 @@ class LearningStore:
                        current_price_at_signal AS current_price,
                        atr_at_signal AS atr, side, entry_low, entry_high,
                        planned_entry AS entry_price, stop_loss, take_profit_1,
-                       take_profit_2, setup_score, 1 AS actionable,
+                       take_profit_2, setup_score, setup_grade, 1 AS actionable,
                        status AS plan_status, gross_r AS plan_r_multiple,
                        fill_time_ms, actual_entry_price, entry_touch_time_ms,
                        confirmation_time_ms, partial_time_ms, wait_bars,
@@ -1368,6 +1421,16 @@ class LearningStore:
                        funding_interval_hours, next_funding_time_ms,
                        funding_cost_pct, funding_adjusted_rr1,
                        mark_index_basis_pct, realized_funding_rate_sum_long,
+                       best_bid_at_signal, best_ask_at_signal,
+                       spread_bps_at_signal, order_book_observed_at_ms,
+                       bid_depth_notional_at_signal,
+                       ask_depth_notional_at_signal,
+                       order_book_imbalance_at_signal,
+                       liquidity_persistence_json,
+                       economic_target_version, economic_model_run_id,
+                       economic_fill_probability,
+                       economic_profit_probability,
+                       economic_expected_net_r, economic_prediction_mode,
                        'paper_tracker' AS outcome_source
                 FROM paper_trades
                 WHERE {' AND '.join(clauses)}
@@ -1672,7 +1735,12 @@ class LearningStore:
                    ORDER BY policy_version, plan_status"""
             ).fetchall()
             last_run = conn.execute(
-                "SELECT * FROM model_runs ORDER BY created_at_ms DESC LIMIT 1"
+                """
+                SELECT * FROM model_runs
+                WHERE strategy_version NOT LIKE 'meta:%'
+                  AND strategy_version NOT LIKE 'economic:%'
+                ORDER BY created_at_ms DESC LIMIT 1
+                """
             ).fetchone()
         last_model = dict(last_run) if last_run else None
         if last_model:
