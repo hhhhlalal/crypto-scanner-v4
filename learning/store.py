@@ -9,8 +9,9 @@ import sqlite3
 import time
 import uuid
 from bisect import bisect_right
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence
 
 import pandas as pd
 
@@ -44,13 +45,26 @@ class LearningStore:
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Mở một transaction ngắn và luôn đóng handle SQLite.
+
+        ``sqlite3.Connection`` tự commit/rollback khi dùng làm context manager
+        nhưng *không tự close*. Trên Linux lỗi này thường bị che vì file đang
+        mở vẫn unlink được; Windows giữ lock và làm cleanup/test thất bại với
+        ``WinError 32``. Mọi caller của store dùng ``with _connect()`` nên
+        đóng connection tại đây là nguồn sửa duy nhất và an toàn nhất.
+        """
         conn = sqlite3.connect(self.database_path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def initialize(self) -> None:
         schema = """

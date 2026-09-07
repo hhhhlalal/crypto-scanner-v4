@@ -2,6 +2,7 @@ import tempfile
 import types
 import unittest
 import json
+import sqlite3
 from dataclasses import replace
 import sys
 import asyncio
@@ -396,6 +397,13 @@ class StoreOutcomeTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_connection_context_closes_sqlite_handle(self):
+        with self.store._connect() as conn:
+            self.assertEqual(conn.execute("SELECT 1").fetchone()[0], 1)
+
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
 
     def _write_sample(self, future_rows):
         # event_time_ms là lúc signal vừa đóng; nến outcome đầu tiên mở đúng
