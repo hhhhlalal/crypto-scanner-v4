@@ -35,9 +35,10 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.5-truth-execution`, và phần help
-phải có `paper-board`, `paper-account`, `policy-lab` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó là dấu hiệu đang
-chạy file cũ hoặc đang đứng nhầm thư mục.
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.6-economic-shadow`,
+và phần help phải có `paper-board`, `paper-account`, `policy-lab`,
+`economic-status` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó
+là dấu hiệu đang chạy file cũ hoặc đang đứng nhầm thư mục.
 
 Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;
 chạy `.\upgrade_realtime_v3.ps1` để thêm cấu hình quét 60 giây, cache và
@@ -186,6 +187,18 @@ Meta-label trả lời câu hỏi “setup đã có hướng này có đáng nh�
 dùng feature tại lúc signal, không dùng MFE/MAE/actual entry làm đầu vào và
 chỉ lưu candidate để kiểm định thủ công.
 
+Economic model alpha.6 học riêng xác suất setup khớp và xác suất có net-R
+dương sau khi khớp:
+
+```powershell
+python learning_cli.py economic-status
+python learning_cli.py train-economic
+python learning_cli.py backtest-economic
+```
+
+Kết quả chỉ chạy shadow và được lưu cùng paper trade để forward-validate. Nó
+không lọc/rerank setup, không đổi Entry/TP/SL và không tác động vốn giả định.
+
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về
 calibration, expectancy hoặc drawdown. Báo cáo `backtest` không dùng phần
@@ -221,6 +234,7 @@ Các file sinh ra:
   model registry;
 - `models/candidates/`: candidate cùng metadata kiểm định;
 - `models/lgbm_trend_predictor.txt`: active model đã vượt promotion gate.
+- `models/economic_*_shadow.txt`: hai active economic head chỉ để quan sát.
 
 Nếu đổi định nghĩa feature/strategy, hãy tăng `STRATEGY_VERSION`. Dataset cũ
 vẫn được giữ để audit nhưng trainer sẽ không trộn hai phiên bản.

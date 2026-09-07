@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from config import EXCHANGE, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.exit_policy_lab import ExitPolicyLab
+from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.paper_trade_tracker import PaperTradeTracker
@@ -21,12 +22,19 @@ log = get_logger("learning.pipeline")
 
 
 class AdaptiveLearningCoordinator:
-    def __init__(self, scorer: Optional[Any] = None, config=LEARNING):
+    def __init__(
+        self,
+        scorer: Optional[Any] = None,
+        config=LEARNING,
+        economic_predictor: Optional[Any] = None,
+    ):
         self.config = config
         self.scorer = scorer
+        self.economic_predictor = economic_predictor
         self.store = LearningStore(config.database_path)
         self.trainer = AdaptiveTrainer(self.store, config)
         self.meta_trainer = MetaLabelTrainer(self.store, config)
+        self.economic_trainer = EconomicSetupTrainer(self.store, config)
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
         self.training_scheduler = DailyTrainingScheduler(
@@ -122,6 +130,17 @@ class AdaptiveLearningCoordinator:
             result["active_model_reloaded"] = reloaded
         # Chỉ tạo meta candidate để đánh giá; scanner không tự load model này.
         result["meta_label_candidate"] = self.meta_trainer.maybe_train()
+        # Hai head economic chỉ được promote vào vùng SHADOW để forward-test;
+        # không lọc/rerank setup hay thay đổi cấp vốn paper.
+        result["economic_setup_shadow"] = self.economic_trainer.maybe_train()
+        if (
+            result["economic_setup_shadow"].get("promoted")
+            and self.economic_predictor is not None
+        ):
+            result["economic_setup_shadow"]["active_shadow_reloaded"] = bool(
+                self.economic_predictor.reload()
+            )
+        result["economic_shadow_backtest"] = self.economic_trainer.backtest_active()
         # Báo cáo hằng ngày dùng đúng dữ liệu OOS/plan-policy hiện tại. Không
         # có đường nào ở đây tự nới gate hoặc sửa tham số theo mẫu nhỏ.
         result["active_model_backtest"] = self.trainer.backtest_active()

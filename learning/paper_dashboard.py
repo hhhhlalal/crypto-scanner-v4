@@ -100,6 +100,8 @@ def paper_event_label(event_type: Any) -> str:
         return "🟡 ĐÃ CHẠM ENTRY → CHỜ NẾN XÁC NHẬN"
     if event == "ENTRY_FILLED":
         return "✅ ENTRY ĐÃ KHỚP"
+    if event == "FILL_EXECUTION_AUDITED":
+        return "🔎 ĐÃ AUDIT THANH KHOẢN SAU XÁC NHẬN ENTRY"
     if event == "INTRABAR_TP1_TOUCH":
         return "⚡ TP1 ĐÃ CHẠM INTRABAR · TẠM THỜI"
     if event == "INTRABAR_STOP_TOUCH":
@@ -217,6 +219,14 @@ def _waiting_lines(item: Dict[str, Any]) -> List[str]:
     ]
     if item.get("entry_stage_detail"):
         lines.append(f"        ↳ {item['entry_stage_detail']}")
+    if item.get("economic_prediction_mode") == "shadow":
+        lines.append(
+            "        ECONOMIC SHADOW "
+            f"P(fill) {_unsigned((_number(item.get('economic_fill_probability')) or 0) * 100)} "
+            f"| P(lãi|fill) {_unsigned((_number(item.get('economic_profit_probability')) or 0) * 100)} "
+            f"| EV {_signed(item.get('economic_expected_net_r'), 'R')} "
+            "| không điều khiển setup"
+        )
     return lines
 
 
@@ -269,6 +279,23 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
         lines.append(
             "        TÀI KHOẢN "
             f"{str(item.get('account_allocation_label') or 'chưa cấp vốn')}"
+        )
+    if item.get("economic_prediction_mode") == "shadow":
+        lines.append(
+            "        ECONOMIC SHADOW "
+            f"P(fill) {_unsigned((_number(item.get('economic_fill_probability')) or 0) * 100)} "
+            f"| P(lãi|fill) {_unsigned((_number(item.get('economic_profit_probability')) or 0) * 100)} "
+            f"| EV {_signed(item.get('economic_expected_net_r'), 'R')} "
+            "| không tác động vốn"
+        )
+    if item.get("fill_audit_status"):
+        audit_execution = item.get("fill_audit_execution") or {}
+        lines.append(
+            "        FILL AUDIT "
+            f"{item.get('fill_audit_status')} "
+            f"| trễ {_unsigned((_number(item.get('fill_audit_latency_ms')) or 0) / 1000, 's', 1)} "
+            f"| spread {_unsigned(item.get('fill_audit_spread_bps'), ' bps', 2)} "
+            f"| fill~ {_unsigned((_number(audit_execution.get('fill_fraction')) or 0) * 100)}"
         )
     alert = item.get("latest_intrabar_alert") or {}
     if alert:

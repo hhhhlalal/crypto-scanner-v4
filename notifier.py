@@ -310,6 +310,19 @@ def build_setup_text(rank: int, score: ScoreResult) -> str:
             "🟨 Setup sớm hạng B: chỉ kích hoạt nếu retest và volume/taker "
             "vẫn giữ cùng hướng; giảm size so với hạng A."
         )
+    if (
+        getattr(score, "economic_prediction_mode", None) == "shadow"
+        and getattr(score, "economic_fill_probability", None) is not None
+        and getattr(score, "economic_profit_probability", None) is not None
+    ):
+        expected_r = getattr(score, "economic_expected_net_r", None)
+        expected_text = f"{expected_r:+.2f}R" if expected_r is not None else "-"
+        lines.append(
+            "🧪 Economic ML SHADOW: "
+            f"P(fill) {score.economic_fill_probability*100:.0f}% | "
+            f"P(lãi | fill) {score.economic_profit_probability*100:.0f}% | "
+            f"EV {expected_text} — chỉ quan sát, không lọc setup."
+        )
     if score.liquidity:
         liq = score.liquidity
         dominant = liq.dominant_cluster

@@ -140,14 +140,21 @@ def enrich_plan_outcomes(
     frame["target_r"] = target_r
     frame["wait_bars"] = wait_bars
     frame["holding_bars"] = holding_bars
-    mfe_pct = frame.get(
-        "mfe_pct", pd.Series(0.0, index=frame.index, dtype=float)
+    # Ép numeric trước fillna để không phụ thuộc silent downcast của pandas
+    # (đã bị deprecate và từng tạo hàng loạt FutureWarning trên terminal).
+    mfe_pct = pd.to_numeric(
+        frame.get("mfe_pct", pd.Series(0.0, index=frame.index, dtype=float)),
+        errors="coerce",
     ).fillna(0.0)
-    mae_pct = frame.get(
-        "mae_pct", pd.Series(0.0, index=frame.index, dtype=float)
+    mae_pct = pd.to_numeric(
+        frame.get("mae_pct", pd.Series(0.0, index=frame.index, dtype=float)),
+        errors="coerce",
     ).fillna(0.0)
-    plan_r = frame.get(
-        "plan_r_multiple", pd.Series(0.0, index=frame.index, dtype=float)
+    plan_r = pd.to_numeric(
+        frame.get(
+            "plan_r_multiple", pd.Series(0.0, index=frame.index, dtype=float)
+        ),
+        errors="coerce",
     ).fillna(0.0)
     frame["mfe_r"] = np.where(
         frame["risk_pct"] > 0,
