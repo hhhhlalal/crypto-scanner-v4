@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.7-entry-policy-lab
+Crypto Scanner 4.0.0-alpha.8-progressive-entry-learning
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

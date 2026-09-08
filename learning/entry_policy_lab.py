@@ -525,6 +525,198 @@ class EntryPolicyLab:
             "bar_coverage": float(evaluated / len(records)) if records else 0.0,
         }
 
+    @staticmethod
+    def _validation_progress(
+        observed: Dict[str, Any], minimum_total: int, minimum_days: float
+    ) -> Dict[str, Any]:
+        terminal = int(observed.get("terminal_plans") or 0)
+        days = float(observed.get("span_days") or 0.0)
+        return {
+            "terminal_outcomes": terminal,
+            "required_terminal_outcomes": int(minimum_total),
+            "remaining_terminal_outcomes": max(0, int(minimum_total) - terminal),
+            "terminal_progress": min(1.0, terminal / max(1, int(minimum_total))),
+            "observation_days": days,
+            "required_observation_days": float(minimum_days),
+            "remaining_observation_days": max(0.0, float(minimum_days) - days),
+            "day_progress": min(1.0, days / max(1.0, float(minimum_days))),
+        }
+
+    def _early_research_preview(
+        self,
+        *,
+        common: Dict[str, Any],
+        plans: pd.DataFrame,
+        observed: Dict[str, Any],
+        diagnosis: List[str],
+        minimum_total: int,
+        minimum_days: float,
+        full_gate_reason: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Replay sớm chỉ trên research; holdout không được đọc/chấm.
+
+        Preview giúp phát hiện candidate đáng theo dõi ngay khi dữ liệu forward
+        còn non trẻ. Nó không phải OOS evidence và không có đường auto-apply.
+        """
+        if not bool(getattr(self.config, "preview_enabled", True)):
+            return None
+
+        preview_total = int(
+            getattr(self.config, "preview_min_total_terminal", 120)
+        )
+        preview_days = float(
+            getattr(self.config, "preview_min_observation_days", 2.0)
+        )
+        preview_research = int(
+            getattr(self.config, "preview_min_research_terminal", 50)
+        )
+        preview_filled = int(
+            getattr(self.config, "preview_min_research_filled", 10)
+        )
+        preview_requirements = {
+            "minimum_total_terminal": preview_total,
+            "minimum_observation_days": preview_days,
+            "minimum_research_terminal": preview_research,
+            "minimum_candidate_research_filled": preview_filled,
+        }
+        terminal = int(observed.get("terminal_plans") or 0)
+        days = float(observed.get("span_days") or 0.0)
+        if terminal < preview_total or days < preview_days:
+            return None
+
+        split = self._split(plans)
+        if split is None:
+            return {
+                **common,
+                "status": "insufficient_data",
+                "decision_reason": "early_preview_split_unavailable",
+                "full_gate_reason": full_gate_reason,
+                "full_validation_progress": self._validation_progress(
+                    observed, minimum_total, minimum_days
+                ),
+                "preview_requirements": preview_requirements,
+                "observed_active": observed,
+                "diagnostics": diagnosis,
+            }
+
+        research_plans = self._slice(plans, split, "research")
+        # Chỉ đếm phần mới hơn; tuyệt đối không fetch bar hoặc replay outcome
+        # holdout trong nhánh preview.
+        holdout_count = int(len(self._slice(plans, split, "holdout")))
+        if len(research_plans) < preview_research:
+            return {
+                **common,
+                "status": "insufficient_data",
+                "decision_reason": "early_preview_research_too_small_after_purge",
+                "full_gate_reason": full_gate_reason,
+                "full_validation_progress": self._validation_progress(
+                    observed, minimum_total, minimum_days
+                ),
+                "preview_requirements": preview_requirements,
+                "split": {
+                    **split,
+                    "research_plans": int(len(research_plans)),
+                    "holdout_plans_locked": holdout_count,
+                    "holdout_locked": True,
+                },
+                "observed_active": observed,
+                "diagnostics": diagnosis,
+            }
+
+        research_cache = self._bar_cache(research_plans)
+        baseline_frame, baseline_replay = self._replay(
+            research_plans, self.baseline_policy(), research_cache
+        )
+        baseline = _metrics(baseline_frame, self.cost)
+        candidate_reports: List[Dict[str, Any]] = []
+        for policy in self.candidates():
+            frame, replay = self._replay(research_plans, policy, research_cache)
+            candidate_reports.append(
+                {
+                    "name": policy.name,
+                    "policy_version": policy.policy_version,
+                    "selection_eligible": policy.selection_eligible,
+                    "parameters": asdict(policy),
+                    "research_replay": replay,
+                    "research": _metrics(frame, self.cost),
+                }
+            )
+
+        eligible = [
+            item
+            for item in candidate_reports
+            if bool(item["selection_eligible"])
+            and int(item["research"].get("terminal_plans") or 0)
+            >= preview_research
+            and int(item["research"].get("filled") or 0) >= preview_filled
+            and float(item["research_replay"].get("bar_coverage") or 0.0)
+            >= 0.95
+            and _finite(item["research"].get("average_net_r_per_setup"))
+            is not None
+        ]
+        leader: Optional[Dict[str, Any]] = None
+        utility_delta = None
+        fill_delta = None
+        if eligible:
+            chosen = max(
+                eligible,
+                key=lambda item: (
+                    float(item["research"]["average_net_r_per_setup"]),
+                    float(item["research"].get("average_net_r") or -1e9),
+                    float(item["research"].get("fill_rate") or 0.0),
+                ),
+            )
+            leader = dict(chosen)
+            utility_delta = float(
+                chosen["research"]["average_net_r_per_setup"]
+            ) - float(baseline.get("average_net_r_per_setup") or 0.0)
+            fill_delta = float(chosen["research"].get("fill_rate") or 0.0) - float(
+                baseline.get("fill_rate") or 0.0
+            )
+            leader["research_utility_delta_r_per_setup"] = utility_delta
+            leader["research_fill_rate_delta"] = fill_delta
+
+        return {
+            **common,
+            "status": "research_preview",
+            "decision_reason": (
+                "early_shadow_hypothesis_available"
+                if leader is not None
+                else "early_preview_no_candidate_with_enough_fills"
+            ),
+            "full_gate_reason": full_gate_reason,
+            "evidence_scope": "research_only_holdout_locked",
+            "evidence_level": "hypothesis_only_not_oos",
+            "full_validation_progress": self._validation_progress(
+                observed, minimum_total, minimum_days
+            ),
+            "preview_requirements": preview_requirements,
+            "split": {
+                **split,
+                "research_fraction": float(
+                    getattr(self.config, "research_fraction", 0.70)
+                ),
+                "research_plans": int(len(research_plans)),
+                "holdout_plans_locked": holdout_count,
+                "holdout_locked": True,
+            },
+            "observed_active": observed,
+            "baseline": {
+                "research": baseline,
+                "research_replay": baseline_replay,
+            },
+            "preview_leader": leader,
+            "preview_research_utility_delta_r_per_setup": utility_delta,
+            "preview_research_fill_rate_delta": fill_delta,
+            "candidates": candidate_reports,
+            "diagnostics": diagnosis,
+            "recommendation": (
+                "Đã có giả thuyết dẫn đầu trên research; tiếp tục paper forward-test. Holdout vẫn khóa và policy live không đổi."
+                if leader is not None
+                else "Đã replay research sớm nhưng chưa candidate nào đủ fill; tiếp tục paper tracking. Holdout vẫn khóa."
+            ),
+        }
+
     def run(self) -> Dict[str, Any]:
         generated_at_ms = int(time.time() * 1000)
         strategy_version = str(
@@ -562,21 +754,52 @@ class EntryPolicyLab:
         terminal_short = int(observed.get("terminal_plans") or 0) < minimum_total
         history_short = float(observed.get("span_days") or 0.0) < minimum_days
         if terminal_short or history_short:
+            full_gate_reason = (
+                "not_enough_terminal_entry_outcomes"
+                if terminal_short
+                else "not_enough_entry_observation_days"
+            )
+            preview = self._early_research_preview(
+                common=common,
+                plans=plans,
+                observed=observed,
+                diagnosis=diagnosis,
+                minimum_total=minimum_total,
+                minimum_days=minimum_days,
+                full_gate_reason=full_gate_reason,
+            )
+            if preview is not None:
+                return self._persist(preview)
             return self._persist(
                 {
                     **common,
                     "status": "insufficient_data",
-                    "decision_reason": (
-                        "not_enough_terminal_entry_outcomes"
-                        if terminal_short
-                        else "not_enough_entry_observation_days"
-                    ),
+                    "decision_reason": full_gate_reason,
                     "minimum_total_terminal": minimum_total,
                     "minimum_observation_days": minimum_days,
+                    "full_validation_progress": self._validation_progress(
+                        observed, minimum_total, minimum_days
+                    ),
+                    "preview_requirements": {
+                        "minimum_total_terminal": int(
+                            getattr(
+                                self.config,
+                                "preview_min_total_terminal",
+                                120,
+                            )
+                        ),
+                        "minimum_observation_days": float(
+                            getattr(
+                                self.config,
+                                "preview_min_observation_days",
+                                2.0,
+                            )
+                        ),
+                    },
                     "observed_active": observed,
                     "diagnostics": diagnosis,
                     "recommendation": (
-                        "Tiếp tục paper tracking; lab đã định vị failure mode nhưng chưa replay candidate để tránh overfit từ mẫu nhỏ."
+                        "Tiếp tục paper tracking; preview research sẽ tự chạy sớm trước cổng OOS đầy đủ."
                     ),
                 }
             )

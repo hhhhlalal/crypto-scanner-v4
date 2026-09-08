@@ -338,8 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
     entry_policy_lab = sub.add_parser(
         "entry-policy-lab",
         help=(
-            "Đo no-touch/no-confirmation và kiểm định entry candidate bằng "
-            "research/holdout; không tự áp dụng"
+            "Preview entry candidate sớm trên research rồi kiểm định bằng "
+            "holdout khi đủ gate; không tự áp dụng"
         ),
     )
     entry_policy_lab.add_argument(
