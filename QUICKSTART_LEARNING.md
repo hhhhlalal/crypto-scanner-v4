@@ -37,7 +37,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.8-progressive-entry-learning`,
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.9-outcome-factory`,
 và phần help phải có `paper-board`, `paper-account`, `policy-lab`,
 `economic-status` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó
 là dấu hiệu đang chạy file cũ hoặc đang đứng nhầm thư mục.
@@ -215,6 +215,22 @@ thuyết shadow, không phải candidate đã vượt OOS. Đến 300 outcome + 
 lab mới mở quy trình research/purge/holdout đầy đủ. Trong cả hai giai đoạn bot
 không tự đổi quy tắc entry live.
 
+Alpha.9 có thêm Outcome Factory để tận dụng OHLCV lịch sử mà không phải chờ
+đủ hàng trăm outcome forward mới bắt đầu nghiên cứu:
+
+```powershell
+python learning_cli.py outcome-factory-status
+python learning_cli.py outcome-factory
+python learning_cli.py outcome-factory-status
+```
+
+Factory mặc định chỉ xử lý 2 coin × 64 mốc và tối đa khoảng 45 giây mỗi daily
+job. Nó tiếp tục từ cursor sau khi restart, dùng rule-based scorer không load
+model active, và gắn mọi mẫu là `historical_ohlcv_proxy/research_only`. Do lịch
+sử không có order book, taker-flow, sentiment và derivatives point-in-time,
+đây chỉ là dữ liệu proxy để tạo giả thuyết/shadow; paper forward vẫn là bằng
+chứng chính để mở holdout hoặc quyết định thay policy.
+
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về
 calibration, expectancy hoặc drawdown. Báo cáo `backtest` không dùng phần
@@ -231,6 +247,10 @@ báo đầy đủ chỉ gửi ở vòng đầu; vòng sau chỉ có setup mới/
 outcome vẫn chạy theo chu kỳ, còn training/backtest được claim tối đa một
 slot/ngày (mặc định 00:15 UTC) và chạy nền nên LightGBM không chặn nhịp quét.
 Mặc định vẫn cần thêm 100 nhãn và chờ ít nhất 24 giờ giữa hai lần train.
+Resolver live chỉ lấy một batch nhỏ; Outcome Factory xử lý backlog research ở
+daily job nền nên không kéo chậm chu kỳ quét. Có thể giảm
+`LEARNING_LIVE_RESOLVE_BATCH_SIZE` nếu máy yếu, hoặc tăng ngân sách factory khi
+chạy thủ công lúc scanner đang nghỉ.
 
 Trong lúc `main.py` chạy, monitor intrabar riêng chỉ theo dõi các trade đã
 `OPEN` và cảnh báo TP/SL sớm. Nó không xác nhận entry và không ghi outcome

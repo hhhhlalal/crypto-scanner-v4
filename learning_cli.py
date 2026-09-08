@@ -33,6 +33,7 @@ from config import (
     EXCHANGE,
     EXIT_POLICY_LAB,
     LEARNING,
+    OUTCOME_FACTORY,
     PAPER_PORTFOLIO,
     PAPER_TRACKER,
     TIMEFRAMES,
@@ -301,13 +302,37 @@ def build_parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--stride", type=int, default=4)
     bootstrap.add_argument("--max-samples", type=int)
 
-    sub.add_parser("resolve", help="Gắn nhãn cho sample đã đủ future bars")
+    resolve = sub.add_parser("resolve", help="Gắn nhãn cho sample đã đủ future bars")
+    resolve.add_argument(
+        "--source",
+        help="Chỉ resolve một provenance, ví dụ live_scanner hoặc historical_ohlcv_proxy",
+    )
+    resolve.add_argument("--limit", type=int, help="Giới hạn số sample mỗi lần")
     replay = sub.add_parser(
         "replay-plans",
         help="Chấm lại plan lịch sử bằng lifecycle hiện tại, không sửa outcome cũ",
     )
     replay.add_argument(
         "--horizon-bars", type=int, default=LEARNING.label_horizon_bars
+    )
+    replay.add_argument("--source", help="Chỉ replay sample của provenance này")
+    replay.add_argument("--limit", type=int, help="Giới hạn số plan cần compute")
+    factory = sub.add_parser(
+        "outcome-factory",
+        help="Sinh outcome OHLCV proxy theo batch/cursor; research-only",
+    )
+    factory.add_argument(
+        "--max-symbols", type=int, default=OUTCOME_FACTORY.max_symbols_per_run
+    )
+    factory.add_argument(
+        "--samples-per-symbol", type=int, default=OUTCOME_FACTORY.samples_per_symbol
+    )
+    factory.add_argument(
+        "--max-runtime-seconds", type=int, default=OUTCOME_FACTORY.max_runtime_seconds
+    )
+    sub.add_parser(
+        "outcome-factory-status",
+        help="Xem tiến độ Outcome Factory mà không chạy replay",
     )
     train = sub.add_parser("train", help="Walk-forward train + promotion gate")
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
@@ -448,11 +473,48 @@ def main() -> None:
     elif args.command == "bootstrap":
         _bootstrap(args, store)
     elif args.command == "resolve":
-        _print(store.resolve_pending(LEARNING.label_horizon_bars, LEARNING.label_barrier_atr))
+        if args.limit is not None and args.limit < 1:
+            parser.error("--limit phải >= 1")
+        _print(
+            store.resolve_pending(
+                LEARNING.label_horizon_bars,
+                LEARNING.label_barrier_atr,
+                sample_source=args.source,
+                max_samples=args.limit,
+            )
+        )
     elif args.command == "replay-plans":
         if args.horizon_bars < 1:
             parser.error("--horizon-bars phải >= 1")
-        _print(store.replay_plan_policy(args.horizon_bars))
+        if args.limit is not None and args.limit < 1:
+            parser.error("--limit phải >= 1")
+        _print(
+            store.replay_plan_policy(
+                args.horizon_bars,
+                sample_source=args.source,
+                max_compute=args.limit,
+            )
+        )
+    elif args.command in {"outcome-factory", "outcome-factory-status"}:
+        from learning.outcome_factory import OutcomeFactory
+
+        factory = OutcomeFactory(store)
+        if args.command == "outcome-factory-status":
+            _print(factory.status())
+        else:
+            if min(
+                args.max_symbols,
+                args.samples_per_symbol,
+                args.max_runtime_seconds,
+            ) < 1:
+                parser.error("Ngân sách Outcome Factory phải >= 1")
+            _print(
+                factory.run(
+                    max_symbols=args.max_symbols,
+                    samples_per_symbol=args.samples_per_symbol,
+                    max_runtime_seconds=args.max_runtime_seconds,
+                )
+            )
     elif args.command == "train":
         from learning.trainer import AdaptiveTrainer
 
@@ -629,6 +691,9 @@ def main() -> None:
         payload["entry_policy_lab"] = load_latest_entry_policy_lab(
             store, LEARNING.strategy_version
         )
+        from learning.outcome_factory import OutcomeFactory
+
+        payload["outcome_factory"] = OutcomeFactory(store).status()
         _print(payload)
 
 

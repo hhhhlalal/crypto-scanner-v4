@@ -83,7 +83,12 @@ def build_meta_label_frame(
     raw = store.load_plan_outcomes(plan_policy_version=policy_version)
     if not raw.empty:
         raw = raw.copy()
-        raw["outcome_source"] = "historical_replay"
+        if "sample_source" in raw.columns:
+            raw["outcome_source"] = raw["sample_source"].fillna(
+                "historical_replay"
+            )
+        else:
+            raw["outcome_source"] = "historical_replay"
     # Forward paper outcomes có độ trung thực vận hành cao hơn replay. Khi
     # cùng một setup tồn tại ở cả hai nguồn, ưu tiên bản paper và chống trùng.
     paper_loader = getattr(store, "load_paper_trade_outcomes", None)
@@ -107,9 +112,9 @@ def build_meta_label_frame(
                 )
                 if name in raw.columns
             ]
-            raw["_source_priority"] = raw["outcome_source"].map(
-                {"historical_replay": 0, "paper_tracker": 1}
-            ).fillna(0)
+            raw["_source_priority"] = (
+                raw["outcome_source"].eq("paper_tracker").astype(int)
+            )
             raw = (
                 raw.sort_values(["_source_priority", "event_time_ms"])
                 .drop_duplicates(identity, keep="last")

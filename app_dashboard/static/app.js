@@ -389,6 +389,43 @@ function reasonLabel(reason) {
   })[String(reason || "")] || String(reason || "--").replaceAll("_", " ");
 }
 
+function renderOutcomeFactory(data) {
+  const factory = data.learning?.outcome_factory || {};
+  const dataset = factory.dataset || {};
+  const cursors = factory.cursor_totals || {};
+  const budget = factory.budget || {};
+  const latest = factory.latest_run || null;
+  const enabled = factory.status === "enabled";
+  setText(
+    "#factory-state",
+    enabled ? (latest ? "ĐÃ CHẠY" : "SẴN SÀNG") : "ĐÃ TẮT",
+    enabled ? (latest ? "positive" : "warning") : "muted",
+  );
+  setText(
+    "#factory-symbols",
+    `${integer(factory.eligible_symbols || 0)} / ${integer(factory.cursor_symbols || 0)}`,
+  );
+  setText(
+    "#factory-samples",
+    `${integer(dataset.samples || 0)} / ${integer(dataset.plans || 0)}`,
+  );
+  setText(
+    "#factory-labels",
+    `${integer(dataset.labeled || 0)} / ${integer(dataset.pending || 0)}`,
+  );
+  setText(
+    "#factory-budget",
+    `${integer(budget.max_symbols_per_run || 0)} coin · ${integer(budget.samples_per_symbol || 0)} mẫu/coin · ≤ ${integer(budget.max_runtime_seconds || 0)}s`,
+  );
+  const lastNote = latest
+    ? `Lần gần nhất +${integer(latest.generated_samples || 0)} sample, +${integer(latest.generated_plans || 0)} plan trong ${number(latest.elapsed_seconds || 0, 1)}s.`
+    : "Chưa có daily run; có thể chạy thủ công bằng python learning_cli.py outcome-factory.";
+  setText(
+    "#factory-note",
+    `${lastNote} Đã duyệt ${integer(cursors.examined_events || 0)} mốc. Nguồn OHLCV proxy chỉ dùng research/shadow; không tác động lệnh live hoặc vốn paper.`,
+  );
+}
+
 function renderEntryPolicyLab(data) {
   const lab = data.learning?.entry_policy_lab;
   if (!lab) {
@@ -532,7 +569,7 @@ function renderAutomation(data) {
   setText("#automation-note", `Lịch ${clock} mỗi ngày · ${latestNote}. Main.py là tiến trình nhận job; dashboard chỉ đọc.`);
 
   if (!jobs.length) {
-    $("#training-jobs").innerHTML = emptyRow(8, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
+    $("#training-jobs").innerHTML = emptyRow(9, "Chưa có daily learning job. Giữ main.py chạy để nhận slot đầu tiên.");
     return;
   }
   $("#training-jobs").innerHTML = jobs.map((job) => {
@@ -559,9 +596,13 @@ function renderAutomation(data) {
     const entryLab = job.entry_lab_status
       ? `${String(job.entry_lab_status).replaceAll("_", " ")} · ${job.entry_lab_candidate || "--"}${job.entry_lab_evidence_scope === "research_only_holdout_locked" ? " · research/holdout khóa" : ""}${job.entry_lab_fill_delta == null ? "" : ` · fill Δ ${percent(Number(job.entry_lab_fill_delta) * 100, 2, true)}`}${job.entry_lab_utility_delta_r == null ? "" : ` · EV Δ ${number(job.entry_lab_utility_delta_r, 3)}R`}`
       : "--";
+    const factory = job.factory_status
+      ? `${job.factory_work_performed ? "CÓ DỮ LIỆU MỚI" : String(job.factory_status).replaceAll("_", " ")} · +${integer(job.factory_generated_samples || 0)} sample · +${integer(job.factory_generated_plans || 0)} plan${job.factory_elapsed_seconds == null ? "" : ` · ${number(job.factory_elapsed_seconds, 1)}s`}`
+      : "--";
     return `<tr>
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
       <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
+      <td>${escapeHtml(factory)}</td>
       <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))} · ${escapeHtml(economic)}</small></td>
       <td class="number">${escapeHtml(candidate)}</td>
       <td class="number">${escapeHtml(active)}</td>
@@ -665,6 +706,7 @@ function render(data) {
   renderPositions(data);
   renderWaiting(data);
   renderPerformance(data);
+  renderOutcomeFactory(data);
   renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);

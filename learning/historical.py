@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
 from config import DATA_QUALITY, INDICATORS, TIMEFRAMES
-from data_collector import DataCollector
 from learning.data_quality import (
     has_contiguous_intervals,
     sanitize_closed_ohlcv,
@@ -17,9 +17,10 @@ from learning.data_quality import (
     timestamp_to_milliseconds,
 )
 from learning.store import LearningStore
-from predictor_model import build_ml_features
-from ta_engine import analyze_symbol
 from utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from data_collector import DataCollector
 
 
 log = get_logger("learning.history")
@@ -44,11 +45,52 @@ class CollectionResult:
             self.errors = []
 
 
+@dataclass
+class BootstrapBatchResult:
+    """Kết quả một lát replay có cursor; counter đều là delta của lần chạy."""
+
+    symbol: str
+    examined_events: int = 0
+    samples_upserted: int = 0
+    plans_created: int = 0
+    last_event_time_ms: Optional[int] = None
+    complete: bool = False
+    deadline_reached: bool = False
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "examined_events": self.examined_events,
+            "samples_upserted": self.samples_upserted,
+            "plans_created": self.plans_created,
+            "last_event_time_ms": self.last_event_time_ms,
+            "complete": self.complete,
+            "deadline_reached": self.deadline_reached,
+        }
+
+
+class _RuleOnlyPredictor:
+    """Chặn model active khi dựng tín hiệu quá khứ để tránh leakage."""
+
+    is_ready = False
+
+
 class HistoricalCollector:
-    def __init__(self, store: LearningStore, collector: Optional[DataCollector] = None):
+    def __init__(
+        self,
+        store: LearningStore,
+        collector: Optional["DataCollector"] = None,
+    ):
+        owns_collector = collector is None
+        if owns_collector:
+            # Outcome Factory chỉ cần HistoricalFeatureBootstrapper. Lazy
+            # import tránh kéo aiohttp/ccxt vào CLI status và test offline.
+            from data_collector import DataCollector
+
+            collector = DataCollector()
         self.store = store
-        self.collector = collector or DataCollector()
-        self._owns_collector = collector is None
+        self.collector = collector
+        self._owns_collector = owns_collector
 
     async def close(self) -> None:
         if self._owns_collector:
@@ -257,6 +299,7 @@ class HistoricalFeatureBootstrapper:
         self.store = store
         self.exchange = exchange
         self.strategy_version = strategy_version
+        self._rule_scorer = None
 
     def build_symbol(
         self,
@@ -267,27 +310,133 @@ class HistoricalFeatureBootstrapper:
         stride: int = 4,
         max_samples: Optional[int] = None,
     ) -> int:
+        """CLI bootstrap tương thích cũ: feature direction, không bịa plan live."""
+        result = self._build_symbol_batch(
+            symbol,
+            timeframes=timeframes,
+            label_timeframe=label_timeframe,
+            stride=stride,
+            max_samples=max_samples,
+            select_latest=True,
+            include_trade_plans=False,
+            sample_source="historical_feature_bootstrap",
+        )
+        return result.samples_upserted
+
+    def build_symbol_batch(
+        self,
+        symbol: str,
+        *,
+        timeframes: Optional[List[str]] = None,
+        label_timeframe: str = "15m",
+        stride: int = 4,
+        max_samples: int = 64,
+        after_event_time_ms: Optional[int] = None,
+        before_event_time_ms: Optional[int] = None,
+        deadline_monotonic: Optional[float] = None,
+        sample_source: str = "historical_ohlcv_proxy",
+    ) -> BootstrapBatchResult:
+        """Tạo plan/outcome candidate causal theo lát cũ→mới cho factory.
+
+        Chỉ OHLCV đã đóng được dùng tại thời điểm signal. Order book, taker,
+        sentiment và derivatives lịch sử không có nên giữ neutral/None; nguồn
+        được gắn ``research_only`` để không giả làm forward paper evidence.
+        """
+        return self._build_symbol_batch(
+            symbol,
+            timeframes=timeframes,
+            label_timeframe=label_timeframe,
+            stride=stride,
+            max_samples=max_samples,
+            after_event_time_ms=after_event_time_ms,
+            before_event_time_ms=before_event_time_ms,
+            deadline_monotonic=deadline_monotonic,
+            select_latest=False,
+            include_trade_plans=True,
+            sample_source=sample_source,
+        )
+
+    def _build_symbol_batch(
+        self,
+        symbol: str,
+        *,
+        timeframes: Optional[List[str]],
+        label_timeframe: str,
+        stride: int,
+        max_samples: Optional[int],
+        select_latest: bool,
+        include_trade_plans: bool,
+        sample_source: str,
+        after_event_time_ms: Optional[int] = None,
+        before_event_time_ms: Optional[int] = None,
+        deadline_monotonic: Optional[float] = None,
+    ) -> BootstrapBatchResult:
+        # predictor_model kéo theo các adapter market-data tùy chọn; chỉ import
+        # khi thực sự replay, để `outcome-factory-status` vẫn chạy trong môi
+        # trường chỉ cài dependency SQLite/pandas.
+        from predictor_model import (
+            DerivativesSignal,
+            MultiFactorScorer,
+            build_ml_features,
+            finalize_setup_score,
+        )
+        from ta_engine import analyze_symbol
+
+        if include_trade_plans and self._rule_scorer is None:
+            self._rule_scorer = MultiFactorScorer(_RuleOnlyPredictor())
         timeframes = timeframes or list(TIMEFRAMES.timeframes)
+        result = BootstrapBatchResult(symbol=symbol)
         frames: Dict[str, pd.DataFrame] = {
             tf: self.store.load_bars(self.exchange, symbol, tf) for tf in timeframes
         }
-        if label_timeframe not in frames or frames[label_timeframe].empty:
-            return 0
+        if (
+            label_timeframe not in frames
+            or frames[label_timeframe].empty
+            or any(frames.get(tf) is None or frames[tf].empty for tf in timeframes)
+        ):
+            return result
 
         warmup = max(INDICATORS.ema_slow + 5, 210)
         base = frames[label_timeframe]
         label_interval_ms = timeframe_to_milliseconds(label_timeframe)
         stride = max(1, stride)
-        event_index = [
-            index for index in base.index[warmup - 1 :]
-            if ((int(index.timestamp() * 1000) + label_interval_ms) // label_interval_ms) % stride == 0
-        ]
-        if max_samples:
-            event_index = event_index[-max_samples:]
+        # Bắt đầu ngay tại thời điểm MỌI timeframe đã có đủ warmup; nếu chỉ
+        # dựa vào 210 nến 15m, cursor sẽ phí hàng nghìn event trước khi khung
+        # 1D đủ EMA200.
+        ready_signal_ms = max(
+            timestamp_to_milliseconds(frames[tf].index[warmup - 1])
+            + timeframe_to_milliseconds(tf)
+            for tf in timeframes
+            if len(frames[tf]) >= warmup
+        ) if all(len(frames[tf]) >= warmup for tf in timeframes) else None
+        if ready_signal_ms is None:
+            return result
 
-        written = 0
+        event_index = []
+        for index in base.index:
+            signal_ms = timestamp_to_milliseconds(index) + label_interval_ms
+            if signal_ms < ready_signal_ms:
+                continue
+            if after_event_time_ms is not None and signal_ms <= int(after_event_time_ms):
+                continue
+            if before_event_time_ms is not None and signal_ms > int(before_event_time_ms):
+                continue
+            if (signal_ms // label_interval_ms) % stride == 0:
+                event_index.append(index)
+        available_events = len(event_index)
+        if max_samples:
+            safe_limit = max(1, int(max_samples))
+            event_index = (
+                event_index[-safe_limit:] if select_latest else event_index[:safe_limit]
+            )
+
         for event_open in event_index:
-            signal_time_ms = int(event_open.timestamp() * 1000) + label_interval_ms
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                result.deadline_reached = True
+                break
+            signal_time_ms = timestamp_to_milliseconds(event_open) + label_interval_ms
+            result.examined_events += 1
+            result.last_event_time_ms = signal_time_ms
             point_in_time: Dict[str, pd.DataFrame] = {}
             all_ready = True
             for tf in timeframes:
@@ -309,18 +458,55 @@ class HistoricalFeatureBootstrapper:
             ta_result = analyze_symbol(symbol, point_in_time)
             if "1h" not in ta_result.per_tf or ta_result.last_close <= 0 or ta_result.atr_primary <= 0:
                 continue
-            features = build_ml_features(ta_result)
-            rule_score = 0.30 * ta_result.trend_score + 0.45 * ta_result.volume_score + 50.0 * 0.25
-            written += self.store.upsert_signal_sample(
+            trade_plan = None
+            setup_score = 0.0
+            actionable = False
+            if include_trade_plans:
+                score = self._rule_scorer.score_symbol(
+                    symbol,
+                    ta_result,
+                    DerivativesSignal(),
+                    50.0,
+                    current_price=ta_result.last_close,
+                )
+                score = finalize_setup_score(score, None, None)
+                features = score.ml_features
+                total_score = score.total_score
+                verdict = score.verdict
+                setup_score = score.setup_score
+                actionable = bool(score.actionable and score.trade_plan is not None)
+                trade_plan = score.trade_plan if actionable else None
+            else:
+                features = build_ml_features(ta_result)
+                total_score = (
+                    0.30 * ta_result.trend_score
+                    + 0.45 * ta_result.volume_score
+                    + 50.0 * 0.25
+                )
+                verdict = "HISTORICAL_BOOTSTRAP"
+            changed = self.store.upsert_signal_sample(
                 exchange=self.exchange,
                 symbol=symbol,
                 timeframe=label_timeframe,
                 event_time_ms=ta_result.as_of_ms,
                 strategy_version=self.strategy_version,
                 features=features,
-                total_score=rule_score,
-                verdict="HISTORICAL_BOOTSTRAP",
+                total_score=total_score,
+                verdict=verdict,
                 current_price=ta_result.last_close,
                 atr=ta_result.atr_primary,
+                trade_plan=trade_plan,
+                setup_score=setup_score,
+                actionable=actionable,
+                sample_source=sample_source,
+                research_only=True,
             )
-        return written
+            result.samples_upserted += int(bool(changed))
+            if changed and actionable:
+                result.plans_created += 1
+
+        result.complete = (
+            not result.deadline_reached
+            and result.examined_events >= available_events
+        )
+        return result

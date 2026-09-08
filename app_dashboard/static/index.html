@@ -212,6 +212,23 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">OUTCOME FACTORY · RESEARCH ONLY</p>
+            <h2>Tăng tốc dữ liệu theo batch, không chặn scanner</h2>
+          </div>
+          <span id="factory-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Coin có đủ dữ liệu / đã có cursor</span><strong id="factory-symbols">--</strong></div>
+          <div><span>Sample proxy / plan có thể replay</span><strong id="factory-samples">--</strong></div>
+          <div><span>Đã gắn nhãn / đang chờ</span><strong id="factory-labels">--</strong></div>
+          <div><span>Ngân sách mỗi daily job</span><strong id="factory-budget">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="factory-note">Chỉ dùng OHLCV lịch sử đã đóng; không tác động setup hoặc tài khoản paper.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">ENTRY POLICY LAB · RESEARCH ONLY</p>
             <h2>Kiểm định vùng chờ và điều kiện xác nhận entry</h2>
           </div>
@@ -254,7 +271,7 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Slot chạy</th><th>Job</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th><th>Entry lab</th><th>Exit lab</th></tr>
+              <tr><th>Slot chạy</th><th>Job</th><th>Outcome Factory</th><th>Model</th><th>Candidate</th><th>OOS active</th><th>Retest</th><th>Entry lab</th><th>Exit lab</th></tr>
             </thead>
             <tbody id="training-jobs"></tbody>
           </table>

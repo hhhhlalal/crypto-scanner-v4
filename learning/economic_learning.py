@@ -189,7 +189,12 @@ def _combine_terminal_outcomes(
     historical = store.load_plan_outcomes(plan_policy_version=policy_version)
     if not historical.empty:
         historical = historical.copy()
-        historical["outcome_source"] = "historical_replay"
+        if "sample_source" in historical.columns:
+            historical["outcome_source"] = historical["sample_source"].fillna(
+                "historical_replay"
+            )
+        else:
+            historical["outcome_source"] = "historical_replay"
     paper = store.load_paper_trade_outcomes(
         strategy_version=strategy_version,
         policy_version=policy_version,
@@ -226,9 +231,9 @@ def _combine_terminal_outcomes(
         )
         if name in raw.columns
     ]
-    raw["_source_priority"] = raw["outcome_source"].map(
-        {"historical_replay": 0, "paper_tracker": 1}
-    ).fillna(0)
+    raw["_source_priority"] = (
+        raw["outcome_source"].eq("paper_tracker").astype(int)
+    )
     return (
         raw.sort_values(["_source_priority", "event_time_ms"])
         .drop_duplicates(identity, keep="last")
