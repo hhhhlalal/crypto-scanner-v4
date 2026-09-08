@@ -21,6 +21,7 @@ from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import effective_slippage_bps, simulate_order_size
 from learning.paper_portfolio import PaperPortfolio
+from learning.regime import classify_regime
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
@@ -245,6 +246,7 @@ class PaperTradeTracker:
                 for key, raw in dict(getattr(score, "ml_features", {}) or {}).items()
                 if (value := _number(raw)) is not None
             }
+            regime = classify_regime(safe_features, side=side).storage_values()
             bundle = self._universe_bundle(universe, symbol)
             max_leverage = _number(getattr(score, "max_leverage", None))
             if max_leverage is None and bundle is not None:
@@ -283,7 +285,9 @@ class PaperTradeTracker:
                         side, entry_low, entry_high, planned_entry, stop_loss,
                         take_profit_1, take_profit_2, current_price_at_signal,
                         atr_at_signal, setup_score, setup_grade, total_score, verdict,
-                        feature_json, funding_rate, funding_rate_mean,
+                        feature_json, regime_version, market_regime,
+                        trend_regime, volatility_regime, regime_quality,
+                        funding_rate, funding_rate_mean,
                         funding_interval_hours, next_funding_time_ms,
                         mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
                         max_leverage_at_signal, best_bid_at_signal,
@@ -307,7 +311,9 @@ class PaperTradeTracker:
                         :entry_high, :planned_entry, :stop_loss, :take_profit_1,
                         :take_profit_2, :current_price_at_signal, :atr_at_signal,
                         :setup_score, :setup_grade, :total_score, :verdict,
-                        :feature_json, :funding_rate, :funding_rate_mean,
+                        :feature_json, :regime_version, :market_regime,
+                        :trend_regime, :volatility_regime, :regime_quality,
+                        :funding_rate, :funding_rate_mean,
                         :funding_interval_hours, :next_funding_time_ms,
                         :mark_index_basis_pct, :funding_cost_pct,
                         :funding_adjusted_rr1, :max_leverage_at_signal,
@@ -362,6 +368,7 @@ class PaperTradeTracker:
                         "feature_json": json.dumps(
                             safe_features, sort_keys=True, separators=(",", ":")
                         ),
+                        **regime,
                         "funding_rate": _number(getattr(score, "funding_rate", None)),
                         "funding_rate_mean": _number(
                             getattr(score, "funding_rate_mean", None)
@@ -465,6 +472,7 @@ class PaperTradeTracker:
                                 score, "economic_model_run_id", None
                             ),
                         },
+                        "regime_snapshot": regime,
                         "exchange_rules": execution_rules,
                     },
                 )
@@ -486,6 +494,9 @@ class PaperTradeTracker:
                     "stop_loss": stop,
                     "take_profit_1": target_1,
                     "max_leverage_at_signal": max_leverage,
+                    "market_regime": regime["market_regime"],
+                    "trend_regime": regime["trend_regime"],
+                    "volatility_regime": regime["volatility_regime"],
                     "gross_r": None,
                     "net_r": None,
                 })

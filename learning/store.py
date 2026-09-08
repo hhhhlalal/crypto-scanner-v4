@@ -17,6 +17,7 @@ import pandas as pd
 
 from config import TRADE_LIFECYCLE
 from learning.data_quality import timestamp_to_milliseconds, timeframe_to_milliseconds
+from learning.regime import classify_regime, effective_regime_version
 from learning.trade_lifecycle import simulate_retest_plan
 
 
@@ -93,6 +94,11 @@ class LearningStore:
             research_only INTEGER NOT NULL DEFAULT 0,
             plan_policy_version TEXT NOT NULL DEFAULT 'legacy-touch-v1',
             feature_json TEXT NOT NULL,
+            regime_version TEXT,
+            market_regime TEXT,
+            trend_regime TEXT,
+            volatility_regime TEXT,
+            regime_quality TEXT,
             total_score REAL,
             verdict TEXT,
             current_price REAL NOT NULL,
@@ -201,6 +207,11 @@ class LearningStore:
             total_score REAL,
             verdict TEXT,
             feature_json TEXT NOT NULL DEFAULT '{}',
+            regime_version TEXT,
+            market_regime TEXT,
+            trend_regime TEXT,
+            volatility_regime TEXT,
+            regime_quality TEXT,
             funding_rate REAL,
             funding_rate_mean REAL,
             funding_interval_hours REAL,
@@ -428,6 +439,11 @@ class LearningStore:
                 "sample_source": "TEXT NOT NULL DEFAULT 'live_scanner'",
                 "research_only": "INTEGER NOT NULL DEFAULT 0",
                 "plan_policy_version": "TEXT NOT NULL DEFAULT 'legacy-touch-v1'",
+                "regime_version": "TEXT",
+                "market_regime": "TEXT",
+                "trend_regime": "TEXT",
+                "volatility_regime": "TEXT",
+                "regime_quality": "TEXT",
                 "funding_rate": "REAL",
                 "funding_rate_mean": "REAL",
                 "funding_interval_hours": "REAL",
@@ -506,6 +522,11 @@ class LearningStore:
                 "economic_profit_probability": "REAL",
                 "economic_expected_net_r": "REAL",
                 "economic_prediction_mode": "TEXT",
+                "regime_version": "TEXT",
+                "market_regime": "TEXT",
+                "trend_regime": "TEXT",
+                "volatility_regime": "TEXT",
+                "regime_quality": "TEXT",
                 "fill_audit_status": "TEXT",
                 "fill_audit_observed_at_ms": "INTEGER",
                 "fill_audit_latency_ms": "INTEGER",
@@ -530,6 +551,20 @@ class LearningStore:
                 """
                 CREATE INDEX IF NOT EXISTS idx_paper_fill_audit_pending
                 ON paper_trades(fill_audit_status, fill_time_ms)
+                """
+            )
+            # Alpha.10: backfill nhỏ, tăng dần; index tạo sau migration để
+            # database từ các alpha cũ vẫn nâng cấp idempotent.
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_samples_regime_backfill
+                ON signal_samples(regime_version, event_time_ms)
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_paper_regime_backfill
+                ON paper_trades(regime_version, signal_time_ms)
                 """
             )
             # v4 alpha.5: DATA_GAP từng bị ghi như outcome terminal, khiến trade
@@ -976,6 +1011,7 @@ class LearningStore:
         funding = funding_context
         side = getattr(plan, "side", None) if plan else None
         plan_status = "WAIT_ENTRY" if plan else "NOT_APPLICABLE"
+        regime = classify_regime(safe_features, side=side).storage_values()
         values = (
             exchange,
             symbol,
@@ -986,6 +1022,11 @@ class LearningStore:
             int(bool(research_only)),
             TRADE_LIFECYCLE.policy_version,
             json.dumps(safe_features, sort_keys=True, separators=(",", ":")),
+            regime["regime_version"],
+            regime["market_regime"],
+            regime["trend_regime"],
+            regime["volatility_regime"],
+            regime["regime_quality"],
             _finite(total_score),
             verdict,
             float(current_price),
@@ -1015,18 +1056,25 @@ class LearningStore:
                 INSERT INTO signal_samples(
                     exchange, symbol, timeframe, event_time_ms, strategy_version,
                     sample_source, research_only,
-                    plan_policy_version, feature_json, total_score, verdict, current_price, atr,
+                    plan_policy_version, feature_json, regime_version,
+                    market_regime, trend_regime, volatility_regime,
+                    regime_quality, total_score, verdict, current_price, atr,
                     side, entry_low, entry_high, entry_price, stop_loss,
                     take_profit_1, setup_score, actionable, funding_rate,
                     funding_rate_mean, funding_interval_hours, next_funding_time_ms,
                     mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
                     plan_status, created_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(exchange, symbol, timeframe, event_time_ms, strategy_version)
                 DO UPDATE SET
                     sample_source=excluded.sample_source,
                     research_only=excluded.research_only,
                     feature_json=excluded.feature_json,
+                    regime_version=excluded.regime_version,
+                    market_regime=excluded.market_regime,
+                    trend_regime=excluded.trend_regime,
+                    volatility_regime=excluded.volatility_regime,
+                    regime_quality=excluded.regime_quality,
                     total_score=excluded.total_score,
                     verdict=excluded.verdict,
                     plan_policy_version=CASE
@@ -1592,19 +1640,33 @@ class LearningStore:
         *,
         plan_policy_version: Optional[str] = None,
         sample_source: Optional[str] = None,
+        strategy_version: Optional[str] = None,
+        limit: Optional[int] = None,
     ) -> pd.DataFrame:
         policy_version = plan_policy_version or TRADE_LIFECYCLE.policy_version
-        source_clause = " AND s.sample_source=?" if sample_source else ""
+        clauses: List[str] = []
         params: List[Any] = [policy_version]
         if sample_source:
+            clauses.append("s.sample_source=?")
             params.append(str(sample_source))
+        if strategy_version:
+            clauses.append("s.strategy_version=?")
+            params.append(str(strategy_version))
+        extra_where = "".join(f" AND {clause}" for clause in clauses)
+        bounded_limit = max(1, int(limit)) if limit is not None else None
+        order_direction = "DESC" if bounded_limit is not None else "ASC"
+        limit_clause = " LIMIT ?" if bounded_limit is not None else ""
+        if bounded_limit is not None:
+            params.append(bounded_limit)
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT s.exchange, s.symbol, s.timeframe, s.event_time_ms,
                        s.strategy_version, e.policy_version AS plan_policy_version,
                        s.sample_source, s.research_only,
-                       s.feature_json, s.total_score, s.verdict,
+                       s.feature_json, s.regime_version, s.market_regime,
+                       s.trend_regime, s.volatility_regime, s.regime_quality,
+                       s.total_score, s.verdict,
                        s.current_price, s.atr, s.side,
                        s.entry_low, s.entry_high, s.entry_price, s.stop_loss,
                        s.take_profit_1, s.setup_score, s.actionable,
@@ -1620,12 +1682,20 @@ class LearningStore:
                 JOIN signal_samples s ON s.sample_id=e.sample_id
                 WHERE s.side IS NOT NULL AND e.policy_version=?
                   AND e.plan_status NOT IN ('PENDING', 'WAIT_ENTRY')
-                """ + source_clause + """
-                ORDER BY s.event_time_ms, s.symbol
+                """ + extra_where + f"""
+                ORDER BY s.event_time_ms {order_direction}, s.symbol
+                {limit_clause}
                 """,
                 params,
             ).fetchall()
         records = [dict(row) for row in rows]
+        if bounded_limit is not None:
+            records.sort(
+                key=lambda item: (
+                    int(item.get("event_time_ms") or 0),
+                    str(item.get("symbol") or ""),
+                )
+            )
         # OHLCV chỉ cho biết TP/SL xảy ra đâu đó bên trong nến outcome. Dùng
         # close-time của nến làm cutoff funding bảo thủ, thay vì âm thầm coi
         # vị thế đã đóng ngay tại open-time và bỏ sót một settlement trong nến.
@@ -1649,6 +1719,7 @@ class LearningStore:
         strategy_version: Optional[str] = None,
         policy_version: Optional[str] = None,
         include_no_fill: bool = False,
+        limit: Optional[int] = None,
     ) -> pd.DataFrame:
         """Nạp outcome forward theo schema chung.
 
@@ -1672,13 +1743,20 @@ class LearningStore:
         if policy_version:
             clauses.append("policy_version=?")
             params.append(policy_version)
+        bounded_limit = max(1, int(limit)) if limit is not None else None
+        order_direction = "DESC" if bounded_limit is not None else "ASC"
+        limit_clause = "LIMIT ?" if bounded_limit is not None else ""
+        if bounded_limit is not None:
+            params.append(bounded_limit)
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT exchange, symbol, timeframe,
                        signal_time_ms AS event_time_ms,
                        strategy_version, policy_version AS plan_policy_version,
-                       feature_json, total_score, verdict,
+                       feature_json, regime_version, market_regime,
+                       trend_regime, volatility_regime, regime_quality,
+                       total_score, verdict,
                        current_price_at_signal AS current_price,
                        atr_at_signal AS atr, side, entry_low, entry_high,
                        planned_entry AS entry_price, stop_loss, take_profit_1,
@@ -1704,11 +1782,19 @@ class LearningStore:
                        'paper_tracker' AS outcome_source
                 FROM paper_trades
                 WHERE {' AND '.join(clauses)}
-                ORDER BY signal_time_ms, symbol
+                ORDER BY signal_time_ms {order_direction}, symbol
+                {limit_clause}
                 """,
                 params,
             ).fetchall()
         records = [dict(row) for row in rows]
+        if bounded_limit is not None:
+            records.sort(
+                key=lambda item: (
+                    int(item.get("event_time_ms") or 0),
+                    str(item.get("symbol") or ""),
+                )
+            )
         for record in records:
             interval_ms = timeframe_to_milliseconds(str(record["timeframe"]))
             record["funding_exit_time_ms"] = (
@@ -1763,7 +1849,9 @@ class LearningStore:
                        planned_entry AS entry_price, stop_loss, take_profit_1,
                        take_profit_2, current_price_at_signal AS current_price,
                        atr_at_signal AS atr, setup_score, setup_grade,
-                       total_score, verdict, feature_json, funding_rate,
+                       total_score, verdict, feature_json, regime_version,
+                       market_regime, trend_regime, volatility_regime,
+                       regime_quality, funding_rate,
                        funding_rate_mean, funding_interval_hours,
                        next_funding_time_ms, funding_cost_pct,
                        funding_adjusted_rr1, mark_index_basis_pct,
@@ -1789,6 +1877,115 @@ class LearningStore:
                 params,
             ).fetchall()
         return pd.DataFrame.from_records([dict(row) for row in rows])
+
+    def backfill_regime_tags(
+        self,
+        *,
+        config: Any,
+        strategy_version: Optional[str] = None,
+        max_rows: int = 500,
+    ) -> Dict[str, Any]:
+        """Gắn tag regime tăng dần, có hard limit và không đọc future bars.
+
+        Cả hai bảng được xếp chung theo signal-time để một hard limit áp lên
+        toàn transaction. Đây chỉ là thao tác lưu tag; paper và historical
+        vẫn được query thành hai dataset riêng khi đánh giá. Classifier chỉ
+        đọc ``feature_json`` và ``side`` của chính snapshot đã lưu.
+        """
+        bounded = max(0, int(max_rows))
+        version = effective_regime_version(config)
+        if bounded == 0:
+            return {
+                "classifier_version": version,
+                "max_rows": 0,
+                "selected": 0,
+                "updated": 0,
+                "by_table": {"signal_samples": 0, "paper_trades": 0},
+                "bounded": True,
+            }
+
+        sample_strategy = " AND strategy_version=?" if strategy_version else ""
+        paper_strategy = " AND strategy_version=?" if strategy_version else ""
+        params: List[Any] = [version]
+        if strategy_version:
+            params.append(str(strategy_version))
+        params.append(version)
+        if strategy_version:
+            params.append(str(strategy_version))
+        params.append(bounded)
+
+        by_table = {"signal_samples": 0, "paper_trades": 0}
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT table_name, row_id, event_time_ms, feature_json, side
+                FROM (
+                    SELECT 'signal_samples' AS table_name,
+                           CAST(sample_id AS TEXT) AS row_id,
+                           event_time_ms, feature_json, side
+                    FROM signal_samples
+                    WHERE COALESCE(regime_version, '') != ?{sample_strategy}
+                    UNION ALL
+                    SELECT 'paper_trades' AS table_name,
+                           paper_trade_id AS row_id,
+                           signal_time_ms AS event_time_ms, feature_json, side
+                    FROM paper_trades
+                    WHERE COALESCE(regime_version, '') != ?{paper_strategy}
+                )
+                ORDER BY event_time_ms ASC, table_name ASC, row_id ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            sample_updates = []
+            paper_updates = []
+            for row in rows:
+                values = classify_regime(
+                    row["feature_json"], side=row["side"], config=config
+                ).storage_values()
+                update = (
+                    values["regime_version"],
+                    values["market_regime"],
+                    values["trend_regime"],
+                    values["volatility_regime"],
+                    values["regime_quality"],
+                    row["row_id"],
+                )
+                if row["table_name"] == "signal_samples":
+                    sample_updates.append(update)
+                else:
+                    paper_updates.append(update)
+            if sample_updates:
+                conn.executemany(
+                    """
+                    UPDATE signal_samples
+                    SET regime_version=?, market_regime=?, trend_regime=?,
+                        volatility_regime=?, regime_quality=?
+                    WHERE sample_id=?
+                    """,
+                    sample_updates,
+                )
+            if paper_updates:
+                conn.executemany(
+                    """
+                    UPDATE paper_trades
+                    SET regime_version=?, market_regime=?, trend_regime=?,
+                        volatility_regime=?, regime_quality=?
+                    WHERE paper_trade_id=?
+                    """,
+                    paper_updates,
+                )
+            by_table["signal_samples"] = len(sample_updates)
+            by_table["paper_trades"] = len(paper_updates)
+
+        return {
+            "classifier_version": version,
+            "max_rows": bounded,
+            "selected": int(len(rows)),
+            "updated": int(sum(by_table.values())),
+            "by_table": by_table,
+            "bounded": True,
+        }
 
     def label_stats(self, strategy_version: str) -> Dict[str, Optional[int]]:
         """Đếm riêng schema/strategy hiện tại để không train trộn phiên bản."""

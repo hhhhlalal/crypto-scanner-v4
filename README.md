@@ -64,6 +64,8 @@ crypto_scanner/
 │   ├── backtest.py        # Cost-aware và event-driven backtest
 │   ├── trade_lifecycle.py # Confirmation/expiry/partial/BE/time-stop causal
 │   ├── outcome_analyzer.py# MFE/MAE/net-R và failure-mode report
+│   ├── regime.py          # Tag trend/volatility từ feature signal-time
+│   ├── regime_evaluation.py # Report theo regime, tách paper/proxy
 │   ├── meta_label.py      # Candidate filter nhận/bỏ setup; chưa nối live
 │   ├── economic_learning.py # P(fill), P(lãi|fill), expected net-R shadow
 │   ├── paper_portfolio.py # Sizing 1%, leverage, ledger và PnL USDT
@@ -147,7 +149,7 @@ python main.py
 Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.9-outcome-factory
+Crypto Scanner 4.0.0-alpha.10-regime-aware-evaluation
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -1080,3 +1082,34 @@ chiếm queue outcome của thị trường.
 Dashboard hiển thị tiến độ factory, số sample/plan proxy và ngân sách mỗi job.
 Tất cả vẫn là PAPER/READ-ONLY: factory không đổi entry live, không lọc/rerank
 setup, không cấp vốn và không đặt lệnh.
+
+### 11.14. Regime-aware evaluation (alpha.10)
+
+Alpha.10 gắn regime ngay khi tạo signal sample và paper trade, chỉ từ ba
+feature đã tồn tại ở thời điểm tín hiệu: `trend_score`, `adx_1h` và
+`bb_bandwidth_pctile_1h`. Không có future bar, outcome, MFE/MAE hoặc dữ liệu
+thị trường hiện tại nào được dùng để phân loại quá khứ.
+
+Hai trục được giữ độc lập để không làm mất thông tin:
+
+- cấu trúc: `TREND_UP`, `TREND_DOWN`, `RANGE`, `TRANSITION`, `UNKNOWN`;
+- biến động: `LOW_VOL`, `NORMAL_VOL`, `HIGH_VOL`, `UNKNOWN_VOL`.
+
+Classifier version chứa hash của toàn bộ threshold. Khi đổi cấu hình, tag cũ
+không bị coi nhầm là cùng một định nghĩa; daily job backfill tăng dần theo
+batch giới hạn, còn report có thể reconstruct trực tiếp từ `feature_json`.
+
+```powershell
+python learning_cli.py regime-evaluation
+python learning_cli.py regime-evaluation --source paper
+python learning_cli.py regime-evaluation --source historical
+python learning_cli.py regime-evaluation --latest
+```
+
+Báo cáo đo fill-rate, positive net-rate, average/median net-R, utility-R trên
+mỗi setup, profit factor và drawdown cho market/trend/volatility/alignment.
+`paper_forward` và `historical_proxy` luôn nằm ở hai dataset riêng; một frame
+có nhiều provenance sẽ bị từ chối thay vì bị gộp. Segment dưới 30 terminal
+outcome hoặc 10 fill chỉ có nhãn `descriptive_only` và không tham gia xếp hạng
+best/worst. Toàn bộ module là advisory-only: không lọc, rerank, đổi Entry/Exit,
+cấp vốn hay đặt lệnh.

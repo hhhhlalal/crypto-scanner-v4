@@ -426,6 +426,49 @@ function renderOutcomeFactory(data) {
   );
 }
 
+function renderRegimeEvaluation(data) {
+  const report = data.learning?.regime_evaluation;
+  if (!report) {
+    setText("#regime-state", "CHƯA CHẠY", "muted");
+    setText("#regime-paper", "--");
+    setText("#regime-historical", "--");
+    setText("#regime-coverage", "--");
+    setText("#regime-gates", "--");
+    setText("#regime-note", "Chạy tự động trong daily job hoặc dùng: python learning_cli.py regime-evaluation");
+    return;
+  }
+  const datasets = report.datasets || {};
+  const paper = datasets.paper_forward || {};
+  const historical = datasets.historical_proxy || {};
+  const paperBest = paper.robustness?.best_regime?.name;
+  const historicalBest = historical.robustness?.best_regime?.name;
+  const paperCoverage = Number(paper.classification_coverage?.complete_rate || 0) * 100;
+  const historicalCoverage = Number(historical.classification_coverage?.complete_rate || 0) * 100;
+  const evaluated = report.status === "evaluated";
+  setText(
+    "#regime-state",
+    evaluated ? "ĐÃ PHÂN TÍCH" : report.status === "disabled" ? "ĐÃ TẮT" : "CHƯA CÓ DATA",
+    evaluated ? "positive" : "warning",
+  );
+  setText(
+    "#regime-paper",
+    `${integer(paper.terminal_outcomes || 0)} · ${paperBest || "chưa đủ gate"}`,
+  );
+  setText(
+    "#regime-historical",
+    `${integer(historical.terminal_outcomes || 0)} · ${historicalBest || "chưa đủ gate"}`,
+  );
+  setText("#regime-coverage", `${percent(paperCoverage)} / ${percent(historicalCoverage)}`);
+  setText(
+    "#regime-gates",
+    `${integer(paper.minimum_segment_terminal || historical.minimum_segment_terminal || 0)} terminal · ${integer(paper.minimum_segment_filled || historical.minimum_segment_filled || 0)} fill`,
+  );
+  setText(
+    "#regime-note",
+    `Classifier ${report.classifier_version || "--"}. Paper-forward và historical proxy không được gộp thành một metric; mọi segment thiếu mẫu chỉ mang tính mô tả và không tự đổi policy.`,
+  );
+}
+
 function renderEntryPolicyLab(data) {
   const lab = data.learning?.entry_policy_lab;
   if (!lab) {
@@ -707,6 +750,7 @@ function render(data) {
   renderWaiting(data);
   renderPerformance(data);
   renderOutcomeFactory(data);
+  renderRegimeEvaluation(data);
   renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);

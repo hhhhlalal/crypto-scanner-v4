@@ -800,7 +800,12 @@ class PaperTradeTrackerTests(unittest.TestCase):
         return types.SimpleNamespace(
             symbol=symbol,
             trade_plan=plan,
-            ml_features={"trend_score": 70.0, "volume_score": 80.0},
+            ml_features={
+                "trend_score": 70.0,
+                "volume_score": 80.0,
+                "adx_1h": 30.0,
+                "bb_bandwidth_pctile_1h": 80.0,
+            },
             setup_score=75.0,
             setup_grade="A",
             total_score=80.0 if side == "LONG" else 20.0,
@@ -833,6 +838,32 @@ class PaperTradeTrackerTests(unittest.TestCase):
         self.assertEqual(registered["registered"], 2)
         self.assertEqual(len(registered["new_setups"]), 2)
         self.assertEqual(registered["new_setups"][0]["status"], "WAIT_ENTRY")
+        self.assertEqual(registered["new_setups"][0]["market_regime"], "TREND_UP")
+        with self.store._connect() as conn:
+            regime_row = conn.execute(
+                """
+                SELECT regime_version, market_regime, volatility_regime
+                FROM paper_trades WHERE symbol='BTC/USDT'
+                """
+            ).fetchone()
+            signal_event = conn.execute(
+                """
+                SELECT metadata_json FROM paper_trade_events
+                WHERE paper_trade_id=(
+                    SELECT paper_trade_id FROM paper_trades
+                    WHERE symbol='BTC/USDT'
+                ) AND event_type='SIGNAL_CREATED'
+                """
+            ).fetchone()
+        self.assertTrue(regime_row["regime_version"])
+        self.assertEqual(regime_row["market_regime"], "TREND_UP")
+        self.assertEqual(regime_row["volatility_regime"], "HIGH_VOL")
+        self.assertEqual(
+            json.loads(signal_event["metadata_json"])["regime_snapshot"][
+                "market_regime"
+            ],
+            "TREND_UP",
+        )
         self.assertEqual(
             self.tracker.register_setups(
                 exchange="binance",
