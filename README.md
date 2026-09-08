@@ -147,7 +147,7 @@ python main.py
 Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.8-progressive-entry-learning
+Crypto Scanner 4.0.0-alpha.9-outcome-factory
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -1056,3 +1056,27 @@ Các ngưỡng preview có thể cấu hình bằng
 `ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_TERMINAL` và
 `ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_FILLED`. Không nên hạ thấp hơn mặc định
 chỉ để ép bot chọn candidate từ một nhúm lệnh.
+
+### 11.13. Outcome Factory và workload isolation (alpha.9)
+
+Alpha.9 tận dụng các nến lịch sử đã có để dựng thêm setup rule-based và theo
+dõi Entry/TP/SL như một thí nghiệm shadow. Mỗi sample được ghi provenance
+`historical_ohlcv_proxy` và `research_only=1`; scorer lịch sử cố tình tắt model
+active để không nhìn ngược kết quả tương lai. Vì không có snapshot lịch sử của
+order book, taker-flow, sentiment và derivatives, outcome này giúp tạo giả
+thuyết sớm nhưng không thay thế paper forward evidence.
+
+```powershell
+python learning_cli.py outcome-factory-status
+python learning_cli.py outcome-factory
+```
+
+Factory có cursor riêng cho từng coin và ngân sách cứng theo số coin, số mốc
+và thời gian chạy. Daily maintenance tiếp tục từ cursor thay vì quét lại toàn
+bộ database. Resolver/replay cũng chỉ truy vấn các row còn thiếu theo batch;
+vòng scan live chỉ xử lý nguồn `live_scanner`, nên backlog research không thể
+chiếm queue outcome của thị trường.
+
+Dashboard hiển thị tiến độ factory, số sample/plan proxy và ngân sách mỗi job.
+Tất cả vẫn là PAPER/READ-ONLY: factory không đổi entry live, không lọc/rerank
+setup, không cấp vốn và không đặt lệnh.

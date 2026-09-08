@@ -89,6 +89,8 @@ class LearningStore:
             timeframe TEXT NOT NULL,
             event_time_ms INTEGER NOT NULL,
             strategy_version TEXT NOT NULL,
+            sample_source TEXT NOT NULL DEFAULT 'live_scanner',
+            research_only INTEGER NOT NULL DEFAULT 0,
             plan_policy_version TEXT NOT NULL DEFAULT 'legacy-touch-v1',
             feature_json TEXT NOT NULL,
             total_score REAL,
@@ -365,6 +367,24 @@ class LearningStore:
             UNIQUE(job_type, scheduled_for_ms)
         );
 
+        CREATE TABLE IF NOT EXISTS outcome_factory_cursors (
+            factory_version TEXT NOT NULL,
+            strategy_version TEXT NOT NULL,
+            exchange TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            label_timeframe TEXT NOT NULL,
+            last_event_time_ms INTEGER,
+            examined_events INTEGER NOT NULL DEFAULT 0,
+            samples_upserted INTEGER NOT NULL DEFAULT 0,
+            plans_created INTEGER NOT NULL DEFAULT 0,
+            last_status TEXT NOT NULL DEFAULT 'NEW',
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY(
+                factory_version, strategy_version, exchange, symbol,
+                label_timeframe
+            )
+        );
+
         CREATE INDEX IF NOT EXISTS idx_bars_lookup
             ON bars(symbol, timeframe, event_time_ms);
         CREATE INDEX IF NOT EXISTS idx_samples_pending
@@ -405,6 +425,8 @@ class LearningStore:
                     "ALTER TABLE signal_samples ADD COLUMN plan_outcome_time_ms INTEGER"
                 )
             migrations = {
+                "sample_source": "TEXT NOT NULL DEFAULT 'live_scanner'",
+                "research_only": "INTEGER NOT NULL DEFAULT 0",
                 "plan_policy_version": "TEXT NOT NULL DEFAULT 'legacy-touch-v1'",
                 "funding_rate": "REAL",
                 "funding_rate_mean": "REAL",
@@ -427,6 +449,33 @@ class LearningStore:
                     conn.execute(
                         f"ALTER TABLE signal_samples ADD COLUMN {name} {column_type}"
                     )
+            # Các sample do lệnh bootstrap cũ tạo ra không phải quan sát live.
+            # Migration provenance giúp model/report không gọi nhầm chúng là
+            # forward paper evidence sau khi nâng cấp alpha.9.
+            conn.execute(
+                """
+                UPDATE signal_samples
+                SET sample_source='historical_feature_bootstrap', research_only=1
+                WHERE verdict='HISTORICAL_BOOTSTRAP'
+                  AND sample_source='live_scanner'
+                """
+            )
+            # Index này phải tạo SAU migration vì DB cũ chưa có sample_source
+            # tại thời điểm executescript phía trên chạy.
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_samples_source_pending
+                ON signal_samples(sample_source, label_status, event_time_ms)
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_factory_cursors_updated
+                ON outcome_factory_cursors(
+                    factory_version, strategy_version, updated_at_ms
+                )
+                """
+            )
 
             # v3.5: giá quan sát live được lưu riêng, tuyệt đối không ghi đè
             # last_mark_price từ nến đóng đang dùng để đánh giá causal TP/SL.
@@ -777,6 +826,123 @@ class LearningStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def load_outcome_factory_cursors(
+        self,
+        *,
+        factory_version: str,
+        strategy_version: str,
+        exchange: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["factory_version=?", "strategy_version=?"]
+        params: List[Any] = [str(factory_version), str(strategy_version)]
+        if exchange:
+            clauses.append("exchange=?")
+            params.append(str(exchange))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM outcome_factory_cursors WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY updated_at_ms, symbol",
+                params,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def upsert_outcome_factory_cursor(
+        self,
+        *,
+        factory_version: str,
+        strategy_version: str,
+        exchange: str,
+        symbol: str,
+        label_timeframe: str,
+        last_event_time_ms: Optional[int],
+        examined_events: int,
+        samples_upserted: int,
+        plans_created: int,
+        last_status: str,
+    ) -> None:
+        """Cập nhật cursor và cộng counter theo một write nhỏ, idempotent theo key."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO outcome_factory_cursors(
+                    factory_version, strategy_version, exchange, symbol,
+                    label_timeframe, last_event_time_ms, examined_events,
+                    samples_upserted, plans_created, last_status, updated_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(
+                    factory_version, strategy_version, exchange, symbol,
+                    label_timeframe
+                ) DO UPDATE SET
+                    last_event_time_ms=CASE
+                        WHEN excluded.last_event_time_ms IS NULL
+                        THEN outcome_factory_cursors.last_event_time_ms
+                        ELSE MAX(
+                            COALESCE(outcome_factory_cursors.last_event_time_ms, 0),
+                            excluded.last_event_time_ms
+                        ) END,
+                    examined_events=outcome_factory_cursors.examined_events
+                        + excluded.examined_events,
+                    samples_upserted=outcome_factory_cursors.samples_upserted
+                        + excluded.samples_upserted,
+                    plans_created=outcome_factory_cursors.plans_created
+                        + excluded.plans_created,
+                    last_status=excluded.last_status,
+                    updated_at_ms=excluded.updated_at_ms
+                """,
+                (
+                    str(factory_version),
+                    str(strategy_version),
+                    str(exchange),
+                    str(symbol),
+                    str(label_timeframe),
+                    int(last_event_time_ms) if last_event_time_ms is not None else None,
+                    max(0, int(examined_events)),
+                    max(0, int(samples_upserted)),
+                    max(0, int(plans_created)),
+                    str(last_status or "UNKNOWN")[:64],
+                    _now_ms(),
+                ),
+            )
+
+    def outcome_factory_counts(self, sample_source: str) -> Dict[str, Any]:
+        """Snapshot nhỏ cho CLI/dashboard, không đọc payload feature lớn."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS samples,
+                       SUM(CASE WHEN label_status='PENDING' THEN 1 ELSE 0 END) AS pending,
+                       SUM(CASE WHEN label_status IN ('RESOLVED', 'AMBIGUOUS') THEN 1 ELSE 0 END) AS labeled,
+                       SUM(CASE WHEN actionable=1 AND side IS NOT NULL THEN 1 ELSE 0 END) AS plans,
+                       MIN(event_time_ms) AS first_ms,
+                       MAX(event_time_ms) AS last_ms
+                FROM signal_samples WHERE sample_source=?
+                """,
+                (str(sample_source),),
+            ).fetchone()
+            evaluations = conn.execute(
+                """
+                SELECT e.policy_version, COUNT(*) AS n
+                FROM plan_evaluations e
+                JOIN signal_samples s ON s.sample_id=e.sample_id
+                WHERE s.sample_source=?
+                GROUP BY e.policy_version ORDER BY e.policy_version
+                """,
+                (str(sample_source),),
+            ).fetchall()
+        return {
+            "samples": int(row["samples"] or 0),
+            "pending": int(row["pending"] or 0),
+            "labeled": int(row["labeled"] or 0),
+            "plans": int(row["plans"] or 0),
+            "first_ms": row["first_ms"],
+            "last_ms": row["last_ms"],
+            "policy_evaluations": {
+                str(item["policy_version"]): int(item["n"])
+                for item in evaluations
+            },
+        }
+
     def upsert_signal_sample(
         self,
         *,
@@ -794,6 +960,8 @@ class LearningStore:
         funding_context: Any = None,
         setup_score: float = 0.0,
         actionable: bool = False,
+        sample_source: str = "live_scanner",
+        research_only: bool = False,
     ) -> int:
         if current_price <= 0 or atr <= 0 or not features:
             return 0
@@ -814,6 +982,8 @@ class LearningStore:
             timeframe,
             int(event_time_ms),
             strategy_version,
+            str(sample_source or "live_scanner"),
+            int(bool(research_only)),
             TRADE_LIFECYCLE.policy_version,
             json.dumps(safe_features, sort_keys=True, separators=(",", ":")),
             _finite(total_score),
@@ -844,15 +1014,18 @@ class LearningStore:
                 """
                 INSERT INTO signal_samples(
                     exchange, symbol, timeframe, event_time_ms, strategy_version,
+                    sample_source, research_only,
                     plan_policy_version, feature_json, total_score, verdict, current_price, atr,
                     side, entry_low, entry_high, entry_price, stop_loss,
                     take_profit_1, setup_score, actionable, funding_rate,
                     funding_rate_mean, funding_interval_hours, next_funding_time_ms,
                     mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
                     plan_status, created_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(exchange, symbol, timeframe, event_time_ms, strategy_version)
                 DO UPDATE SET
+                    sample_source=excluded.sample_source,
+                    research_only=excluded.research_only,
                     feature_json=excluded.feature_json,
                     total_score=excluded.total_score,
                     verdict=excluded.verdict,
@@ -879,6 +1052,8 @@ class LearningStore:
                     plan_status=CASE
                         WHEN excluded.side IS NOT NULL AND signal_samples.plan_status='NOT_APPLICABLE'
                         THEN 'WAIT_ENTRY' ELSE signal_samples.plan_status END
+                WHERE signal_samples.sample_source!='live_scanner'
+                   OR excluded.sample_source='live_scanner'
                 """,
                 values,
             )
@@ -1085,26 +1260,54 @@ class LearningStore:
             ),
         )
 
-    def resolve_pending(self, horizon_bars: int, barrier_atr: float) -> Dict[str, int]:
-        with self._connect() as conn:
-            pending = conn.execute(
-                "SELECT * FROM signal_samples WHERE label_status='PENDING' ORDER BY event_time_ms"
-            ).fetchall()
+    def resolve_pending(
+        self,
+        horizon_bars: int,
+        barrier_atr: float,
+        *,
+        sample_source: Optional[str] = None,
+        max_samples: Optional[int] = None,
+    ) -> Dict[str, int]:
+        """Resolve nhãn theo một transaction/batch có thể giới hạn.
+
+        Alpha.9 tách queue live và research bằng ``sample_source``. Trước đây
+        mỗi sample mở tối thiểu hai SQLite connection riêng; với backlog lớn,
+        việc đó gây churn WAL và làm scanner chậm. Giờ toàn batch dùng chung
+        một connection và caller live có thể đặt LIMIT nhỏ.
+        """
+        clauses = ["label_status='PENDING'"]
+        params: List[Any] = []
+        if sample_source:
+            clauses.append("sample_source=?")
+            params.append(str(sample_source))
+        limit_sql = ""
+        if max_samples is not None:
+            limit_sql = " LIMIT ?"
+            params.append(max(1, int(max_samples)))
 
         resolved = ambiguous = invalid_gap = waiting = 0
-        for row in pending:
-            future = self._future_bars(row, horizon_bars)
-            if len(future) < horizon_bars:
-                waiting += 1
-                continue
-            interval_ms = timeframe_to_milliseconds(row["timeframe"])
-            expected = [int(row["event_time_ms"]) + i * interval_ms for i in range(horizon_bars)]
-            actual = [int(bar["event_time_ms"]) for bar in future]
-            if actual != expected:
-                # Một LIMIT query có thể vẫn trả đủ H hàng sau khi mất vài
-                # nến, nhưng lúc đó horizon đã bị kéo dài và outcome sai.
-                # Đánh dấu loại bỏ vĩnh viễn thay vì chờ hoặc train trên path lỗi.
-                with self._connect() as conn:
+        with self._connect() as conn:
+            pending = conn.execute(
+                "SELECT * FROM signal_samples WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY event_time_ms, sample_id"
+                + limit_sql,
+                params,
+            ).fetchall()
+            for index, row in enumerate(pending, 1):
+                future = self._future_bars(row, horizon_bars, conn=conn)
+                if len(future) < horizon_bars:
+                    waiting += 1
+                    continue
+                interval_ms = timeframe_to_milliseconds(row["timeframe"])
+                expected = [
+                    int(row["event_time_ms"]) + i * interval_ms
+                    for i in range(horizon_bars)
+                ]
+                actual = [int(bar["event_time_ms"]) for bar in future]
+                if actual != expected:
+                    # LIMIT có thể vẫn trả đủ H hàng sau một gap; horizon khi
+                    # đó bị kéo dài. Loại sample thay vì huấn luyện sai path.
                     conn.execute(
                         """
                         UPDATE signal_samples SET
@@ -1115,11 +1318,10 @@ class LearningStore:
                         """,
                         (_now_ms(), row["sample_id"]),
                     )
-                invalid_gap += 1
-                continue
-            label = self._label_path(row, future, barrier_atr)
-            plan = self._plan_path(row, future)
-            with self._connect() as conn:
+                    invalid_gap += 1
+                    continue
+                label = self._label_path(row, future, barrier_atr)
+                plan = self._plan_path(row, future)
                 conn.execute(
                     """
                     UPDATE signal_samples SET
@@ -1150,11 +1352,14 @@ class LearningStore:
                     str(row["plan_policy_version"] or "legacy-touch-v1"),
                     plan,
                 )
-            if label["label_status"] == "AMBIGUOUS":
-                ambiguous += 1
-            else:
-                resolved += 1
+                if label["label_status"] == "AMBIGUOUS":
+                    ambiguous += 1
+                else:
+                    resolved += 1
+                if index % 250 == 0:
+                    conn.commit()
         return {
+            "selected": len(pending),
             "resolved": resolved,
             "ambiguous": ambiguous,
             "invalid_gap": invalid_gap,
@@ -1166,6 +1371,8 @@ class LearningStore:
         horizon_bars: int,
         *,
         policy: Any = TRADE_LIFECYCLE,
+        sample_source: Optional[str] = None,
+        max_compute: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Chấm lại plan lịch sử dưới policy mới mà không sửa outcome cũ.
 
@@ -1173,32 +1380,51 @@ class LearningStore:
         PRIMARY KEY(sample_id, policy_version) làm thao tác idempotent.
         """
         policy_version = str(policy.policy_version)
+        source_clause = " AND s.sample_source=?" if sample_source else ""
+        source_params: List[Any] = [str(sample_source)] if sample_source else []
         with self._connect() as conn:
+            eligible = int(
+                conn.execute(
+                    "SELECT COUNT(*) AS n FROM signal_samples s "
+                    "WHERE s.side IS NOT NULL AND s.actionable=1" + source_clause,
+                    source_params,
+                ).fetchone()["n"]
+            )
+            cached = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) AS n
+                    FROM signal_samples s
+                    JOIN plan_evaluations e ON e.sample_id=s.sample_id
+                    WHERE s.side IS NOT NULL AND s.actionable=1
+                      AND e.policy_version=? AND e.plan_status!='DATA_GAP'
+                    """ + source_clause,
+                    [policy_version, *source_params],
+                ).fetchone()["n"]
+            )
+            limit_sql = ""
+            query_params: List[Any] = [policy_version, *source_params]
+            if max_compute is not None:
+                limit_sql = " LIMIT ?"
+                query_params.append(max(1, int(max_compute)))
+            # Chỉ đọc những row chưa được chấm (hoặc DATA_GAP cần thử lại),
+            # thay vì materialize toàn bộ lịch sử cùng một set cached_ids.
             rows = conn.execute(
                 """
-                SELECT * FROM signal_samples
-                WHERE side IS NOT NULL AND actionable=1
-                ORDER BY event_time_ms, sample_id
-                """
+                SELECT s.* FROM signal_samples s
+                LEFT JOIN plan_evaluations e
+                  ON e.sample_id=s.sample_id AND e.policy_version=?
+                WHERE s.side IS NOT NULL AND s.actionable=1
+                """ + source_clause + """
+                  AND (e.sample_id IS NULL OR e.plan_status='DATA_GAP')
+                ORDER BY s.event_time_ms, s.sample_id
+                """ + limit_sql,
+                query_params,
             ).fetchall()
-            cached_ids = {
-                int(item["sample_id"])
-                for item in conn.execute(
-                    """
-                    SELECT sample_id FROM plan_evaluations
-                    WHERE policy_version=? AND plan_status!='DATA_GAP'
-                    """,
-                    (policy_version,),
-                ).fetchall()
-            }
 
-            evaluated = waiting = invalid_gap = computed = cached = 0
+            waiting = invalid_gap = computed = 0
             for row in rows:
                 sample_id = int(row["sample_id"])
-                if sample_id in cached_ids:
-                    evaluated += 1
-                    cached += 1
-                    continue
                 future = self._future_bars(row, horizon_bars, conn=conn)
                 if len(future) < horizon_bars:
                     waiting += 1
@@ -1222,14 +1448,13 @@ class LearningStore:
                 self._write_plan_evaluation(
                     conn, sample_id, policy_version, plan
                 )
-                evaluated += 1
                 computed += 1
                 if computed % 250 == 0:
                     conn.commit()
         return {
             "policy_version": policy_version,
-            "eligible": len(rows),
-            "evaluated": evaluated,
+            "eligible": eligible,
+            "evaluated": min(eligible, cached + computed),
             "computed": computed,
             "cached": cached,
             "waiting": waiting,
@@ -1363,14 +1588,22 @@ class LearningStore:
             )
 
     def load_plan_outcomes(
-        self, *, plan_policy_version: Optional[str] = None
+        self,
+        *,
+        plan_policy_version: Optional[str] = None,
+        sample_source: Optional[str] = None,
     ) -> pd.DataFrame:
         policy_version = plan_policy_version or TRADE_LIFECYCLE.policy_version
+        source_clause = " AND s.sample_source=?" if sample_source else ""
+        params: List[Any] = [policy_version]
+        if sample_source:
+            params.append(str(sample_source))
         with self._connect() as conn:
             rows = conn.execute(
                 """
                 SELECT s.exchange, s.symbol, s.timeframe, s.event_time_ms,
                        s.strategy_version, e.policy_version AS plan_policy_version,
+                       s.sample_source, s.research_only,
                        s.feature_json, s.total_score, s.verdict,
                        s.current_price, s.atr, s.side,
                        s.entry_low, s.entry_high, s.entry_price, s.stop_loss,
@@ -1387,9 +1620,10 @@ class LearningStore:
                 JOIN signal_samples s ON s.sample_id=e.sample_id
                 WHERE s.side IS NOT NULL AND e.policy_version=?
                   AND e.plan_status NOT IN ('PENDING', 'WAIT_ENTRY')
+                """ + source_clause + """
                 ORDER BY s.event_time_ms, s.symbol
                 """,
-                (policy_version,),
+                params,
             ).fetchall()
         records = [dict(row) for row in rows]
         # OHLCV chỉ cho biết TP/SL xảy ra đâu đó bên trong nến outcome. Dùng
@@ -1842,6 +2076,16 @@ class LearningStore:
                    GROUP BY policy_version, plan_status
                    ORDER BY policy_version, plan_status"""
             ).fetchall()
+            sample_sources = conn.execute(
+                """
+                SELECT sample_source, research_only, COUNT(*) AS n,
+                       SUM(CASE WHEN label_status='PENDING' THEN 1 ELSE 0 END) AS pending,
+                       SUM(CASE WHEN actionable=1 THEN 1 ELSE 0 END) AS actionable
+                FROM signal_samples
+                GROUP BY sample_source, research_only
+                ORDER BY sample_source
+                """
+            ).fetchall()
             last_run = conn.execute(
                 """
                 SELECT * FROM model_runs
@@ -1876,6 +2120,15 @@ class LearningStore:
                     if row["policy_version"] == policy
                 }
                 for policy in sorted({row["policy_version"] for row in plan_evaluations})
+            },
+            "sample_sources": {
+                str(row["sample_source"]): {
+                    "samples": int(row["n"]),
+                    "pending": int(row["pending"] or 0),
+                    "actionable": int(row["actionable"] or 0),
+                    "research_only": bool(row["research_only"]),
+                }
+                for row in sample_sources
             },
             "last_model_run": last_model,
         }

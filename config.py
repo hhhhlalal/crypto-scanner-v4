@@ -983,6 +983,12 @@ class LearningConfig:
     label_horizon_bars: int = int(os.getenv("LEARNING_LABEL_HORIZON_BARS", "48"))
     label_barrier_atr: float = float(os.getenv("LEARNING_LABEL_BARRIER_ATR", "1.5"))
     sample_stride_bars: int = int(os.getenv("LEARNING_SAMPLE_STRIDE_BARS", "4"))
+    # Chỉ resolve một batch sample LIVE mỗi chu kỳ scanner. Outcome lịch sử
+    # do Outcome Factory xử lý ở daily job riêng, tránh backlog research làm
+    # vòng quét thị trường giữ SQLite/CPU quá lâu.
+    live_resolve_batch_size: int = max(
+        25, int(os.getenv("LEARNING_LIVE_RESOLVE_BATCH_SIZE", "250"))
+    )
 
     # Chi phí dùng cho backtest. Đây là round-trip model theo từng phía;
     # người dùng có thể chỉnh đúng tier phí tài khoản/sàn của mình qua .env.
@@ -1039,7 +1045,54 @@ class LearningConfig:
 
 
 # =============================================================================
-# 11. ECONOMIC LEARNING — HỌC KHẢ NĂNG FILL VÀ NET-R, SHADOW-ONLY
+# 11. OUTCOME FACTORY — REPLAY LỊCH SỬ CÓ NGÂN SÁCH, RESEARCH-ONLY
+# =============================================================================
+@dataclass(frozen=True)
+class OutcomeFactoryConfig:
+    """Tạo outcome lịch sử bổ sung mà không tranh tài nguyên với scanner.
+
+    Factory chỉ đọc OHLCV đã lưu trong SQLite, chạy theo batch/cursor và mọi
+    sample sinh ra đều ``research_only``. Không có đường code đặt lệnh, đổi
+    policy live, rerank setup hoặc tác động tài khoản paper.
+    """
+
+    enabled: bool = os.getenv("OUTCOME_FACTORY_ENABLED", "true").lower() == "true"
+    auto_run_daily: bool = os.getenv(
+        "OUTCOME_FACTORY_AUTO_DAILY", "true"
+    ).lower() == "true"
+    factory_version: str = os.getenv(
+        "OUTCOME_FACTORY_VERSION", "outcome-factory-v1"
+    ).strip()
+    sample_source: str = os.getenv(
+        "OUTCOME_FACTORY_SAMPLE_SOURCE", "historical_ohlcv_proxy"
+    ).strip()
+    max_symbols_per_run: int = max(
+        1, int(os.getenv("OUTCOME_FACTORY_MAX_SYMBOLS_PER_RUN", "2"))
+    )
+    samples_per_symbol: int = max(
+        8, int(os.getenv("OUTCOME_FACTORY_SAMPLES_PER_SYMBOL", "64"))
+    )
+    max_runtime_seconds: int = max(
+        10, int(os.getenv("OUTCOME_FACTORY_MAX_RUNTIME_SECONDS", "45"))
+    )
+    resolve_batch_size: int = max(
+        16, int(os.getenv("OUTCOME_FACTORY_RESOLVE_BATCH_SIZE", "256"))
+    )
+    replay_batch_size: int = max(
+        16, int(os.getenv("OUTCOME_FACTORY_REPLAY_BATCH_SIZE", "256"))
+    )
+
+    def validate(self) -> None:
+        if not self.factory_version:
+            raise ValueError("OUTCOME_FACTORY_VERSION không được để trống")
+        if not self.sample_source or self.sample_source == "live_scanner":
+            raise ValueError(
+                "OUTCOME_FACTORY_SAMPLE_SOURCE phải là nguồn research riêng"
+            )
+
+
+# =============================================================================
+# 12. ECONOMIC LEARNING — HỌC KHẢ NĂNG FILL VÀ NET-R, SHADOW-ONLY
 # =============================================================================
 @dataclass(frozen=True)
 class EconomicLearningConfig:
@@ -1394,6 +1447,7 @@ EXIT_POLICY_LAB = ExitPolicyLabConfig()
 ENTRY_POLICY_LAB = EntryPolicyLabConfig()
 SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
+OUTCOME_FACTORY = OutcomeFactoryConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1403,6 +1457,7 @@ TRAINING_APP = TrainingAppConfig()
 TIMEFRAMES.validate()
 WEIGHTS.validate()
 LEARNING.validate()
+OUTCOME_FACTORY.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

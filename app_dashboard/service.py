@@ -18,16 +18,23 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from app_version import APP_VERSION
-from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from config import (
+    LEARNING,
+    OUTCOME_FACTORY,
+    PAPER_PORTFOLIO,
+    PAPER_TRACKER,
+    TRADE_LIFECYCLE,
+)
 from learning.entry_policy_lab import load_latest_entry_policy_lab
 from learning.economic_learning import EconomicSetupTrainer
 from learning.exit_policy_lab import load_latest_exit_policy_lab
+from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.8"
+API_SCHEMA_VERSION = "4.0-alpha.9"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -79,6 +86,9 @@ class DashboardService:
         )
         self.economic_trainer = EconomicSetupTrainer(
             self.store, learning_config
+        )
+        self.outcome_factory = OutcomeFactory(
+            self.store, learning_config, OUTCOME_FACTORY
         )
         self._lock = threading.RLock()
         self._cache: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
@@ -157,6 +167,7 @@ class DashboardService:
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
                 "economic_shadow": self.economic_trainer.status(),
+                "outcome_factory": self.outcome_factory.status(),
                 "entry_policy_lab": load_latest_entry_policy_lab(
                     self.store,
                     str(
@@ -253,6 +264,8 @@ class DashboardService:
             entry_utility_delta = _finite(
                 entry_lab.get("preview_research_utility_delta_r_per_setup")
             )
+        factory = result.get("outcome_factory")
+        factory = factory if isinstance(factory, dict) else {}
         return {
             "job_id": job.get("job_id"),
             "job_type": job.get("job_type"),
@@ -295,6 +308,11 @@ class DashboardService:
             or economic_shadow.get("decision_reason"),
             "economic_promoted": bool(economic_shadow.get("promoted")),
             "economic_run_id": economic_shadow.get("run_id"),
+            "factory_status": factory.get("status"),
+            "factory_work_performed": bool(factory.get("work_performed")),
+            "factory_generated_samples": factory.get("generated_samples"),
+            "factory_generated_plans": factory.get("generated_plans"),
+            "factory_elapsed_seconds": _finite(factory.get("elapsed_seconds")),
             "policy_lab_status": policy_lab.get("status"),
             "policy_lab_candidate": selected_policy.get("name"),
             "policy_lab_holdout_delta_r": _finite(

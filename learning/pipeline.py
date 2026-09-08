@@ -5,13 +5,20 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Dict, Optional
 
-from config import EXCHANGE, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
+from config import (
+    EXCHANGE,
+    LEARNING,
+    OUTCOME_FACTORY,
+    PAPER_TRACKER,
+    TRADE_LIFECYCLE,
+)
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.entry_policy_lab import EntryPolicyLab
 from learning.exit_policy_lab import ExitPolicyLab
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
+from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.training_jobs import DailyTrainingScheduler
@@ -38,6 +45,9 @@ class AdaptiveLearningCoordinator:
         self.economic_trainer = EconomicSetupTrainer(self.store, config)
         self.entry_policy_lab = EntryPolicyLab(self.store, config)
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
+        self.outcome_factory = OutcomeFactory(
+            self.store, config, OUTCOME_FACTORY, exchange=EXCHANGE.exchange_id
+        )
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
         self.training_scheduler = DailyTrainingScheduler(
             self.store, self.maintenance, config
@@ -109,7 +119,10 @@ class AdaptiveLearningCoordinator:
         paper_live_marks = self.paper_tracker.refresh_live_marks(universe)
         paper_board = self.paper_tracker.active_board(universe=universe)
         resolution = self.store.resolve_pending(
-            self.config.label_horizon_bars, self.config.label_barrier_atr
+            self.config.label_horizon_bars,
+            self.config.label_barrier_atr,
+            sample_source="live_scanner",
+            max_samples=int(getattr(self.config, "live_resolve_batch_size", 250)),
         )
         return {
             "new_bars": bars,
@@ -126,7 +139,25 @@ class AdaptiveLearningCoordinator:
         }
 
     def maintenance(self) -> Dict[str, Any]:
+        factory_result: Dict[str, Any]
+        if bool(OUTCOME_FACTORY.auto_run_daily):
+            try:
+                factory_result = self.outcome_factory.run()
+            except Exception as exc:  # research acceleration phải fail-open
+                log.exception(f"Outcome Factory lỗi: {exc}")
+                factory_result = {
+                    "status": "error",
+                    "decision_reason": type(exc).__name__,
+                    "safety": "research_only_no_live_effect",
+                    "work_performed": False,
+                }
+        else:
+            factory_result = {
+                "status": "disabled_daily",
+                "work_performed": False,
+            }
         result = self.trainer.maybe_train()
+        result["outcome_factory"] = factory_result
         if result.get("promoted") and self.scorer is not None:
             reloaded = bool(self.scorer.ml.reload())
             result["active_model_reloaded"] = reloaded
