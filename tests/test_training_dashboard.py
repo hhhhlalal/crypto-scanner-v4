@@ -1,3 +1,4 @@
+import json
 import tempfile
 import types
 import unittest
@@ -95,7 +96,26 @@ class TrainingDashboardServiceTests(unittest.TestCase):
         self.assertEqual(payload["board"]["waiting_total"], 0)
         self.assertEqual(payload["board"]["long_open_total"], 0)
         self.assertEqual(payload["history"], [])
+        self.assertIsNone(payload["learning"]["regime_evaluation"])
         self.assertEqual(self.service.health()["database_name"], "learning.db")
+
+    def test_learning_summary_exposes_latest_source_isolated_regime_report(self):
+        report = {
+            "status": "evaluated",
+            "requested_source": "all",
+            "advisory_only": True,
+            "datasets": {
+                "paper_forward": {"terminal_outcomes": 12},
+                "historical_proxy": {"terminal_outcomes": 40},
+            },
+        }
+        self.service.store.set_metadata(
+            f"regime_evaluation_latest:{LEARNING.strategy_version}",
+            json.dumps(report),
+        )
+        actual = self.service.learning_summary(force=True)["regime_evaluation"]
+        self.assertEqual(actual, report)
+        self.assertNotIn("terminal_outcomes", actual)
 
     def test_snapshot_separates_waiting_and_open_with_account_pnl(self):
         scores = [

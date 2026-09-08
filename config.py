@@ -1092,7 +1092,82 @@ class OutcomeFactoryConfig:
 
 
 # =============================================================================
-# 12. ECONOMIC LEARNING — HỌC KHẢ NĂNG FILL VÀ NET-R, SHADOW-ONLY
+# 12. REGIME-AWARE EVALUATION — PHÂN TÍCH CAUSAL, KHÔNG ĐỔI POLICY
+# =============================================================================
+@dataclass(frozen=True)
+class RegimeEvaluationConfig:
+    """Phân nhóm outcome bằng feature đã chụp tại signal-time.
+
+    Regime chỉ là lát cắt đánh giá. Nó không được dùng để lọc setup, rerank,
+    đổi entry/exit hoặc cấp vốn. ``effective version`` trong module regime sẽ
+    hash cả các ngưỡng bên dưới để một thay đổi cấu hình không thể âm thầm
+    diễn giải lại tag cũ như thể chúng cùng một classifier.
+    """
+
+    enabled: bool = os.getenv("REGIME_EVALUATION_ENABLED", "true").lower() == "true"
+    auto_run_daily: bool = os.getenv(
+        "REGIME_EVALUATION_AUTO_DAILY", "true"
+    ).lower() == "true"
+    classifier_version: str = os.getenv(
+        "REGIME_CLASSIFIER_VERSION", "regime-snapshot-v1"
+    ).strip()
+    trend_adx_min: float = float(os.getenv("REGIME_TREND_ADX_MIN", "25"))
+    range_adx_max: float = float(os.getenv("REGIME_RANGE_ADX_MAX", "20"))
+    bullish_trend_score_min: float = float(
+        os.getenv("REGIME_BULLISH_TREND_SCORE_MIN", "55")
+    )
+    bearish_trend_score_max: float = float(
+        os.getenv("REGIME_BEARISH_TREND_SCORE_MAX", "45")
+    )
+    range_trend_score_band: float = float(
+        os.getenv("REGIME_RANGE_TREND_SCORE_BAND", "7.5")
+    )
+    high_vol_percentile_min: float = float(
+        os.getenv("REGIME_HIGH_VOL_PERCENTILE_MIN", "75")
+    )
+    low_vol_percentile_max: float = float(
+        os.getenv("REGIME_LOW_VOL_PERCENTILE_MAX", "25")
+    )
+    min_segment_terminal: int = max(
+        10, int(os.getenv("REGIME_MIN_SEGMENT_TERMINAL", "30"))
+    )
+    min_segment_filled: int = max(
+        3, int(os.getenv("REGIME_MIN_SEGMENT_FILLED", "10"))
+    )
+    max_outcomes_per_source: int = max(
+        100, int(os.getenv("REGIME_MAX_OUTCOMES_PER_SOURCE", "5000"))
+    )
+    backfill_batch_size: int = max(
+        0, int(os.getenv("REGIME_BACKFILL_BATCH_SIZE", "500"))
+    )
+
+    def validate(self) -> None:
+        if not self.classifier_version:
+            raise ValueError("REGIME_CLASSIFIER_VERSION không được để trống")
+        if not 0 <= self.range_adx_max < self.trend_adx_min <= 100:
+            raise ValueError(
+                "Regime ADX cần thỏa 0 <= RANGE_ADX_MAX < TREND_ADX_MIN <= 100"
+            )
+        if not (
+            0 <= self.bearish_trend_score_max < 50
+            < self.bullish_trend_score_min <= 100
+        ):
+            raise ValueError("Ngưỡng trend score regime không hợp lệ")
+        if not 0 <= self.range_trend_score_band <= 25:
+            raise ValueError("REGIME_RANGE_TREND_SCORE_BAND phải nằm trong [0, 25]")
+        if not (
+            0 <= self.low_vol_percentile_max
+            < self.high_vol_percentile_min <= 100
+        ):
+            raise ValueError("Ngưỡng percentile volatility regime không hợp lệ")
+        if self.min_segment_filled > self.min_segment_terminal:
+            raise ValueError(
+                "REGIME_MIN_SEGMENT_FILLED không được lớn hơn terminal gate"
+            )
+
+
+# =============================================================================
+# 13. ECONOMIC LEARNING — HỌC KHẢ NĂNG FILL VÀ NET-R, SHADOW-ONLY
 # =============================================================================
 @dataclass(frozen=True)
 class EconomicLearningConfig:
@@ -1184,7 +1259,7 @@ class EconomicLearningConfig:
 
 
 # =============================================================================
-# 12. PAPER TRADE TRACKER — THEO DÕI SETUP THẬT, KHÔNG GỬI LỆNH
+# 14. PAPER TRADE TRACKER — THEO DÕI SETUP THẬT, KHÔNG GỬI LỆNH
 # =============================================================================
 @dataclass(frozen=True)
 class PaperTrackerConfig:
@@ -1250,7 +1325,7 @@ class PaperTrackerConfig:
 
 
 # =============================================================================
-# 13. PAPER PORTFOLIO — TÀI SẢN GIẢ ĐỊNH, KHÔNG ĐẶT LỆNH THẬT
+# 15. PAPER PORTFOLIO — TÀI SẢN GIẢ ĐỊNH, KHÔNG ĐẶT LỆNH THẬT
 # =============================================================================
 @dataclass(frozen=True)
 class PaperPortfolioConfig:
@@ -1398,7 +1473,7 @@ class PaperPortfolioConfig:
 
 
 # =============================================================================
-# 13. TRAINING APP — DASHBOARD LOCAL, KHÔNG ĐẶT LỆNH
+# 16. TRAINING APP — DASHBOARD LOCAL, KHÔNG ĐẶT LỆNH
 # =============================================================================
 @dataclass(frozen=True)
 class TrainingAppConfig:
@@ -1448,6 +1523,7 @@ ENTRY_POLICY_LAB = EntryPolicyLabConfig()
 SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 OUTCOME_FACTORY = OutcomeFactoryConfig()
+REGIME_EVALUATION = RegimeEvaluationConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1458,6 +1534,7 @@ TIMEFRAMES.validate()
 WEIGHTS.validate()
 LEARNING.validate()
 OUTCOME_FACTORY.validate()
+REGIME_EVALUATION.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

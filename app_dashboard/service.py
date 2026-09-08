@@ -30,11 +30,12 @@ from learning.economic_learning import EconomicSetupTrainer
 from learning.exit_policy_lab import load_latest_exit_policy_lab
 from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
+from learning.regime_evaluation import load_latest_regime_evaluation
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.9"
+API_SCHEMA_VERSION = "4.0-alpha.10"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -168,6 +169,16 @@ class DashboardService:
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
                 "economic_shadow": self.economic_trainer.status(),
                 "outcome_factory": self.outcome_factory.status(),
+                "regime_evaluation": load_latest_regime_evaluation(
+                    self.store,
+                    str(
+                        getattr(
+                            self.learning_config,
+                            "strategy_version",
+                            "unknown-strategy",
+                        )
+                    ),
+                ),
                 "entry_policy_lab": load_latest_entry_policy_lab(
                     self.store,
                     str(

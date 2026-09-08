@@ -7,6 +7,8 @@ Ví dụ:
   python learning_cli.py analyze-outcomes
   python learning_cli.py entry-policy-lab
   python learning_cli.py policy-lab
+  python learning_cli.py regime-evaluation
+  python learning_cli.py regime-evaluation --latest
   python learning_cli.py meta-status
   python learning_cli.py economic-status
   python learning_cli.py train-economic
@@ -36,6 +38,7 @@ from config import (
     OUTCOME_FACTORY,
     PAPER_PORTFOLIO,
     PAPER_TRACKER,
+    REGIME_EVALUATION,
     TIMEFRAMES,
     TRADE_LIFECYCLE,
 )
@@ -334,6 +337,28 @@ def build_parser() -> argparse.ArgumentParser:
         "outcome-factory-status",
         help="Xem tiến độ Outcome Factory mà không chạy replay",
     )
+    regime = sub.add_parser(
+        "regime-evaluation",
+        help=(
+            "Đánh giá outcome theo trend/volatility tại signal-time; "
+            "paper và historical luôn tách riêng"
+        ),
+    )
+    regime.add_argument(
+        "--latest", action="store_true",
+        help="Chỉ đọc báo cáo gần nhất, không chạy đánh giá mới",
+    )
+    regime.add_argument(
+        "--source", choices=("all", "paper", "historical"), default="all"
+    )
+    regime.add_argument(
+        "--limit", type=int, default=REGIME_EVALUATION.max_outcomes_per_source,
+        help="Hard limit outcome cho mỗi nguồn",
+    )
+    regime.add_argument(
+        "--no-backfill", action="store_true",
+        help="Không ghi tag còn thiếu; report vẫn reconstruct từ feature snapshot",
+    )
     train = sub.add_parser("train", help="Walk-forward train + promotion gate")
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
     train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
@@ -515,6 +540,51 @@ def main() -> None:
                     max_runtime_seconds=args.max_runtime_seconds,
                 )
             )
+    elif args.command == "regime-evaluation":
+        from learning.regime_evaluation import (
+            RegimeAwareEvaluator,
+            load_latest_regime_evaluation,
+        )
+
+        if args.limit < 1:
+            parser.error("--limit phải >= 1")
+        if args.latest:
+            report = load_latest_regime_evaluation(
+                store, LEARNING.strategy_version, source=args.source
+            )
+            if report is None and args.source != "all":
+                full_report = load_latest_regime_evaluation(
+                    store, LEARNING.strategy_version
+                )
+                if full_report is not None:
+                    dataset_key = (
+                        "paper_forward"
+                        if args.source == "paper"
+                        else "historical_proxy"
+                    )
+                    report = {
+                        **full_report,
+                        "requested_source": args.source,
+                        "datasets": {
+                            dataset_key: full_report.get("datasets", {}).get(
+                                dataset_key
+                            )
+                        },
+                    }
+            if report is None:
+                report = {
+                    "status": "not_run",
+                    "recommendation": "Chạy: python learning_cli.py regime-evaluation",
+                }
+            _print(report)
+        else:
+            _print(
+                RegimeAwareEvaluator(store).run(
+                    source=args.source,
+                    limit=args.limit,
+                    backfill=not args.no_backfill,
+                )
+            )
     elif args.command == "train":
         from learning.trainer import AdaptiveTrainer
 
@@ -694,6 +764,11 @@ def main() -> None:
         from learning.outcome_factory import OutcomeFactory
 
         payload["outcome_factory"] = OutcomeFactory(store).status()
+        from learning.regime_evaluation import load_latest_regime_evaluation
+
+        payload["regime_evaluation"] = load_latest_regime_evaluation(
+            store, LEARNING.strategy_version
+        )
         _print(payload)
 
 

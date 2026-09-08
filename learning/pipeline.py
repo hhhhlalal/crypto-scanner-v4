@@ -10,6 +10,7 @@ from config import (
     LEARNING,
     OUTCOME_FACTORY,
     PAPER_TRACKER,
+    REGIME_EVALUATION,
     TRADE_LIFECYCLE,
 )
 from learning.backtest import CostModel, evaluate_retest_plans
@@ -20,6 +21,7 @@ from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
+from learning.regime_evaluation import RegimeAwareEvaluator
 from learning.store import LearningStore
 from learning.training_jobs import DailyTrainingScheduler
 from learning.trainer import AdaptiveTrainer
@@ -47,6 +49,9 @@ class AdaptiveLearningCoordinator:
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
         self.outcome_factory = OutcomeFactory(
             self.store, config, OUTCOME_FACTORY, exchange=EXCHANGE.exchange_id
+        )
+        self.regime_evaluator = RegimeAwareEvaluator(
+            self.store, config, TRADE_LIFECYCLE, REGIME_EVALUATION, OUTCOME_FACTORY
         )
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
         self.training_scheduler = DailyTrainingScheduler(
@@ -208,6 +213,23 @@ class AdaptiveLearningCoordinator:
             result["exit_policy_lab"] = {
                 "status": "error",
                 "decision_reason": type(exc).__name__,
+                "advisory_only": True,
+                "auto_applied": False,
+            }
+        if bool(REGIME_EVALUATION.auto_run_daily):
+            try:
+                result["regime_evaluation"] = self.regime_evaluator.run()
+            except Exception as exc:  # lát cắt advisory phải luôn fail-open
+                log.exception("Regime-aware evaluation lỗi: %s", exc)
+                result["regime_evaluation"] = {
+                    "status": "error",
+                    "decision_reason": type(exc).__name__,
+                    "advisory_only": True,
+                    "auto_applied": False,
+                }
+        else:
+            result["regime_evaluation"] = {
+                "status": "disabled_daily",
                 "advisory_only": True,
                 "auto_applied": False,
             }

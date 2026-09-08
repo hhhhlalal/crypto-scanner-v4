@@ -37,10 +37,11 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.9-outcome-factory`,
-và phần help phải có `paper-board`, `paper-account`, `policy-lab`,
-`economic-status` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó
-là dấu hiệu đang chạy file cũ hoặc đang đứng nhầm thư mục.
+Hai lệnh version phải trả về
+`Crypto Scanner 4.0.0-alpha.10-regime-aware-evaluation`, và phần help phải có
+`paper-board`, `paper-account`, `policy-lab`, `economic-status`,
+`regime-evaluation` cùng `training-jobs`. Nếu không, đó là dấu hiệu đang chạy
+file cũ hoặc đang đứng nhầm thư mục.
 
 Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;
 chạy `.\upgrade_realtime_v3.ps1` để thêm cấu hình quét 60 giây, cache và
@@ -230,6 +231,21 @@ model active, và gắn mọi mẫu là `historical_ohlcv_proxy/research_only`. 
 sử không có order book, taker-flow, sentiment và derivatives point-in-time,
 đây chỉ là dữ liệu proxy để tạo giả thuyết/shadow; paper forward vẫn là bằng
 chứng chính để mở holdout hoặc quyết định thay policy.
+
+Alpha.10 đánh giá riêng hiệu suất trong từng regime từ chính feature snapshot
+tại signal-time:
+
+```powershell
+python learning_cli.py regime-evaluation
+python learning_cli.py regime-evaluation --source paper
+python learning_cli.py regime-evaluation --source historical --no-backfill
+python learning_cli.py regime-evaluation --latest
+```
+
+Hai trục `trend_regime` và `volatility_regime` được giữ độc lập; báo cáo cũng
+giữ `paper_forward` và `historical_proxy` ở hai dataset riêng. Segment chưa đủ
+30 terminal outcome và 10 fill vẫn được hiện để quan sát nhưng mang nhãn
+`descriptive_only`, không thể tự thay đổi policy.
 
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về
