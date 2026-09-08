@@ -379,6 +379,10 @@ function reasonLabel(reason) {
     all_shadow_promotion_gates_passed: "economic đã vượt gate shadow",
     not_enough_terminal_entry_outcomes: "entry lab chưa đủ outcome terminal",
     not_enough_entry_observation_days: "entry lab chưa đủ 30 ngày quan sát",
+    early_shadow_hypothesis_available: "đã có giả thuyết sớm trên research",
+    early_preview_no_candidate_with_enough_fills: "preview chưa có candidate đủ fill",
+    early_preview_split_unavailable: "preview chưa tạo được lát cắt thời gian",
+    early_preview_research_too_small_after_purge: "preview thiếu mẫu research sau purge",
     entry_split_too_small_after_purge: "entry lab chưa đủ mẫu sau purge",
     not_enough_research_entry_fills: "entry lab chưa đủ fill ở research",
     all_entry_oos_gates_passed: "entry candidate vượt mọi gate holdout",
@@ -391,6 +395,8 @@ function renderEntryPolicyLab(data) {
     setText("#entry-lab-state", "CHƯA CHẠY", "muted");
     setText("#entry-lab-bottleneck", "--");
     setText("#entry-lab-candidate", "--");
+    setText("#entry-lab-fill-label", "Δ fill-rate trên holdout");
+    setText("#entry-lab-utility-label", "Δ net-R / setup trên holdout");
     setText("#entry-lab-fill-delta", "--");
     setText("#entry-lab-utility-delta", "--");
     setText("#entry-lab-note", "Chạy tự động trong daily job hoặc dùng: python learning_cli.py entry-policy-lab");
@@ -398,25 +404,42 @@ function renderEntryPolicyLab(data) {
   }
   const status = String(lab.status || "unknown");
   const ready = status === "candidate_ready";
+  const preview = status === "research_preview";
   const observed = lab.observed_active || {};
-  const selected = lab.selected_candidate || {};
+  const selected = ready ? (lab.selected_candidate || {}) : preview ? (lab.preview_leader || {}) : {};
   const noTouch = Number(observed.no_touch_rate || 0) * 100;
   const noConfirm = Number(observed.touched_no_confirmation_rate || 0) * 100;
-  const fillDelta = lab.holdout_fill_rate_delta == null
+  const rawFillDelta = preview
+    ? lab.preview_research_fill_rate_delta
+    : lab.holdout_fill_rate_delta;
+  const fillDelta = rawFillDelta == null
     ? null
-    : Number(lab.holdout_fill_rate_delta) * 100;
-  const utilityDelta = lab.holdout_utility_delta_r_per_setup;
+    : Number(rawFillDelta) * 100;
+  const utilityDelta = preview
+    ? lab.preview_research_utility_delta_r_per_setup
+    : lab.holdout_utility_delta_r_per_setup;
+  setText("#entry-lab-fill-label", preview ? "Δ fill-rate trên research" : "Δ fill-rate trên holdout");
+  setText("#entry-lab-utility-label", preview ? "Δ net-R / setup trên research" : "Δ net-R / setup trên holdout");
   setText(
     "#entry-lab-state",
-    ready ? "CANDIDATE ĐẠT OOS" : status === "insufficient_data" ? "CHƯA ĐỦ MẪU" : "GIỮ ENTRY CŨ",
-    ready ? "positive" : status === "insufficient_data" ? "warning" : "muted",
+    ready
+      ? "CANDIDATE ĐẠT OOS"
+      : preview
+        ? "SHADOW PREVIEW"
+        : status === "insufficient_data"
+          ? "CHƯA ĐỦ MẪU"
+          : "GIỮ ENTRY CŨ",
+    ready ? "positive" : preview || status === "insufficient_data" ? "warning" : "muted",
   );
   setText(
     "#entry-lab-bottleneck",
     `${percent(noTouch)} / ${percent(noConfirm)}`,
     noTouch + noConfirm >= 70 ? "warning" : "muted",
   );
-  setText("#entry-lab-candidate", selected.name || "Chưa chọn");
+  setText(
+    "#entry-lab-candidate",
+    selected.name ? `${selected.name}${preview ? " · CHƯA OOS" : ""}` : "Chưa chọn",
+  );
   setText(
     "#entry-lab-fill-delta",
     fillDelta == null ? "--" : percent(fillDelta, 2, true),
@@ -434,7 +457,7 @@ function renderEntryPolicyLab(data) {
     : "";
   setText(
     "#entry-lab-note",
-    `${lab.recommendation || reasonLabel(lab.decision_reason)}${diagnostics ? ` ${diagnostics}` : ""} Lab không tự thay đổi entry live.`,
+    `${lab.recommendation || reasonLabel(lab.decision_reason)}${diagnostics ? ` ${diagnostics}` : ""} ${preview ? "Holdout đang khóa; " : ""}Lab không tự thay đổi entry live.`,
   );
 }
 
@@ -534,7 +557,7 @@ function renderAutomation(data) {
       ? `${String(job.policy_lab_status).replaceAll("_", " ")} · ${job.policy_lab_candidate || "--"}${job.policy_lab_holdout_delta_r == null ? "" : ` · Δ ${number(job.policy_lab_holdout_delta_r, 3)}R`}`
       : "--";
     const entryLab = job.entry_lab_status
-      ? `${String(job.entry_lab_status).replaceAll("_", " ")} · ${job.entry_lab_candidate || "--"}${job.entry_lab_holdout_fill_delta == null ? "" : ` · fill Δ ${percent(Number(job.entry_lab_holdout_fill_delta) * 100, 2, true)}`}${job.entry_lab_holdout_utility_delta_r == null ? "" : ` · EV Δ ${number(job.entry_lab_holdout_utility_delta_r, 3)}R`}`
+      ? `${String(job.entry_lab_status).replaceAll("_", " ")} · ${job.entry_lab_candidate || "--"}${job.entry_lab_evidence_scope === "research_only_holdout_locked" ? " · research/holdout khóa" : ""}${job.entry_lab_fill_delta == null ? "" : ` · fill Δ ${percent(Number(job.entry_lab_fill_delta) * 100, 2, true)}`}${job.entry_lab_utility_delta_r == null ? "" : ` · EV Δ ${number(job.entry_lab_utility_delta_r, 3)}R`}`
       : "--";
     return `<tr>
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>

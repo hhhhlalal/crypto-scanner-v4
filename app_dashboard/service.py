@@ -27,7 +27,7 @@ from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
 
 
-API_SCHEMA_VERSION = "4.0-alpha.7"
+API_SCHEMA_VERSION = "4.0-alpha.8"
 _TRADE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -236,7 +236,23 @@ class DashboardService:
         entry_lab = result.get("entry_policy_lab")
         entry_lab = entry_lab if isinstance(entry_lab, dict) else {}
         selected_entry = entry_lab.get("selected_candidate")
-        selected_entry = selected_entry if isinstance(selected_entry, dict) else {}
+        if not isinstance(selected_entry, dict):
+            selected_entry = entry_lab.get("preview_leader")
+        selected_entry = (
+            selected_entry if isinstance(selected_entry, dict) else {}
+        )
+        entry_fill_delta = _finite(entry_lab.get("holdout_fill_rate_delta"))
+        entry_utility_delta = _finite(
+            entry_lab.get("holdout_utility_delta_r_per_setup")
+        )
+        if entry_fill_delta is None:
+            entry_fill_delta = _finite(
+                entry_lab.get("preview_research_fill_rate_delta")
+            )
+        if entry_utility_delta is None:
+            entry_utility_delta = _finite(
+                entry_lab.get("preview_research_utility_delta_r_per_setup")
+            )
         return {
             "job_id": job.get("job_id"),
             "job_type": job.get("job_type"),
@@ -286,6 +302,10 @@ class DashboardService:
             ),
             "entry_lab_status": entry_lab.get("status"),
             "entry_lab_candidate": selected_entry.get("name"),
+            "entry_lab_evidence_scope": entry_lab.get("evidence_scope"),
+            "entry_lab_utility_delta_r": entry_utility_delta,
+            "entry_lab_fill_delta": entry_fill_delta,
+            # Giữ các field cũ để dashboard/client alpha.7 không bị vỡ.
             "entry_lab_holdout_utility_delta_r": _finite(
                 entry_lab.get("holdout_utility_delta_r_per_setup")
             ),

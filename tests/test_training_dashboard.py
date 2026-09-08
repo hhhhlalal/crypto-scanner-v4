@@ -254,6 +254,32 @@ class TrainingDashboardServiceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.service.trade_events(trade_id)
 
+    def test_daily_job_summary_labels_early_entry_preview_as_research(self):
+        summary = DashboardService._training_job_summary(
+            {
+                "job_id": "job-preview",
+                "status": "SUCCEEDED",
+                "result": {
+                    "entry_policy_lab": {
+                        "status": "research_preview",
+                        "evidence_scope": "research_only_holdout_locked",
+                        "preview_leader": {"name": "directional_zone"},
+                        "preview_research_fill_rate_delta": 0.12,
+                        "preview_research_utility_delta_r_per_setup": 0.04,
+                    }
+                },
+            }
+        )
+
+        self.assertEqual(summary["entry_lab_candidate"], "directional_zone")
+        self.assertEqual(
+            summary["entry_lab_evidence_scope"],
+            "research_only_holdout_locked",
+        )
+        self.assertEqual(summary["entry_lab_fill_delta"], 0.12)
+        self.assertEqual(summary["entry_lab_utility_delta_r"], 0.04)
+        self.assertIsNone(summary["entry_lab_holdout_fill_delta"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -196,7 +196,7 @@ class EntryPolicyLabTests(unittest.TestCase):
         self.assertTrue(any("Gate xác nhận" in note for note in notes))
         self.assertTrue(any("Fill dưới 10%" in note for note in notes))
 
-    def _lab(self, store, *, minimum=40):
+    def _lab(self, store, *, minimum=40, preview=False):
         learning = types.SimpleNamespace(
             strategy_version="strategy-v1",
             fee_bps_per_side=0.0,
@@ -214,6 +214,11 @@ class EntryPolicyLabTests(unittest.TestCase):
             min_holdout_terminal=10,
             min_research_filled=10,
             min_holdout_filled=5,
+            preview_enabled=preview,
+            preview_min_total_terminal=40,
+            preview_min_observation_days=7.0,
+            preview_min_research_terminal=20,
+            preview_min_research_filled=5,
             min_holdout_fill_rate_lift=0.02,
             min_holdout_utility_improvement_r=0.01,
             max_holdout_filled_expectancy_degradation_r=0.05,
@@ -221,6 +226,32 @@ class EntryPolicyLabTests(unittest.TestCase):
             max_drawdown_worsening_r=0.5,
         )
         return EntryPolicyLab(store, learning, lifecycle, config)
+
+    def test_early_preview_replays_research_but_keeps_holdout_locked(self):
+        store = _MemoryStore(_paper_rows(60, spacing_ms=6 * 3_600_000))
+        report = self._lab(store, minimum=300, preview=True).run()
+
+        self.assertEqual(report["status"], "research_preview")
+        self.assertEqual(
+            report["decision_reason"], "early_shadow_hypothesis_available"
+        )
+        self.assertEqual(report["preview_leader"]["name"], "directional_zone")
+        self.assertTrue(report["split"]["holdout_locked"])
+        self.assertNotIn("holdout", report["preview_leader"])
+        self.assertGreater(report["preview_research_fill_rate_delta"], 0.0)
+        # Một series research được đọc đúng một lần; holdout chưa hề fetch.
+        self.assertEqual(store.load_bars_calls, 1)
+        self.assertFalse(report["auto_applied"])
+
+    def test_early_preview_waits_below_its_own_gate_without_loading_bars(self):
+        store = _MemoryStore(_paper_rows(20, spacing_ms=6 * 3_600_000))
+        report = self._lab(store, minimum=300, preview=True).run()
+
+        self.assertEqual(report["status"], "insufficient_data")
+        self.assertEqual(
+            report["decision_reason"], "not_enough_terminal_entry_outcomes"
+        )
+        self.assertEqual(store.load_bars_calls, 0)
 
     def test_selects_directional_zone_without_applying_it(self):
         store = _MemoryStore(_paper_rows())

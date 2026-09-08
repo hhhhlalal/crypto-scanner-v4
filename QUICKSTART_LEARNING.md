@@ -37,7 +37,7 @@ python learning_cli.py --version
 python learning_cli.py -h
 ```
 
-Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.7-entry-policy-lab`,
+Hai lệnh version phải trả về `Crypto Scanner 4.0.0-alpha.8-progressive-entry-learning`,
 và phần help phải có `paper-board`, `paper-account`, `policy-lab`,
 `economic-status` cùng `training-jobs`. Nếu không, xem `UPGRADE_V3_7.md`; đó
 là dấu hiệu đang chạy file cũ hoặc đang đứng nhầm thư mục.
@@ -209,9 +209,11 @@ python learning_cli.py entry-policy-lab --latest
 ```
 
 `observed_active` cho biết tỷ lệ không chạm vùng, chạm nhưng không xác nhận và
-đã fill. Dưới 300 outcome terminal hoặc 30 ngày quan sát, lab chỉ chẩn đoán và
-không replay/chọn candidate. Kể cả khi candidate vượt holdout, kết quả vẫn chỉ
-là đề xuất paper; bot không tự đổi quy tắc entry live.
+đã fill. Từ 120 outcome terminal + 2 ngày quan sát, lab chạy preview trên phần
+research cũ hơn và giữ holdout khóa kín. Hãy đọc `preview_leader` như một giả
+thuyết shadow, không phải candidate đã vượt OOS. Đến 300 outcome + 30 ngày,
+lab mới mở quy trình research/purge/holdout đầy đủ. Trong cả hai giai đoạn bot
+không tự đổi quy tắc entry live.
 
 Candidate chỉ thành active model nếu đạt AUC/Brier tối thiểu, có ít nhất 20
 lệnh ngoài mẫu, expectancy dương sau chi phí, và không kém model hiện tại về

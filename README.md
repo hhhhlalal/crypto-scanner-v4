@@ -147,7 +147,7 @@ python main.py
 Bản hiện tại phải in đúng:
 
 ```text
-Crypto Scanner 4.0.0-alpha.7-entry-policy-lab
+Crypto Scanner 4.0.0-alpha.8-progressive-entry-learning
 ```
 
 Nếu không thấy chuỗi trên, thư mục đang chạy chưa được cập nhật lên v4 alpha.
@@ -1026,7 +1026,33 @@ python learning_cli.py entry-policy-lab
 python learning_cli.py entry-policy-lab --latest
 ```
 
-Mặc định lab chỉ replay candidate khi có ít nhất 300 outcome terminal và 30
-ngày quan sát của đúng `STRATEGY_VERSION` và `PLAN_POLICY_VERSION`. Trước các
-ngưỡng đó, lệnh vẫn trả về chẩn đoán no-touch/no-confirmation để biết dữ liệu
-đang thiếu ở đâu.
+Ở cổng kiểm định đầy đủ, lab chỉ mở holdout khi có ít nhất 300 outcome terminal
+và 30 ngày quan sát của đúng `STRATEGY_VERSION` và `PLAN_POLICY_VERSION`.
+Alpha.8 bên dưới bổ sung preview sớm trên research nhưng không hạ cổng này.
+
+### 11.12. Progressive Entry Learning — preview sớm an toàn (alpha.8)
+
+Alpha.8 không hạ cổng kiểm định cuối 300 outcome/30 ngày. Thay vào đó, khi có
+ít nhất 120 outcome terminal và 2 ngày quan sát, Entry Policy Lab tự mở một
+**research preview** để replay sớm các candidate cố định. Chỉ đoạn dữ liệu cũ
+hơn được đọc; đoạn holdout mới hơn vẫn khóa hoàn toàn, không fetch nến và
+không chấm kết quả.
+
+Kết quả sớm có `status=research_preview`, `evidence_scope` bằng
+`research_only_holdout_locked` và candidate tạm thời nằm trong
+`preview_leader`. Đây chỉ là giả thuyết để theo dõi, chưa phải bằng chứng OOS:
+bot không tự đổi entry, không lọc/rerank setup và không tác động vốn paper.
+Khi đủ cổng 300 outcome + 30 ngày, lab quay lại quy trình research/purge/
+holdout đầy đủ của alpha.7.
+
+```powershell
+python learning_cli.py entry-policy-lab
+python learning_cli.py entry-policy-lab --latest
+```
+
+Các ngưỡng preview có thể cấu hình bằng
+`ENTRY_POLICY_LAB_PREVIEW_MIN_TOTAL_TERMINAL`,
+`ENTRY_POLICY_LAB_PREVIEW_MIN_OBSERVATION_DAYS`,
+`ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_TERMINAL` và
+`ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_FILLED`. Không nên hạ thấp hơn mặc định
+chỉ để ép bot chọn candidate từ một nhúm lệnh.

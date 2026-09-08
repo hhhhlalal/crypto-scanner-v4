@@ -834,6 +834,27 @@ class EntryPolicyLabConfig:
     min_observation_days: float = max(
         7.0, float(os.getenv("ENTRY_POLICY_LAB_MIN_OBSERVATION_DAYS", "30"))
     )
+    # Tầng preview chỉ tạo giả thuyết trên RESEARCH và tuyệt đối không mở
+    # holdout. Nhờ vậy bot bắt đầu so sánh policy sớm mà không hạ cổng OOS
+    # 300 outcome / 30 ngày dùng cho kết luận cuối.
+    preview_enabled: bool = os.getenv(
+        "ENTRY_POLICY_LAB_PREVIEW_ENABLED", "true"
+    ).lower() == "true"
+    preview_min_total_terminal: int = max(
+        60, int(os.getenv("ENTRY_POLICY_LAB_PREVIEW_MIN_TOTAL_TERMINAL", "120"))
+    )
+    preview_min_observation_days: float = max(
+        1.0,
+        float(os.getenv("ENTRY_POLICY_LAB_PREVIEW_MIN_OBSERVATION_DAYS", "2")),
+    )
+    preview_min_research_terminal: int = max(
+        30,
+        int(os.getenv("ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_TERMINAL", "50")),
+    )
+    preview_min_research_filled: int = max(
+        5,
+        int(os.getenv("ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_FILLED", "10")),
+    )
     min_research_terminal: int = max(
         50, int(os.getenv("ENTRY_POLICY_LAB_MIN_RESEARCH_TERMINAL", "120"))
     )
@@ -877,6 +898,22 @@ class EntryPolicyLabConfig:
             )
         if self.min_holdout_profit_factor < 0:
             raise ValueError("ENTRY_POLICY_LAB_MIN_HOLDOUT_PROFIT_FACTOR phải >= 0")
+        if self.preview_min_total_terminal > self.min_total_terminal:
+            raise ValueError(
+                "ENTRY_POLICY_LAB_PREVIEW_MIN_TOTAL_TERMINAL không được lớn hơn cổng chính"
+            )
+        if self.preview_min_observation_days > self.min_observation_days:
+            raise ValueError(
+                "ENTRY_POLICY_LAB_PREVIEW_MIN_OBSERVATION_DAYS không được lớn hơn cổng chính"
+            )
+        if self.preview_min_research_terminal > self.min_research_terminal:
+            raise ValueError(
+                "ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_TERMINAL không được lớn hơn cổng chính"
+            )
+        if self.preview_min_research_filled > self.min_research_filled:
+            raise ValueError(
+                "ENTRY_POLICY_LAB_PREVIEW_MIN_RESEARCH_FILLED không được lớn hơn cổng chính"
+            )
 
 
 # =============================================================================
