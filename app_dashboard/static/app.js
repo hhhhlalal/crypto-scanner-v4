@@ -437,6 +437,19 @@ function renderExecutionLab(data) {
   setText("#execution-missing", integer(base.missing_execution_data || 0));
 }
 
+function renderPolicyGovernance(data) {
+  const report = data.learning?.policy_governance;
+  const state = report?.state || {};
+  const evidence = report?.evidence || {};
+  setText("#governance-state", report?.status || "CHƯA KHỞI TẠO");
+  setText("#governance-champion", state.champion_id || "--");
+  setText("#governance-challenger", state.challenger_id || state.previous_id || "--");
+  setText("#governance-pairs", `${integer(evidence.matched_pairs || 0)} / ${integer(evidence.mature_pairs || 0)}`);
+  setText("#governance-gates", evidence.promotion_eligible ? "Đủ điều kiện review" : "Chưa đủ bằng chứng");
+  const latestEvent = report?.events?.[0];
+  setText("#governance-note", `Chỉ đổi policy shadow, không tác động vốn paper. Sự kiện gần nhất: ${latestEvent?.event_type || "--"}. Mỗi stage dùng setup mới; thiếu dữ liệu sẽ chặn promotion.`);
+}
+
 function renderRegimeEvaluation(data) {
   const report = data.learning?.regime_evaluation;
   if (!report) {
@@ -763,6 +776,7 @@ function render(data) {
   renderOutcomeFactory(data);
   renderRegimeEvaluation(data);
   renderExecutionLab(data);
+  renderPolicyGovernance(data);
   renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);

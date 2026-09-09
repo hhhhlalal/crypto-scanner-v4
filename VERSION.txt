@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.11-execution-scenarios
+Crypto Scanner 4.0.0-alpha.12-shadow-policy-governance
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

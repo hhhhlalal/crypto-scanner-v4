@@ -1520,6 +1520,49 @@ class ExecutionLabConfig:
 
 
 # =============================================================================
+# ALPHA.12 — PROSPECTIVE SHADOW POLICY GOVERNANCE
+# =============================================================================
+@dataclass(frozen=True)
+class PolicyGovernanceConfig:
+    enabled: bool = os.getenv("POLICY_GOVERNANCE_ENABLED", "true").lower() == "true"
+    auto_run_daily: bool = os.getenv("POLICY_GOVERNANCE_AUTO_DAILY", "true").lower() == "true"
+    max_plans_per_run: int = int(os.getenv("POLICY_GOVERNANCE_MAX_PLANS", "200"))
+    # Gates are frozen in the registry at initialization. No force bypass.
+    min_shadow_pairs: int = 60
+    min_canary_pairs: int = 30
+    min_filled: int = 20
+    min_signal_times: int = 20
+    min_days: float = 7.0
+    min_coverage: float = 0.95
+    min_utility_lift_r: float = 0.02
+    max_drawdown_r: float = 5.0
+    max_regime_degradation_r: float = 0.10
+    min_regime_pairs: int = 10
+    min_regime_coverage: float = 0.80
+    canary_percent: int = 10
+    rollback_min_pairs: int = 20
+    rollback_window: int = 60
+    rollback_degradation_r: float = 0.15
+    max_stale_days: float = 3.0
+
+    def validate(self) -> None:
+        import math
+        from dataclasses import asdict
+        if not 1 <= self.max_plans_per_run <= 1000:
+            raise ValueError("POLICY_GOVERNANCE_MAX_PLANS phải nằm trong [1, 1000]")
+        for key, value in asdict(self).items():
+            if not math.isfinite(float(value)) or value < 0:
+                raise ValueError(f"Invalid governance gate {key}")
+        if (not 1 <= self.canary_percent <= 50 or not 0 < self.min_coverage <= 1
+                or not 0 < self.min_regime_coverage <= 1
+                or min(self.min_shadow_pairs, self.min_canary_pairs, self.min_filled,
+                       self.min_signal_times, self.min_days, self.max_stale_days,
+                       self.rollback_min_pairs, self.min_regime_pairs, self.max_drawdown_r) <= 0
+                or self.rollback_window < self.rollback_min_pairs):
+            raise ValueError("Invalid governance gates")
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -1546,6 +1589,7 @@ LEARNING = LearningConfig()
 OUTCOME_FACTORY = OutcomeFactoryConfig()
 REGIME_EVALUATION = RegimeEvaluationConfig()
 EXECUTION_LAB = ExecutionLabConfig()
+POLICY_GOVERNANCE = PolicyGovernanceConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1558,6 +1602,7 @@ LEARNING.validate()
 OUTCOME_FACTORY.validate()
 REGIME_EVALUATION.validate()
 EXECUTION_LAB.validate()
+POLICY_GOVERNANCE.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

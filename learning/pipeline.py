@@ -11,6 +11,7 @@ from config import (
     LEARNING,
     OUTCOME_FACTORY,
     PAPER_TRACKER,
+    POLICY_GOVERNANCE,
     REGIME_EVALUATION,
     TRADE_LIFECYCLE,
 )
@@ -18,6 +19,7 @@ from learning.backtest import CostModel, evaluate_retest_plans
 from learning.entry_policy_lab import EntryPolicyLab
 from learning.exit_policy_lab import ExitPolicyLab
 from learning.execution_lab import ExecutionLab
+from learning.policy_governance import PolicyGovernance
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
@@ -50,6 +52,7 @@ class AdaptiveLearningCoordinator:
         self.entry_policy_lab = EntryPolicyLab(self.store, config)
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
         self.execution_lab = ExecutionLab(self.store, config)
+        self.policy_governance = PolicyGovernance(self.store, config)
         self.outcome_factory = OutcomeFactory(
             self.store, config, OUTCOME_FACTORY, exchange=EXCHANGE.exchange_id
         )
@@ -243,6 +246,13 @@ class AdaptiveLearningCoordinator:
                 log.exception("Execution Lab lỗi: %s", exc)
                 result["execution_lab"] = {"status": "error", "reason": type(exc).__name__,
                                            "advisory_only": True}
+        if POLICY_GOVERNANCE.auto_run_daily:
+            try:
+                result["policy_governance"] = self.policy_governance.run()
+            except Exception as exc:
+                log.exception("Policy governance lỗi: %s", exc)
+                result["policy_governance"] = {"status": "error", "reason": type(exc).__name__,
+                                              "scope": "shadow_registry_only"}
         return result
 
     def scheduled_maintenance(self) -> Dict[str, Any]:

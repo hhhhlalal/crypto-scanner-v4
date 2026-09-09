@@ -7,6 +7,8 @@ argument. Default paper execution, allocation and observed outcomes stay intact.
   bar of latency. This is a scenario assumption, not measured sub-bar latency.
 - Adverse price ticks, spread, bounded impact, depth haircut, exchange size
   limits, partial fills, taker fees and gap-stop fills are modeled.
+- An entry that has gapped outside its stop/target bracket is rejected under
+  the scenario's no-chase rule.
 - Entry slippage is included in the price once. Fees and exit slip use total
   exit proceeds; funding is a signed signal-snapshot estimate on full notional.
 - Results use fixed planned-risk utility, so changing entry risk cannot hide
