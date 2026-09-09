@@ -1,0 +1,273 @@
+"""Deterministic execution scenarios over recorded paper plans; no exchange I/O.
+
+Signal-time depth is a capacity proxy, never a reconstructed fill-time book.
+Post-confirmation audits and observed outcomes are deliberately not inputs.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import asdict, dataclass
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
+
+from learning.backtest import CostModel
+from learning.data_quality import timeframe_to_milliseconds
+from learning.execution_simulator import normalize_execution_rules, simulate_order_size
+from learning.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES
+from learning.trade_lifecycle import simulate_retest_plan
+
+ENGINE_VERSION = "execution-replay-v1"
+FILLED = frozenset(FILLED_STATUSES | {"SL_GAP", "SL_GAP_AFTER_PARTIAL"})
+NO_FILL = frozenset(NO_FILL_STATUSES | {"NO_EXECUTION_EXPIRED", "EXECUTION_REJECTED"})
+TERMINAL = FILLED | NO_FILL
+POLICY_DEFAULTS = {
+    "require_retest_confirmation": True,
+    "entry_confirmation_mode": "directional_midpoint",
+    "entry_expiry_bars": 8, "confirmation_max_bars": 2,
+    "partial_tp_r": 0.8, "partial_tp_fraction": 0.5,
+    "break_even_trigger_r": 1.0, "time_stop_bars": 12,
+    "time_stop_min_mfe_r": 0.3, "take_profit_r_cap": 0.0,
+}
+
+
+def finite(value: Any) -> Optional[float]:
+    try:
+        result = float(value)
+    except (ValueError, TypeError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def fingerprint(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False,
+                                    separators=(",", ":")).encode()).hexdigest()[:20]
+
+
+def policy_snapshot(source: Any) -> Dict[str, Any]:
+    data = source if isinstance(source, dict) else vars(source)
+    policy = {key: data.get(key, value) for key, value in POLICY_DEFAULTS.items()}
+    if policy["require_retest_confirmation"] not in (True, 1):
+        raise ValueError("Execution research requires confirmed entry")
+    policy["require_retest_confirmation"] = True
+    if policy["entry_confirmation_mode"] not in {"directional_midpoint", "directional_zone"}:
+        raise ValueError("Unsupported entry confirmation mode")
+    for key in ("entry_expiry_bars", "confirmation_max_bars", "time_stop_bars"):
+        value = finite(policy[key])
+        if value is None or not 1 <= value <= 512 or int(value) != value:
+            raise ValueError(f"Invalid {key}")
+        policy[key] = int(value)
+    for key in ("partial_tp_r", "partial_tp_fraction", "break_even_trigger_r",
+                "time_stop_min_mfe_r", "take_profit_r_cap"):
+        value = finite(policy[key])
+        if value is None or not 0 <= value <= 100:
+            raise ValueError(f"Invalid {key}")
+        policy[key] = value
+    if policy["partial_tp_fraction"] > 1:
+        raise ValueError("partial_tp_fraction must be <= 1")
+    return policy
+
+
+@dataclass(frozen=True)
+class ExecutionScenario:
+    name: str = "conservative"
+    latency_bars: int = 0
+    spread_multiplier: float = 1.0
+    depth_haircut: float = 1.0
+    participation_pct: float = 1.0
+    slippage_bps: float = 2.0
+    impact_bps_at_cap: float = 2.0
+    fee_bps_per_side: float = 4.0
+    funding_bps_per_8h: float = 1.0
+    notional_usdt: float = 100.0
+    max_snapshot_age_ms: int = 300_000
+
+    def __post_init__(self) -> None:
+        for key, value in asdict(self).items():
+            if key == "name":
+                continue
+            if finite(value) is None or value < 0:
+                raise ValueError(f"Invalid scenario {key}")
+        if (int(self.latency_bars) != self.latency_bars or self.latency_bars > 8
+                or not 0 < self.depth_haircut <= 1
+                or not 0 < self.participation_pct <= 100
+                or not 0 < self.notional_usdt <= 1_000_000
+                or not 0 < self.max_snapshot_age_ms <= 3_600_000
+                or max(self.slippage_bps, self.impact_bps_at_cap, self.fee_bps_per_side) > 1000
+                or not 1 <= self.spread_multiplier <= 10):
+            raise ValueError("Invalid execution scenario bounds")
+
+    @property
+    def version(self) -> str:
+        return f"{ENGINE_VERSION}:{fingerprint(asdict(self))}"
+
+
+def load_plan_batch(store: Any, strategy: str, policy: str, limit: int) -> List[Dict[str, Any]]:
+    with store._connect() as conn:
+        rows = conn.execute(
+            """SELECT * FROM paper_trades WHERE strategy_version=? AND policy_version=?
+               ORDER BY signal_time_ms DESC, paper_trade_id DESC LIMIT ?""",
+            (strategy, policy, min(2000, max(1, int(limit)))),
+        ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def load_paths(store: Any, plans: List[Dict[str, Any]], now_ms: int) -> Dict[str, list]:
+    """Bound every indexed query to at most 512 bars, with one short connection.
+
+    An old missing bar stops the usable prefix; open candles never enter replay.
+    """
+    paths = {}
+    with store._connect() as conn:
+        for plan in plans:
+            interval = timeframe_to_milliseconds(plan["timeframe"])
+            start = int(plan["signal_time_ms"])
+            horizon = int(plan["tracking_horizon_bars"])
+            if not 1 <= horizon <= 512:
+                paths[plan["paper_trade_id"]] = []
+                continue
+            end = min(start + (horizon - 1) * interval, now_ms - interval)
+            rows = conn.execute(
+                """SELECT event_time_ms, open, high, low, close, volume FROM bars
+                   WHERE exchange=? AND symbol=? AND timeframe=?
+                     AND event_time_ms>=? AND event_time_ms<=?
+                   ORDER BY event_time_ms LIMIT 512""",
+                (plan["exchange"], plan["symbol"], plan["timeframe"], start, end),
+            ).fetchall()
+            paths[plan["paper_trade_id"]] = [dict(row) for row in rows]
+    return paths
+
+
+def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
+                     scenario: ExecutionScenario, *, now_ms: int) -> Dict[str, Any]:
+    """Independent simulated outcome in fixed planned-risk units.
+
+    Funding is a signed signal-snapshot estimate on full notional; no realized
+    funding from a different observed holding window is reused.
+    """
+    interval = timeframe_to_milliseconds(plan["timeframe"])
+    start = int(plan["signal_time_ms"])
+    horizon = int(plan["tracking_horizon_bars"])
+    result: Dict[str, Any] = {
+        "paper_trade_id": plan["paper_trade_id"], "scenario_version": scenario.version,
+        "source": "paper_forward_execution_proxy", "terminal": False,
+        "filled": False, "utility_r": None, "fill_fraction": None,
+        "plan_status": "PENDING", "book_quality": "not_required",
+    }
+    if not 1 <= horizon <= 512:
+        return {**result, "plan_status": "INVALID_HORIZON"}
+    expected_count = min(horizon, max(0, (now_ms - start) // interval))
+    by_time = {int(bar["event_time_ms"]): bar for bar in bars}
+    future = []
+    for index in range(expected_count):
+        bar = by_time.get(start + index * interval)
+        if bar is None:
+            break
+        values = [finite(bar.get(key)) for key in ("open", "high", "low", "close")]
+        if (any(v is None or v <= 0 for v in values)
+                or not values[2] <= min(values[0], values[3]) <= max(values[0], values[3]) <= values[1]):
+            break
+        future.append(bar)
+    complete = len(future) == horizon
+    clean_policy = policy_snapshot(policy)
+    row = {key: plan.get(key) for key in ("side", "entry_low", "entry_high", "stop_loss", "take_profit_1")}
+    row["entry_price"] = plan["planned_entry"]
+    if any(finite(row[key]) is None or float(row[key]) <= 0 for key in row if key != "side"):
+        return {**result, "plan_status": "INVALID_PLAN"}
+    preliminary = simulate_retest_plan(row, future, interval_ms=interval,
+        policy=SimpleNamespace(**clean_policy), observation_complete=complete)
+    status = preliminary["plan_status"]
+    if status in NO_FILL_STATUSES:
+        return {**result, **preliminary, "terminal": True, "utility_r": 0.0, "fill_fraction": 0.0}
+    if preliminary.get("fill_time_ms") is None:
+        return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
+
+    observed = finite(plan.get("order_book_observed_at_ms"))
+    decision = finite(plan.get("created_at_ms"))
+    spread = finite(plan.get("spread_bps_at_signal"))
+    depth = finite(plan.get("ask_depth_notional_at_signal" if plan["side"] == "LONG" else "bid_depth_notional_at_signal"))
+    try:
+        raw_rules = json.loads(plan.get("exchange_rules_json") or "{}")
+    except (ValueError, TypeError):
+        raw_rules = {}
+    rules = normalize_execution_rules(raw_rules)
+    quality = "signal_snapshot_proxy"
+    if observed is None or decision is None:
+        quality = "missing_timestamp"
+    elif observed > decision:
+        quality = "future_snapshot"
+    elif decision - observed > scenario.max_snapshot_age_ms:
+        quality = "stale_snapshot"
+    elif spread is None or not 0 <= spread <= 2000 or depth is None or depth <= 0:
+        quality = "missing_or_invalid_book"
+    elif rules["quantity_step"] is None or rules["price_tick"] is None:
+        quality = "missing_exchange_rules"
+    if quality != "signal_snapshot_proxy":
+        return {**result, "plan_status": "MISSING_EXECUTION_DATA", "book_quality": quality}
+
+    capacity = depth * scenario.depth_haircut * scenario.participation_pct / 100.0
+    impact = scenario.impact_bps_at_cap * min(1.0, scenario.notional_usdt / capacity)
+    slip = max(scenario.slippage_bps, spread * scenario.spread_multiplier / 2.0) + impact
+    simulated = simulate_retest_plan(row, future, interval_ms=interval,
+        policy=SimpleNamespace(**clean_policy), observation_complete=complete,
+        execution={"latency_bars": scenario.latency_bars, "entry_slippage_bps": slip,
+                   "price_tick": rules["price_tick"]})
+    status = simulated["plan_status"]
+    result.update(simulated)
+    result.update(book_quality=quality, entry_slippage_bps=slip,
+                  snapshot_age_at_decision_ms=int(decision - observed))
+    if status in NO_FILL:
+        return {**result, "terminal": True, "utility_r": 0.0, "fill_fraction": 0.0}
+    entry = finite(simulated.get("actual_entry_price"))
+    if entry is None:
+        return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
+    size = simulate_order_size(requested_notional_usdt=scenario.notional_usdt,
+        reference_price=entry, rules=raw_rules,
+        visible_depth_notional_usdt=depth * scenario.depth_haircut,
+        max_depth_participation_pct=scenario.participation_pct)
+    result.update(execution=size.to_dict(), fill_fraction=size.fill_fraction)
+    if size.status == "REJECTED":
+        return {**result, "plan_status": "EXECUTION_REJECTED", "terminal": True,
+                "fill_time_ms": None, "utility_r": 0.0}
+    if status not in FILLED:
+        return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
+    risk = abs(entry - float(plan["stop_loss"]))
+    planned = float(plan["planned_entry"])
+    intended_risk = scenario.notional_usdt * abs(planned - float(plan["stop_loss"])) / planned
+    if intended_risk <= 0:
+        return {**result, "plan_status": "INVALID_PLAN"}
+    exit_ms = int(simulated["outcome_time_ms"]) + interval
+    hours = max(0.0, (exit_ms - simulated["fill_time_ms"]) / 3_600_000.0)
+    funding = CostModel(funding_bps_per_8h=scenario.funding_bps_per_8h).funding_cost_pct(
+        hours, side=plan["side"], funding_rate=plan.get("funding_rate"),
+        funding_rate_mean=plan.get("funding_rate_mean"),
+        funding_interval_hours=plan.get("funding_interval_hours"),
+        next_funding_time_ms=plan.get("next_funding_time_ms"),
+        entry_time_ms=simulated["fill_time_ms"], exit_time_ms=exit_ms)
+    # Entry slippage is already in the fill price. Exit slip is charged once;
+    # fee uses aggregate exit proceeds, including partial exits.
+    direction = 1.0 if plan["side"] == "LONG" else -1.0
+    gross_per_base = simulated["plan_r_multiple"] * risk
+    exit_equivalent = entry + direction * gross_per_base
+    cost_per_base = ((entry + exit_equivalent) * scenario.fee_bps_per_side / 10_000.0
+                     + exit_equivalent * slip / 10_000.0 + entry * funding / 100.0)
+    pnl = size.base_quantity * (gross_per_base - cost_per_base)
+    return {**result, "terminal": True, "filled": True,
+            "net_pnl_usdt": pnl, "utility_r": pnl / intended_risk,
+            "net_r_after_fill": (gross_per_base - cost_per_base) / risk,
+            "funding_cost_pct": funding, "funding_source": "signal_snapshot_estimate",
+            "book_age_at_simulated_fill_ms": simulated["fill_time_ms"] - int(observed)}
+
+
+def summarize(rows: list) -> Dict[str, Any]:
+    terminal = [row for row in rows if row.get("terminal")]
+    filled = [row for row in terminal if row.get("filled")]
+    values = [row["utility_r"] for row in terminal]
+    return {"plans": len(rows), "terminal": len(terminal), "filled": len(filled),
+            "coverage": len(terminal) / len(rows) if rows else 0.0,
+            "average_utility_r_per_setup": sum(values) / len(values) if values else None,
+            "partial_fills": sum(0 < row["fill_fraction"] < 0.999999 for row in filled),
+            "rejections": sum(row["plan_status"] == "EXECUTION_REJECTED" for row in rows),
+            "missing_execution_data": sum(row["plan_status"] == "MISSING_EXECUTION_DATA" for row in rows),
+            "data_gaps": sum(row["plan_status"] == "DATA_GAP" for row in rows)}

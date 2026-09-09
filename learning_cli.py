@@ -33,6 +33,7 @@ from app_version import APP_VERSION
 from config import (
     ENTRY_POLICY_LAB,
     EXCHANGE,
+    EXECUTION_LAB,
     EXIT_POLICY_LAB,
     LEARNING,
     OUTCOME_FACTORY,
@@ -359,6 +360,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-backfill", action="store_true",
         help="Không ghi tag còn thiếu; report vẫn reconstruct từ feature snapshot",
     )
+    execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
+    execution.add_argument("--latest", action="store_true")
+    execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
     train = sub.add_parser("train", help="Walk-forward train + promotion gate")
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
     train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
@@ -585,6 +589,13 @@ def main() -> None:
                     backfill=not args.no_backfill,
                 )
             )
+    elif args.command == "execution-lab":
+        from learning.execution_lab import ExecutionLab, load_latest_execution_lab
+
+        if args.limit < 1:
+            parser.error("--limit phải >= 1")
+        _print((load_latest_execution_lab(store, LEARNING.strategy_version) or {"status": "not_run"})
+               if args.latest else ExecutionLab(store).run(limit=args.limit))
     elif args.command == "train":
         from learning.trainer import AdaptiveTrainer
 

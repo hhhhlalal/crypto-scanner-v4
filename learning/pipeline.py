@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from config import (
     EXCHANGE,
+    EXECUTION_LAB,
     LEARNING,
     OUTCOME_FACTORY,
     PAPER_TRACKER,
@@ -16,6 +17,7 @@ from config import (
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.entry_policy_lab import EntryPolicyLab
 from learning.exit_policy_lab import ExitPolicyLab
+from learning.execution_lab import ExecutionLab
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
@@ -47,6 +49,7 @@ class AdaptiveLearningCoordinator:
         self.economic_trainer = EconomicSetupTrainer(self.store, config)
         self.entry_policy_lab = EntryPolicyLab(self.store, config)
         self.exit_policy_lab = ExitPolicyLab(self.store, config)
+        self.execution_lab = ExecutionLab(self.store, config)
         self.outcome_factory = OutcomeFactory(
             self.store, config, OUTCOME_FACTORY, exchange=EXCHANGE.exchange_id
         )
@@ -233,6 +236,13 @@ class AdaptiveLearningCoordinator:
                 "advisory_only": True,
                 "auto_applied": False,
             }
+        if EXECUTION_LAB.auto_run_daily:
+            try:
+                result["execution_lab"] = self.execution_lab.run()
+            except Exception as exc:
+                log.exception("Execution Lab lỗi: %s", exc)
+                result["execution_lab"] = {"status": "error", "reason": type(exc).__name__,
+                                           "advisory_only": True}
         return result
 
     def scheduled_maintenance(self) -> Dict[str, Any]:

@@ -1,0 +1,78 @@
+"""Bounded daily execution research, separate from the paper ledger."""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, replace
+from typing import Any
+
+from config import EXECUTION_LAB, LEARNING, TRADE_LIFECYCLE
+from learning.execution_replay import (
+    ExecutionScenario, load_paths, load_plan_batch, policy_snapshot,
+    replay_execution, summarize,
+)
+
+
+class ExecutionLab:
+    def __init__(self, store: Any, learning_config: Any = LEARNING,
+                 lifecycle: Any = TRADE_LIFECYCLE, config: Any = EXECUTION_LAB):
+        self.store, self.learning, self.lifecycle, self.config = store, learning_config, lifecycle, config
+
+    def run(self, *, limit=None, now_ms=None):
+        now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        cap = min(2000, self.config.max_plans, max(1, int(limit or self.config.max_plans)))
+        report = {"report_version": "execution-lab-v1", "generated_at_ms": now,
+                  "strategy_version": self.learning.strategy_version,
+                  "policy_version": self.lifecycle.policy_version,
+                  "advisory_only": True, "auto_applied": False,
+                  "source": "paper_forward_execution_proxy", "max_plans": cap,
+                  "assumptions": ["signal_book_capacity_proxy_not_fill_book",
+                      "latency_in_whole_bars_not_measured_milliseconds",
+                      "taker_fees_and_adverse_exit_slippage",
+                      "signed_signal_funding_estimate_on_full_notional",
+                      "no_queue_or_intrabar_tick_path", "fixed_planned_risk_utility"],
+                  "scenarios": {}, "status": "disabled"}
+        if self.config.enabled:
+            plans = load_plan_batch(self.store, self.learning.strategy_version,
+                                    self.lifecycle.policy_version, cap)
+            paths = load_paths(self.store, plans, now)
+            base = ExecutionScenario(notional_usdt=self.config.requested_notional_usdt,
+                max_snapshot_age_ms=self.config.max_snapshot_age_ms,
+                fee_bps_per_side=self.learning.fee_bps_per_side,
+                slippage_bps=self.learning.slippage_bps_per_side,
+                funding_bps_per_8h=self.learning.funding_bps_per_8h)
+            scenarios = [base, replace(base, name="stress", latency_bars=1,
+                spread_multiplier=2.0, depth_haircut=0.5, slippage_bps=max(5.0, base.slippage_bps),
+                impact_bps_at_cap=8.0)]
+            outputs = {}
+            for scenario in scenarios:
+                rows = []
+                for plan in plans:
+                    try:
+                        policy = policy_snapshot(plan)
+                    except ValueError:
+                        rows.append({"plan_status": "UNSUPPORTED_POLICY", "terminal": False})
+                        continue
+                    rows.append(replay_execution(plan, paths[plan["paper_trade_id"]],
+                        policy, scenario, now_ms=now))
+                outputs[scenario.name] = rows
+                report["scenarios"][scenario.name] = {"version": scenario.version,
+                    "parameters": asdict(scenario), **summarize(rows)}
+            pairs = [(a, b) for a, b in zip(outputs["conservative"], outputs["stress"])
+                     if a["terminal"] and b["terminal"]]
+            report.update(status="evaluated" if plans else "no_data", plans=len(plans),
+                matched_terminal_plans=len(pairs),
+                stress_delta_utility_r=(sum(b["utility_r"] - a["utility_r"] for a, b in pairs) / len(pairs)
+                                        if pairs else None))
+        self.store.set_metadata(f"execution_lab_latest:{self.learning.strategy_version}",
+                                json.dumps(report, sort_keys=True, allow_nan=False))
+        return report
+
+
+def load_latest_execution_lab(store, strategy_version):
+    raw = store.get_metadata(f"execution_lab_latest:{strategy_version}")
+    try:
+        report = json.loads(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None

@@ -426,6 +426,17 @@ function renderOutcomeFactory(data) {
   );
 }
 
+function renderExecutionLab(data) {
+  const report = data.learning?.execution_lab;
+  const base = report?.scenarios?.conservative || {};
+  const stress = report?.scenarios?.stress || {};
+  setText("#execution-state", report?.status || "CHƯA CHẠY");
+  setText("#execution-coverage", `${integer(base.terminal || 0)} / ${integer(base.plans || 0)}`);
+  setText("#execution-base", number(base.average_utility_r_per_setup, 3));
+  setText("#execution-stress", number(stress.average_utility_r_per_setup, 3));
+  setText("#execution-missing", integer(base.missing_execution_data || 0));
+}
+
 function renderRegimeEvaluation(data) {
   const report = data.learning?.regime_evaluation;
   if (!report) {
@@ -751,6 +762,7 @@ function render(data) {
   renderPerformance(data);
   renderOutcomeFactory(data);
   renderRegimeEvaluation(data);
+  renderExecutionLab(data);
   renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);

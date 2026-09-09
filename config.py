@@ -1499,6 +1499,27 @@ class TrainingAppConfig:
 
 
 # =============================================================================
+# ALPHA.11 — BOUNDED EXECUTION RESEARCH
+# =============================================================================
+@dataclass(frozen=True)
+class ExecutionLabConfig:
+    enabled: bool = os.getenv("EXECUTION_LAB_ENABLED", "true").lower() == "true"
+    auto_run_daily: bool = os.getenv("EXECUTION_LAB_AUTO_DAILY", "true").lower() == "true"
+    max_plans: int = int(os.getenv("EXECUTION_LAB_MAX_PLANS", "300"))
+    requested_notional_usdt: float = float(os.getenv("EXECUTION_LAB_NOTIONAL_USDT", "100"))
+    max_snapshot_age_ms: int = int(os.getenv("EXECUTION_LAB_MAX_SNAPSHOT_AGE_MS", "300000"))
+
+    def validate(self) -> None:
+        import math
+        if not 1 <= self.max_plans <= 2000:
+            raise ValueError("EXECUTION_LAB_MAX_PLANS phải nằm trong [1, 2000]")
+        if not math.isfinite(self.requested_notional_usdt) or not 0 < self.requested_notional_usdt <= 1_000_000:
+            raise ValueError("EXECUTION_LAB_NOTIONAL_USDT phải nằm trong (0, 1000000]")
+        if not 0 < self.max_snapshot_age_ms <= 3_600_000:
+            raise ValueError("EXECUTION_LAB_MAX_SNAPSHOT_AGE_MS phải nằm trong (0, 3600000]")
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -1524,6 +1545,7 @@ SCANNER = ScannerConfig()
 LEARNING = LearningConfig()
 OUTCOME_FACTORY = OutcomeFactoryConfig()
 REGIME_EVALUATION = RegimeEvaluationConfig()
+EXECUTION_LAB = ExecutionLabConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1535,6 +1557,7 @@ WEIGHTS.validate()
 LEARNING.validate()
 OUTCOME_FACTORY.validate()
 REGIME_EVALUATION.validate()
+EXECUTION_LAB.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

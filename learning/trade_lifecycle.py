@@ -6,6 +6,7 @@ sau confirmation bắt đầu được xét từ nến kế tiếp để tránh 
 
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Dict, Optional, Sequence
 
 
@@ -67,6 +68,7 @@ def simulate_retest_plan(
     interval_ms: int,
     policy: Any,
     observation_complete: bool = True,
+    execution: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Đánh giá một plan với confirmation, partial TP, BE và time-stop.
 
@@ -188,14 +190,39 @@ def simulate_retest_plan(
             current_price=float(_value(future[expiry - 1], "close")),
         )
 
+    # Alpha.11 opt-in research path. A confirmation close is observable only
+    # at the next bar open. Latency is an additional whole-bar delay; it is
+    # never described as a measured millisecond fill. Default paper semantics
+    # are unchanged when execution is absent.
+    if execution is not None:
+        fill_index += 1 + int(execution["latency_bars"])
+        if fill_index >= len(future):
+            return _result(
+                "NO_EXECUTION_EXPIRED" if observation_complete else "WAIT_EXECUTION",
+                outcome_time_ms=final_time_ms if observation_complete else None,
+                confirmation_time_ms=confirmation_time_ms,
+                touch_time_ms=first_touch_time_ms,
+            )
+        fill_time_ms = int(_value(future[fill_index], "event_time_ms"))
+        actual_entry = float(_value(future[fill_index], "open")) * (
+            1.0 + direction * float(execution["entry_slippage_bps"]) / 10_000.0
+        )
+        tick = execution.get("price_tick")
+        if tick:
+            unit = Decimal(str(tick))
+            rounding = ROUND_CEILING if side == "LONG" else ROUND_FLOOR
+            actual_entry = float(
+                (Decimal(str(actual_entry)) / unit).to_integral_value(rounding=rounding) * unit
+            )
+
     risk = abs(actual_entry - stop)
     geometry_ok = (
         stop < actual_entry < target if side == "LONG" else target < actual_entry < stop
     )
     if risk <= 0 or not geometry_ok:
         return _result(
-            "INVALID_PLAN",
-            fill_time_ms=fill_time_ms,
+            "EXECUTION_REJECTED" if execution is not None else "INVALID_PLAN",
+            fill_time_ms=None if execution is not None else fill_time_ms,
             outcome_time_ms=int(_value(future[fill_index], "event_time_ms")),
             touch_time_ms=first_touch_time_ms,
             confirmation_time_ms=confirmation_time_ms,
@@ -231,6 +258,8 @@ def simulate_retest_plan(
 
     # Confirmed entry nằm ở close nên chỉ kiểm tra path từ nến kế tiếp.
     start_index = fill_index + 1 if bool(policy.require_retest_confirmation) else fill_index
+    if execution is not None:
+        start_index = fill_index
     for index in range(start_index, len(future)):
         bar = future[index]
         high = float(_value(bar, "high"))
@@ -264,7 +293,11 @@ def simulate_retest_plan(
         # Không có tick path: nếu cùng nến vừa chạm stop vừa chạm mức lời,
         # luôn xử lý stop trước để không tự tặng backtest một đường giá đẹp.
         if hit_stop:
-            stop_r = direction * (active_stop - actual_entry) / risk
+            stop_fill = active_stop
+            if execution is not None:
+                open_price = float(_value(bar, "open"))
+                stop_fill = min(active_stop, open_price) if side == "LONG" else max(active_stop, open_price)
+            stop_r = direction * (stop_fill - actual_entry) / risk
             total_r = realized_r + remaining * stop_r
             if break_even_armed:
                 status = "BREAKEVEN_AFTER_PARTIAL" if partial_taken else "BREAKEVEN"
@@ -272,6 +305,8 @@ def simulate_retest_plan(
                 status = "SL_AFTER_PARTIAL" if partial_taken else (
                     "SL_CONSERVATIVE" if hit_target else "SL"
                 )
+            if stop_fill != active_stop:
+                status = "SL_GAP_AFTER_PARTIAL" if partial_taken else "SL_GAP"
             return _result(
                 status,
                 plan_r_multiple=total_r,
@@ -287,7 +322,7 @@ def simulate_retest_plan(
                 mae_pct=mae_pct,
                 mfe_r=mfe_r,
                 mae_r=mae_r,
-                exit_price=active_stop,
+                exit_price=stop_fill,
                 current_price=close,
                 active_stop=active_stop,
                 break_even_armed=break_even_armed,
