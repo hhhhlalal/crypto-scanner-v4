@@ -1,9 +1,10 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.12 — shadow policy governance.** Alpha.11 bổ sung mô phỏng
-execution từ snapshot; Alpha.12 kiểm định champion/challenger trên setup mới
-và rollback registry shadow. Xem [Alpha.11](CHANGELOG_V4_ALPHA11.md) và
-[hướng dẫn Alpha.12](CHANGELOG_V4_ALPHA12.md) để chạy CLI và hiểu các gate.
+**Hiện tại: Alpha.13 — fast feedback.** Ghi dự báo trước outcome, cập nhật nhãn
+fill sớm và chấm hiệu quả theo model trên cohort đã hết thời gian theo dõi.
+Chỉ số paper và mẫu setup bị loại được báo cáo riêng; model economic shadow
+phải vượt holdout paper riêng trước khi được thay thế. Xem
+[hướng dẫn Alpha.13](CHANGELOG_V4_ALPHA13.md) để nâng cấp và kiểm tra kết quả.
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc

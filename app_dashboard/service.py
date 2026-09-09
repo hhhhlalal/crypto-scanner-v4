@@ -32,6 +32,7 @@ from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.regime_evaluation import load_latest_regime_evaluation
 from learning.execution_lab import load_latest_execution_lab
+from learning.feedback_evaluation import load_latest_feedback
 from learning.policy_governance import load_latest_policy_governance
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
@@ -172,6 +173,7 @@ class DashboardService:
                 "economic_shadow": self.economic_trainer.status(),
                 "outcome_factory": self.outcome_factory.status(),
                 "execution_lab": load_latest_execution_lab(self.store, self.learning_config.strategy_version),
+                "feedback": load_latest_feedback(self.store, self.learning_config.strategy_version),
                 "policy_governance": load_latest_policy_governance(self.store, self.learning_config.strategy_version),
                 "regime_evaluation": load_latest_regime_evaluation(
                     self.store,

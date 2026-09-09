@@ -229,6 +229,23 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">FAST FEEDBACK · ALPHA.13</p>
+            <h2>Dự báo và kết quả quan sát sau đó</h2>
+          </div>
+          <span id="feedback-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Setup paper đã ghi / đang chờ</span><strong id="feedback-paper">--</strong></div>
+          <div><span>Mẫu setup bị loại / đang chờ</span><strong id="feedback-rejected">--</strong></div>
+          <div><span>Dự báo chấm được / đã hết thời gian</span><strong id="feedback-coverage">--</strong></div>
+          <div><span>Model gần nhất · net R/setup paper</span><strong id="feedback-utility">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="feedback-note">Báo cáo theo từng model; dữ liệu thiếu chưa thể kết luận về hiệu quả.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">EXECUTION LAB · PAPER RESEARCH</p>
             <h2>Chi phí và khả năng khớp lệnh mô phỏng</h2>
           </div>

@@ -206,6 +206,11 @@ class ScoreResult:
     economic_model_run_id: Optional[str] = None
     economic_target_version: Optional[str] = None
     economic_prediction_mode: Optional[str] = None
+    economic_prediction_time_ms: Optional[int] = None
+    economic_model_trained_at_ms: Optional[int] = None
+    economic_feature_schema_hash: Optional[str] = None
+    feedback_eligible: bool = False
+    setup_rejection_reasons: List[str] = field(default_factory=list)
 
 
 def _clip(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -895,6 +900,18 @@ def finalize_setup_score(
     )
     score.setup_grade = "A" if strict_setup else ("B" if qualified_setup else "")
     score.actionable = bool(score.setup_grade)
+    # Audit the existing qualified gate without changing its decision.
+    score.setup_rejection_reasons = [] if score.actionable else [
+        name for name, passed in (
+            ("verdict", score.verdict in {"STRONG_BULLISH", "QUALIFIED_BULLISH", "STRONG_BEARISH", "QUALIFIED_BEARISH"}),
+            ("setup_score", score.setup_score >= LIQUIDITY.min_qualified_setup_score),
+            ("volume_direction", qualified_volume_direction_ok),
+            ("timeframe_alignment", score.volume_alignment_ratio >= VOLUME_FLOW.qualified_min_timeframe_alignment),
+            ("relative_volume", score.relative_volume >= VOLUME_FLOW.qualified_min_relative_volume),
+            ("taker_flow", qualified_taker_flow_ok),
+            ("funding_adjusted_rr", adjusted_rr1 >= LIQUIDITY.min_qualified_risk_reward),
+        ) if not passed
+    ]
     return score
 
 
