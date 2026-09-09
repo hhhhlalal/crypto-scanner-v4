@@ -33,6 +33,7 @@ from app_version import APP_VERSION
 from config import (
     ENTRY_POLICY_LAB,
     EXCHANGE,
+    EXECUTION_LAB,
     EXIT_POLICY_LAB,
     LEARNING,
     OUTCOME_FACTORY,
@@ -359,6 +360,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-backfill", action="store_true",
         help="Không ghi tag còn thiếu; report vẫn reconstruct từ feature snapshot",
     )
+    execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
+    execution.add_argument("--latest", action="store_true")
+    execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
+    sub.add_parser("policy-status", help="Xem champion/challenger trong registry shadow")
+    sub.add_parser("policy-evaluate", help="Đánh giá cặp outcome forward mới và tự rollback khi suy giảm")
+    register = sub.add_parser("policy-register", help="Đăng ký một candidate cố định để bắt đầu forward shadow")
+    register.add_argument("--lab", choices=("entry", "exit"), required=True)
+    register.add_argument("--candidate", required=True, help="Tên candidate từ entry-policy-lab hoặc policy-lab")
+    promote = sub.add_parser("policy-promote", help="Chuyển stage sau khi vượt toàn bộ gate; không có force")
+    promote.add_argument("--stage", choices=("canary", "champion", "complete"), required=True)
+    rollback = sub.add_parser("policy-rollback", help="Rollback registry shadow, giữ lịch sử và vị thế paper")
+    rollback.add_argument("--reason", required=True)
     train = sub.add_parser("train", help="Walk-forward train + promotion gate")
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
     train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
@@ -585,6 +598,36 @@ def main() -> None:
                     backfill=not args.no_backfill,
                 )
             )
+    elif args.command == "execution-lab":
+        from learning.execution_lab import ExecutionLab, load_latest_execution_lab
+
+        if args.limit < 1:
+            parser.error("--limit phải >= 1")
+        _print((load_latest_execution_lab(store, LEARNING.strategy_version) or {"status": "not_run"})
+               if args.latest else ExecutionLab(store).run(limit=args.limit))
+    elif args.command in {"policy-status", "policy-evaluate", "policy-register", "policy-promote", "policy-rollback"}:
+        from dataclasses import asdict
+        from learning.policy_governance import PolicyGovernance
+
+        governance = PolicyGovernance(store)
+        try:
+            if args.command == "policy-status":
+                report = governance.status()
+            elif args.command == "policy-evaluate":
+                report = governance.run()
+            elif args.command == "policy-register":
+                lab = EntryPolicyLab(store) if args.lab == "entry" else ExitPolicyLab(store)
+                selected = next((c for c in lab.candidates() if c.name == args.candidate), None)
+                if selected is None or not getattr(selected, "selection_eligible", True):
+                    parser.error("Candidate không tồn tại hoặc chỉ dùng làm upper bound")
+                report = governance.register(f"{args.lab}:{selected.name}", asdict(selected))
+            elif args.command == "policy-promote":
+                report = governance.promote(args.stage)
+            else:
+                report = governance.rollback(args.reason)
+        except ValueError as exc:
+            parser.error(str(exc))
+        _print(report)
     elif args.command == "train":
         from learning.trainer import AdaptiveTrainer
 

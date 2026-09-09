@@ -426,6 +426,30 @@ function renderOutcomeFactory(data) {
   );
 }
 
+function renderExecutionLab(data) {
+  const report = data.learning?.execution_lab;
+  const base = report?.scenarios?.conservative || {};
+  const stress = report?.scenarios?.stress || {};
+  setText("#execution-state", report?.status || "CHƯA CHẠY");
+  setText("#execution-coverage", `${integer(base.terminal || 0)} / ${integer(base.plans || 0)}`);
+  setText("#execution-base", number(base.average_utility_r_per_setup, 3));
+  setText("#execution-stress", number(stress.average_utility_r_per_setup, 3));
+  setText("#execution-missing", integer(base.missing_execution_data || 0));
+}
+
+function renderPolicyGovernance(data) {
+  const report = data.learning?.policy_governance;
+  const state = report?.state || {};
+  const evidence = report?.evidence || {};
+  setText("#governance-state", report?.status || "CHƯA KHỞI TẠO");
+  setText("#governance-champion", state.champion_id || "--");
+  setText("#governance-challenger", state.challenger_id || state.previous_id || "--");
+  setText("#governance-pairs", `${integer(evidence.matched_pairs || 0)} / ${integer(evidence.mature_pairs || 0)}`);
+  setText("#governance-gates", evidence.promotion_eligible ? "Đủ điều kiện review" : "Chưa đủ bằng chứng");
+  const latestEvent = report?.events?.[0];
+  setText("#governance-note", `Chỉ đổi policy shadow, không tác động vốn paper. Sự kiện gần nhất: ${latestEvent?.event_type || "--"}. Mỗi stage dùng setup mới; thiếu dữ liệu sẽ chặn promotion.`);
+}
+
 function renderRegimeEvaluation(data) {
   const report = data.learning?.regime_evaluation;
   if (!report) {
@@ -751,6 +775,8 @@ function render(data) {
   renderPerformance(data);
   renderOutcomeFactory(data);
   renderRegimeEvaluation(data);
+  renderExecutionLab(data);
+  renderPolicyGovernance(data);
   renderEntryPolicyLab(data);
   renderPolicyLab(data);
   renderAutomation(data);

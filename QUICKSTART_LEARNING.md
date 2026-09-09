@@ -1,5 +1,10 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.11–12: chạy `python learning_cli.py execution-lab`, sau đó
+`python learning_cli.py policy-status`. Luồng đăng ký challenger, canary và
+rollback nằm trong [CHANGELOG_V4_ALPHA12.md](CHANGELOG_V4_ALPHA12.md).
+Policy mới chỉ chạy trong registry shadow; chưa có thay đổi vốn paper.
+
 Module mặc định chạy ở chế độ `paper`: tự ghi dữ liệu, tạo candidate và chỉ
 thăng hạng model khi vượt các cổng kiểm định. Nó không đặt lệnh tiền thật.
 

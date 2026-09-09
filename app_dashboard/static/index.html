@@ -229,6 +229,40 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">EXECUTION LAB · PAPER RESEARCH</p>
+            <h2>Chi phí và khả năng khớp lệnh mô phỏng</h2>
+          </div>
+          <span id="execution-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Outcome có thể đánh giá / setup</span><strong id="execution-coverage">--</strong></div>
+          <div><span>Conservative · utility R/setup</span><strong id="execution-base">--</strong></div>
+          <div><span>Stress · utility R/setup</span><strong id="execution-stress">--</strong></div>
+          <div><span>Thiếu snapshot execution</span><strong id="execution-missing">--</strong></div>
+        </div>
+        <footer class="panel-footer">Depth tại signal chỉ là proxy; latency theo nến và funding là giả định. Hai scenario có thể khác coverage. Kết quả không ghi đè PnL paper.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
+            <p class="eyebrow">CHAMPION / CHALLENGER · SHADOW ONLY</p>
+            <h2>Kiểm định policy và rollback</h2>
+          </div>
+          <span id="governance-state" class="quiet-pill">Chưa khởi tạo</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Champion shadow</span><strong id="governance-champion">--</strong></div>
+          <div><span>Challenger / baseline đối chứng</span><strong id="governance-challenger">--</strong></div>
+          <div><span>Cặp hợp lệ / cặp đã hết horizon</span><strong id="governance-pairs">--</strong></div>
+          <div><span>Promotion gate</span><strong id="governance-gates">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="governance-note">Forward shadow → canary 10% → champion shadow. Lịch sử policy và rollback được lưu riêng.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">OUTCOME FACTORY · RESEARCH ONLY</p>
             <h2>Tăng tốc dữ liệu theo batch, không chặn scanner</h2>
           </div>

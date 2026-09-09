@@ -232,7 +232,7 @@ td small { display: block; margin-top: 0.15rem; color: var(--muted); font-size: 
 .policy-lab-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line-soft); }
 .policy-lab-grid > div { min-height: 78px; padding: 0.8rem 1rem; background: var(--surface); }
 .policy-lab-grid span { display: block; color: var(--muted); font-size: 0.74rem; }
-.policy-lab-grid strong { display: block; margin-top: 0.35rem; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.policy-lab-grid strong { display: block; margin-top: 0.35rem; font-size: 0.9rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .event-list { display: grid; gap: 0; max-height: 310px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .event-list li { position: relative; padding: 0.72rem 1rem 0.72rem 2rem; border-bottom: 1px solid var(--line-soft); }
