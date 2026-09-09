@@ -360,6 +360,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-backfill", action="store_true",
         help="Không ghi tag còn thiếu; report vẫn reconstruct từ feature snapshot",
     )
+    sub.add_parser("feedback-update", help="Resolve một batch nhãn đã quan sát và cập nhật báo cáo Alpha.13")
+    sub.add_parser("feedback-status", help="Đọc báo cáo feedback đã cache; không chạy worker")
+    sub.add_parser("economic-forward-report", help="Chấm dự báo đã ghi trước outcome; không backfill dự báo")
     execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
     execution.add_argument("--latest", action="store_true")
     execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
@@ -598,6 +601,17 @@ def main() -> None:
                     backfill=not args.no_backfill,
                 )
             )
+    elif args.command in {"feedback-update", "feedback-status", "economic-forward-report"}:
+        from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
+
+        if args.command == "feedback-status":
+            _print(load_latest_feedback(store, LEARNING.strategy_version) or {"status": "not_run"})
+        else:
+            if args.command == "feedback-update":
+                from learning.feedback import FeedbackEngine
+
+                FeedbackEngine(store).resolve()
+            _print(FeedbackEvaluator(store).run())
     elif args.command == "execution-lab":
         from learning.execution_lab import ExecutionLab, load_latest_execution_lab
 

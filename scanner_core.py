@@ -407,6 +407,7 @@ class ScannerCore:
                     log.debug(f"[{score.symbol}] Không lưu được liquidity snapshot: {exc}")
             finalized_score = finalize_setup_score(score, liquidity, taker_flows.get(score.symbol))
             finalized_score = self.economic_predictor.annotate(finalized_score)
+            finalized_score.feedback_eligible = True
             if finalized_score.actionable:
                 finalized.append(finalized_score)
 
@@ -424,6 +425,10 @@ class ScannerCore:
             side_getter=lambda score: score.trade_plan.side,
         )
         grade_a = sum(score.setup_grade == "A" for score in selected)
+        selected_symbols = {score.symbol for score in selected}
+        for score in finalized:
+            if score.symbol not in selected_symbols:
+                score.setup_rejection_reasons = ["top_setups_cap"]
         grade_b = sum(score.setup_grade == "B" for score in selected)
         selected_long = sum(score.trade_plan.side == "LONG" for score in selected)
         selected_short = sum(score.trade_plan.side == "SHORT" for score in selected)

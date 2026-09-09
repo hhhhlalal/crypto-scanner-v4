@@ -426,6 +426,21 @@ function renderOutcomeFactory(data) {
   );
 }
 
+function renderFeedback(data) {
+  const report = data.learning?.feedback;
+  const paper = report?.sources?.paper_forward;
+  const rejected = report?.sources?.rejected_shadow;
+  const latest = Object.entries(paper?.models || {}).sort((a, b) => b[1].latest_capture_ms - a[1].latest_capture_ms)[0];
+  const model = latest?.[1];
+  setText("#feedback-state", report ? (report.status === "no_data" ? "CHƯA CÓ DỮ LIỆU" : "PAPER") : "CHƯA CHẠY");
+  setText("#feedback-paper", paper ? `${integer(paper.window_predictions)} · chờ ${integer(paper.status_counts.pending || 0)}` : "--");
+  setText("#feedback-rejected", rejected ? `${integer(rejected.window_predictions)} · chờ ${integer(rejected.status_counts.pending || 0)}` : "--");
+  setText("#feedback-coverage", model ? `${integer(model.scored_forecasts)} / ${integer(model.mature)} (${percent(model.forecast_coverage * 100, 1)})` : "--");
+  setText("#feedback-utility", model ? number(model.utility.mean_observed_r, 3) : "--");
+  const timestamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
+  setText("#feedback-note", `Model gần nhất: ${latest?.[0] || "chưa có"}. Cập nhật: ${timestamp}. Chỉ chấm dự báo đã hết thời gian theo dõi; phản hồi sớm còn thiên lệch. Setup bị loại chỉ là mẫu mô phỏng riêng. Chạy feedback-update để làm mới báo cáo.`);
+}
+
 function renderExecutionLab(data) {
   const report = data.learning?.execution_lab;
   const base = report?.scenarios?.conservative || {};
@@ -775,6 +790,7 @@ function render(data) {
   renderPerformance(data);
   renderOutcomeFactory(data);
   renderRegimeEvaluation(data);
+  renderFeedback(data);
   renderExecutionLab(data);
   renderPolicyGovernance(data);
   renderEntryPolicyLab(data);

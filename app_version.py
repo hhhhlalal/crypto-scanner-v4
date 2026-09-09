@@ -1,3 +1,3 @@
 """Một nguồn phiên bản duy nhất để phát hiện chạy nhầm file cũ."""
 
-APP_VERSION = "4.0.0-alpha.12-shadow-policy-governance"
+APP_VERSION = "4.0.0-alpha.13-fast-feedback"

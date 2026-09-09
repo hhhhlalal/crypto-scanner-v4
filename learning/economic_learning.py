@@ -186,7 +186,9 @@ def _combine_terminal_outcomes(
     strategy_version: str,
     policy_version: str,
 ) -> pd.DataFrame:
-    historical = store.load_plan_outcomes(plan_policy_version=policy_version)
+    historical = store.load_plan_outcomes(
+        plan_policy_version=policy_version, strategy_version=strategy_version
+    )
     if not historical.empty:
         historical = historical.copy()
         if "sample_source" in historical.columns:
@@ -261,6 +263,7 @@ def build_economic_learning_frame(
         "side",
         "plan_status",
         "outcome_source",
+        "utility_provenance",
         "fill_label",
         "profit_label",
         "realized_utility_r",
@@ -305,6 +308,10 @@ def build_economic_learning_frame(
         base_features.update(context)
         filled = bool(row.get("filled"))
         net_r = _number(row.get("net_r")) if filled else 0.0
+        observed = _optional_number(row.get("observed_net_r"))
+        paper_observed = row.get("outcome_source") == "paper_tracker" and (not filled or observed is not None)
+        if paper_observed and filled:
+            net_r = observed
         records.append(
             {
                 "event_time_ms": int(row["event_time_ms"]),
@@ -319,6 +326,7 @@ def build_economic_learning_frame(
                 "profit_label": float(net_r > 0.0) if filled else np.nan,
                 # No-fill có utility bằng 0: không giả định có phí khớp lệnh.
                 "realized_utility_r": net_r,
+                "utility_provenance": "paper_tracker_observation" if paper_observed else "recomputed_cost_proxy",
                 "fill_weight": 1.0,
                 "profit_weight": float(np.clip(abs(net_r), 0.5, 2.0)),
                 "shadow_fill_probability": _optional_number(
@@ -512,6 +520,8 @@ class EconomicSetupTrainer:
         return train, calibration, test
 
     def status(self) -> Dict[str, Any]:
+        from learning.feedback_evaluation import load_latest_feedback
+
         frame = self.dataset()
         filled = int(frame["fill_label"].sum()) if len(frame) else 0
         span_days = 0.0
@@ -557,7 +567,11 @@ class EconomicSetupTrainer:
                 }
                 if len(frame) else {}
             ),
-            "forward_validation": self._forward_validation(frame),
+            "forward_validation": {**self._forward_validation(frame),
+                "evidence_kind": "legacy_pooled_snapshots_without_capture_provenance",
+                "promotion_evidence": False},
+            "prospective_feedback": load_latest_feedback(
+                self.store, self.learning.strategy_version, self.lifecycle.policy_version),
             "active_shadow": (
                 {
                     "run_id": active_meta.get("run_id"),
@@ -723,29 +737,50 @@ class EconomicSetupTrainer:
             },
         }
 
+    def _evaluate_sources(self, fill_booster, profit_booster, metadata, test):
+        reports = {}
+        for source in sorted({"paper_tracker", "historical_replay"} | set(test["outcome_source"].unique())):
+            cohort = test.loc[test["outcome_source"] == source]
+            raw_count = len(cohort)
+            if source == "paper_tracker":
+                cohort = cohort.loc[cohort["utility_provenance"] == "paper_tracker_observation"] if "utility_provenance" in cohort else cohort.iloc[:0]
+            filled = cohort.loc[cohort["fill_label"] == 1]
+            span = (cohort["event_time_ms"].max()-cohort["event_time_ms"].min())/86_400_000 if len(cohort) else 0.0
+            classes = (cohort["fill_label"].nunique() >= 2 and filled["profit_label"].nunique() >= 2)
+            eligible = (source == "paper_tracker" and classes
+                and len(cohort) >= self.config.min_paper_holdout_samples
+                and len(filled) >= self.config.min_paper_holdout_filled
+                and span >= self.config.min_paper_holdout_days)
+            reports[source] = {"source": source, "evaluation_kind": "chronological_holdout_replay",
+                "samples": len(cohort), "filled_samples": len(filled), "span_days": float(span),
+                "excluded_missing_observed_utility": raw_count-len(cohort),
+                "eligible_for_shadow_gate": bool(eligible),
+                "status": "ok" if classes else "insufficient_classes",
+                "metrics": self._evaluate_pair(fill_booster, profit_booster, metadata, cohort) if classes else None}
+        return reports
+
     def _evaluate_incumbent(self, test: pd.DataFrame) -> Optional[Dict[str, Any]]:
         fill_path = str(self.config.active_fill_model_path)
         profit_path = str(self.config.active_profit_model_path)
         metadata = EconomicSetupPredictor.load_pair_metadata(fill_path, profit_path)
-        if not metadata or not os.path.exists(fill_path) or not os.path.exists(profit_path):
+        if not os.path.exists(fill_path) and not os.path.exists(profit_path):
             return None
-        if list(metadata.get("feature_order") or []) != self.feature_order:
-            return None
-        if metadata.get("target_version") != self.config.target_version:
-            return None
+        if (not metadata or list(metadata.get("feature_order") or []) != self.feature_order
+                or metadata.get("target_version") != self.config.target_version
+                or metadata.get("strategy_version") != self.learning.strategy_version
+                or metadata.get("plan_policy_version") != self.lifecycle.policy_version
+                or (metadata.get("evaluation_window") or {}).get("test_start_ms") is None
+                or metadata["evaluation_window"]["test_start_ms"] > int(test["event_time_ms"].min())):
+            return {"status": "unavailable_comparable_incumbent"}
         try:
             from learning.trainer import AdaptiveTrainer
 
             lgb, *_ = AdaptiveTrainer._imports()
-            return self._evaluate_pair(
-                lgb.Booster(model_file=fill_path),
-                lgb.Booster(model_file=profit_path),
-                metadata,
-                test,
-            )
+            fill_model, profit_model = lgb.Booster(model_file=fill_path), lgb.Booster(model_file=profit_path)
+            return {"by_source": self._evaluate_sources(fill_model, profit_model, metadata, test)}
         except Exception as exc:
             log.warning(f"Không đánh giá được economic shadow incumbent: {exc}")
-            return None
+            return {"status": "unavailable_comparable_incumbent"}
 
     def _promotion_decision(
         self,
@@ -759,6 +794,15 @@ class EconomicSetupTrainer:
             return False, "economic_shadow_disabled"
         if self.learning.mode == "live":
             return False, "blocked_in_live_mode"
+        paper = (candidate.get("by_source") or {}).get("paper_tracker") or {}
+        if not paper.get("eligible_for_shadow_gate") or not paper.get("metrics"):
+            return False, "insufficient_paper_holdout_evidence"
+        candidate = paper["metrics"]
+        if incumbent is not None:
+            incumbent_paper = (incumbent.get("by_source") or {}).get("paper_tracker") or {}
+            if not incumbent_paper.get("eligible_for_shadow_gate") or not incumbent_paper.get("metrics"):
+                return False, "unavailable_comparable_paper_incumbent"
+            incumbent = incumbent_paper["metrics"]
         fill = candidate["probability"]["fill"]
         profit = candidate["probability"]["profit_given_fill"]
         selected = candidate["economic"]["selected"]
@@ -927,6 +971,8 @@ class EconomicSetupTrainer:
         candidate_metrics = self._evaluate_pair(
             fill_booster, profit_booster, metadata, test
         )
+        candidate_metrics["evaluation_kind"] = "mixed_source_replay_diagnostics_only"
+        candidate_metrics["by_source"] = self._evaluate_sources(fill_booster, profit_booster, metadata, test)
         incumbent_metrics = self._evaluate_incumbent(test)
         promote_requested = (
             self.config.auto_promote_shadow if promote is None else bool(promote)
@@ -1050,7 +1096,7 @@ class EconomicSetupTrainer:
         return self.train()
 
     def backtest_active(self) -> Dict[str, Any]:
-        """Đánh giá active shadow trên holdout gốc cộng outcome forward mới."""
+        """Replay active shadow on the holdout; captured forecasts have a separate report."""
         fill_path = str(self.config.active_fill_model_path)
         profit_path = str(self.config.active_profit_model_path)
         metadata = EconomicSetupPredictor.load_pair_metadata(fill_path, profit_path)
@@ -1091,12 +1137,10 @@ class EconomicSetupTrainer:
             from learning.trainer import AdaptiveTrainer
 
             lgb, *_ = AdaptiveTrainer._imports()
-            report = self._evaluate_pair(
-                lgb.Booster(model_file=fill_path),
-                lgb.Booster(model_file=profit_path),
-                metadata,
-                frame,
-            )
+            fill_model, profit_model = lgb.Booster(model_file=fill_path), lgb.Booster(model_file=profit_path)
+            report = self._evaluate_pair(fill_model, profit_model, metadata, frame)
+            report["evaluation_kind"] = "mixed_source_replay_diagnostics_only"
+            report["by_source"] = self._evaluate_sources(fill_model, profit_model, metadata, frame)
         except Exception as exc:
             return {
                 "status": "error",
@@ -1168,6 +1212,8 @@ class EconomicSetupPredictor:
             "plan_policy_version",
             "calibration",
             "training_economics",
+            "trained_at_ms",
+            "evaluation_window",
         )
         if any(fill.get(name) != profit.get(name) for name in identity_fields):
             return {}
@@ -1239,6 +1285,11 @@ class EconomicSetupPredictor:
 
     def annotate(self, score: Any) -> Any:
         """Gắn dự đoán shadow và bảo toàn mọi trường quyết định hiện hữu."""
+        for field in ("economic_fill_probability", "economic_profit_probability",
+                      "economic_expected_net_r", "economic_model_run_id", "economic_target_version",
+                      "economic_prediction_mode", "economic_prediction_time_ms",
+                      "economic_model_trained_at_ms", "economic_feature_schema_hash"):
+            setattr(score, field, None)
         if not self.is_ready or getattr(score, "trade_plan", None) is None:
             return score
         actionable_before = getattr(score, "actionable", None)
@@ -1264,6 +1315,9 @@ class EconomicSetupPredictor:
                 self.metadata.get("target_version") or self.config.target_version
             )
             score.economic_prediction_mode = "shadow"
+            score.economic_prediction_time_ms = int(time.time() * 1000)
+            score.economic_model_trained_at_ms = self.metadata.get("trained_at_ms")
+            score.economic_feature_schema_hash = self.metadata.get("feature_schema_hash")
         except Exception as exc:
             log.warning(f"Economic shadow inference thất bại: {exc}")
         finally:

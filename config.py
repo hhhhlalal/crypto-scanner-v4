@@ -13,6 +13,7 @@ Toàn bộ giá trị có thể override qua biến môi trường (.env) mà kh
 sửa code -> tách biệt config khỏi logic, đúng chuẩn 12-factor app.
 """
 import os
+import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -1219,6 +1220,9 @@ class EconomicLearningConfig:
     min_oos_selected: int = max(
         10, int(os.getenv("ECONOMIC_MIN_OOS_SELECTED", "20"))
     )
+    min_paper_holdout_samples: int = int(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_SAMPLES", "60"))
+    min_paper_holdout_filled: int = int(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_FILLED", "20"))
+    min_paper_holdout_days: float = float(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_DAYS", "7"))
     min_oos_profit_factor: float = float(
         os.getenv("ECONOMIC_MIN_OOS_PROFIT_FACTOR", "1.05")
     )
@@ -1256,6 +1260,10 @@ class EconomicLearningConfig:
             raise ValueError("Các ngưỡng xác suất/coverage economic phải nằm trong [0, 1]")
         if self.min_oos_coverage > self.max_oos_coverage:
             raise ValueError("ECONOMIC_MIN_OOS_COVERAGE không được lớn hơn MAX")
+        if (not 10 <= self.min_paper_holdout_filled <= self.min_paper_holdout_samples
+                or self.min_paper_holdout_samples < 30
+                or not math.isfinite(self.min_paper_holdout_days) or self.min_paper_holdout_days < 1):
+            raise ValueError("Invalid paper holdout evidence thresholds")
 
 
 # =============================================================================
@@ -1563,6 +1571,39 @@ class PolicyGovernanceConfig:
 
 
 # =============================================================================
+# ALPHA.13 — CAUSAL FEEDBACK, BOUNDED SHADOW OBSERVATIONS
+# =============================================================================
+@dataclass(frozen=True)
+class FeedbackConfig:
+    enabled: bool = os.getenv("FEEDBACK_ENABLED", "true").lower() == "true"
+    max_capture_per_cycle: int = int(os.getenv("FEEDBACK_MAX_CAPTURE", "50"))
+    max_rejected_per_cycle: int = int(os.getenv("FEEDBACK_MAX_REJECTED", "3"))
+    max_active_rejected: int = int(os.getenv("FEEDBACK_MAX_ACTIVE_REJECTED", "100"))
+    resolve_batch_size: int = int(os.getenv("FEEDBACK_RESOLVE_BATCH", "100"))
+    rejected_resolve_batch: int = int(os.getenv("FEEDBACK_REJECTED_RESOLVE_BATCH", "20"))
+    max_runtime_seconds: float = float(os.getenv("FEEDBACK_MAX_RUNTIME_SECONDS", "1.5"))
+    min_poll_seconds: int = int(os.getenv("FEEDBACK_MIN_POLL_SECONDS", "60"))
+    gap_grace_hours: int = int(os.getenv("FEEDBACK_GAP_GRACE_HOURS", "24"))
+    stats_batch_size: int = int(os.getenv("FEEDBACK_STATS_BATCH", "500"))
+    report_max_predictions: int = int(os.getenv("FEEDBACK_REPORT_MAX_PREDICTIONS", "2000"))
+    min_report_labels: int = int(os.getenv("FEEDBACK_MIN_REPORT_LABELS", "30"))
+
+    def validate(self) -> None:
+        for name in ("max_capture_per_cycle", "max_active_rejected", "resolve_batch_size",
+                     "rejected_resolve_batch", "stats_batch_size", "report_max_predictions",
+                     "min_report_labels"):
+            if not 1 <= getattr(self, name) <= 5000:
+                raise ValueError(f"Invalid feedback budget {name}")
+        if (not 0 <= self.max_rejected_per_cycle <= min(20, self.max_capture_per_cycle)
+                or self.resolve_batch_size < 2
+                or not math.isfinite(self.max_runtime_seconds)
+                or not 0 < self.max_runtime_seconds <= 30
+                or not 1 <= self.min_poll_seconds <= 3600
+                or not 1 <= self.gap_grace_hours <= 168):
+            raise ValueError("Invalid feedback runtime/gap budget")
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -1590,6 +1631,7 @@ OUTCOME_FACTORY = OutcomeFactoryConfig()
 REGIME_EVALUATION = RegimeEvaluationConfig()
 EXECUTION_LAB = ExecutionLabConfig()
 POLICY_GOVERNANCE = PolicyGovernanceConfig()
+FEEDBACK = FeedbackConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1603,6 +1645,7 @@ OUTCOME_FACTORY.validate()
 REGIME_EVALUATION.validate()
 EXECUTION_LAB.validate()
 POLICY_GOVERNANCE.validate()
+FEEDBACK.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

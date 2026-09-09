@@ -19,6 +19,8 @@ from learning.backtest import CostModel, evaluate_retest_plans
 from learning.entry_policy_lab import EntryPolicyLab
 from learning.exit_policy_lab import ExitPolicyLab
 from learning.execution_lab import ExecutionLab
+from learning.feedback import FeedbackEngine
+from learning.feedback_evaluation import FeedbackEvaluator
 from learning.policy_governance import PolicyGovernance
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
@@ -60,6 +62,8 @@ class AdaptiveLearningCoordinator:
             self.store, config, TRADE_LIFECYCLE, REGIME_EVALUATION, OUTCOME_FACTORY
         )
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
+        self.feedback = FeedbackEngine(self.store, config)
+        self.feedback_evaluator = FeedbackEvaluator(self.store, config)
         self.training_scheduler = DailyTrainingScheduler(
             self.store, self.maintenance, config
         )
@@ -120,11 +124,26 @@ class AdaptiveLearningCoordinator:
             timeframe=PAPER_TRACKER.timeframe,
             universe=universe,
         )
+        feedback_result = {}
+        try:
+            feedback_result["capture"] = self.feedback.capture(
+                scores=scores, ta_by_symbol=ta_by_symbol, registration=paper_registration,
+                selected_symbols=[score.symbol for score in (trade_setups or [])],
+                exchange=EXCHANGE.exchange_id,
+            )
+        except Exception as exc:
+            log.exception("Feedback capture lỗi: %s", exc)
+            feedback_result["capture"] = {"status": "error", "reason": type(exc).__name__}
         paper_bar_sync = self.paper_tracker.sync_active_bars(
             exchange=EXCHANGE.exchange_id,
             universe=universe,
         )
         paper_update = self.paper_tracker.update_active()
+        try:
+            feedback_result["resolution"] = self.feedback.resolve()
+        except Exception as exc:
+            log.exception("Feedback resolution lỗi: %s", exc)
+            feedback_result["resolution"] = {"status": "error", "reason": type(exc).__name__}
         # Giá intrabar/live chỉ dành cho bảng quan sát; lưu ở cột riêng để
         # không thể vô tình kích hoạt TP/SL hoặc đi vào feature training.
         paper_live_marks = self.paper_tracker.refresh_live_marks(universe)
@@ -139,6 +158,7 @@ class AdaptiveLearningCoordinator:
             "new_bars": bars,
             "new_or_updated_samples": samples,
             "labels": resolution,
+            "feedback": feedback_result,
             "paper_tracker": {
                 "registration": paper_registration,
                 "bar_sync": paper_bar_sync,
@@ -168,6 +188,12 @@ class AdaptiveLearningCoordinator:
                 "work_performed": False,
             }
         result = self.trainer.maybe_train()
+        try:
+            result["feedback_worker"] = self.feedback.resolve()
+            result["economic_forward_report"] = self.feedback_evaluator.run()
+        except Exception as exc:
+            log.exception("Feedback daily report lỗi: %s", exc)
+            result["economic_forward_report"] = {"status": "error", "reason": type(exc).__name__}
         result["outcome_factory"] = factory_result
         if result.get("promoted") and self.scorer is not None:
             reloaded = bool(self.scorer.ml.reload())

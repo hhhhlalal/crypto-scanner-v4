@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.12-shadow-policy-governance
+Crypto Scanner 4.0.0-alpha.13-fast-feedback
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

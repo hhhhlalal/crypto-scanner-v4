@@ -1,5 +1,18 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.13: giữ scanner chạy bằng `python main.py`, sau đó chạy:
+
+```powershell
+python learning_cli.py feedback-update
+python learning_cli.py feedback-status
+python learning_cli.py economic-forward-report
+```
+
+Snapshot chỉ bắt đầu từ các setup mới sau nâng cấp. `no_data` hoặc thiếu
+dự báo model ban đầu là bình thường; không có backfill thành bằng chứng forward.
+Xem [CHANGELOG_V4_ALPHA13.md](CHANGELOG_V4_ALPHA13.md) để đọc tỷ lệ bao phủ,
+nhãn còn chờ và điều kiện kiểm tra trước phiên bản tiếp theo.
+
 Alpha.11–12: chạy `python learning_cli.py execution-lab`, sau đó
 `python learning_cli.py policy-status`. Luồng đăng ký challenger, canary và
 rollback nằm trong [CHANGELOG_V4_ALPHA12.md](CHANGELOG_V4_ALPHA12.md).
@@ -43,9 +56,9 @@ python learning_cli.py -h
 ```
 
 Hai lệnh version phải trả về
-`Crypto Scanner 4.0.0-alpha.10-regime-aware-evaluation`, và phần help phải có
+`Crypto Scanner 4.0.0-alpha.13-fast-feedback`, và phần help phải có
 `paper-board`, `paper-account`, `policy-lab`, `economic-status`,
-`regime-evaluation` cùng `training-jobs`. Nếu không, đó là dấu hiệu đang chạy
+`regime-evaluation`, `feedback-update`, `economic-forward-report` cùng `training-jobs`. Nếu không, đó là dấu hiệu đang chạy
 file cũ hoặc đang đứng nhầm thư mục.
 
 Nếu nâng cấp từ bản cũ và đã có `.env`, không chép đè file chứa topic/key;

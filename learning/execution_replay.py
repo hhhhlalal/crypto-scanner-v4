@@ -139,6 +139,23 @@ def load_paths(store: Any, plans: List[Dict[str, Any]], now_ms: int) -> Dict[str
     return paths
 
 
+def closed_bar_prefix(bars, start, interval, horizon, now_ms):
+    """Return the contiguous valid closed-bar prefix and expected length."""
+    expected_count = min(horizon, max(0, (now_ms - start) // interval))
+    by_time = {int(bar["event_time_ms"]): bar for bar in bars}
+    future = []
+    for index in range(expected_count):
+        bar = by_time.get(start + index * interval)
+        if bar is None:
+            break
+        values = [finite(bar.get(key)) for key in ("open", "high", "low", "close")]
+        if (any(v is None or v <= 0 for v in values)
+                or not values[2] <= min(values[0], values[3]) <= max(values[0], values[3]) <= values[1]):
+            break
+        future.append(bar)
+    return future, expected_count
+
+
 def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
                      scenario: ExecutionScenario, *, now_ms: int) -> Dict[str, Any]:
     """Independent simulated outcome in fixed planned-risk units.
@@ -157,18 +174,7 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     }
     if not 1 <= horizon <= 512:
         return {**result, "plan_status": "INVALID_HORIZON"}
-    expected_count = min(horizon, max(0, (now_ms - start) // interval))
-    by_time = {int(bar["event_time_ms"]): bar for bar in bars}
-    future = []
-    for index in range(expected_count):
-        bar = by_time.get(start + index * interval)
-        if bar is None:
-            break
-        values = [finite(bar.get(key)) for key in ("open", "high", "low", "close")]
-        if (any(v is None or v <= 0 for v in values)
-                or not values[2] <= min(values[0], values[3]) <= max(values[0], values[3]) <= values[1]):
-            break
-        future.append(bar)
+    future, expected_count = closed_bar_prefix(bars, start, interval, horizon, now_ms)
     complete = len(future) == horizon
     clean_policy = policy_snapshot(policy)
     row = {key: plan.get(key) for key in ("side", "entry_low", "entry_high", "stop_loss", "take_profit_1")}

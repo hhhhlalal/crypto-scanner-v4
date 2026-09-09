@@ -1762,6 +1762,7 @@ class LearningStore:
                        planned_entry AS entry_price, stop_loss, take_profit_1,
                        take_profit_2, setup_score, setup_grade, 1 AS actionable,
                        status AS plan_status, gross_r AS plan_r_multiple,
+                       net_r AS observed_net_r,
                        fill_time_ms, actual_entry_price, entry_touch_time_ms,
                        confirmation_time_ms, partial_time_ms, wait_bars,
                        holding_bars, mfe_r, mae_r, exit_time_ms AS outcome_time_ms,
