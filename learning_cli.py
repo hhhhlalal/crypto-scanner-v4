@@ -363,6 +363,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("feedback-update", help="Resolve một batch nhãn đã quan sát và cập nhật báo cáo Alpha.13")
     sub.add_parser("feedback-status", help="Đọc báo cáo feedback đã cache; không chạy worker")
     sub.add_parser("economic-forward-report", help="Chấm dự báo đã ghi trước outcome; không backfill dự báo")
+    sub.add_parser("drift-report", help="Alpha.15: cập nhật drift cùng model bằng paper đã trưởng thành; không train")
+    sub.add_parser("drift-status", help="Đọc báo cáo drift đã cache và trạng thái refresh")
     execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
     execution.add_argument("--latest", action="store_true")
     execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
@@ -601,6 +603,11 @@ def main() -> None:
                     backfill=not args.no_backfill,
                 )
             )
+    elif args.command in {"drift-report", "drift-status"}:
+        from learning.economic_drift import EconomicDriftMonitor, load_latest_drift
+
+        _print((load_latest_drift(store, LEARNING.strategy_version) or {"status": "not_run"})
+               if args.command == "drift-status" else EconomicDriftMonitor(store).run())
     elif args.command in {"feedback-update", "feedback-status", "economic-forward-report"}:
         from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
 

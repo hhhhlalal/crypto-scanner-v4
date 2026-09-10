@@ -1617,6 +1617,44 @@ class FeedbackConfig:
 
 
 # =============================================================================
+# ALPHA.15 — DRIFT AND CONTROLLED SHADOW REFRESH
+# =============================================================================
+@dataclass(frozen=True)
+class DriftConfig:
+    enabled: bool = os.getenv("DRIFT_ENABLED", "true").lower() == "true"
+    auto_refresh: bool = os.getenv("DRIFT_AUTO_REFRESH", "true").lower() == "true"
+    window_predictions: int = int(os.getenv("DRIFT_WINDOW_PREDICTIONS", "120"))
+    min_samples: int = int(os.getenv("DRIFT_MIN_SAMPLES", "60"))
+    min_filled: int = int(os.getenv("DRIFT_MIN_FILLED", "20"))
+    min_signal_times: int = int(os.getenv("DRIFT_MIN_SIGNAL_TIMES", "20"))
+    min_signal_days: int = int(os.getenv("DRIFT_MIN_SIGNAL_DAYS", "3"))
+    max_age_hours: int = int(os.getenv("DRIFT_MAX_AGE_HOURS", "72"))
+    feature_ks_threshold: float = float(os.getenv("DRIFT_FEATURE_KS_THRESHOLD", "0.25"))
+    mae_increase_r: float = float(os.getenv("DRIFT_MAE_INCREASE_R", "0.25"))
+    mae_relative_increase: float = float(os.getenv("DRIFT_MAE_RELATIVE_INCREASE", "0.25"))
+    brier_increase: float = float(os.getenv("DRIFT_BRIER_INCREASE", "0.05"))
+    confirmations: int = int(os.getenv("DRIFT_CONFIRMATIONS", "2"))
+    min_new_labels: int = int(os.getenv("DRIFT_MIN_NEW_LABELS", "30"))
+    refresh_cooldown_hours: int = int(os.getenv("DRIFT_REFRESH_COOLDOWN_HOURS", "24"))
+
+    def validate(self) -> None:
+        if (not 30 <= self.min_samples <= self.window_predictions <= 2000
+                or not 10 <= self.min_filled <= self.min_samples
+                or not 5 <= self.min_signal_times <= self.min_samples
+                or not 2 <= self.min_signal_days <= 30
+                or not 1 <= self.max_age_hours <= 168
+                or not 2 <= self.confirmations <= 5
+                or not 30 <= self.min_new_labels <= self.window_predictions
+                or not 24 <= self.refresh_cooldown_hours <= 720):
+            raise ValueError("Invalid drift sample, freshness or refresh budget")
+        if (not 0.1 <= self.feature_ks_threshold <= 1
+                or not 0.01 <= self.brier_increase <= 1
+                or not all(math.isfinite(v) and 0 < v <= 10 for v in
+                           (self.mae_increase_r, self.mae_relative_increase))):
+            raise ValueError("Invalid drift diagnostic thresholds")
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -1645,6 +1683,7 @@ REGIME_EVALUATION = RegimeEvaluationConfig()
 EXECUTION_LAB = ExecutionLabConfig()
 POLICY_GOVERNANCE = PolicyGovernanceConfig()
 FEEDBACK = FeedbackConfig()
+DRIFT = DriftConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
@@ -1659,6 +1698,7 @@ REGIME_EVALUATION.validate()
 EXECUTION_LAB.validate()
 POLICY_GOVERNANCE.validate()
 FEEDBACK.validate()
+DRIFT.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()
 ENTRY_POLICY_LAB.validate()

@@ -427,6 +427,7 @@ function renderOutcomeFactory(data) {
 }
 
 function renderFeedback(data) {
+  renderDrift(data);
   const report = data.learning?.feedback;
   const paper = report?.sources?.paper_forward;
   const rejected = report?.sources?.rejected_shadow;
@@ -441,6 +442,30 @@ function renderFeedback(data) {
   setText("#payoff-band", model?.payoff?.interval_samples ? `${percent(model.payoff.interval_coverage * 100, 1)} · ${integer(model.payoff.interval_samples)} mẫu` : "Chưa đủ dữ liệu");
   const timestamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
   setText("#feedback-note", `Model gần nhất: ${latest?.[0] || "chưa có"}. Cập nhật: ${timestamp}. Chỉ chấm dự báo đã hết thời gian theo dõi; phản hồi sớm còn thiên lệch. Setup bị loại chỉ là mẫu mô phỏng riêng. Chạy feedback-update để làm mới báo cáo.`);
+}
+
+function renderDrift(data) {
+  const report = data.learning?.economic_shadow?.drift;
+  const activeRun = data.learning?.economic_shadow?.active_shadow?.run_id;
+  const current = report && report.model_run_id === activeRun;
+  const states = {stable: "CHƯA THẤY SUY GIẢM", drift_watch: "ĐANG THEO DÕI", drift_confirmed: "SAI SỐ TĂNG",
+    input_shift: "ĐẦU VÀO THAY ĐỔI",
+    insufficient_evidence: "CHƯA ĐỦ DỮ LIỆU", no_compatible_active_model: "CHƯA CÓ MODEL", disabled: "ĐÃ TẮT"};
+  setText("#drift-state", current ? states[report.status] || report.status : report ? "ĐỢI CẬP NHẬT" : "CHƯA CHẠY");
+  setText("#drift-samples", current ? `${integer(report.reference?.scored || 0)} / ${integer(report.recent?.scored || 0)}` : "--");
+  setText("#drift-mae", current ? `${number(report.reference?.utility_mae_r, 3)} / ${number(report.recent?.utility_mae_r, 3)}` : "--");
+  setText("#drift-features", current ? integer(report.shifted_features?.length || 0) : "--");
+  setText("#drift-confirmations", current ? `${integer(report.confirmations || 0)} / ${integer(report.required_confirmations || 2)}` : "--");
+  setText("#drift-labels", current ? `${integer(report.adaptation?.new_mature_paper_labels || 0)} / ${integer(report.adaptation?.minimum_new_labels || 30)}` : "--");
+  const attempt = report?.adaptation?.latest_attempt;
+  const attempts = {trained: "Đã huấn luyện", running: "Đã nhận xử lý", skipped: "Chưa qua điều kiện", failed: "Gặp lỗi"};
+  setText("#drift-attempt", attempt ? attempts[attempt.status] || attempt.status : "Chưa có");
+  const reasons = {auto_refresh_disabled: "Huấn luyện sớm đang tắt.", drift_not_confirmed: "Chưa đủ bằng chứng để học sớm.",
+    refresh_cooldown: "Đang chờ hết thời gian nghỉ giữa các lần huấn luyện.",
+    not_enough_new_mature_paper_labels: "Đợi thêm kết quả paper mới.", evidence_already_attempted: "Nhóm dữ liệu này đã được xử lý.",
+    ready_for_gated_shadow_refresh: "Đủ điều kiện đề nghị học sớm trong đợt bảo trì tiếp theo."};
+  const note = current ? reasons[report.adaptation?.reason] || "Đợi thêm dữ liệu hợp lệ." : "Chạy drift-report để cập nhật model hiện tại.";
+  setText("#drift-note", `${note} Model ${String(report?.model_run_id || "--").slice(0, 8)} · cập nhật ${report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--"}. Mọi lần thay model shadow vẫn phải qua kiểm định paper. Trạng thái ổn định chưa chứng minh có lợi nhuận.`);
 }
 
 function renderExecutionLab(data) {

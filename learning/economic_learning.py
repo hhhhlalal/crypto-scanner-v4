@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
+from config import DRIFT, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
 from learning.data_quality import timeframe_to_milliseconds
@@ -470,11 +470,13 @@ class EconomicSetupTrainer:
         learning_config: Any = LEARNING,
         economic_config: Any = ECONOMIC_LEARNING,
         lifecycle: Any = TRADE_LIFECYCLE,
+        drift_config: Any = DRIFT,
     ):
         self.store = store
         self.learning = learning_config
         self.config = economic_config
         self.lifecycle = lifecycle
+        self.drift_config = drift_config
         self.feature_order = list(ECONOMIC_FEATURE_ORDER)
         self.cost_model = CostModel(
             learning_config.fee_bps_per_side,
@@ -544,6 +546,7 @@ class EconomicSetupTrainer:
                 calibration.loc[calibration["event_time_ms"] >= boundary])
 
     def status(self) -> Dict[str, Any]:
+        from learning.economic_drift import load_latest_drift
         from learning.feedback_evaluation import load_latest_feedback
 
         frame = self.dataset()
@@ -596,6 +599,7 @@ class EconomicSetupTrainer:
                 "promotion_evidence": False},
             "prospective_feedback": load_latest_feedback(
                 self.store, self.learning.strategy_version, self.lifecycle.policy_version),
+            "drift": load_latest_drift(self.store, self.learning.strategy_version, self.lifecycle.policy_version),
             "payoff": {
                 "enabled_for_next_training": self.config.payoff_enabled,
                 "active_mode": (active_meta.get("payoff") or {}).get("mode", "legacy_global") if active_meta else "unavailable",
@@ -900,6 +904,7 @@ class EconomicSetupTrainer:
         *,
         force: bool = False,
         promote: Optional[bool] = None,
+        adaptation_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         frame = self.dataset()
         min_terminal = 80 if force else int(self.config.min_terminal_samples)
@@ -995,6 +1000,7 @@ class EconomicSetupTrainer:
         run_id = uuid.uuid4().hex
         metadata: Dict[str, Any] = {
             "run_id": run_id,
+            "adaptation": adaptation_context,
             "model_role": "economic_setup_shadow_two_stage",
             "safety": "shadow_only_no_filter_no_rerank_no_capital_effect",
             "target_version": self.config.target_version,
@@ -1072,6 +1078,7 @@ class EconomicSetupTrainer:
             log.info(f"Economic model {run_id} giữ ở candidate: {decision_reason}")
 
         metrics = {
+            "adaptation": adaptation_context,
             "candidate": candidate_metrics,
             "incumbent": incumbent_metrics,
             "split": {
@@ -1119,6 +1126,14 @@ class EconomicSetupTrainer:
         }
 
     def maybe_train(self) -> Dict[str, Any]:
+        from learning.economic_drift import EconomicDriftMonitor
+
+        try:
+            monitor = EconomicDriftMonitor(self.store, self.learning, self.config, self.lifecycle, self.drift_config)
+            drift = monitor.run()
+        except Exception as exc:
+            log.exception("Economic drift monitor lỗi: %s", exc)
+            drift = {"status": "error", "reason": type(exc).__name__, "adaptation": {"eligible": False}}
         if not self.config.enabled or self.config.mode == "disabled":
             return {"status": "skipped", "reason": "economic_shadow_disabled"}
         if not self.config.auto_train:
@@ -1138,19 +1153,46 @@ class EconomicSetupTrainer:
             or 0
         )
         if count - last_count < self.config.min_new_outcomes:
-            return {
+            skipped = {
                 "status": "skipped",
                 "reason": "not_enough_new_economic_outcomes",
                 "new_outcomes": count - last_count,
+                "drift_status": drift["status"], "adaptation": drift.get("adaptation"),
             }
+            if not drift.get("adaptation", {}).get("eligible"):
+                return skipped
+            attempt = monitor.claim_refresh(drift)
+            if not attempt:
+                return {**skipped, "reason": "drift_refresh_not_claimed"}
+            context = {"kind": "drift_refresh", "attempt_id": attempt,
+                       "source_model_run_id": drift["model_run_id"], "scope": drift["scope"],
+                       "evidence_id": drift["evidence_id"], "degraded_metrics": drift["degraded_metrics"]}
+            try:
+                # Same train minima, purged splits, calibration, paper holdout,
+                # incumbent and promotion gates. Never pass force=True here.
+                result = self.train(adaptation_context=context)
+            except Exception as exc:
+                log.exception("Economic drift refresh lỗi: %s", exc)
+                result = {"status": "error", "reason": type(exc).__name__}
+            monitor.finish_refresh(attempt, result)
+            try:
+                monitor.run()
+            except Exception as exc:
+                log.warning("Không cập nhật được drift sau refresh: %s", exc)
+            return {**result, "adaptation": context}
         last_at = int(
             self.store.get_metadata(
                 f"last_economic_training_at_ms:{self.metadata_suffix}"
             )
             or 0
         )
+        refresh_at = int(self.store.get_metadata(f"last_economic_refresh_attempt_at_ms:{self.registry_version}") or 0)
+        now = int(time.time() * 1000)
+        if refresh_at and now-refresh_at < max(24, self.drift_config.refresh_cooldown_hours,
+                                               self.config.retrain_interval_hours)*3_600_000:
+            return {"status": "skipped", "reason": "economic_refresh_cooldown"}
         if (
-            int(time.time() * 1000) - last_at
+            now - last_at
             < self.config.retrain_interval_hours * 3_600_000
         ):
             return {"status": "skipped", "reason": "economic_retrain_cooldown"}
@@ -1276,6 +1318,7 @@ class EconomicSetupPredictor:
             "trained_at_ms",
             "evaluation_window",
             "payoff",
+            "adaptation",
         )
         if any(fill.get(name) != profit.get(name) for name in identity_fields):
             return {}

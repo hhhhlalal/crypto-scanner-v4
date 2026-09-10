@@ -248,6 +248,25 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">DRIFT · CONTROLLED LEARNING</p>
+            <h2>Khi thị trường và sai số dự báo thay đổi</h2>
+          </div>
+          <span id="drift-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Mẫu chuẩn / mẫu mới đã chấm</span><strong id="drift-samples">--</strong></div>
+          <div><span>Sai số R · chuẩn / mới</span><strong id="drift-mae">--</strong></div>
+          <div><span>Đầu vào thay đổi phân phối</span><strong id="drift-features">--</strong></div>
+          <div><span>Xác nhận từ dữ liệu mới</span><strong id="drift-confirmations">--</strong></div>
+          <div><span>Nhãn paper mới / tối thiểu</span><strong id="drift-labels">--</strong></div>
+          <div><span>Lần huấn luyện sớm gần nhất</span><strong id="drift-attempt">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="drift-note">Đợi đủ dữ liệu cùng model để đánh giá và quyết định lịch học.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">EXECUTION LAB · PAPER RESEARCH</p>
             <h2>Chi phí và khả năng khớp lệnh mô phỏng</h2>
           </div>

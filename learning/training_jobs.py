@@ -142,10 +142,13 @@ class DailyTrainingScheduler:
         meta_status = str(meta.get("status") or "").lower() if isinstance(meta, dict) else ""
         factory = result.get("outcome_factory")
         factory_worked = bool(factory.get("work_performed")) if isinstance(factory, dict) else False
+        economic = result.get("economic_setup_shadow")
+        economic_worked = isinstance(economic, dict) and economic.get("status") == "trained_shadow"
         if (
             primary == "trained"
             or meta_status == "trained_candidate_only"
             or factory_worked
+            or economic_worked
         ):
             return "SUCCEEDED"
         return "SKIPPED"
