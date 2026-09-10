@@ -424,7 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("meta-status", help="Kiểm tra độ sẵn sàng của dataset meta-label")
     economic = sub.add_parser(
         "train-economic",
-        help="Train hai head P(fill)/P(lãi|fill) và chỉ promote vào shadow",
+        help="Train xác suất và payoff theo setup; chỉ promote vào shadow",
     )
     economic.add_argument(
         "--force", action="store_true",
@@ -440,7 +440,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser(
         "backtest-economic",
-        help="Backtest active economic shadow trên OOS + outcome forward mới",
+        help="Replay holdout của active economic shadow; tách paper/proxy và payoff baseline",
     )
     sub.add_parser(
         "paper-update",

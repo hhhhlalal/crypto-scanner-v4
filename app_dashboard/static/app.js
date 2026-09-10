@@ -209,7 +209,7 @@ function renderLearning(data) {
   setText(
     "#economic-note",
     activeShadow
-      ? `Run ${String(activeShadow.run_id || "--").slice(0, 8)} · target ${economic.target_version || "--"}. Chỉ ghi P(fill), P(lãi|fill), EV-R; chưa lọc/rerank setup.`
+      ? `Run ${String(activeShadow.run_id || "--").slice(0, 8)} · payoff ${economic.payoff?.active_mode || "legacy_global"}. P(fill), P(lãi|fill), EV-R chỉ dùng quan sát. Khoảng dự báo: ${economic.payoff?.interval?.status === "calibrated" ? percent(economic.payoff.interval.level * 100, 0) + " mục tiêu kiểm định paper" : "chưa đủ dữ liệu"}.`
       : `Cần tối thiểu ${integer(economic.minimum_terminal_samples || 0)} terminal và ${integer(economic.minimum_filled_samples || 0)} filled. Model vẫn chỉ quan sát, không tác động lệnh.`,
   );
   if (!model) {
@@ -437,6 +437,8 @@ function renderFeedback(data) {
   setText("#feedback-rejected", rejected ? `${integer(rejected.window_predictions)} · chờ ${integer(rejected.status_counts.pending || 0)}` : "--");
   setText("#feedback-coverage", model ? `${integer(model.scored_forecasts)} / ${integer(model.mature)} (${percent(model.forecast_coverage * 100, 1)})` : "--");
   setText("#feedback-utility", model ? number(model.utility.mean_observed_r, 3) : "--");
+  setText("#payoff-mae", model?.payoff?.samples ? `${number(model.payoff.mae_r, 3)} / ${number(model.payoff.global_baseline_mae_r, 3)}` : "--");
+  setText("#payoff-band", model?.payoff?.interval_samples ? `${percent(model.payoff.interval_coverage * 100, 1)} · ${integer(model.payoff.interval_samples)} mẫu` : "Chưa đủ dữ liệu");
   const timestamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
   setText("#feedback-note", `Model gần nhất: ${latest?.[0] || "chưa có"}. Cập nhật: ${timestamp}. Chỉ chấm dự báo đã hết thời gian theo dõi; phản hồi sớm còn thiên lệch. Setup bị loại chỉ là mẫu mô phỏng riêng. Chạy feedback-update để làm mới báo cáo.`);
 }

@@ -29,6 +29,11 @@ import pandas as pd
 from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
+from learning.data_quality import timeframe_to_milliseconds
+from learning.economic_payoff import (
+    PAYOFF_FEATURES, calibrate_interval, evaluate_payoff, fit_payoff,
+    predictions as payoff_predictions, validate as validate_payoff,
+)
 from learning.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES, enrich_plan_outcomes
 from learning.store import LearningStore
 from utils.logger import get_logger
@@ -259,6 +264,7 @@ def build_economic_learning_frame(
     columns = [
         "event_time_ms",
         "outcome_time_ms",
+        "label_available_at_ms",
         "symbol",
         "side",
         "plan_status",
@@ -316,6 +322,8 @@ def build_economic_learning_frame(
             {
                 "event_time_ms": int(row["event_time_ms"]),
                 "outcome_time_ms": int(row["outcome_time_ms"]),
+                "label_available_at_ms": int(row["outcome_time_ms"]) + timeframe_to_milliseconds(
+                    str(row.get("timeframe") or LEARNING.label_timeframe)),
                 "symbol": str(row.get("symbol") or ""),
                 "side": str(row.get("side") or ""),
                 "plan_status": str(row.get("plan_status") or ""),
@@ -502,14 +510,15 @@ class EconomicSetupTrainer:
             raise ValueError("Cần ít nhất 20 mốc thời gian khác nhau")
         calibration_start = timestamps[max(1, int(len(timestamps) * 0.70))]
         test_start = timestamps[max(2, int(len(timestamps) * 0.85))]
+        available = frame["label_available_at_ms"] if "label_available_at_ms" in frame else frame["outcome_time_ms"]
         train = frame[
             (frame["event_time_ms"] < calibration_start)
-            & (frame["outcome_time_ms"] < calibration_start)
+            & (available < calibration_start)
         ]
         calibration = frame[
             (frame["event_time_ms"] >= calibration_start)
             & (frame["event_time_ms"] < test_start)
-            & (frame["outcome_time_ms"] < test_start)
+            & (available < test_start)
         ]
         test = frame[frame["event_time_ms"] >= test_start]
         if min(len(train), len(calibration), len(test)) < 20:
@@ -518,6 +527,21 @@ class EconomicSetupTrainer:
                 f"train={len(train)}, calibration={len(calibration)}, test={len(test)}"
             )
         return train, calibration, test
+
+    @staticmethod
+    def split_payoff_calibration(calibration):
+        """Reserve later calibration timestamps, purging label availability.
+
+        Probability calibration cannot see the residual-band calibration labels.
+        The final test window never participates in either operation.
+        """
+        times = np.sort(calibration["event_time_ms"].unique())
+        if len(times) < 4:
+            return calibration.iloc[:0], calibration.iloc[:0]
+        boundary = times[int(len(times)*0.6)]
+        available = calibration["label_available_at_ms"] if "label_available_at_ms" in calibration else calibration["outcome_time_ms"]
+        return (calibration.loc[(calibration["event_time_ms"] < boundary) & (available < boundary)],
+                calibration.loc[calibration["event_time_ms"] >= boundary])
 
     def status(self) -> Dict[str, Any]:
         from learning.feedback_evaluation import load_latest_feedback
@@ -572,6 +596,15 @@ class EconomicSetupTrainer:
                 "promotion_evidence": False},
             "prospective_feedback": load_latest_feedback(
                 self.store, self.learning.strategy_version, self.lifecycle.policy_version),
+            "payoff": {
+                "enabled_for_next_training": self.config.payoff_enabled,
+                "active_mode": (active_meta.get("payoff") or {}).get("mode", "legacy_global") if active_meta else "unavailable",
+                "version": (active_meta.get("payoff") or {}).get("version") if active_meta else None,
+                "reason": (active_meta.get("payoff") or {}).get("reason") if active_meta else None,
+                "interval": (active_meta.get("payoff") or {}).get("interval") if active_meta else None,
+                "minimum_per_head": self.config.payoff_min_per_head,
+                "minimum_interval_samples": self.config.payoff_min_interval_samples,
+            },
             "active_shadow": (
                 {
                     "run_id": active_meta.get("run_id"),
@@ -712,12 +745,8 @@ class EconomicSetupTrainer:
                 filled_test["profit_weight"].to_numpy(dtype=float),
             ),
         }
-        economics = metadata.get("training_economics") or {}
-        average_win_r = float(economics.get("average_win_r", 0.0))
-        average_loss_r = float(economics.get("average_loss_r", 0.0))
-        expected_r = p_fill * (
-            p_profit * average_win_r + (1.0 - p_profit) * average_loss_r
-        )
+        payoff = payoff_predictions(metadata, test[PAYOFF_FEATURES].to_numpy(dtype=float), p_fill, p_profit)
+        expected_r = payoff["expected_r"]
         selection = economic_selection_metrics(
             test,
             p_fill,
@@ -730,6 +759,11 @@ class EconomicSetupTrainer:
         return {
             "probability": probability,
             "economic": selection,
+            "payoff": evaluate_payoff(test, payoff),
+            "global_payoff_baseline": economic_selection_metrics(test, p_fill, p_profit, payoff["baseline_r"],
+                min_fill_probability=self.config.min_fill_probability,
+                min_profit_probability=self.config.min_profit_probability,
+                min_expected_net_r=self.config.min_expected_net_r),
             "prediction_summary": {
                 "mean_fill_probability": float(np.mean(p_fill)),
                 "mean_profit_probability": float(np.mean(p_profit)),
@@ -798,6 +832,19 @@ class EconomicSetupTrainer:
         if not paper.get("eligible_for_shadow_gate") or not paper.get("metrics"):
             return False, "insufficient_paper_holdout_evidence"
         candidate = paper["metrics"]
+        payoff = candidate.get("payoff") or {}
+        if payoff.get("mode") == "conditional_ridge":
+            interval = payoff.get("interval") or {}
+            if interval.get("status") != "calibrated":
+                return False, "insufficient_paper_payoff_calibration"
+            if interval["coverage"] < interval["level"] - self.config.payoff_coverage_tolerance:
+                return False, "payoff_interval_undercoverage"
+            if payoff["mae_r"] > payoff["baseline_mae_r"] + 1e-12:
+                return False, "payoff_mae_worse_than_global_baseline"
+            baseline = candidate["global_payoff_baseline"]["selected"]
+            if (baseline["selected"] > 0 and candidate["economic"]["selected"]["average_utility_r"]
+                    < baseline["average_utility_r"]):
+                return False, "payoff_utility_worse_than_global_baseline"
         if incumbent is not None:
             incumbent_paper = (incumbent.get("by_source") or {}).get("paper_tracker") or {}
             if not incumbent_paper.get("eligible_for_shadow_gate") or not incumbent_paper.get("metrics"):
@@ -893,11 +940,16 @@ class EconomicSetupTrainer:
                 **self.status(),
             }
         train_filled = train.loc[train["fill_label"] == 1].copy()
+        interval_calibration = calibration.iloc[:0]
+        if self.config.payoff_enabled:
+            calibration, interval_calibration = self.split_payoff_calibration(calibration)
         calibration_filled = calibration.loc[calibration["fill_label"] == 1].copy()
         test_filled = test.loc[test["fill_label"] == 1].copy()
         split_checks = (
             train["fill_label"].nunique() >= 2,
             train_filled["profit_label"].nunique() >= 2,
+            calibration["fill_label"].nunique() >= 2,
+            calibration_filled["profit_label"].nunique() >= 2,
             len(calibration_filled) >= 10,
             len(test_filled) >= 10,
             test["fill_label"].nunique() >= 2,
@@ -955,6 +1007,7 @@ class EconomicSetupTrainer:
                 "profit": profit_calibration,
             },
             "training_economics": training_economics,
+            "payoff": fit_payoff(train, self.config),
             "thresholds": {
                 "min_fill_probability": self.config.min_fill_probability,
                 "min_profit_probability": self.config.min_profit_probability,
@@ -964,10 +1017,17 @@ class EconomicSetupTrainer:
             "evaluation_window": {
                 "train_end_ms": int(train["event_time_ms"].max()),
                 "calibration_start_ms": int(calibration["event_time_ms"].min()),
+                "probability_calibration_end_ms": int(calibration["event_time_ms"].max()),
+                "interval_calibration_start_ms": int(interval_calibration["event_time_ms"].min()) if len(interval_calibration) else None,
                 "test_start_ms": int(test["event_time_ms"].min()),
                 "test_end_ms": int(test["event_time_ms"].max()),
             },
         }
+        if len(interval_calibration):
+            pf = self._predict_head(fill_booster, interval_calibration, self.feature_order, fill_calibration)
+            pp = self._predict_head(profit_booster, interval_calibration, self.feature_order, profit_calibration)
+            expected = payoff_predictions(metadata, interval_calibration[PAYOFF_FEATURES].to_numpy(dtype=float), pf, pp)["expected_r"]
+            metadata["payoff"] = calibrate_interval(metadata["payoff"], interval_calibration, expected, self.config)
         candidate_metrics = self._evaluate_pair(
             fill_booster, profit_booster, metadata, test
         )
@@ -1017,6 +1077,7 @@ class EconomicSetupTrainer:
             "split": {
                 "train": len(train),
                 "calibration": len(calibration),
+                "interval_calibration": len(interval_calibration),
                 "test": len(test),
                 "train_filled": len(train_filled),
                 "calibration_filled": len(calibration_filled),
@@ -1214,8 +1275,13 @@ class EconomicSetupPredictor:
             "training_economics",
             "trained_at_ms",
             "evaluation_window",
+            "payoff",
         )
         if any(fill.get(name) != profit.get(name) for name in identity_fields):
+            return {}
+        try:
+            validate_payoff(fill.get("payoff"))
+        except (KeyError, TypeError, ValueError, OverflowError):
             return {}
         return fill
 
@@ -1288,7 +1354,7 @@ class EconomicSetupPredictor:
         for field in ("economic_fill_probability", "economic_profit_probability",
                       "economic_expected_net_r", "economic_model_run_id", "economic_target_version",
                       "economic_prediction_mode", "economic_prediction_time_ms",
-                      "economic_model_trained_at_ms", "economic_feature_schema_hash"):
+                      "economic_model_trained_at_ms", "economic_feature_schema_hash", "economic_payoff"):
             setattr(score, field, None)
         if not self.is_ready or getattr(score, "trade_plan", None) is None:
             return score
@@ -1301,12 +1367,8 @@ class EconomicSetupPredictor:
             )
             p_fill = self._probability(self.fill_model, vector, "fill")
             p_profit = self._probability(self.profit_model, vector, "profit")
-            economics = self.metadata.get("training_economics") or {}
-            average_win_r = float(economics.get("average_win_r", 0.0))
-            average_loss_r = float(economics.get("average_loss_r", 0.0))
-            expected_r = p_fill * (
-                p_profit * average_win_r + (1.0 - p_profit) * average_loss_r
-            )
+            payoff = payoff_predictions(self.metadata, [[features[name] for name in PAYOFF_FEATURES]], [p_fill], [p_profit])
+            expected_r = payoff["expected_r"][0]
             score.economic_fill_probability = p_fill
             score.economic_profit_probability = p_profit
             score.economic_expected_net_r = float(expected_r)
@@ -1318,6 +1380,8 @@ class EconomicSetupPredictor:
             score.economic_prediction_time_ms = int(time.time() * 1000)
             score.economic_model_trained_at_ms = self.metadata.get("trained_at_ms")
             score.economic_feature_schema_hash = self.metadata.get("feature_schema_hash")
+            score.economic_payoff = {key: float(value[0]) if isinstance(value, np.ndarray) else value
+                                    for key, value in payoff.items()}
         except Exception as exc:
             log.warning(f"Economic shadow inference thất bại: {exc}")
         finally:

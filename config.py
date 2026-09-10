@@ -1223,6 +1223,13 @@ class EconomicLearningConfig:
     min_paper_holdout_samples: int = int(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_SAMPLES", "60"))
     min_paper_holdout_filled: int = int(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_FILLED", "20"))
     min_paper_holdout_days: float = float(os.getenv("ECONOMIC_MIN_PAPER_HOLDOUT_DAYS", "7"))
+    payoff_enabled: bool = os.getenv("ECONOMIC_PAYOFF_ENABLED", "true").lower() == "true"
+    payoff_min_per_head: int = int(os.getenv("ECONOMIC_PAYOFF_MIN_PER_HEAD", "40"))
+    payoff_ridge_alpha: float = float(os.getenv("ECONOMIC_PAYOFF_RIDGE_ALPHA", "20"))
+    payoff_prior_strength: float = float(os.getenv("ECONOMIC_PAYOFF_PRIOR_STRENGTH", "40"))
+    payoff_min_interval_samples: int = int(os.getenv("ECONOMIC_PAYOFF_MIN_INTERVAL_SAMPLES", "30"))
+    payoff_interval_level: float = float(os.getenv("ECONOMIC_PAYOFF_INTERVAL_LEVEL", "0.80"))
+    payoff_coverage_tolerance: float = float(os.getenv("ECONOMIC_PAYOFF_COVERAGE_TOLERANCE", "0.15"))
     min_oos_profit_factor: float = float(
         os.getenv("ECONOMIC_MIN_OOS_PROFIT_FACTOR", "1.05")
     )
@@ -1264,6 +1271,12 @@ class EconomicLearningConfig:
                 or self.min_paper_holdout_samples < 30
                 or not math.isfinite(self.min_paper_holdout_days) or self.min_paper_holdout_days < 1):
             raise ValueError("Invalid paper holdout evidence thresholds")
+        if (self.payoff_min_per_head < 20 or self.payoff_min_interval_samples < 20
+                or not 0.5 <= self.payoff_interval_level <= 0.95
+                or not 0 <= self.payoff_coverage_tolerance <= 0.2
+                or not all(math.isfinite(v) and v > 0 for v in
+                           (self.payoff_ridge_alpha, self.payoff_prior_strength))):
+            raise ValueError("Invalid conditional payoff thresholds")
 
 
 # =============================================================================
