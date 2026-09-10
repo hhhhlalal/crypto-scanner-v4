@@ -35,9 +35,29 @@ def forecast_snapshot(score, now, signal=0):
         status = "missing_or_invalid_prediction"
     else:
         status = "valid"
+    raw_payoff = getattr(score, "economic_payoff", None)
+    payoff = None
+    if isinstance(raw_payoff, dict):
+        payoff = {key: finite(raw_payoff.get(key)) for key in
+                  ("win_r", "loss_r", "expected_r", "baseline_r", "lower_r", "upper_r", "interval_level")}
+        payoff.update({key: str(raw_payoff.get(key) or "") for key in ("mode", "version", "fingerprint")})
+        valid = (all(payoff[key] is not None for key in ("win_r", "loss_r", "expected_r", "baseline_r"))
+                 and payoff["win_r"] >= 0 and payoff["loss_r"] <= 0
+                 and payoff["mode"] in {"conditional_ridge", "constant_fallback", "legacy_global"}
+                 and bool(payoff["version"]) and (payoff["mode"] == "legacy_global" or bool(payoff["fingerprint"])))
+        if valid and status == "valid":
+            expected = forecast["fill"]*(forecast["profit"]*payoff["win_r"]+(1-forecast["profit"])*payoff["loss_r"])
+            valid = abs(expected-forecast["utility"]) < 1e-9 and abs(expected-payoff["expected_r"]) < 1e-9
+        interval = [payoff[key] for key in ("lower_r", "upper_r", "interval_level")]
+        if any(value is not None for value in interval):
+            valid = (valid and all(value is not None for value in interval)
+                     and interval[0] <= payoff["expected_r"] <= interval[1] and 0 < interval[2] < 1)
+        payoff["status"] = "valid" if valid else "invalid"
+        if not valid and status == "valid":
+            status = "invalid_payoff_prediction"
     return {"forecast": forecast, "prediction_time_ms": predicted,
             "model_trained_at_ms": trained, "model_run_id": run_id,
-            "feature_schema_hash": schema, "target_version": target}, status
+            "feature_schema_hash": schema, "target_version": target, "payoff": payoff}, status
 
 
 class FeedbackEngine:

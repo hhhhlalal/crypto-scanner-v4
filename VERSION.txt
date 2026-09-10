@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.13-fast-feedback
+Crypto Scanner 4.0.0-alpha.14-conditional-payoff
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

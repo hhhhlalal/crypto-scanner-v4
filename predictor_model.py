@@ -43,7 +43,7 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -209,6 +209,7 @@ class ScoreResult:
     economic_prediction_time_ms: Optional[int] = None
     economic_model_trained_at_ms: Optional[int] = None
     economic_feature_schema_hash: Optional[str] = None
+    economic_payoff: Optional[Dict[str, Any]] = None
     feedback_eligible: bool = False
     setup_rejection_reasons: List[str] = field(default_factory=list)
 

@@ -32,6 +32,20 @@ def _probability_metrics(pairs):
             "reliability_bins": bins}
 
 
+def _payoff_metrics(rows):
+    pairs = [(row["snapshot"]["payoff"], row["labels"]["utility"]["value"]) for row in rows
+             if (row["snapshot"].get("payoff") or {}).get("status") == "valid"]
+    bands = [(p, y) for p, y in pairs if p["lower_r"] is not None and p["upper_r"] is not None]
+    return {"samples": len(pairs), "mode_counts": dict(Counter(p["mode"] for p, _ in pairs)),
+        "mae_r": _mean([abs(p["expected_r"]-y) for p, y in pairs]),
+        "global_baseline_mae_r": _mean([abs(p["baseline_r"]-y) for p, y in pairs]),
+        "interval_samples": len(bands),
+        "interval_coverage": _mean([float(p["lower_r"] <= y <= p["upper_r"]) for p, y in bands]),
+        "interval_mean_width_r": _mean([p["upper_r"]-p["lower_r"] for p, _ in bands]),
+        "interval_levels": sorted({p["interval_level"] for p, _ in bands}),
+        "interpretation": "prediction_band_for_individual_paper_returns_not_profit_confidence"}
+
+
 class FeedbackEvaluator:
     def __init__(self, store, learning_config=LEARNING, lifecycle=TRADE_LIFECYCLE,
                  config=FEEDBACK):
@@ -79,6 +93,7 @@ class FeedbackEvaluator:
                 "promotion_evidence": False,
                 "fill": _probability_metrics(pairs["fill"]),
                 "profit_given_fill": _probability_metrics(pairs["profit"]),
+                "payoff": _payoff_metrics(predicted),
                 "utility": {"n": len(pairs["utility"]),
                     "mean_predicted_r": _mean([p for p, _ in pairs["utility"]]),
                     "mean_observed_r": _mean([y for _, y in pairs["utility"]]),

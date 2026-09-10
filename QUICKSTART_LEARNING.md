@@ -1,5 +1,20 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.14 thêm payoff theo setup và khoảng dự báo paper. Sau cập nhật source:
+
+```powershell
+python learning_cli.py economic-status
+python learning_cli.py train-economic --candidate-only
+python learning_cli.py backtest-economic
+python learning_cli.py economic-forward-report
+```
+
+`--candidate-only` kiểm tra huấn luyện mà giữ nguyên model shadow hiện tại.
+`backtest-economic` đọc model shadow đang active, không đọc candidate vừa tạo.
+Model cũ vẫn dùng được và báo `legacy_global`; sau đủ dữ liệu và vượt gate,
+daily training mới có thể thay model shadow bằng `conditional_ridge`.
+Chi tiết tại [CHANGELOG_V4_ALPHA14.md](CHANGELOG_V4_ALPHA14.md).
+
 Alpha.13: giữ scanner chạy bằng `python main.py`, sau đó chạy:
 
 ```powershell
@@ -56,7 +71,7 @@ python learning_cli.py -h
 ```
 
 Hai lệnh version phải trả về
-`Crypto Scanner 4.0.0-alpha.13-fast-feedback`, và phần help phải có
+`Crypto Scanner 4.0.0-alpha.14-conditional-payoff`, và phần help phải có
 `paper-board`, `paper-account`, `policy-lab`, `economic-status`,
 `regime-evaluation`, `feedback-update`, `economic-forward-report` cùng `training-jobs`. Nếu không, đó là dấu hiệu đang chạy
 file cũ hoặc đang đứng nhầm thư mục.
