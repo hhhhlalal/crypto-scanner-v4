@@ -1,5 +1,23 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.15 theo dõi drift và điều chỉnh lịch học khi đã đủ phản hồi paper:
+
+```powershell
+python learning_cli.py --version
+python learning_cli.py feedback-update
+python learning_cli.py drift-report
+python learning_cli.py drift-status
+```
+
+`drift-report` cập nhật báo cáo và số lần xác nhận; chạy lặp cùng dữ liệu
+không tạo xác nhận mới và không train. Scanner thực hiện refresh trong daily
+maintenance hiện có. Dashboard thêm bảng drift dưới phần feedback.
+`insufficient_evidence` là bình thường khi model chưa có hai nhóm dự báo đủ
+thời gian quan sát. Không xóa DB hoặc backfill dự báo để lấp số mẫu.
+Muốn chỉ theo dõi, đặt `DRIFT_AUTO_REFRESH=false` trong `.env` rồi khởi động
+lại scanner. Chi tiết ngưỡng, giới hạn và kiểm tra kết quả tại
+[CHANGELOG_V4_ALPHA15.md](CHANGELOG_V4_ALPHA15.md).
+
 Alpha.14 thêm payoff theo setup và khoảng dự báo paper. Sau cập nhật source:
 
 ```powershell

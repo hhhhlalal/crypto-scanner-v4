@@ -1,10 +1,10 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.14 — conditional payoff.** Dự báo mức lời/lỗ theo đặc điểm
-từng setup, ghép với P(fill) và P(lãi|fill) thành expected net-R. Khoảng sai số
-được hiệu chỉnh riêng trên paper; model mới phải được kiểm định với cách tính
-trung bình cũ trên cùng holdout. Giữ PAPER/READ-ONLY. Xem
-[hướng dẫn Alpha.14](CHANGELOG_V4_ALPHA14.md) để nâng cấp và kiểm tra kết quả.
+**Hiện tại: Alpha.15 — drift và học có kiểm soát.** Theo dõi thay đổi phân phối
+đầu vào và sai số dự báo trên các nhóm paper cùng model. Sai số tăng được xác
+nhận bằng dữ liệu mới có thể đề nghị huấn luyện sớm trong daily maintenance;
+mọi lần thay model shadow vẫn giữ cổng kiểm định Alpha.13–14. Giữ PAPER/READ-ONLY.
+Xem [hướng dẫn Alpha.15](CHANGELOG_V4_ALPHA15.md) để nâng cấp và kiểm tra kết quả.
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc

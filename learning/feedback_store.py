@@ -51,6 +51,8 @@ class FeedbackStore:
                 CREATE INDEX IF NOT EXISTS ix_feedback_symbol ON feedback_predictions
                     (strategy_version,policy_version,source,exchange,symbol,side,signal_time_ms);
                 CREATE INDEX IF NOT EXISTS ix_feedback_due ON feedback_progress(status,next_check_ms);
+                CREATE INDEX IF NOT EXISTS ix_feedback_model_window ON feedback_predictions
+                    (strategy_version,policy_version,source,model_run_id,signal_time_ms,prediction_id);
                 CREATE TRIGGER IF NOT EXISTS feedback_predictions_no_update
                     BEFORE UPDATE ON feedback_predictions BEGIN
                     SELECT RAISE(ABORT,'feedback predictions are immutable'); END;
