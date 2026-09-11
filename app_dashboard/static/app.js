@@ -428,6 +428,7 @@ function renderOutcomeFactory(data) {
 
 function renderFeedback(data) {
   renderDrift(data);
+  renderActiveLearning(data);
   const report = data.learning?.feedback;
   const paper = report?.sources?.paper_forward;
   const rejected = report?.sources?.rejected_shadow;
@@ -442,6 +443,19 @@ function renderFeedback(data) {
   setText("#payoff-band", model?.payoff?.interval_samples ? `${percent(model.payoff.interval_coverage * 100, 1)} · ${integer(model.payoff.interval_samples)} mẫu` : "Chưa đủ dữ liệu");
   const timestamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
   setText("#feedback-note", `Model gần nhất: ${latest?.[0] || "chưa có"}. Cập nhật: ${timestamp}. Chỉ chấm dự báo đã hết thời gian theo dõi; phản hồi sớm còn thiên lệch. Setup bị loại chỉ là mẫu mô phỏng riêng. Chạy feedback-update để làm mới báo cáo.`);
+}
+
+function renderActiveLearning(data) {
+  const report = data.learning?.feedback?.active_learning;
+  const selected = report?.latest_selection;
+  const usage = data.learning?.economic_shadow?.active_learning?.last_training_usage;
+  setText("#active-learning-state", report ? (report.enabled ? "SHADOW" : "CHỌN THEO HASH") : "CHƯA CHẠY");
+  setText("#active-learning-pool", selected ? `${integer(selected.eligible_candidates)} / ${integer(selected.inspected_candidates)}` : "--");
+  setText("#active-learning-captured", selected ? `${integer(selected.captured || 0)} / ${integer(selected.budget || 0)}` : "--");
+  setText("#active-learning-pending", report ? integer(report.status_counts?.pending || 0) : "--");
+  setText("#active-learning-trained", usage?.run_id ? `${integer(usage.added_samples)} · trọng số ${number(usage.sample_weight, 2)}` : "Chưa có lần train mới");
+  const stamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
+  setText("#active-learning-note", `Cập nhật ${stamp}. Kết hợp mẫu khám phá với độ bất định và độ phủ thị trường. Nhãn mô phỏng chỉ bổ sung phần train xác suất có giới hạn; kiểm định paper giữ nguồn riêng. Dữ liệu chọn mẫu chưa chứng minh hiệu quả giao dịch.`);
 }
 
 function renderDrift(data) {

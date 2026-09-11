@@ -1,4 +1,4 @@
-Crypto Scanner 4.0.0-alpha.15-drift-adaptation
+Crypto Scanner 4.0.0-alpha.16-active-paper-learning
 
 Kiểm tra bản đang chạy:
 python learning_cli.py --version

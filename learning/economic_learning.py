@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from config import DRIFT, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
+from config import ACTIVE_LEARNING, DRIFT, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
 from learning.data_quality import timeframe_to_milliseconds
@@ -471,12 +471,14 @@ class EconomicSetupTrainer:
         economic_config: Any = ECONOMIC_LEARNING,
         lifecycle: Any = TRADE_LIFECYCLE,
         drift_config: Any = DRIFT,
+        active_config: Any = ACTIVE_LEARNING,
     ):
         self.store = store
         self.learning = learning_config
         self.config = economic_config
         self.lifecycle = lifecycle
         self.drift_config = drift_config
+        self.active_config = active_config
         self.feature_order = list(ECONOMIC_FEATURE_ORDER)
         self.cost_model = CostModel(
             learning_config.fee_bps_per_side,
@@ -600,6 +602,9 @@ class EconomicSetupTrainer:
             "prospective_feedback": load_latest_feedback(
                 self.store, self.learning.strategy_version, self.lifecycle.policy_version),
             "drift": load_latest_drift(self.store, self.learning.strategy_version, self.lifecycle.policy_version),
+            "active_learning": {"enabled": self.active_config.enabled,
+                "training_enabled": self.active_config.training_enabled,
+                "last_training_usage": _json_dict(self.store.get_metadata(f"active_learning_training:{self.metadata_suffix}"))},
             "payoff": {
                 "enabled_for_next_training": self.config.payoff_enabled,
                 "active_mode": (active_meta.get("payoff") or {}).get("mode", "legacy_global") if active_meta else "unavailable",
@@ -975,15 +980,22 @@ class EconomicSetupTrainer:
                 **self.status(),
             }
 
+        from learning.active_learning import augment_probability_training
+
+        probability_train, active_learning = augment_probability_training(
+            self.store, train, frame, cutoff_ms=int(calibration["event_time_ms"].min()),
+            now_ms=int(time.time()*1000), strategy=self.learning.strategy_version,
+            policy=self.lifecycle.policy_version, target=self.config.target_version,
+            feature_order=self.feature_order, config=self.active_config)
         fill_booster, fill_calibration = self._fit_head(
-            train,
+            probability_train,
             calibration,
             feature_order=self.feature_order,
             label="fill_label",
             weight="fill_weight",
         )
         profit_booster, profit_calibration = self._fit_head(
-            train_filled,
+            probability_train.loc[probability_train["fill_label"] == 1],
             calibration_filled,
             feature_order=self.feature_order,
             label="profit_label",
@@ -1001,6 +1013,7 @@ class EconomicSetupTrainer:
         metadata: Dict[str, Any] = {
             "run_id": run_id,
             "adaptation": adaptation_context,
+            "active_learning": active_learning,
             "model_role": "economic_setup_shadow_two_stage",
             "safety": "shadow_only_no_filter_no_rerank_no_capital_effect",
             "target_version": self.config.target_version,
@@ -1079,6 +1092,7 @@ class EconomicSetupTrainer:
 
         metrics = {
             "adaptation": adaptation_context,
+            "active_learning": active_learning,
             "candidate": candidate_metrics,
             "incumbent": incumbent_metrics,
             "split": {
@@ -1105,6 +1119,8 @@ class EconomicSetupTrainer:
             test_end_ms=int(test["event_time_ms"].max()),
         )
         now_ms = int(time.time() * 1000)
+        self.store.set_metadata(f"active_learning_training:{self.metadata_suffix}",
+            json.dumps({**active_learning, "run_id": run_id, "promoted": promoted, "trained_at_ms": now_ms}, allow_nan=False))
         self.store.set_metadata(
             f"last_economic_training_at_ms:{self.metadata_suffix}", str(now_ms)
         )
@@ -1319,6 +1335,7 @@ class EconomicSetupPredictor:
             "evaluation_window",
             "payoff",
             "adaptation",
+            "active_learning",
         )
         if any(fill.get(name) != profit.get(name) for name in identity_fields):
             return {}

@@ -1,10 +1,11 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.15 — drift và học có kiểm soát.** Theo dõi thay đổi phân phối
-đầu vào và sai số dự báo trên các nhóm paper cùng model. Sai số tăng được xác
-nhận bằng dữ liệu mới có thể đề nghị huấn luyện sớm trong daily maintenance;
-mọi lần thay model shadow vẫn giữ cổng kiểm định Alpha.13–14. Giữ PAPER/READ-ONLY.
-Xem [hướng dẫn Alpha.15](CHANGELOG_V4_ALPHA15.md) để nâng cấp và kiểm tra kết quả.
+**Hiện tại: Alpha.16 — active paper learning.** Chọn thêm các setup bị loại
+để quan sát shadow theo độ bất định và độ phủ regime, trong ngân sách cố định.
+Nhãn mô phỏng hợp lệ bổ sung có giới hạn vào phần train xác suất; dữ liệu
+calibration, holdout, payoff và các cổng thay model vẫn giữ nguyên nguồn.
+Giữ PAPER/READ-ONLY. Xem [hướng dẫn Alpha.16](CHANGELOG_V4_ALPHA16.md) để nâng
+cấp, kiểm tra số mẫu và tắt riêng việc bổ sung nhãn vào train khi cần.
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc
@@ -74,6 +75,7 @@ crypto_scanner/
 │   ├── regime_evaluation.py # Report theo regime, tách paper/proxy
 │   ├── meta_label.py      # Candidate filter nhận/bỏ setup; chưa nối live
 │   ├── economic_learning.py # P(fill), P(lãi|fill), expected net-R shadow
+│   ├── active_learning.py # Chọn mẫu shadow, bổ sung có giới hạn vào train xác suất
 │   ├── paper_portfolio.py # Sizing 1%, leverage, ledger và PnL USDT
 │   ├── trainer.py         # Purged walk-forward + calibration/promotion
 │   └── pipeline.py        # Tích hợp vòng lặp tự học vào scanner

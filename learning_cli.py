@@ -365,6 +365,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("economic-forward-report", help="Chấm dự báo đã ghi trước outcome; không backfill dự báo")
     sub.add_parser("drift-report", help="Alpha.15: cập nhật drift cùng model bằng paper đã trưởng thành; không train")
     sub.add_parser("drift-status", help="Đọc báo cáo drift đã cache và trạng thái refresh")
+    sub.add_parser("active-learning-report", help="Alpha.16: báo cáo chọn mẫu shadow và sử dụng nhãn train; không train")
+    sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
     execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
     execution.add_argument("--latest", action="store_true")
     execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
@@ -608,6 +610,12 @@ def main() -> None:
 
         _print((load_latest_drift(store, LEARNING.strategy_version) or {"status": "not_run"})
                if args.command == "drift-status" else EconomicDriftMonitor(store).run())
+    elif args.command in {"active-learning-report", "active-learning-status"}:
+        from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
+
+        report = ((load_latest_feedback(store, LEARNING.strategy_version) or {})
+                  if args.command == "active-learning-status" else FeedbackEvaluator(store).run())
+        _print(report.get("active_learning") or {"status": "not_run"})
     elif args.command in {"feedback-update", "feedback-status", "economic-forward-report"}:
         from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
 

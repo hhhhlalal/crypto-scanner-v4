@@ -6,7 +6,7 @@ import math
 import time
 from collections import Counter
 
-from config import FEEDBACK, LEARNING, TRADE_LIFECYCLE
+from config import ACTIVE_LEARNING, ECONOMIC_LEARNING, FEEDBACK, LEARNING, TRADE_LIFECYCLE
 from learning.policy_registry import encode
 
 
@@ -74,7 +74,7 @@ class FeedbackEvaluator:
                                                 "recorded": row["label_recorded_at_ms"]}
         return list(grouped.values())
 
-    def _model_report(self, rows, now):
+    def _model_report(self, rows, now, *, with_sampling=True):
         mature = [row for row in rows if row["horizon_end_ms"] <= now]
         complete = [row for row in mature if row["status"] == "complete" and "utility" in row["labels"]]
         predicted = [row for row in complete if row["forecast_status"] == "valid"]
@@ -84,7 +84,7 @@ class FeedbackEvaluator:
         # Missing/unresolved labels stay in the denominator. Waiting for the
         # whole horizon avoids grading only fast fills or fast exits.
         coverage = len(complete)/len(mature) if mature else 0.0
-        return {"captured": len(rows), "latest_capture_ms": max(row["recorded_at_ms"] for row in rows),
+        report = {"captured": len(rows), "latest_capture_ms": max(row["recorded_at_ms"] for row in rows),
                 "mature": len(mature), "terminal": len(complete),
                 "terminal_coverage": coverage, "scored_forecasts": len(predicted),
                 "forecast_coverage": len(predicted)/len(mature) if mature else 0.0,
@@ -102,6 +102,14 @@ class FeedbackEvaluator:
                 "signal_times": len({row["signal_time_ms"] for row in complete}),
                 "symbols": len({row["symbol"] for row in complete}),
                 "signal_days": len({row["signal_time_ms"]//86_400_000 for row in complete})}
+        if with_sampling:
+            lanes = {}
+            for row in rows:
+                sampling = row["snapshot"].get("active_learning") or {}
+                key = ":".join(str(sampling.get(k) or "legacy") for k in ("selector_version", "config_fingerprint", "lane"))
+                lanes.setdefault(key, []).append(row)
+            report["sampling_lanes"] = {key: self._model_report(group, now, with_sampling=False) for key, group in lanes.items()}
+        return report
 
     def _source_report(self, source, rows, now):
         models = {}
@@ -156,7 +164,7 @@ class FeedbackEvaluator:
                       "partitions": online, "partition_limit": self.config.stats_batch_size},
                   "limitations": ["Paper returns are simulated, not real trading profit.",
                       "Latest bounded capture window; uncaptured setups have no forward evidence.",
-                      "Rejected setups are a deterministic capped sample with OHLCV counterfactual labels.",
+                      "Rejected setups use capped, selection-biased active/hash sampling and OHLCV counterfactual labels.",
                       "No pooling across models or sources; correlated signals are not independent trials."]}
         raw = self.store.get_metadata(f"feedback_worker_latest:{self.learning.strategy_version}")
         report["worker"] = json.loads(raw) if raw else None
@@ -164,5 +172,21 @@ class FeedbackEvaluator:
             report["worker"] = None
         raw = self.store.get_metadata(f"feedback_capture_latest:{self.learning.strategy_version}:{self.lifecycle.policy_version}")
         report["latest_capture"] = json.loads(raw) if raw else None
+        rejected = sources["rejected_shadow"]
+        registry = f"economic:{ECONOMIC_LEARNING.target_version}:{self.learning.strategy_version}:{self.lifecycle.policy_version}".replace(':', '|')
+        training = self.store.get_metadata(f"active_learning_training:{registry}")
+        report["active_learning"] = {
+            "status": "ok" if rejected["window_predictions"] else "no_data",
+            "generated_at_ms": now, "strategy_version": self.learning.strategy_version,
+            "policy_version": self.lifecycle.policy_version, "source": "rejected_shadow",
+            "enabled": ACTIVE_LEARNING.enabled, "training_enabled": ACTIVE_LEARNING.training_enabled,
+            "latest_selection": (report["latest_capture"] or {}).get("active_learning"),
+            "window_predictions": rejected["window_predictions"], "status_counts": rejected["status_counts"],
+            "models": {run: {"latest_capture_ms": value["latest_capture_ms"],
+                       "lanes": value["sampling_lanes"]} for run, value in rejected["models"].items()},
+            "last_training_usage": json.loads(training) if training else None,
+            "promotion_evidence": False,
+            "interpretation": "Descriptive, per-model/per-selector cohorts; exploration is not an unbiased control trial."
+        }
         self.store.set_metadata(f"feedback_latest:{self.learning.strategy_version}:{self.lifecycle.policy_version}", encode(report))
         return report
