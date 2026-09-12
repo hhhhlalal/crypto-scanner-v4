@@ -16,7 +16,13 @@ from collections import Counter
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from config import (
+    LEARNING,
+    PAPER_PORTFOLIO,
+    PAPER_TRACKER,
+    TIMEFRAMES,
+    TRADE_LIFECYCLE,
+)
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import effective_slippage_bps, simulate_order_size
@@ -42,6 +48,11 @@ TIME_EXIT_STATUSES = frozenset(
     {"TIME_STOP", "TIME_STOP_AFTER_PARTIAL", "OPEN_EXPIRED", "OPEN_EXPIRED_PARTIAL"}
 )
 RESOLVED_EXIT_STATUSES = TP_STATUSES | SL_STATUSES | BREAKEVEN_STATUSES | TIME_EXIT_STATUSES
+# Khi nến thiếu đã rời khỏi cửa sổ OHLCV mà scanner còn fetch lại được thì
+# chờ backfill là vô nghĩa. Trạng thái terminal này đóng hồ sơ một cách
+# trung thực: không còn active, và KHÔNG được tính vào fill/TP/SL/win-loss
+# vì outcome chưa từng được quan sát — chỉ là dấu vết dữ liệu đứt quãng.
+UNRECOVERABLE_STATUS = "DATA_GAP_UNRECOVERABLE"
 
 
 def _now_ms() -> int:

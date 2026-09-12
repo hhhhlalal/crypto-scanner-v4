@@ -1330,6 +1330,19 @@ class PaperTrackerConfig:
         1, int(os.getenv("PAPER_FILL_EXECUTION_AUDIT_MAX_ATTEMPTS", "3"))
     )
 
+    # Backfill cửa sổ cho symbol đang có lệnh active. 0 (mặc định) = ghi lại
+    # TOÀN BỘ nến đã fetch mỗi vòng, nhờ đó mọi lỗ hổng còn nằm trong cửa sổ
+    # OHLCV của scanner đều được bù. Đặt >0 để giới hạn số nến cuối ghi lại.
+    backfill_tail_bars: int = max(
+        0, int(os.getenv("PAPER_BACKFILL_TAIL_BARS", "0"))
+    )
+    # Một lỗ hổng chỉ còn khả năng bù nếu nến thiếu CHƯA rời khỏi cửa sổ OHLCV
+    # mà scanner fetch mỗi vòng. 0 = tự dùng TIMEFRAMES.ohlcv_limit. Khi nến
+    # thiếu đã cũ hơn ngưỡng này, tracker đóng hồ sơ thay vì kẹt vĩnh viễn.
+    repair_refetch_bars: int = max(
+        0, int(os.getenv("PAPER_REPAIR_REFETCH_BARS", "0"))
+    )
+
     def validate(self) -> None:
         # Đồng thời fail-fast nếu người dùng gõ nhầm timeframe trong .env.
         from learning.data_quality import timeframe_to_milliseconds
@@ -1342,6 +1355,14 @@ class PaperTrackerConfig:
         if self.horizon_bars < TRADE_LIFECYCLE.entry_expiry_bars:
             raise ValueError(
                 "PAPER_TRACKER_HORIZON_BARS phải >= PLAN_ENTRY_EXPIRY_BARS"
+            )
+        if self.backfill_tail_bars and self.backfill_tail_bars < self.horizon_bars:
+            raise ValueError(
+                "PAPER_BACKFILL_TAIL_BARS phải >= PAPER_TRACKER_HORIZON_BARS khi bật"
+            )
+        if self.repair_refetch_bars and self.repair_refetch_bars < self.horizon_bars:
+            raise ValueError(
+                "PAPER_REPAIR_REFETCH_BARS phải >= PAPER_TRACKER_HORIZON_BARS khi bật"
             )
 
 
