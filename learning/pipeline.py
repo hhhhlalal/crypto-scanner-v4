@@ -21,12 +21,14 @@ from learning.exit_policy_lab import ExitPolicyLab
 from learning.execution_lab import ExecutionLab
 from learning.feedback import FeedbackEngine
 from learning.feedback_evaluation import FeedbackEvaluator
+from learning.forward_trial import ForwardTrial
 from learning.policy_governance import PolicyGovernance
 from learning.economic_learning import EconomicSetupTrainer
 from learning.meta_label import MetaLabelTrainer
 from learning.outcome_analyzer import analyze_plan_outcomes
 from learning.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
+from learning.paper_recovery import PaperRecovery
 from learning.regime_evaluation import RegimeAwareEvaluator
 from learning.store import LearningStore
 from learning.training_jobs import DailyTrainingScheduler
@@ -62,7 +64,9 @@ class AdaptiveLearningCoordinator:
             self.store, config, TRADE_LIFECYCLE, REGIME_EVALUATION, OUTCOME_FACTORY
         )
         self.paper_tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
+        self.paper_recovery = PaperRecovery(self.paper_tracker)
         self.feedback = FeedbackEngine(self.store, config)
+        self.forward_trial = ForwardTrial(self.store, config)
         self.feedback_evaluator = FeedbackEvaluator(self.store, config)
         self.training_scheduler = DailyTrainingScheduler(
             self.store, self.maintenance, config
@@ -134,6 +138,13 @@ class AdaptiveLearningCoordinator:
         except Exception as exc:
             log.exception("Feedback capture lỗi: %s", exc)
             feedback_result["capture"] = {"status": "error", "reason": type(exc).__name__}
+        trial = getattr(self, "forward_trial", None)
+        if trial is not None:
+            try:
+                feedback_result["forward_trial"] = trial.capture(paper_registration)
+            except Exception as exc:
+                log.exception(f"Forward trial capture lỗi: {exc}")
+                feedback_result["forward_trial"] = {"status": "error", "reason": type(exc).__name__}
         paper_bar_sync = self.paper_tracker.sync_active_bars(
             exchange=EXCHANGE.exchange_id,
             universe=universe,
@@ -194,6 +205,11 @@ class AdaptiveLearningCoordinator:
         except Exception as exc:
             log.exception("Feedback daily report lỗi: %s", exc)
             result["economic_forward_report"] = {"status": "error", "reason": type(exc).__name__}
+        try:
+            result["forward_trial"] = self.forward_trial.evaluate()
+        except Exception as exc:
+            log.exception(f"Forward trial report lỗi: {exc}")
+            result["forward_trial"] = {"status": "error", "reason": type(exc).__name__}
         result["outcome_factory"] = factory_result
         if result.get("promoted") and self.scorer is not None:
             reloaded = bool(self.scorer.ml.reload())

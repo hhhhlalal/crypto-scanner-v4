@@ -991,7 +991,7 @@ class PaperTradeTrackerTests(unittest.TestCase):
             [[99.5, 101.0, 99.0, 100.5, 10]],
         )
         self.store.append_bars("binance", score.symbol, "1h", first_bar)
-        first = self.tracker.update_active()
+        first = self.tracker.update_active(now_ms=self.start_ms + self.interval_ms + 2000)
         self.assertEqual(first["current_status"], {"OPEN": 1})
         self.assertEqual(first["portfolio"]["opened"], 1)
 
@@ -1028,7 +1028,7 @@ class PaperTradeTrackerTests(unittest.TestCase):
             [[100.5, 101.0, 100.1, 100.6, 9]],
         )
         self.store.append_bars("binance", score.symbol, "1h", missing_bar)
-        repaired = self.tracker.update_active()
+        repaired = self.tracker.update_active(now_ms=self.start_ms + 3 * self.interval_ms + 2000)
         self.assertEqual(repaired["current_status"], {"OPEN": 1})
         self.assertIn(
             "DATA_REPAIR_RECOVERED",

@@ -5,6 +5,8 @@ const state = {
   timer: null,
   loading: false,
   auto: true,
+  eventTradeId: null,
+  eventRequest: 0,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -447,6 +449,7 @@ function renderFeedback(data) {
 
 function renderActiveLearning(data) {
   renderLearningEfficacy(data);
+  renderForwardTrial(data);
   const report = data.learning?.feedback?.active_learning;
   const selected = report?.latest_selection;
   const usage = data.learning?.economic_shadow?.active_learning?.last_training_usage;
@@ -474,6 +477,25 @@ function renderLearningEfficacy(data) {
   setText("#efficacy-gain", paired ? `${number(paired.gain_after_deduction, 4)} / ${number(paired.minimum_gain, 4)}` : "--");
   setText("#efficacy-cost", report?.timing ? `${number(report.timing.control_probability_fit_seconds, 1)} giây` : "--");
   setText("#efficacy-note", report ? `Lần train ${String(report.run_id || "--").slice(0, 8)} · ${new Date(report.generated_at_ms).toLocaleString("vi-VN")}. So sánh trên cùng kết quả paper đã lưu; điểm sai số càng thấp càng tốt. Cải thiện ở đây vẫn cần qua các điều kiện thay model hiện có và chưa chứng minh lợi nhuận tương lai.` : "Kết quả sẽ xuất hiện sau lần train economic tiếp theo. Dashboard chỉ đọc báo cáo đã lưu.");
+}
+
+function renderForwardTrial(data) {
+  const trial = data.learning?.forward_trial;
+  const r = trial?.report;
+  const states = {not_started: "CHƯA BẮT ĐẦU", active: "ĐANG THU MẪU", collecting: "ĐANG THU MẪU",
+    stopped: "ĐÃ DỪNG", awaiting_horizons: "ĐỢI HẾT THỜI GIAN THEO DÕI", awaiting_labels: "ĐỢI KẾT QUẢ",
+    insufficient_evidence: "CHƯA ĐỦ DỮ LIỆU", incomplete_capture: "THIẾU DỰ BÁO", invalid_evidence: "DỮ LIỆU KHÔNG HỢP LỆ",
+    budget_exceeded: "VƯỢT GIỚI HẠN MẪU", improved: "CÓ CẢI THIỆN", regressed: "CÓ DẤU HIỆU KÉM HƠN", inconclusive: "CHƯA RÕ CẢI THIỆN"};
+  const status = trial?.status === "stopped" ? "stopped" : r?.status || trial?.status || "not_started";
+  setText("#trial-state", states[status] || status);
+  setText("#trial-samples", r ? `${integer(r.counts?.scored)} / ${integer(r.counts?.eligible)}` : "--");
+  setText("#trial-missing", r ? integer(r.counts?.missing_forecasts) : "--");
+  setText("#trial-score", r?.metrics ? `${number(r.metrics.candidate.joint_brier, 4)} / ${number(r.metrics.control.joint_brier, 4)}` : "--");
+  setText("#trial-note", trial?.trial_id ? `Cặp model ${String(trial.run_id).slice(0, 8)}. Kết thúc nhận mẫu: ${new Date(trial.ends_at_ms).toLocaleString("vi-VN")}. Báo cáo: ${r ? new Date(r.generated_at_ms).toLocaleString("vi-VN") : "chưa có"}. Chờ đủ kỳ và kết quả của mọi setup; kết luận chỉ để review, không tự thay model.` : "Chưa đăng ký thử nghiệm. Dùng forward-trial-start với run-id có đủ model thử nghiệm và đối chứng Alpha.17.");
+  const recovery = data.learning?.paper_recovery;
+  setText("#repair-pending", integer(recovery?.pending_trades || 0));
+  const latest = recovery?.latest;
+  setText("#repair-note", latest ? `Lần bù nến ${new Date(latest.generated_at_ms).toLocaleString("vi-VN")}: ${integer(latest.requested)} request, thêm ${integer(latest.new_bars)} nến. Giá live vẫn cập nhật khi đang chờ dữ liệu; TP/SL chính thức cần nến đóng liên tục.` : "Scanner sẽ tự bù nến cho lệnh active, kể cả coin rời danh sách quét. Chạy paper-repair-status để xem chi tiết.");
 }
 
 function renderDrift(data) {
@@ -886,6 +908,7 @@ async function loadDashboard(fresh = false) {
     if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
     const data = await response.json();
     render(data);
+    if (state.eventTradeId && $("#event-dialog").open) await showTradeEvents(state.eventTradeId, true);
     $("#error-banner").hidden = true;
     setConnection("live", "Đang hoạt động");
     $("#live-region").textContent = "Dashboard đã cập nhật";
@@ -901,18 +924,25 @@ async function loadDashboard(fresh = false) {
   }
 }
 
-async function showTradeEvents(tradeId) {
+async function showTradeEvents(tradeId, refresh = false) {
   if (!tradeId) return;
   const dialog = $("#event-dialog");
-  setText("#dialog-title", `Timeline ${tradeId.slice(0, 8)}`);
-  $("#dialog-events").innerHTML = `<li><strong>Đang tải…</strong></li>`;
-  if (!dialog.open) dialog.showModal();
+  if (refresh && (!dialog.open || state.eventTradeId !== tradeId)) return;
+  state.eventTradeId = tradeId;
+  const request = ++state.eventRequest;
+  if (!refresh) {
+    setText("#dialog-title", `Timeline ${tradeId.slice(0, 8)}`);
+    $("#dialog-events").innerHTML = `<li><strong>Đang tải…</strong></li>`;
+    if (!dialog.open) dialog.showModal();
+  }
   try {
     const response = await fetch(`/api/v1/trades/${encodeURIComponent(tradeId)}/events`, { cache: "no-store" });
     if (!response.ok) throw new Error(await response.text());
     const data = await response.json();
+    if (request !== state.eventRequest || !dialog.open) return;
     $("#dialog-events").innerHTML = eventItems(data.events || []);
   } catch (error) {
+    if (request !== state.eventRequest || !dialog.open) return;
     $("#dialog-events").innerHTML = `<li><strong>Không tải được timeline</strong><p>${escapeHtml(error.message)}</p></li>`;
   }
 }
@@ -936,6 +966,7 @@ $("#auto-refresh").addEventListener("change", (event) => {
   schedule();
 });
 $("#dialog-close").addEventListener("click", () => $("#event-dialog").close());
+$("#event-dialog").addEventListener("close", () => { state.eventTradeId = null; state.eventRequest += 1; });
 $("#event-dialog").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) event.currentTarget.close();
 });
