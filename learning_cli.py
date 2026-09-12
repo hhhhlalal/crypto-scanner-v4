@@ -31,6 +31,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set
 
 from app_version import APP_VERSION
 from config import (
+    ECONOMIC_LEARNING,
     ENTRY_POLICY_LAB,
     EXCHANGE,
     EXECUTION_LAB,
@@ -367,6 +368,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("drift-status", help="Đọc báo cáo drift đã cache và trạng thái refresh")
     sub.add_parser("active-learning-report", help="Alpha.16: báo cáo chọn mẫu shadow và sử dụng nhãn train; không train")
     sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
+    sub.add_parser("learning-efficacy-report", help="Alpha.17: đọc so sánh hiệu quả học và tối đa 20 lần train; không train lại")
+    sub.add_parser("learning-efficacy-status", help="Đọc kết quả so sánh hiệu quả học gần nhất")
     execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
     execution.add_argument("--latest", action="store_true")
     execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
@@ -610,6 +613,12 @@ def main() -> None:
 
         _print((load_latest_drift(store, LEARNING.strategy_version) or {"status": "not_run"})
                if args.command == "drift-status" else EconomicDriftMonitor(store).run())
+    elif args.command in {"learning-efficacy-report", "learning-efficacy-status"}:
+        from learning.learning_efficacy import load_efficacy_report
+
+        _print(load_efficacy_report(store, LEARNING.strategy_version, TRADE_LIFECYCLE.policy_version,
+            ECONOMIC_LEARNING.target_version, history=args.command == "learning-efficacy-report")
+            or {"status": "not_run", "reason": "wait_for_next_economic_training"})
     elif args.command in {"active-learning-report", "active-learning-status"}:
         from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
 

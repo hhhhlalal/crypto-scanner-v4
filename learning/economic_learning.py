@@ -20,13 +20,14 @@ import os
 import shutil
 import time
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
-from config import ACTIVE_LEARNING, DRIFT, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
+from config import ACTIVE_LEARNING, DRIFT, ECONOMIC_LEARNING, LEARNING, LEARNING_EFFICACY, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
 from learning.data_quality import timeframe_to_milliseconds
@@ -472,6 +473,7 @@ class EconomicSetupTrainer:
         lifecycle: Any = TRADE_LIFECYCLE,
         drift_config: Any = DRIFT,
         active_config: Any = ACTIVE_LEARNING,
+        efficacy_config: Any = LEARNING_EFFICACY,
     ):
         self.store = store
         self.learning = learning_config
@@ -479,6 +481,8 @@ class EconomicSetupTrainer:
         self.lifecycle = lifecycle
         self.drift_config = drift_config
         self.active_config = active_config
+        efficacy_config.validate()
+        self.efficacy_config = efficacy_config
         self.feature_order = list(ECONOMIC_FEATURE_ORDER)
         self.cost_model = CostModel(
             learning_config.fee_bps_per_side,
@@ -550,6 +554,7 @@ class EconomicSetupTrainer:
     def status(self) -> Dict[str, Any]:
         from learning.economic_drift import load_latest_drift
         from learning.feedback_evaluation import load_latest_feedback
+        from learning.learning_efficacy import load_efficacy_report
 
         frame = self.dataset()
         filled = int(frame["fill_label"].sum()) if len(frame) else 0
@@ -605,6 +610,8 @@ class EconomicSetupTrainer:
             "active_learning": {"enabled": self.active_config.enabled,
                 "training_enabled": self.active_config.training_enabled,
                 "last_training_usage": _json_dict(self.store.get_metadata(f"active_learning_training:{self.metadata_suffix}"))},
+            "learning_efficacy": load_efficacy_report(self.store, self.learning.strategy_version,
+                self.lifecycle.policy_version, self.config.target_version),
             "payoff": {
                 "enabled_for_next_training": self.config.payoff_enabled,
                 "active_mode": (active_meta.get("payoff") or {}).get("mode", "legacy_global") if active_meta else "unavailable",
@@ -831,6 +838,19 @@ class EconomicSetupTrainer:
         incumbent: Optional[Dict[str, Any]],
         promote_requested: bool,
     ) -> Tuple[bool, str]:
+        from learning.learning_efficacy import passes_efficacy_gate
+
+        augmentation = candidate.get("active_learning") or {}
+        requires_efficacy = augmentation.get("added_samples", 0) > 0
+        efficacy = candidate.get("learning_efficacy")
+        efficacy_bound = (isinstance(efficacy, dict) and bool(candidate.get("run_id"))
+            and efficacy.get("run_id") == candidate.get("run_id")
+            and efficacy.get("strategy_version") == self.learning.strategy_version
+            and efficacy.get("policy_version") == self.lifecycle.policy_version
+            and efficacy.get("target_version") == self.config.target_version
+            and bool(augmentation.get("evidence_fingerprint"))
+            and all((efficacy.get("augmentation") or {}).get(key) == augmentation.get(key)
+                    for key in ("added_samples", "base_train_samples", "sample_weight", "evidence_fingerprint", "cutoff_ms")))
         if not promote_requested:
             return False, "candidate_only"
         if not self.config.enabled or self.config.mode != "shadow":
@@ -902,6 +922,8 @@ class EconomicSetupTrainer:
                 return False, "utility_worse_than_shadow_incumbent"
             if selected["profit_factor_r"] < incumbent_selected["profit_factor_r"]:
                 return False, "profit_factor_worse_than_shadow_incumbent"
+        if requires_efficacy and not (efficacy_bound and passes_efficacy_gate(efficacy)):
+            return False, "active_learning_benefit_not_established"
         return True, "all_shadow_promotion_gates_passed"
 
     def train(
@@ -986,7 +1008,10 @@ class EconomicSetupTrainer:
             self.store, train, frame, cutoff_ms=int(calibration["event_time_ms"].min()),
             now_ms=int(time.time()*1000), strategy=self.learning.strategy_version,
             policy=self.lifecycle.policy_version, target=self.config.target_version,
-            feature_order=self.feature_order, config=self.active_config)
+            feature_order=self.feature_order, config=(self.active_config if self.efficacy_config.enabled
+                else replace(self.active_config, training_enabled=False)))
+        active_learning["disabled_by_efficacy_config"] = not self.efficacy_config.enabled
+        fit_started = time.perf_counter()
         fill_booster, fill_calibration = self._fit_head(
             probability_train,
             calibration,
@@ -1001,6 +1026,7 @@ class EconomicSetupTrainer:
             label="profit_label",
             weight="profit_weight",
         )
+        candidate_fit_seconds = time.perf_counter()-fit_started
         wins = train_filled.loc[train_filled["profit_label"] == 1, "realized_utility_r"]
         losses = train_filled.loc[train_filled["profit_label"] == 0, "realized_utility_r"]
         training_economics = {
@@ -1047,11 +1073,54 @@ class EconomicSetupTrainer:
             pp = self._predict_head(profit_booster, interval_calibration, self.feature_order, profit_calibration)
             expected = payoff_predictions(metadata, interval_calibration[PAYOFF_FEATURES].to_numpy(dtype=float), pf, pp)["expected_r"]
             metadata["payoff"] = calibrate_interval(metadata["payoff"], interval_calibration, expected, self.config)
+        from learning.learning_efficacy import EfficacyLedger, run_comparison, seal_report
+
+        efficacy, control = run_comparison(self, fill_booster, profit_booster, metadata,
+            train, calibration, interval_calibration, test, candidate_fit_seconds=candidate_fit_seconds)
+        candidate_dir = Path(self.learning.candidate_dir)
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        fill_path = candidate_dir / f"economic_fill_{run_id}.txt"
+        profit_path = candidate_dir / f"economic_profit_{run_id}.txt"
+        artifacts = {"candidate": {"fill": fill_path, "profit": profit_path}}
+        fill_booster.save_model(str(fill_path))
+        profit_booster.save_model(str(profit_path))
+        if control:
+            try:
+                artifacts["control"] = {key: candidate_dir / f"economic_control_{key}_{run_id}.txt" for key in ("fill", "profit")}
+                for key, path in artifacts["control"].items():
+                    control[key].save_model(str(path))
+            except Exception as exc:
+                efficacy.update(status="comparison_error", gate_passed=False,
+                    reason="control_artifact_write_failed", error_type=type(exc).__name__)
+                artifacts.pop("control", None)
+                control = None
+        efficacy["artifacts"] = {arm: {key: {"path": str(path),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for key, path in paths.items()}
+            for arm, paths in artifacts.items()}
+        efficacy["generated_at_ms"] = int(time.time()*1000)
+        efficacy = seal_report(efficacy)
+        if control:
+            try:
+                control["metadata"]["learning_efficacy"] = efficacy
+                control["metadata"]["decision_reason"] = "ablation_control_never_auto_promoted"
+                for path in artifacts["control"].values():
+                    Path(f"{path}.meta.json").write_text(json.dumps(control["metadata"],
+                        ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+            except Exception as exc:
+                efficacy.update(status="comparison_error", gate_passed=False,
+                    reason="control_metadata_write_failed", error_type=type(exc).__name__)
+                efficacy["artifacts"].pop("control", None)
+                efficacy = seal_report(efficacy)
+                control = None
+        metadata["learning_efficacy"] = efficacy
         candidate_metrics = self._evaluate_pair(
             fill_booster, profit_booster, metadata, test
         )
         candidate_metrics["evaluation_kind"] = "mixed_source_replay_diagnostics_only"
         candidate_metrics["by_source"] = self._evaluate_sources(fill_booster, profit_booster, metadata, test)
+        candidate_metrics["active_learning"] = active_learning
+        candidate_metrics["run_id"] = run_id
+        candidate_metrics["learning_efficacy"] = efficacy
         incumbent_metrics = self._evaluate_incumbent(test)
         promote_requested = (
             self.config.auto_promote_shadow if promote is None else bool(promote)
@@ -1062,15 +1131,12 @@ class EconomicSetupTrainer:
         metadata["decision_reason"] = decision_reason
         metadata["metrics"] = _json_safe(candidate_metrics)
 
-        candidate_dir = Path(self.learning.candidate_dir)
-        candidate_dir.mkdir(parents=True, exist_ok=True)
-        fill_path = candidate_dir / f"economic_fill_{run_id}.txt"
-        profit_path = candidate_dir / f"economic_profit_{run_id}.txt"
-        fill_booster.save_model(str(fill_path))
-        profit_booster.save_model(str(profit_path))
         for path in (fill_path, profit_path):
             with Path(f"{path}.meta.json").open("w", encoding="utf-8") as handle:
                 json.dump(metadata, handle, ensure_ascii=False, indent=2, allow_nan=False)
+
+        # The immutable comparison is durable before any active artifact copy.
+        EfficacyLedger(self.store).record(efficacy)
 
         if promoted:
             active_pairs = (
@@ -1093,6 +1159,7 @@ class EconomicSetupTrainer:
         metrics = {
             "adaptation": adaptation_context,
             "active_learning": active_learning,
+            "learning_efficacy": efficacy,
             "candidate": candidate_metrics,
             "incumbent": incumbent_metrics,
             "split": {
@@ -1136,6 +1203,7 @@ class EconomicSetupTrainer:
             "promoted": promoted,
             "decision_reason": decision_reason,
             "safety": metadata["safety"],
+            "learning_efficacy": efficacy,
             "metrics": _json_safe(metrics),
             "candidate_fill_path": str(fill_path),
             "candidate_profit_path": str(profit_path),
@@ -1336,6 +1404,8 @@ class EconomicSetupPredictor:
             "payoff",
             "adaptation",
             "active_learning",
+            "learning_efficacy",
+            "control_for_run_id",
         )
         if any(fill.get(name) != profit.get(name) for name in identity_fields):
             return {}
