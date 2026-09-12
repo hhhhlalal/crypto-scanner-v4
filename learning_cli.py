@@ -370,6 +370,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
     sub.add_parser("learning-efficacy-report", help="Alpha.17: đọc so sánh hiệu quả học và tối đa 20 lần train; không train lại")
     sub.add_parser("learning-efficacy-status", help="Đọc kết quả so sánh hiệu quả học gần nhất")
+    trial = sub.add_parser("forward-trial-start", help="Alpha.18: đóng băng cặp model Alpha.17 để ghi dự báo paper mới")
+    trial.add_argument("--run-id", required=True)
+    sub.add_parser("forward-trial-status", help="Chỉ đọc trạng thái và báo cáo thử nghiệm đã cache")
+    sub.add_parser("forward-trial-report", help="Chấm thử nghiệm trên cohort cố định; không train/thay model")
+    stop = sub.add_parser("forward-trial-stop", help="Dừng thử nghiệm, giữ toàn bộ audit")
+    stop.add_argument("--reason", required=True)
+    sub.add_parser("paper-repair", help="Bù một batch nến thiếu cho lệnh active qua API chỉ đọc")
+    sub.add_parser("paper-repair-status", help="Đọc tình trạng và lần thử bù nến gần nhất")
     execution = sub.add_parser("execution-lab", help="Replay execution paper: latency, spread, depth, gap-stop")
     execution.add_argument("--latest", action="store_true")
     execution.add_argument("--limit", type=int, default=EXECUTION_LAB.max_plans)
@@ -613,6 +621,37 @@ def main() -> None:
 
         _print((load_latest_drift(store, LEARNING.strategy_version) or {"status": "not_run"})
                if args.command == "drift-status" else EconomicDriftMonitor(store).run())
+    elif args.command in {"paper-repair", "paper-repair-status"}:
+        from learning.paper_recovery import PaperRecovery, recovery_status
+        from learning.paper_trade_tracker import PaperTradeTracker
+
+        if args.command == "paper-repair-status":
+            _print(recovery_status(store))
+        else:
+            async def repair():
+                from data_collector import DataCollector
+                collector = DataCollector()
+                tracker = PaperTradeTracker(store)
+                try:
+                    result = await PaperRecovery(tracker).run(collector)
+                    result["tracker_update"] = tracker.update_active()
+                    return result
+                finally:
+                    await collector.close()
+            _print(asyncio.run(repair()))
+    elif args.command.startswith("forward-trial-"):
+        from learning.forward_trial import ForwardTrial, trial_status
+
+        if args.command == "forward-trial-status":
+            _print(trial_status(store, LEARNING.strategy_version, TRADE_LIFECYCLE.policy_version, ECONOMIC_LEARNING.target_version))
+        else:
+            trial = ForwardTrial(store)
+            try:
+                result = (trial.start(args.run_id) if args.command == "forward-trial-start"
+                    else trial.stop(args.reason) if args.command == "forward-trial-stop" else trial.evaluate())
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+            _print(result)
     elif args.command in {"learning-efficacy-report", "learning-efficacy-status"}:
         from learning.learning_efficacy import load_efficacy_report
 

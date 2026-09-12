@@ -531,6 +531,52 @@ class DataCollector:
                 log.debug(f"[{symbol}][{timeframe}] Lỗi fetch OHLCV: {e}")
                 return None
 
+    async def fetch_paper_repair_bars(self, requests, *, as_of_ms):
+        """One historical page per leased paper gap; no indicator cache gate.
+
+        Closed bars can be old or fewer than EMA200 needs. Resolve canonical
+        futures aliases before fetching, but persist under the trade's DB key.
+        """
+        if len(requests) > 20:
+            raise ValueError("Paper repair request budget exceeded")
+
+        async def one(item):
+            try:
+                if item['exchange'] != self.exchange.id:
+                    raise ValueError('Exchange mismatch')
+                async with self._limiter:
+                    await self.exchange.load_markets()
+                    symbol = item['symbol']
+                    canonical = symbol.upper().split(':', 1)[0]
+                    markets = self.exchange.markets
+                    futures = [s for s, m in markets.items()
+                        if s.upper().split(':', 1)[0] == canonical and m.get('swap')
+                        and m.get('linear', True)]
+                    if ':' not in symbol and futures:
+                        symbol = sorted(futures)[0]
+                    if symbol not in markets or not (markets[symbol].get('swap') or markets[symbol].get('future')):
+                        raise ValueError('Paper market unavailable')
+                    raw = await asyncio.wait_for(self.exchange.fetch_ohlcv(symbol,
+                        timeframe=item['timeframe'], since=item['since_ms'],
+                        limit=min(1000, max(1, item['limit']))), timeout=15)
+                if not raw:
+                    return {'status': 'no_data', 'frame': None}
+                frame = pd.DataFrame(raw, columns=['timestamp','open','high','low','close','volume'])
+                frame['timestamp'] = pd.to_datetime(frame['timestamp'], unit='ms', utc=True)
+                frame.set_index('timestamp', inplace=True)
+                clean, quality = sanitize_closed_ohlcv(frame, item['timeframe'],
+                    now_ms=as_of_ms, grace_ms=DATA_QUALITY.candle_close_grace_ms,
+                    min_rows=1, check_staleness=False,
+                    alignment_tolerance_ms=DATA_QUALITY.alignment_tolerance_ms)
+                if clean is None or not quality.valid:
+                    return {'status': 'invalid_bars', 'frame': None}
+                return {'status': 'received', 'frame': clean}
+            except Exception as exc:
+                log.debug(f"Paper repair {item['symbol']}: {type(exc).__name__}")
+                return {'status': 'fetch_error:' + type(exc).__name__, 'frame': None}
+
+        return await asyncio.gather(*(one(item) for item in requests))
+
     async def fetch_intrabar_candles(
         self,
         watchlist: List[Dict[str, Any]],

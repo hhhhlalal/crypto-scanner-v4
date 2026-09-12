@@ -1,11 +1,10 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.17 — đánh giá hiệu quả học.** So sánh model có nhãn bổ sung
-Alpha.16 với model đối chứng dùng train gốc, trên cùng holdout paper. Model
-có augmentation cần vượt thêm cổng cải thiện dự báo để được thay model shadow.
-Lưu artifact đối chứng, fingerprint dữ liệu, kết quả và thời gian train thêm.
-Giữ PAPER/READ-ONLY. Xem [hướng dẫn Alpha.17](CHANGELOG_V4_ALPHA17.md) để nâng
-cấp và đọc kết quả so sánh.
+**Hiện tại: Alpha.18 — phục hồi paper tracker và thử nghiệm dự báo mới.**
+Tự bù nến từ đúng chỗ thiếu, tiếp tục cập nhật giá khi lệnh chờ sửa dữ liệu.
+Đóng băng cặp model Alpha.17 để so sánh trên cùng các tín hiệu paper tương lai,
+với kỳ nhận mẫu cố định và kiểm tra độ phủ đầy đủ. Giữ PAPER/READ-ONLY.
+Xem [hướng dẫn Alpha.18](CHANGELOG_V4_ALPHA18.md) để sửa lệnh bị đứng và bắt đầu thử nghiệm.
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc

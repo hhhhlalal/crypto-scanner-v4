@@ -35,6 +35,8 @@ class TrainingDashboardWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["read_only"])
         self.assertEqual(payload["account"]["initial_balance_usdt"], 100.0)
         self.assertIn("automation", payload)
+        self.assertEqual(payload['learning']['forward_trial']['status'], 'not_started')
+        self.assertEqual(payload['learning']['paper_recovery']['pending_trades'], 0)
         self.assertIn("schedule", payload["automation"])
 
         response = await self.client.get("/api/v1/training/jobs?fresh=1")

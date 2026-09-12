@@ -33,6 +33,8 @@ from learning.paper_trade_tracker import PaperTradeTracker
 from learning.regime_evaluation import load_latest_regime_evaluation
 from learning.execution_lab import load_latest_execution_lab
 from learning.feedback_evaluation import load_latest_feedback
+from learning.forward_trial import trial_status
+from learning.paper_recovery import recovery_status
 from learning.policy_governance import load_latest_policy_governance
 from learning.store import LearningStore
 from learning.training_jobs import training_schedule_snapshot
@@ -171,6 +173,9 @@ class DashboardService:
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
                 "economic_shadow": self.economic_trainer.status(),
+                "forward_trial": trial_status(self.store, self.learning_config.strategy_version,
+                    self.economic_trainer.lifecycle.policy_version, self.economic_trainer.config.target_version),
+                "paper_recovery": recovery_status(self.store),
                 "outcome_factory": self.outcome_factory.status(),
                 "execution_lab": load_latest_execution_lab(self.store, self.learning_config.strategy_version),
                 "feedback": load_latest_feedback(self.store, self.learning_config.strategy_version),

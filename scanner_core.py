@@ -647,6 +647,14 @@ class ScannerCore:
         # thread riêng để SQLite không block event loop/network scanner.
         if self.learning is not None:
             try:
+                recovery = getattr(self.learning, "paper_recovery", None)
+                repair_result = {}
+                if recovery is not None:
+                    try:
+                        repair_result = await recovery.run(self.collector, universe)
+                    except Exception as exc:
+                        log.exception(f"Paper recovery lỗi: {exc}")
+                        repair_result = {"status": "error", "reason": type(exc).__name__}
                 result.learning_summary = await asyncio.to_thread(
                     self.learning.record_cycle,
                     universe=universe,
@@ -657,6 +665,7 @@ class ScannerCore:
                 paper_summary = dict(
                     result.learning_summary.get("paper_tracker") or {}
                 )
+                paper_summary["recovery"] = repair_result
                 try:
                     fill_audit = await self._audit_new_paper_fills()
                 except Exception as audit_exc:  # audit không được chặn scanner

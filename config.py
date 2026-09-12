@@ -1336,12 +1336,14 @@ class PaperTrackerConfig:
     backfill_tail_bars: int = max(
         0, int(os.getenv("PAPER_BACKFILL_TAIL_BARS", "0"))
     )
-    # Một lỗ hổng chỉ còn khả năng bù nếu nến thiếu CHƯA rời khỏi cửa sổ OHLCV
-    # mà scanner fetch mỗi vòng. 0 = tự dùng TIMEFRAMES.ohlcv_limit. Khi nến
-    # thiếu đã cũ hơn ngưỡng này, tracker đóng hồ sơ thay vì kẹt vĩnh viễn.
+    # Số nến tối đa cho một request lịch sử từ nến thiếu (since).
+    # 0 = TIMEFRAMES.ohlcv_limit; nến cũ vẫn được thử lấy, không tự gán outcome.
     repair_refetch_bars: int = max(
         0, int(os.getenv("PAPER_REPAIR_REFETCH_BARS", "0"))
     )
+    repair_enabled: bool = os.getenv("PAPER_REPAIR_ENABLED", "true").lower() == "true"
+    repair_max_requests: int = int(os.getenv("PAPER_REPAIR_MAX_REQUESTS", "8"))
+    repair_retry_seconds: int = int(os.getenv("PAPER_REPAIR_RETRY_SECONDS", "300"))
 
     def validate(self) -> None:
         # Đồng thời fail-fast nếu người dùng gõ nhầm timeframe trong .env.
@@ -1364,6 +1366,10 @@ class PaperTrackerConfig:
             raise ValueError(
                 "PAPER_REPAIR_REFETCH_BARS phải >= PAPER_TRACKER_HORIZON_BARS khi bật"
             )
+        if (not 1 <= self.repair_max_requests <= 20
+                or not 30 <= self.repair_retry_seconds <= 3600
+                or self.repair_refetch_bars > 1000):
+            raise ValueError("Invalid paper recovery request/retry budget")
 
 
 # =============================================================================
@@ -1638,6 +1644,22 @@ class FeedbackConfig:
 
 
 # =============================================================================
+# ALPHA.18 — FROZEN PROSPECTIVE PAPER TRIAL
+# =============================================================================
+@dataclass(frozen=True)
+class ForwardTrialConfig:
+    enabled: bool = os.getenv("FORWARD_TRIAL_ENABLED", "true").lower() == "true"
+    enrollment_days: int = 14
+    max_samples: int = 5000
+    max_capture_per_cycle: int = 50
+
+    def validate(self) -> None:
+        if (not 8 <= self.enrollment_days <= 30 or not 60 <= self.max_samples <= 5000
+                or not 1 <= self.max_capture_per_cycle <= 50):
+            raise ValueError("Invalid forward trial window or work budget")
+
+
+# =============================================================================
 # ALPHA.17 — MATCHED LEARNING EFFICACY CHECK
 # =============================================================================
 @dataclass(frozen=True)
@@ -1757,6 +1779,7 @@ POLICY_GOVERNANCE = PolicyGovernanceConfig()
 FEEDBACK = FeedbackConfig()
 ACTIVE_LEARNING = ActiveLearningConfig()
 LEARNING_EFFICACY = LearningEfficacyConfig()
+FORWARD_TRIAL = ForwardTrialConfig()
 DRIFT = DriftConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
@@ -1774,6 +1797,7 @@ POLICY_GOVERNANCE.validate()
 FEEDBACK.validate()
 ACTIVE_LEARNING.validate()
 LEARNING_EFFICACY.validate()
+FORWARD_TRIAL.validate()
 DRIFT.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()

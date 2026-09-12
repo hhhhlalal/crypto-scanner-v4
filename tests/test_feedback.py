@@ -364,6 +364,14 @@ class FeedbackTests(unittest.TestCase):
         coordinator.paper_tracker = SimpleNamespace(register_setups=register,
             sync_active_bars=mock.Mock(return_value={}), update_active=mock.Mock(side_effect=lambda: self.close()),
             refresh_live_marks=mock.Mock(return_value={}), active_board=mock.Mock(return_value={}))
+        def paired_capture(registration):
+            self.assertEqual(registration['new_setups'][0]['paper_trade_id'], 'plan-1')
+            self.assertEqual(len(self.predictions()), 1)
+            self.assertEqual(self.labels(), [])
+            with self.store._connect() as conn:
+                self.assertIsNone(conn.execute('SELECT fill_time_ms FROM paper_trades').fetchone()[0])
+            return {'captured': 1}
+        coordinator.forward_trial = SimpleNamespace(capture=mock.Mock(side_effect=paired_capture))
         with mock.patch.object(self.store, "record_universe", return_value=0), \
              mock.patch.object(self.store, "record_scores", return_value=0), \
              mock.patch.object(self.store, "resolve_pending", return_value={}), \
@@ -371,14 +379,17 @@ class FeedbackTests(unittest.TestCase):
             result = coordinator.record_cycle(universe={}, scores={score.symbol: score},
                 ta_by_symbol={score.symbol: SimpleNamespace(as_of_ms=START)}, trade_setups=[score])
         self.assertEqual(result["feedback"]["capture"]["paper_forward"], 1)
+        self.assertEqual(result['feedback']['forward_trial']['captured'], 1)
         self.assertEqual(len(self.labels()), 3)
         coordinator.paper_tracker.register_setups = mock.Mock(return_value={})
+        coordinator.forward_trial.capture.side_effect = ValueError('trial unavailable')
         with mock.patch.object(self.store, "record_universe", return_value=0), \
              mock.patch.object(self.store, "record_scores", return_value=0), \
              mock.patch.object(self.store, "resolve_pending", return_value={}), \
              mock.patch.object(self.engine, "capture", side_effect=ValueError("unavailable")):
             result = coordinator.record_cycle(universe={}, scores={}, ta_by_symbol={}, trade_setups=[])
         self.assertEqual(result["feedback"]["capture"]["status"], "error")
+        self.assertEqual(result['feedback']['forward_trial']['status'], 'error')
         self.assertEqual(coordinator.paper_tracker.update_active.call_count, 2)
 
     def test_unready_predictor_clears_stale_forecast_only(self):

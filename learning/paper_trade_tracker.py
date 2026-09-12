@@ -18,9 +18,9 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from config import (
     LEARNING,
+    DATA_QUALITY,
     PAPER_PORTFOLIO,
     PAPER_TRACKER,
-    TIMEFRAMES,
     TRADE_LIFECYCLE,
 )
 from learning.backtest import CostModel
@@ -48,11 +48,6 @@ TIME_EXIT_STATUSES = frozenset(
     {"TIME_STOP", "TIME_STOP_AFTER_PARTIAL", "OPEN_EXPIRED", "OPEN_EXPIRED_PARTIAL"}
 )
 RESOLVED_EXIT_STATUSES = TP_STATUSES | SL_STATUSES | BREAKEVEN_STATUSES | TIME_EXIT_STATUSES
-# Khi nến thiếu đã rời khỏi cửa sổ OHLCV mà scanner còn fetch lại được thì
-# chờ backfill là vô nghĩa. Trạng thái terminal này đóng hồ sơ một cách
-# trung thực: không còn active, và KHÔNG được tính vào fill/TP/SL/win-loss
-# vì outcome chưa từng được quan sát — chỉ là dấu vết dữ liệu đứt quãng.
-UNRECOVERABLE_STATUS = "DATA_GAP_UNRECOVERABLE"
 
 
 def _now_ms() -> int:
@@ -520,13 +515,16 @@ class PaperTradeTracker:
             "new_setups": new_setups,
         }
 
-    def _load_future_bars(self, trade: Any) -> List[Any]:
+    def _load_future_bars(self, trade: Any, now_ms: Optional[int] = None) -> List[Any]:
+        interval = timeframe_to_milliseconds(str(trade["timeframe"]))
+        cutoff = int(now_ms if now_ms is not None else _now_ms()) - DATA_QUALITY.candle_close_grace_ms
         with self.store._connect() as conn:
             return conn.execute(
                 """
                 SELECT event_time_ms, open, high, low, close, volume
                 FROM bars
                 WHERE exchange=? AND symbol=? AND timeframe=? AND event_time_ms>=?
+                  AND event_time_ms<? AND event_time_ms+?<=?
                 ORDER BY event_time_ms ASC LIMIT ?
                 """,
                 (
@@ -534,6 +532,8 @@ class PaperTradeTracker:
                     trade["symbol"],
                     trade["timeframe"],
                     int(trade["signal_time_ms"]),
+                    int(trade["signal_time_ms"]) + int(trade["tracking_horizon_bars"]) * interval,
+                    interval, cutoff,
                     int(trade["tracking_horizon_bars"]),
                 ),
             ).fetchall()
@@ -544,7 +544,7 @@ class PaperTradeTracker:
         """Lưu path đủ dài cho setup active từ frame đã fetch sẵn.
 
         Recorder ML mặc định chỉ ghi ba nến cuối để nhẹ. Tracker cần nhiều hơn
-        khi bot vừa restart hoặc từng offline, nên nó chép tối đa horizon+2 nến
+        khi bot vừa restart hoặc từng offline. Mặc định chép cả frame đã fetch
         của riêng các coin đang theo dõi; không phát sinh request mạng mới.
         """
         if not bool(self.config.enabled):
@@ -564,7 +564,7 @@ class PaperTradeTracker:
         inserted = 0
         synced = 0
         for row in rows:
-            bundle = universe.get(row["symbol"])
+            bundle = self._universe_bundle(universe, row["symbol"])
             frame = (
                 getattr(bundle, "ohlcv", {}).get(row["timeframe"])
                 if bundle is not None else None
@@ -576,7 +576,7 @@ class PaperTradeTracker:
                 row["symbol"],
                 row["timeframe"],
                 frame,
-                tail=int(row["horizon"]) + 2,
+                tail=int(getattr(self.config, "backfill_tail_bars", 0)) or None,
             )
             synced += 1
         return {"active_series": synced, "new_bars": inserted}
@@ -829,7 +829,7 @@ class PaperTradeTracker:
                     fill_time_ms=?, actual_entry_price=?, partial_time_ms=?,
                     exit_time_ms=?, exit_price=?, wait_bars=?, holding_bars=?,
                     mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, gross_r=?, cost_r=?,
-                    net_r=?, realized_funding_rate_sum_long=?, last_mark_price=?,
+                    net_r=?, realized_funding_rate_sum_long=?, last_mark_price=COALESCE(?, last_mark_price),
                     active_stop=COALESCE(?, active_stop), break_even_armed=?, last_evaluated_ms=?,
                     updated_at_ms=?
                 WHERE paper_trade_id=?
@@ -934,7 +934,7 @@ class PaperTradeTracker:
             "net_r": costs["net_r"],
         }
 
-    def update_active(self) -> Dict[str, Any]:
+    def update_active(self, *, now_ms: Optional[int] = None) -> Dict[str, Any]:
         """Replay causal toàn bộ path đang có; an toàn khi gọi lặp/restart."""
         if not bool(self.config.enabled):
             return {"disabled": True, "evaluated": 0, "transitions": []}
@@ -950,67 +950,40 @@ class PaperTradeTracker:
             ).fetchall()
         counters = Counter()
         transitions: List[Dict[str, Any]] = []
+        now = int(now_ms if now_ms is not None else _now_ms())
         for trade in trades:
-            bars = self._load_future_bars(trade)
+            bars = self._load_future_bars(trade, now)
             interval_ms = timeframe_to_milliseconds(str(trade["timeframe"]))
             policy = self._policy_for_trade(trade)
-            expected = [
-                int(trade["signal_time_ms"]) + index * interval_ms
-                for index in range(len(bars))
-            ]
-            actual = [int(bar["event_time_ms"]) for bar in bars]
-            if actual != expected:
-                mismatch_index = next(
-                    (
-                        index
-                        for index, (actual_ms, expected_ms) in enumerate(zip(actual, expected))
-                        if actual_ms != expected_ms
-                    ),
-                    0,
-                )
-                expected_ms = (
-                    expected[mismatch_index]
-                    if expected else int(trade["signal_time_ms"])
-                )
-                actual_ms = (
-                    actual[mismatch_index]
-                    if mismatch_index < len(actual) else None
-                )
-                gap_width = (
-                    max(1, (int(actual_ms) - int(expected_ms)) // interval_ms)
-                    if actual_ms is not None and actual_ms > expected_ms else 1
-                )
-                result = {
-                    "plan_status": DATA_REPAIR_STATUS,
-                    "data_gap_expected_ms": expected_ms,
-                    "data_gap_actual_ms": actual_ms,
-                    "data_gap_missing_bars": gap_width,
-                    "entry_touch_time_ms": trade["entry_touch_time_ms"],
-                    "confirmation_time_ms": trade["confirmation_time_ms"],
-                    "fill_time_ms": trade["fill_time_ms"],
-                    "actual_entry_price": trade["actual_entry_price"],
-                    "partial_time_ms": trade["partial_time_ms"],
-                    "wait_bars": trade["wait_bars"],
-                    "holding_bars": trade["holding_bars"],
-                    "mfe_pct": trade["mfe_pct"],
-                    "mae_pct": trade["mae_pct"],
-                    "mfe_r": trade["mfe_r"],
-                    "mae_r": trade["mae_r"],
-                    "plan_r_multiple": trade["gross_r"],
-                    "current_price": float(bars[-1]["close"]) if bars else None,
-                    "active_stop": trade["active_stop"],
-                    "break_even_armed": bool(trade["break_even_armed"]),
-                }
+            # Replay only the contiguous prefix. A later gap must not hide
+            # a TP/SL already observed before it, or erase a confirmed fill.
+            contiguous = []
+            for bar in bars:
+                if int(bar["event_time_ms"]) != int(trade["signal_time_ms"]) + len(contiguous) * interval_ms:
+                    break
+                contiguous.append(bar)
+            result = simulate_retest_plan(
+                trade, contiguous, interval_ms=interval_ms, policy=policy,
+                observation_complete=len(contiguous) >= int(trade["tracking_horizon_bars"]),
+            )
+            due_bars = min(int(trade["tracking_horizon_bars"]), max(0,
+                (now - DATA_QUALITY.candle_close_grace_ms - int(trade["signal_time_ms"])) // interval_ms))
+            if len(contiguous) < due_bars and result.get("plan_status") in ACTIVE_STATUSES:
+                expected_ms = int(trade["signal_time_ms"]) + len(contiguous) * interval_ms
+                actual_ms = int(bars[len(contiguous)]["event_time_ms"]) if len(contiguous) < len(bars) else None
+                result.update(plan_status=DATA_REPAIR_STATUS, data_gap_expected_ms=expected_ms,
+                    data_gap_actual_ms=actual_ms,
+                    data_gap_missing_bars=max(1, (actual_ms-expected_ms)//interval_ms) if actual_ms else 1)
+                # A pruned prefix cannot revoke entry/partial events observed
+                # earlier. Keep those until historical bars can reconstruct it.
+                for key in ("entry_touch_time_ms", "confirmation_time_ms", "fill_time_ms",
+                            "actual_entry_price", "partial_time_ms", "active_stop"):
+                    if result.get(key) is None:
+                        result[key] = trade[key]
+                if trade["break_even_armed"]:
+                    result["break_even_armed"] = True
                 counters["data_gap"] += 1
-            else:
-                result = simulate_retest_plan(
-                    trade,
-                    bars,
-                    interval_ms=interval_ms,
-                    policy=policy,
-                    observation_complete=len(bars)
-                    >= int(trade["tracking_horizon_bars"]),
-                )
+            bars = contiguous
             if self._write_evaluation(trade, result, bars, interval_ms, policy):
                 counters["changed"] += 1
                 transition = self._transition_record(trade, result, bars, interval_ms)
@@ -1097,20 +1070,21 @@ class PaperTradeTracker:
                 if mark is None:
                     missing += 1
                     continue
-                conn.execute(
+                cursor = conn.execute(
                     """
                     UPDATE paper_trades
                     SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
-                    WHERE paper_trade_id=?
+                    WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?
                     """,
                     (
                         mark["price"],
                         mark["time_ms"],
                         mark["source"],
                         trade["paper_trade_id"],
+                        mark["time_ms"],
                     ),
                 )
-                updated += 1
+                updated += cursor.rowcount
         return {"active": len(trades), "updated": updated, "missing": missing}
 
     def pending_fill_execution_audits(
@@ -1352,7 +1326,7 @@ class PaperTradeTracker:
                 else getattr(self.config, "intrabar_alert_max_symbols", 100)
             ),
         )
-        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         with self.store._connect() as conn:
             rows = conn.execute(
                 f"""
@@ -1363,7 +1337,7 @@ class PaperTradeTracker:
                 ORDER BY first_fill_ms, symbol
                 LIMIT ?
                 """,
-                (*sorted(OPEN_STATUSES), cap),
+                (*sorted(OPEN_LIKE_STATUSES), cap),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -1399,7 +1373,7 @@ class PaperTradeTracker:
                 self._intrabar_key(_canonical_symbol(symbol), timeframe)
             ] = payload
 
-        placeholders = ",".join("?" for _ in OPEN_STATUSES)
+        placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         alerts: List[Dict[str, Any]] = []
         watched = 0
         marks_updated = 0
@@ -1410,7 +1384,7 @@ class PaperTradeTracker:
                 WHERE status IN ({placeholders}) AND fill_time_ms IS NOT NULL
                 ORDER BY fill_time_ms, paper_trade_id
                 """,
-                tuple(sorted(OPEN_STATUSES)),
+                tuple(sorted(OPEN_LIKE_STATUSES)),
             ).fetchall()
             for trade in trades:
                 exact_key = self._intrabar_key(trade["symbol"], trade["timeframe"])
@@ -1731,7 +1705,8 @@ class PaperTradeTracker:
             exact = str(row["symbol"]).strip().upper()
             live = current_marks.get(exact) or current_marks.get(_canonical_symbol(exact))
             persisted_live = _number(row["live_mark_price"])
-            if live is None and persisted_live is not None and persisted_live > 0:
+            if (persisted_live is not None and persisted_live > 0 and
+                    (live is None or int(row["live_mark_time_ms"] or 0) > int(live.get("time_ms") or 0))):
                 live = {
                     "price": persisted_live,
                     "time_ms": row["live_mark_time_ms"],
