@@ -1,3 +1,4 @@
+import threading
 import copy
 import json
 import sqlite3
@@ -394,6 +395,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_unready_predictor_clears_stale_forecast_only(self):
         predictor = EconomicSetupPredictor.__new__(EconomicSetupPredictor)
+        predictor._bundle_lock = threading.RLock()
         predictor.fill_model = predictor.profit_model = None
         score = self.score()
         predictor.annotate(score)

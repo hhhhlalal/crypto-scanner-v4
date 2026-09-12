@@ -86,6 +86,9 @@ def create_web_app(service: DashboardService) -> web.Application:
         )
         return web.json_response(payload)
 
+    async def live_board(request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].live_board))
+
     async def trade_events(request: web.Request) -> web.Response:
         trade_id = request.match_info["paper_trade_id"]
         events = await asyncio.to_thread(
@@ -111,6 +114,7 @@ def create_web_app(service: DashboardService) -> web.Application:
     app.router.add_get("/", index)
     app.router.add_get("/api/v1/health", health)
     app.router.add_get("/api/v1/dashboard", dashboard)
+    app.router.add_get("/api/v1/live-board", live_board)
     app.router.add_get("/api/v1/account/history", account_history)
     app.router.add_get("/api/v1/training/jobs", training_jobs)
     app.router.add_get("/api/v1/trades/{paper_trade_id}/events", trade_events)

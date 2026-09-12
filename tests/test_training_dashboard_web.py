@@ -39,6 +39,16 @@ class TrainingDashboardWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['learning']['paper_recovery']['pending_trades'], 0)
         self.assertIn("schedule", payload["automation"])
 
+        response = await self.client.get('/api/v1/live-board')
+        self.assertEqual(response.status,200)
+        self.assertEqual(response.headers['Cache-Control'],'no-store')
+        fast = await response.json()
+        self.assertTrue(fast['read_only'])
+        self.assertEqual(fast['refresh_seconds'],1)
+        self.assertNotIn('learning',fast)
+        self.assertEqual(fast['board']['recent_events'],[])
+        self.assertEqual(payload['learning']['model_governance']['status'],'not_started')
+
         response = await self.client.get("/api/v1/training/jobs?fresh=1")
         self.assertEqual(response.status, 200)
         jobs_payload = await response.json()

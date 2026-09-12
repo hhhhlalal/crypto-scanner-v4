@@ -7,6 +7,11 @@ const state = {
   auto: true,
   eventTradeId: null,
   eventRequest: 0,
+  priceTimer: null,
+  priceLoading: false,
+  liveBoard: null,
+  boardTime: 0,
+  priceReceived: 0,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -160,7 +165,7 @@ function renderEquityChart(data) {
   area.setAttribute("d", `${path} L${points.at(-1)[0].toFixed(2)},${height} L${points[0][0].toFixed(2)},${height} Z`);
 }
 
-function renderAccount(data) {
+function renderAccount(data, includeChart = true) {
   const account = data.account || {};
   setText("#account-id", account.account_id || "paper account");
   setText("#account-balance", money(account.realized_balance_usdt));
@@ -185,7 +190,7 @@ function renderAccount(data) {
       : `Circuit breaker: ĐANG CHẶN CẤP VỐN · ${(breaker.reasons || []).join(", ")}`,
     breakerAllowed ? "positive" : "negative",
   );
-  renderEquityChart(data);
+  if (includeChart) renderEquityChart(data);
 }
 
 function renderLearning(data) {
@@ -257,13 +262,19 @@ function economicShadowCell(item) {
   return `<span class="tag tag-observe">SHADOW</span><strong class="${tone(expected)}">EV ${rMultiple(expected)}</strong><small>Fill ${percent(fill, 1)} · Lãi|fill ${percent(profit, 1)}</small>`;
 }
 
+function markLabel(item) {
+  const age = Number(item.mark_age_seconds);
+  const source = ({mark_ws: "Mark · WebSocket", mark_rest: "Mark · REST dự phòng"})[item.mark_source]
+    || `Giá tham khảo · ${item.mark_source || "chưa có nguồn"}`;
+  return `<small class="price-age ${item.mark_stale ? "warning" : "muted"}" data-price-time="${Number(item.mark_time_ms) || 0}" data-price-age="${Number.isFinite(age) ? age : 999999}" data-price-seen="${Date.now()}" data-stale-after="${Number(item.mark_stale_after_seconds) || 15}" data-price-source="${escapeHtml(source)}">${escapeHtml(source)} · ${number(age, 0)}s${item.mark_stale ? " · GIÁ CŨ" : ""}</small>`;
+}
+
 function positionRows(items) {
   if (!items.length) return emptyRow(8, "Chưa có vị thế paper nào đã được nến đóng xác nhận entry.");
   return items.map((item) => {
     const side = item.side === "SHORT" ? "SHORT" : "LONG";
     const pnl = Number(item.pnl_pct);
     const accountPnl = Number(item.account_unrealized_pnl_usdt);
-    const stale = item.mark_stale ? " · giá cũ" : "";
     const funded = Boolean(item.account_funded);
     const gate = item.account_correlation_gate || {};
     const portfolioGate = item.account_portfolio_risk_gate || {};
@@ -288,7 +299,7 @@ function positionRows(items) {
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
       <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small>${integer(item.holding_bars || 0)} nến · ${escapeHtml(item.timeframe || "--")}</small></td>
       <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span><small class="position-confirmed">${escapeHtml(lifecycle)}</small></td>
-      <td class="number"><strong>${price(item.entry_price)} → ${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${escapeHtml(stale)}</small></td>
+      <td class="number"><strong>${price(item.entry_price)} → ${price(item.mark_price)}</strong>${markLabel(item)}</td>
       <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
       <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
       <td>${funded
@@ -345,7 +356,7 @@ function renderWaiting(data) {
     return `<tr data-trade-id="${escapeHtml(item.paper_trade_id)}" tabindex="0" aria-label="Xem timeline ${escapeHtml(symbolName(item.symbol))}">
       <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span> · hạng ${escapeHtml(item.setup_grade || "--")}</small></td>
       <td><span class="tag ${stageClass}">${escapeHtml(stageLabel)}</span><small>${escapeHtml(stageDetail)}</small></td>
-      <td class="number"><strong>${price(item.mark_price)}</strong><small>${escapeHtml(item.mark_source || "mark")}${item.mark_stale ? " · giá cũ" : ""}</small></td>
+      <td class="number"><strong>${price(item.mark_price)}</strong>${markLabel(item)}</td>
       <td class="number"><strong>${price(item.entry_low)} – ${price(item.entry_high)}</strong><small>kế hoạch ${price(item.planned_entry)}</small></td>
       <td class="number ${inZone && !item.mark_stale ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
       <td>${integer(item.entry_bars_remaining)} nến</td>
@@ -480,6 +491,7 @@ function renderLearningEfficacy(data) {
 }
 
 function renderForwardTrial(data) {
+  renderModelGovernance(data);
   const trial = data.learning?.forward_trial;
   const r = trial?.report;
   const states = {not_started: "CHƯA BẮT ĐẦU", active: "ĐANG THU MẪU", collecting: "ĐANG THU MẪU",
@@ -496,6 +508,24 @@ function renderForwardTrial(data) {
   setText("#repair-pending", integer(recovery?.pending_trades || 0));
   const latest = recovery?.latest;
   setText("#repair-note", latest ? `Lần bù nến ${new Date(latest.generated_at_ms).toLocaleString("vi-VN")}: ${integer(latest.requested)} request, thêm ${integer(latest.new_bars)} nến. Giá live vẫn cập nhật khi đang chờ dữ liệu; TP/SL chính thức cần nến đóng liên tục.` : "Scanner sẽ tự bù nến cho lệnh active, kể cả coin rời danh sách quét. Chạy paper-repair-status để xem chi tiết.");
+}
+
+function renderModelGovernance(data) {
+  const model = data.learning?.model_governance || {};
+  const states = {not_started:'CHƯA BẮT ĐẦU', unmanaged:'CHƯA MỞ THỬ NGHIỆM', trial:'ĐANG THỬ CANDIDATE',
+    monitoring:'THEO DÕI SAU THAY MODEL', monitor_complete:'ĐÃ XONG KỲ THEO DÕI', rejected:'GIỮ INCUMBENT',
+    stopped:'ĐÃ DỪNG', rolled_back:'ĐÃ KHÔI PHỤC', registry_error:'LỖI MODEL'};
+  const health = model.report?.health;
+  const reasons = {stale_or_missing_marks:'giá cũ hoặc thiếu', candle_repair_pending:'đang bù nến',
+    mature_feedback_pending:'chưa giải quyết hết kết quả đến hạn', price_producer_offline:'nguồn giá chưa hoạt động',
+    active_position_budget_exceeded:'vượt giới hạn kiểm tra lệnh'};
+  setText('#model-state', model.report?.status === 'error' ? 'TẠM DỪNG KIỂM ĐỊNH' : states[model.status] || model.status || '--');
+  for (const key of ['active','candidate','previous']) setText(`#model-${key}`, (model[`${key}_run_id`] || '--').slice(0,12));
+  setText('#model-health', health ? health.healthy ? 'ĐỦ ĐIỀU KIỆN' : 'ĐANG CHẶN THAY MODEL' : 'CHƯA KIỂM TRA', health?.healthy ? 'positive' : 'warning');
+  const report = model.report?.trial;
+  const progress = report ? `Đã chấm ${integer(report.counts?.scored || 0)}/${integer(report.counts?.eligible || 0)} setup; kết thúc nhận mẫu ${localTime(report.enrollment_ends_at_ms)}. ` : '';
+  const blocked = (health?.reasons || []).map(reason => reasons[reason] || reason).join('; ');
+  setText('#model-note', `${model.report?.status === 'error' ? `Chưa thể kiểm định: ${model.report.detail || model.report.reason}. ` : ''}${progress}${blocked ? `Cần xử lý: ${blocked}. ` : ''}${model.report?.historical_gate?.passed === false ? `Gate model: ${model.report.historical_gate.reason}. ` : ''}So sánh cùng tín hiệu paper mới. Sau khi thay model, theo dõi bằng một kỳ dữ liệu mới để quyết định rollback shadow.`);
 }
 
 function renderDrift(data) {
@@ -863,6 +893,12 @@ function renderHistory(data) {
 }
 
 function render(data) {
+  // A slow full report must never rewind a more recent board response.
+  if (state.liveBoard && state.boardTime > Number(data.board?.generated_at_ms || 0)) {
+    data = {...data, board:state.liveBoard.board, account:state.liveBoard.account};
+  }
+  state.boardTime = Math.max(state.boardTime, Number(data.board?.generated_at_ms || 0));
+  state.liveBoard = {board:data.board, account:data.account};
   renderMetrics(data);
   renderAccount(data);
   renderLearning(data);
@@ -893,6 +929,51 @@ function setConnection(mode, text) {
 function schedule() {
   clearTimeout(state.timer);
   if (state.auto) state.timer = setTimeout(() => loadDashboard(false), state.refreshMs);
+}
+
+function agePrices() {
+  $$(".price-age").forEach((node) => {
+    // Use server-reported age plus elapsed browser time; tolerate clock skew.
+    const age = Number(node.dataset.priceAge) + Math.max(0, Date.now()-Number(node.dataset.priceSeen))/1000;
+    const stale = age > Number(node.dataset.staleAfter);
+    node.textContent = `${node.dataset.priceSource} · ${number(age, 0)}s${stale ? " · GIÁ CŨ" : ""}`;
+    node.classList.toggle("warning", stale);
+  });
+  if (!state.auto) setText("#price-feed-state", "Đã tạm dừng cập nhật giá", "warning");
+  else if (state.priceReceived && Date.now()-state.priceReceived > 5000)
+    setText("#price-feed-state", "Mất kết nối bảng giá · đang thử lại", "warning");
+}
+
+async function loadPrices() {
+  clearTimeout(state.priceTimer);
+  if (state.priceLoading || !state.auto || document.hidden) return;
+  state.priceLoading = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch('/api/v1/live-board', {cache:'no-store', signal:controller.signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    state.priceReceived = Date.now();
+    if (Number(data.board?.generated_at_ms || 0) >= state.boardTime) {
+      state.liveBoard = data;
+      state.boardTime = Number(data.board.generated_at_ms);
+      renderMetrics(data);
+      renderAccount(data, false);
+      renderPositions(data);
+      renderWaiting(data);
+    }
+    const items = [...(data.board?.waiting || []), ...(data.board?.positions || [])];
+    const live = items.filter(item => item.mark_live).length;
+    const ws = items.some(item => item.mark_live && item.mark_source === 'mark_ws');
+    setText('#price-feed-state', items.length ? `Giá mark: ${live}/${items.length} mới · ${ws ? 'WebSocket' : live ? 'REST dự phòng' : 'chờ nguồn giá'}` : 'Chưa có lệnh cần theo dõi giá', live === items.length ? 'positive' : 'warning');
+  } catch (_) {
+    setText('#price-feed-state', 'Chưa nhận được giá · đang thử lại', 'warning');
+  } finally {
+    clearTimeout(timeout);
+    state.priceLoading = false;
+    if (state.auto && !document.hidden) state.priceTimer = setTimeout(loadPrices, 1000);
+  }
 }
 
 async function loadDashboard(fresh = false) {
@@ -964,6 +1045,8 @@ $("#refresh-button").addEventListener("click", () => loadDashboard(true));
 $("#auto-refresh").addEventListener("change", (event) => {
   state.auto = event.target.checked;
   schedule();
+  if (state.auto) loadPrices();
+  else clearTimeout(state.priceTimer);
 });
 $("#dialog-close").addEventListener("click", () => $("#event-dialog").close());
 $("#event-dialog").addEventListener("close", () => { state.eventTradeId = null; state.eventRequest += 1; });
@@ -972,3 +1055,9 @@ $("#event-dialog").addEventListener("click", (event) => {
 });
 
 loadDashboard(true);
+loadPrices();
+setInterval(agePrices, 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.auto) loadPrices();
+  else clearTimeout(state.priceTimer);
+});

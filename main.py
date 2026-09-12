@@ -141,6 +141,30 @@ async def _run_paper_intrabar_loop(
     log.info("Paper intrabar monitor đã dừng")
 
 
+async def _run_model_governance_loop(scanner, stop_event):
+    previous = None
+    while not stop_event.is_set():
+        try:
+            manager = scanner.learning.model_governance
+            result = await asyncio.to_thread(manager.tick)
+            if result.get('status') in ('promoted_shadow','rolled_back'):
+                log.info('Shadow model transition: {}', result['status'])
+            state = await asyncio.to_thread(manager.registry.read)
+            fingerprint = (state or {}).get('report_fingerprint')
+            if fingerprint != previous:
+                await asyncio.to_thread(scanner.economic_predictor.reload)
+                previous = fingerprint
+        except Exception as exc:
+            log.exception('Shadow model governance: {}', type(exc).__name__)
+            await asyncio.to_thread(scanner.learning.model_governance.record_error, exc)
+            # Do not retain an in-memory prediction model whose registry is invalid.
+            await asyncio.to_thread(scanner.economic_predictor.reload)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=30)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def run_forever() -> None:
     scanner = ScannerCore()
     ntfy = NtfyNotifier()
@@ -171,10 +195,17 @@ async def run_forever() -> None:
     news_monitor_task = None
     intrabar_task = None
     learning_task = None
+    price_task = None
+    governance_task = None
     first_cycle = True
 
     try:
         _print_version_banner()
+        if scanner.learning is not None:
+            from live_prices import LivePriceService
+            price_task = asyncio.create_task(LivePriceService(
+                scanner.learning.store, scanner.collector).run(stop_event))
+            governance_task = asyncio.create_task(_run_model_governance_loop(scanner, stop_event))
         # Hiển thị trạng thái đã lưu ngay lập tức; người dùng không phải chờ
         # quét xong hàng trăm coin mới biết đang có lệnh nào mở.
         _print_paper_dashboard(
@@ -226,6 +257,10 @@ async def run_forever() -> None:
                 pass
     finally:
         stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
+        if price_task:
+            await price_task
+        if governance_task:
+            await governance_task
         if news_monitor_task:
             await news_monitor_task
         if intrabar_task:

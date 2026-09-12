@@ -1345,7 +1345,7 @@ class PaperPortfolio:
             "unrealized_pnl_usdt": risk_usdt * net_r,
         }
 
-    def snapshot(self) -> Dict[str, Any]:
+    def snapshot(self, display_quotes=None) -> Dict[str, Any]:
         """Balance đã chốt + equity mark-to-market của các vị thế mở."""
         if not self.enabled:
             return {"enabled": False}
@@ -1356,6 +1356,8 @@ class PaperPortfolio:
             open_rows = conn.execute(
                 """
                 SELECT p.*,
+                       t.exchange AS tracker_exchange, t.symbol AS tracker_symbol,
+                       t.live_mark_time_ms AS tracker_live_mark_time_ms,
                        t.status AS tracker_status,
                        t.partial_tp_r, t.partial_tp_fraction,
                        t.live_mark_price AS tracker_live_mark_price,
@@ -1417,6 +1419,15 @@ class PaperPortfolio:
 
         open_positions: List[Dict[str, Any]] = []
         for row in open_rows:
+            if display_quotes:
+                from live_prices import contract_id
+                from config import LIVE_PRICES
+                quote = display_quotes.get((row['tracker_exchange'], contract_id(row['tracker_exchange'], row['tracker_symbol'])))
+                if quote and (quote['event_ms'] >= int(row['tracker_live_mark_time_ms'] or 0)
+                              or snapshot_ms-quote['event_ms'] <= LIVE_PRICES.stale_seconds*1000):
+                    row = dict(row)
+                    row['tracker_live_mark_price'] = quote['price']
+                    row['tracker_live_mark_source'] = quote['source']
             metrics = self._live_metrics(row)
             open_positions.append(
                 {
@@ -1568,10 +1579,10 @@ class PaperPortfolio:
             "positions_by_trade_id": positions_by_trade_id,
         }
 
-    def enrich_board(self, board: Dict[str, Any]) -> Dict[str, Any]:
+    def enrich_board(self, board: Dict[str, Any], display_quotes=None) -> Dict[str, Any]:
         """Gắn PnL USDT/position size vào board mà không đổi lifecycle."""
         output = dict(board or {})
-        snapshot = self.snapshot()
+        snapshot = self.snapshot(display_quotes=display_quotes)
         lookup = dict(snapshot.pop("positions_by_trade_id", {}) or {})
         snapshot.pop("positions", None)
         output["portfolio"] = snapshot

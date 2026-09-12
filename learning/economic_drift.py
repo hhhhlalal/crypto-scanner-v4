@@ -75,7 +75,8 @@ class EconomicDriftMonitor:
     def _active(self, now):
         from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor
 
-        paths = (self.economic.active_fill_model_path, self.economic.active_profit_model_path)
+        from learning.model_bundles import active_paths
+        paths = active_paths(self.economic)
         meta = EconomicSetupPredictor.load_pair_metadata(*paths)
         schema = hashlib.sha256("|".join(ECONOMIC_FEATURE_ORDER).encode()).hexdigest()[:16]
         trained = meta.get("trained_at_ms")
