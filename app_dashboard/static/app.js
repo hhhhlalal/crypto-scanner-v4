@@ -446,6 +446,7 @@ function renderFeedback(data) {
 }
 
 function renderActiveLearning(data) {
+  renderLearningEfficacy(data);
   const report = data.learning?.feedback?.active_learning;
   const selected = report?.latest_selection;
   const usage = data.learning?.economic_shadow?.active_learning?.last_training_usage;
@@ -456,6 +457,23 @@ function renderActiveLearning(data) {
   setText("#active-learning-trained", usage?.run_id ? `${integer(usage.added_samples)} · trọng số ${number(usage.sample_weight, 2)}` : "Chưa có lần train mới");
   const stamp = report ? new Date(report.generated_at_ms).toLocaleString("vi-VN") : "--";
   setText("#active-learning-note", `Cập nhật ${stamp}. Kết hợp mẫu khám phá với độ bất định và độ phủ thị trường. Nhãn mô phỏng chỉ bổ sung phần train xác suất có giới hạn; kiểm định paper giữ nguồn riêng. Dữ liệu chọn mẫu chưa chứng minh hiệu quả giao dịch.`);
+}
+
+function renderLearningEfficacy(data) {
+  const report = data.learning?.economic_shadow?.learning_efficacy;
+  const states = {improved: "CÓ CẢI THIỆN", regressed: "CÓ DẤU HIỆU KÉM HƠN", inconclusive: "CHƯA RÕ CẢI THIỆN",
+    insufficient_evidence: "CHƯA ĐỦ DỮ LIỆU", not_applicable: "CHƯA DÙNG NHÃN BỔ SUNG",
+    disabled: "ĐÃ TẮT", comparison_error: "SO SÁNH GẶP LỖI", invalid_report: "BÁO CÁO KHÔNG HỢP LỆ",
+    comparison_budget_exceeded: "VƯỢT NGÂN SÁCH SO SÁNH"};
+  const candidate = report?.metrics?.candidate;
+  const control = report?.metrics?.control;
+  const paired = report?.paired_joint_brier;
+  setText("#efficacy-state", report ? states[report.status] || report.status : "CHƯA CÓ LẦN TRAIN MỚI");
+  setText("#efficacy-samples", report?.holdout ? `${integer(report.holdout.samples)} / ${integer(report.holdout.signal_times || 0)}` : "--");
+  setText("#efficacy-score", candidate && control ? `${number(candidate.joint_brier, 4)} / ${number(control.joint_brier, 4)}` : "--");
+  setText("#efficacy-gain", paired ? `${number(paired.gain_after_deduction, 4)} / ${number(paired.minimum_gain, 4)}` : "--");
+  setText("#efficacy-cost", report?.timing ? `${number(report.timing.control_probability_fit_seconds, 1)} giây` : "--");
+  setText("#efficacy-note", report ? `Lần train ${String(report.run_id || "--").slice(0, 8)} · ${new Date(report.generated_at_ms).toLocaleString("vi-VN")}. So sánh trên cùng kết quả paper đã lưu; điểm sai số càng thấp càng tốt. Cải thiện ở đây vẫn cần qua các điều kiện thay model hiện có và chưa chứng minh lợi nhuận tương lai.` : "Kết quả sẽ xuất hiện sau lần train economic tiếp theo. Dashboard chỉ đọc báo cáo đã lưu.");
 }
 
 function renderDrift(data) {

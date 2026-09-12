@@ -1617,6 +1617,34 @@ class FeedbackConfig:
 
 
 # =============================================================================
+# ALPHA.17 — MATCHED LEARNING EFFICACY CHECK
+# =============================================================================
+@dataclass(frozen=True)
+class LearningEfficacyConfig:
+    enabled: bool = os.getenv("LEARNING_EFFICACY_ENABLED", "true").lower() == "true"
+    max_training_rows: int = int(os.getenv("LEARNING_EFFICACY_MAX_TRAINING_ROWS", "50000"))
+    max_holdout_rows: int = int(os.getenv("LEARNING_EFFICACY_MAX_HOLDOUT_ROWS", "5000"))
+    # Fixed, versioned research gates; never tuned from the current holdout.
+    min_signal_times: int = 20
+    min_joint_brier_gain: float = 0.002
+    dispersion_multiplier: float = 1.64
+    max_head_brier_increase: float = 0.005
+    max_utility_mae_increase_r: float = 0.02
+    max_opportunity_utility_decline_r: float = 0.02
+
+    def validate(self) -> None:
+        if (not 300 <= self.max_training_rows <= 100000
+                or not 60 <= self.max_holdout_rows <= 10000
+                or not 20 <= self.min_signal_times <= self.max_holdout_rows
+                or not 0.002 <= self.min_joint_brier_gain <= 0.1
+                or not 1.64 <= self.dispersion_multiplier <= 3
+                or not 0 <= self.max_head_brier_increase <= 0.005
+                or not 0 <= self.max_utility_mae_increase_r <= 0.02
+                or not 0 <= self.max_opportunity_utility_decline_r <= 0.02):
+            raise ValueError("Invalid learning efficacy budget or evidence gates")
+
+
+# =============================================================================
 # ALPHA.16 — BOUNDED ACTIVE PAPER LEARNING
 # =============================================================================
 @dataclass(frozen=True)
@@ -1707,6 +1735,7 @@ EXECUTION_LAB = ExecutionLabConfig()
 POLICY_GOVERNANCE = PolicyGovernanceConfig()
 FEEDBACK = FeedbackConfig()
 ACTIVE_LEARNING = ActiveLearningConfig()
+LEARNING_EFFICACY = LearningEfficacyConfig()
 DRIFT = DriftConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
@@ -1723,6 +1752,7 @@ EXECUTION_LAB.validate()
 POLICY_GOVERNANCE.validate()
 FEEDBACK.validate()
 ACTIVE_LEARNING.validate()
+LEARNING_EFFICACY.validate()
 DRIFT.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()

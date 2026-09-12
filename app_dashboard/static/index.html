@@ -265,6 +265,23 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">LEARNING EFFICACY · PAPER HOLDOUT</p>
+            <h2>Nhãn bổ sung có giúp model học tốt hơn?</h2>
+          </div>
+          <span id="efficacy-state" class="quiet-pill">Chưa có lần train mới</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Mẫu kiểm định / mốc tín hiệu</span><strong id="efficacy-samples">--</strong></div>
+          <div><span>Sai số · có nhãn bổ sung / đối chứng</span><strong id="efficacy-score">--</strong></div>
+          <div><span>Cải thiện sau đệm / mức yêu cầu</span><strong id="efficacy-gain">--</strong></div>
+          <div><span>Thời gian train thêm model đối chứng</span><strong id="efficacy-cost">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="efficacy-note">So sánh cùng dữ liệu paper; kết quả từng lần train được lưu riêng.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">DRIFT · CONTROLLED LEARNING</p>
             <h2>Khi thị trường và sai số dự báo thay đổi</h2>
           </div>

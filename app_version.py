@@ -1,3 +1,3 @@
 """Một nguồn phiên bản duy nhất để phát hiện chạy nhầm file cũ."""
 
-APP_VERSION = "4.0.0-alpha.16-active-paper-learning"
+APP_VERSION = "4.0.0-alpha.17-learning-efficacy"

@@ -1,5 +1,27 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.17 đánh giá lợi ích của nhãn bổ sung. Cập nhật source, khởi động lại
+scanner và Training App; giữ nguyên DB/model/`.env`. Chạy:
+
+```powershell
+python learning_cli.py --version
+python learning_cli.py learning-efficacy-status
+python learning_cli.py learning-efficacy-report
+```
+
+Version phải là `4.0.0-alpha.17-learning-efficacy`. Hai lệnh chỉ đọc kết quả
+lần train trước; `report` thêm tối đa 20 lần gần nhất, không train hay chấm
+lại holdout. `not_run` lúc mới nâng cấp là bình thường. Daily job sẽ tự so
+sánh khi có nhãn augmentation và đủ holdout paper; muốn thử thủ công khi đã
+đủ dữ liệu, chạy `python learning_cli.py train-economic --candidate-only`.
+
+Dashboard thêm bảng **Nhãn bổ sung có giúp model học tốt hơn?**. Kết quả
+`improved` còn phải vượt các gate hiện có để thay model shadow; các trạng
+thái thiếu bằng chứng/kém hơn giữ candidate. Đặt
+`LEARNING_EFFICACY_ENABLED=false` rồi khởi động lại để bỏ phần train đối
+chứng và ngừng bổ sung proxy vào các lần train mới; việc thu mẫu vẫn chạy.
+Chi tiết tại [CHANGELOG_V4_ALPHA17.md](CHANGELOG_V4_ALPHA17.md).
+
 Alpha.16 thêm active paper learning. Cập nhật source rồi khởi động lại scanner
 và Training App; giữ DB, model và `.env` hiện có. Chạy:
 
