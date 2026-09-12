@@ -33,6 +33,12 @@ FEATURE_HASH = hashlib.sha256('|'.join(ECONOMIC_FEATURE_ORDER).encode()).hexdige
 ARMS = ('candidate', 'control')
 
 
+def _namespace(value):
+    if value not in ("forward", "challenger", "monitor"):
+        raise ValueError("Invalid trial namespace")
+    return value
+
+
 def _now():
     return int(time.time()*1000)
 
@@ -51,7 +57,8 @@ def _report_matches(report, trial, bundle):
 
 
 def _engine():
-    files = ('forward_trial.py','economic_payoff.py','economic_learning.py','trainer.py','feedback.py','feature_schema.py')
+    files = ('forward_trial.py','economic_payoff.py','economic_learning.py','trainer.py','feedback.py',
+             'feature_schema.py','model_bundles.py','model_governance.py')
     return {'code':hashlib.sha256(b''.join(Path(__file__).with_name(f).read_bytes() for f in files)).hexdigest(),
             'runtime':{name:version(name) for name in ('numpy','pandas','lightgbm','scikit-learn')}}
 
@@ -63,13 +70,14 @@ def _model_bytes(path):
     return path.read_bytes()
 
 
-def trial_status(store, strategy, policy, target):
+def trial_status(store, strategy, policy, target, namespace="forward"):
     """Cached dashboard/CLI read: never load models, score or open a trial."""
+    namespace = _namespace(namespace)
     with store._connect() as conn:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='forward_trials'").fetchone():
+        if not conn.execute(f"SELECT 1 FROM sqlite_master WHERE name='{namespace}_trials'").fetchone():
             return {'status': 'not_started'}
-        row = conn.execute("""SELECT t.*,s.state,s.reason FROM forward_trials t
-            JOIN forward_trial_state s USING(trial_id)
+        row = conn.execute(f"""SELECT t.*,s.state,s.reason FROM {namespace}_trials t
+            JOIN {namespace}_trial_state s USING(trial_id)
             WHERE t.strategy=? AND t.policy=? AND t.target=? ORDER BY t.started_at_ms DESC LIMIT 1""",
             (strategy, policy, target)).fetchone()
     if row is None:
@@ -80,7 +88,7 @@ def trial_status(store, strategy, policy, target):
         return {'status':'invalid_bundle'}
     if not _sealed(bundle):
         return {'status': 'invalid_bundle'}
-    raw = store.get_metadata('forward_trial_report:'+row['trial_id'])
+    raw = store.get_metadata(f'{namespace}_trial_report:'+row['trial_id'])
     try:
         report = json.loads(raw) if raw else None
     except (TypeError,ValueError):
@@ -94,7 +102,8 @@ def trial_status(store, strategy, policy, target):
 
 class ForwardTrial:
     def __init__(self, store, learning=LEARNING, policy=TRADE_LIFECYCLE,
-                 economic=ECONOMIC_LEARNING, config=FORWARD_TRIAL, efficacy=LEARNING_EFFICACY):
+                 economic=ECONOMIC_LEARNING, config=FORWARD_TRIAL, efficacy=LEARNING_EFFICACY, *, namespace="forward"):
+        self.namespace = _namespace(namespace)
         self.store, self.learning, self.policy = store, learning, policy
         self.economic, self.config, self.efficacy = economic, config, efficacy
         config.validate()
@@ -103,40 +112,40 @@ class ForwardTrial:
         self._cache = None
         FeedbackStore(store)
         with store._connect() as conn:
-            conn.executescript("""
-                CREATE TABLE IF NOT EXISTS forward_trials (
+            conn.executescript(f"""
+                CREATE TABLE IF NOT EXISTS {self.namespace}_trials (
                     trial_id TEXT PRIMARY KEY,run_id TEXT NOT NULL,strategy TEXT NOT NULL,
                     policy TEXT NOT NULL,target TEXT NOT NULL,started_at_ms INTEGER NOT NULL,
                     ends_at_ms INTEGER NOT NULL,bundle_json TEXT NOT NULL,
                     UNIQUE(run_id,strategy,policy,target));
-                CREATE INDEX IF NOT EXISTS ix_forward_trials_scope ON forward_trials(strategy,policy,target,started_at_ms);
-                CREATE TABLE IF NOT EXISTS forward_trial_state (
-                    trial_id TEXT PRIMARY KEY REFERENCES forward_trials(trial_id),
+                CREATE INDEX IF NOT EXISTS ix_{self.namespace}_trials_scope ON {self.namespace}_trials(strategy,policy,target,started_at_ms);
+                CREATE TABLE IF NOT EXISTS {self.namespace}_trial_state (
+                    trial_id TEXT PRIMARY KEY REFERENCES {self.namespace}_trials(trial_id),
                     strategy TEXT NOT NULL,policy TEXT NOT NULL,target TEXT NOT NULL,
                     state TEXT NOT NULL CHECK(state IN ('active','stopped','complete')),
                     reason TEXT NOT NULL);
-                CREATE UNIQUE INDEX IF NOT EXISTS ix_one_forward_trial ON forward_trial_state(strategy,policy,target)
+                CREATE UNIQUE INDEX IF NOT EXISTS ix_one_{self.namespace}_trial ON {self.namespace}_trial_state(strategy,policy,target)
                     WHERE state='active';
-                CREATE TABLE IF NOT EXISTS forward_trial_predictions (
-                    trial_id TEXT NOT NULL REFERENCES forward_trials(trial_id),
+                CREATE TABLE IF NOT EXISTS {self.namespace}_trial_predictions (
+                    trial_id TEXT NOT NULL REFERENCES {self.namespace}_trials(trial_id),
                     paper_trade_id TEXT NOT NULL REFERENCES paper_trades(paper_trade_id),
                     prediction_id TEXT NOT NULL REFERENCES feedback_predictions(prediction_id),
                     captured_at_ms INTEGER NOT NULL,pair_json TEXT NOT NULL,
                     PRIMARY KEY(trial_id,paper_trade_id));
                 CREATE INDEX IF NOT EXISTS ix_trial_paper_window ON paper_trades(strategy_version,policy_version,signal_time_ms,paper_trade_id);
-                CREATE TABLE IF NOT EXISTS forward_trial_reports (
-                    fingerprint TEXT PRIMARY KEY,trial_id TEXT NOT NULL REFERENCES forward_trials(trial_id),
+                CREATE TABLE IF NOT EXISTS {self.namespace}_trial_reports (
+                    fingerprint TEXT PRIMARY KEY,trial_id TEXT NOT NULL REFERENCES {self.namespace}_trials(trial_id),
                     generated_at_ms INTEGER NOT NULL,report_json TEXT NOT NULL);
             """)
-            for table in ('forward_trials','forward_trial_predictions','forward_trial_reports'):
+            for table in (f'{self.namespace}_trials',f'{self.namespace}_trial_predictions',f'{self.namespace}_trial_reports'):
                 for action in ('UPDATE','DELETE'):
                     conn.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()}
                         BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'forward evidence is immutable'); END""")
 
     def _trial(self, *, active=False):
         with self.store._connect() as conn:
-            row = conn.execute("""SELECT t.*,s.state FROM forward_trials t
-                JOIN forward_trial_state s USING(trial_id) WHERE t.strategy=? AND t.policy=? AND t.target=?"""
+            row = conn.execute(f"""SELECT t.*,s.state FROM {self.namespace}_trials t
+                JOIN {self.namespace}_trial_state s USING(trial_id) WHERE t.strategy=? AND t.policy=? AND t.target=?"""
                 + (" AND s.state='active'" if active else '') + ' ORDER BY t.started_at_ms DESC LIMIT 1',self.scope).fetchone()
         return dict(row) if row else None
 
@@ -168,13 +177,15 @@ class ForwardTrial:
         return models
 
     def start(self, run_id):
+        if self.namespace != "forward":
+            raise ValueError("Use start_pair for an incumbent challenge")
         if not self.config.enabled:
             raise ValueError('Forward trials disabled')
         now = _now()
         if self._trial(active=True):
             raise ValueError('A trial is already active; complete or stop it first')
         with self.store._connect() as conn:
-            if conn.execute('SELECT 1 FROM forward_trials WHERE run_id=? AND strategy=? AND policy=? AND target=?',
+            if conn.execute(f'SELECT 1 FROM {self.namespace}_trials WHERE run_id=? AND strategy=? AND policy=? AND target=?',
                             (run_id,*self.scope)).fetchone():
                 raise ValueError('This model pair already has a trial; do not restart its evidence window')
             row = conn.execute("""SELECT report_json FROM learning_efficacy_runs
@@ -189,7 +200,7 @@ class ForwardTrial:
                 or set(report.get('artifacts',{})) != set(ARMS) or report['generated_at_ms'] > now):
             raise ValueError('Completed candidate/control artifacts required')
         trial_id = uuid.uuid4().hex
-        folder = Path(self.learning.candidate_dir).resolve().parent/'forward_trials'/trial_id
+        folder = Path(self.learning.candidate_dir).resolve().parent/f'{self.namespace}_trials'/trial_id
         folder.mkdir(parents=True, exist_ok=False)
         try:
             arms = {}
@@ -231,23 +242,81 @@ class ForwardTrial:
                 started = _now()
                 bundle = seal_report({**bundle,'started_at_ms':started,
                     'ends_at_ms':started+self.config.enrollment_days*86_400_000})
-                conn.execute('INSERT INTO forward_trials VALUES (?,?,?,?,?,?,?,?)',
+                conn.execute(f'INSERT INTO {self.namespace}_trials VALUES (?,?,?,?,?,?,?,?)',
                     (trial_id,run_id,*self.scope,started,bundle['ends_at_ms'],encode(bundle)))
-                conn.execute("INSERT INTO forward_trial_state VALUES (?,?,?,?,'active','fixed_window_started')",(trial_id,*self.scope))
+                conn.execute(f"INSERT INTO {self.namespace}_trial_state VALUES (?,?,?,?,'active','fixed_window_started')",(trial_id,*self.scope))
         except Exception as exc:
             shutil.rmtree(folder)
             if isinstance(exc, sqlite3.IntegrityError):
                 raise ValueError('Trial already active or model pair already registered') from exc
             raise
-        return trial_status(self.store,*self.scope)
+        return trial_status(self.store,*self.scope,namespace=self.namespace)
+
+    def start_pair(self, candidate, incumbent, *, resume_existing=False):
+        """Reuse the same prospective evaluator with a frozen active incumbent.
+
+        Separate namespaces preserve Alpha.18 ablation evidence and keep the
+        post-promotion monitor on its own future enrollment window.
+        """
+        from learning.model_bundles import validate_bundle
+        if self.namespace not in ('challenger','monitor') or not self.config.enabled:
+            raise ValueError('Incumbent trial not enabled')
+        existing = self._trial()
+        if resume_existing and existing and existing['run_id'] == candidate['run_id'] and existing['state'] != 'stopped':
+            previous = json.loads(existing['bundle_json'])
+            if (previous.get('candidate_content_fingerprint') == candidate['content_fingerprint']
+                    and previous.get('incumbent_content_fingerprint') == incumbent['content_fingerprint']):
+                self._models(previous)
+                # Recover a registry-commit interruption without resetting the
+                # clock or excluding opportunities missed during the outage.
+                return trial_status(self.store,*self.scope,namespace=self.namespace)
+        if self._trial(active=True):
+            raise ValueError('An incumbent trial is already active')
+        now, arms = _now(), {}
+        for arm, source in (('candidate',candidate),('control',incumbent)):
+            validate_bundle(source)
+            meta = source['metadata']
+            if (meta.get('strategy_version') != self.scope[0] or meta.get('plan_policy_version') != self.scope[1]
+                    or meta.get('target_version') != self.scope[2] or meta.get('feature_schema_hash') != FEATURE_HASH
+                    or not 0 < meta.get('trained_at_ms',0) <= now):
+                raise ValueError('Incumbent/candidate scope or timestamp mismatch')
+            arms[arm] = {'metadata':meta, 'models':{head:source['files'][head] for head in ('fill','profit')}}
+        run_id = candidate['run_id']
+        if run_id == incumbent['run_id']:
+            raise ValueError('Candidate must differ from the active incumbent')
+        trial_id = uuid.uuid4().hex
+        bundle = seal_report({'version':TRIAL_VERSION,'purpose':self.namespace,'trial_id':trial_id,'run_id':run_id,
+            'strategy':self.scope[0],'policy':self.scope[1],'target':self.scope[2],
+            'started_at_ms':now,'ends_at_ms':now+self.config.enrollment_days*86_400_000,
+            'config':asdict(self.config),'efficacy':asdict(self.efficacy),'engine':_engine(),
+            'economic':{k:getattr(self.economic,k) for k in ('min_fill_probability','min_profit_probability',
+                'min_expected_net_r','min_paper_holdout_samples','min_paper_holdout_filled','min_paper_holdout_days')},
+            'arms':arms,'candidate_fingerprint':candidate['report_fingerprint'],
+            'candidate_content_fingerprint':candidate['content_fingerprint'],
+            'incumbent_content_fingerprint':incumbent['content_fingerprint'],
+            'incumbent_fingerprint':incumbent['report_fingerprint']})
+        self._models(bundle)
+        try:
+            with self.store._connect() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                started = _now()
+                bundle = seal_report({**bundle,'started_at_ms':started,
+                    'ends_at_ms':started+self.config.enrollment_days*86_400_000})
+                conn.execute(f'INSERT INTO {self.namespace}_trials VALUES (?,?,?,?,?,?,?,?)',
+                    (trial_id,run_id,*self.scope,started,bundle['ends_at_ms'],encode(bundle)))
+                conn.execute(f"INSERT INTO {self.namespace}_trial_state VALUES (?,?,?,?,'active','incumbent_pair_started')",
+                    (trial_id,*self.scope))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError('Candidate already enrolled; do not restart its evidence window') from exc
+        return trial_status(self.store,*self.scope,namespace=self.namespace)
 
     def stop(self, reason):
         if not str(reason).strip():
             raise ValueError('Stop reason required')
         with self.store._connect() as conn:
-            conn.execute("""UPDATE forward_trial_state SET state='stopped',reason=?
+            conn.execute(f"""UPDATE {self.namespace}_trial_state SET state='stopped',reason=?
                 WHERE strategy=? AND policy=? AND target=? AND state='active'""",(reason,*self.scope))
-        return trial_status(self.store,*self.scope)
+        return trial_status(self.store,*self.scope,namespace=self.namespace)
 
     def capture(self, registration):
         trial = self._trial(active=True) if self.config.enabled else None
@@ -304,9 +373,9 @@ class ForwardTrial:
         captured = 0
         with self.store._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            if conn.execute('SELECT state FROM forward_trial_state WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0] != 'active':
+            if conn.execute(f'SELECT state FROM {self.namespace}_trial_state WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0] != 'active':
                 return {'captured':0,'status':'stopped'}
-            count = conn.execute('SELECT COUNT(*) FROM forward_trial_predictions WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0]
+            count = conn.execute(f'SELECT COUNT(*) FROM {self.namespace}_trial_predictions WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0]
             for i,(row,interval) in enumerate(valid):
                 now = _now()
                 trade = conn.execute('SELECT * FROM paper_trades WHERE paper_trade_id=?',(row['paper_trade_id'],)).fetchone()
@@ -324,36 +393,39 @@ class ForwardTrial:
                     'snapshot_fingerprint':hashlib.sha256(row['snapshot_json'].encode()).hexdigest(),
                     'bundle_fingerprint':bundle['report_fingerprint'],
                     'predictions':{arm:{k:float(v[i]) for k,v in values.items()} for arm,values in forecasts.items()}})
-                inserted = conn.execute('INSERT OR IGNORE INTO forward_trial_predictions VALUES (?,?,?,?,?)',
+                inserted = conn.execute(f'INSERT OR IGNORE INTO {self.namespace}_trial_predictions VALUES (?,?,?,?,?)',
                     (trial['trial_id'],row['paper_trade_id'],row['prediction_id'],now,encode(pair))).rowcount
                 captured += inserted
                 count += inserted
         return {'captured':captured,'overflow':overflow,'advisory_only':True}
 
-    def evaluate(self):
+    def evaluate(self, *, min_interval_ms=0):
         trial = self._trial()
         if trial is None:
             return {'status':'not_started'}
         bundle = json.loads(trial['bundle_json'])
         if not _sealed(bundle):
             return {'status':'invalid_bundle'}
-        previous = self.store.get_metadata('forward_trial_report:'+trial['trial_id'])
-        if trial['state'] == 'complete' and previous:
+        previous = self.store.get_metadata(f'{self.namespace}_trial_report:'+trial['trial_id'])
+        if previous and (trial['state'] == 'complete' or min_interval_ms > 0):
             try:
                 report = json.loads(previous)
             except (TypeError,ValueError):
                 return {'status':'invalid_report'}
-            return report if _report_matches(report,trial,bundle) else {'status':'invalid_report'}
+            if not _report_matches(report,trial,bundle):
+                return {'status':'invalid_report'}
+            if trial['state'] == 'complete' or 0 <= _now()-report.get('generated_at_ms',0) < min_interval_ms:
+                return report
         now = _now()
         # A read transaction gives one coherent snapshot of plans, predictions,
         # progress and labels while the scanner continues writing.
         with self.store._connect() as conn:
             conn.execute('BEGIN')
-            rows = conn.execute("""SELECT t.*,p.prediction_id,p.captured_at_ms,p.pair_json,
+            rows = conn.execute(f"""SELECT t.*,p.prediction_id,p.captured_at_ms,p.pair_json,
                 f.snapshot_json,f.recorded_at_ms AS forecast_recorded_ms,f.horizon_end_ms,
                 f.source,f.strategy_version AS forecast_strategy,f.policy_version AS forecast_policy,
                 f.paper_trade_id AS forecast_trade_id,s.status AS feedback_status
-                FROM paper_trades t LEFT JOIN forward_trial_predictions p
+                FROM paper_trades t LEFT JOIN {self.namespace}_trial_predictions p
                     ON p.paper_trade_id=t.paper_trade_id AND p.trial_id=?
                 LEFT JOIN feedback_predictions f ON f.prediction_id=p.prediction_id
                 LEFT JOIN feedback_progress s ON s.prediction_id=p.prediction_id
@@ -422,7 +494,7 @@ class ForwardTrial:
         report = {'version':TRIAL_VERSION,'trial_id':trial['trial_id'],'run_id':trial['run_id'],
             'generated_at_ms':now,'bundle_fingerprint':bundle['report_fingerprint'],'counts':counts,'evidence':info,
             'status':'collecting','advisory_only':True,'auto_applied':False,'review_ready':False,
-            'prospective_evidence':True,'source':'paper_tracker_observation',
+            'prospective_evidence':True,'source':'paper_tracker_observation','purpose':self.namespace,
             'enrollment_ends_at_ms':trial['ends_at_ms'],'coverage':counts['scored']/len(rows) if rows else 0,
             'cohort_truncated':len(rows) > bundle['config']['max_samples'],
             'evidence_fingerprint':hashlib.sha256(encode([
@@ -449,16 +521,19 @@ class ForwardTrial:
             comparison = compare_predictions(frame,paired['candidate'],paired['control'],economic,efficacy)
             report.update({k:v for k,v in comparison.items() if k != 'gate_passed'})
             report['review_ready'] = comparison['gate_passed']
+            if self.namespace == 'monitor':
+                reverse = compare_predictions(frame,paired['control'],paired['candidate'],economic,efficacy)
+                report['rollback_ready'] = reverse['gate_passed']
         report = seal_report(report)
         with self.store._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
-            state = conn.execute('SELECT state FROM forward_trial_state WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0]
+            state = conn.execute(f'SELECT state FROM {self.namespace}_trial_state WHERE trial_id=?',(trial['trial_id'],)).fetchone()[0]
             if state != trial['state']:
                 return {'status':'state_changed_retry'}
-            conn.execute('INSERT OR IGNORE INTO forward_trial_reports VALUES (?,?,?,?)',
+            conn.execute(f'INSERT OR IGNORE INTO {self.namespace}_trial_reports VALUES (?,?,?,?)',
                 (report['report_fingerprint'],trial['trial_id'],now,encode(report)))
             conn.execute('INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)',
-                ('forward_trial_report:'+trial['trial_id'],encode(report),now))
+                (f'{self.namespace}_trial_report:'+trial['trial_id'],encode(report),now))
             if report['status'] in ('improved','regressed','inconclusive','insufficient_evidence','incomplete_capture','budget_exceeded','invalid_evidence'):
-                conn.execute("UPDATE forward_trial_state SET state='complete',reason=? WHERE trial_id=?",(report['status'],trial['trial_id']))
+                conn.execute(f"UPDATE {self.namespace}_trial_state SET state='complete',reason=? WHERE trial_id=?",(report['status'],trial['trial_id']))
         return report

@@ -1,10 +1,13 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.18 — phục hồi paper tracker và thử nghiệm dự báo mới.**
-Tự bù nến từ đúng chỗ thiếu, tiếp tục cập nhật giá khi lệnh chờ sửa dữ liệu.
-Đóng băng cặp model Alpha.17 để so sánh trên cùng các tín hiệu paper tương lai,
-với kỳ nhận mẫu cố định và kiểm tra độ phủ đầy đủ. Giữ PAPER/READ-ONLY.
-Xem [hướng dẫn Alpha.18](CHANGELOG_V4_ALPHA18.md) để sửa lệnh bị đứng và bắt đầu thử nghiệm.
+**Hiện tại: Alpha.19 — cập nhật giá nhanh và quản lý model shadow.**
+Giá mark dùng WebSocket 1s độc lập với vòng quét; bảng lệnh/PnL có API riêng,
+REST dự phòng và tuổi giá hiển thị ngay cả khi mất kết nối.
+Thử candidate với incumbent trên cùng tín hiệu paper mới, thay bundle nguyên tử,
+giữ bản trước và rollback theo bằng chứng mới. Giữ PAPER/READ-ONLY.
+Xem [hướng dẫn Alpha.19](CHANGELOG_V4_ALPHA19.md) để cập nhật và mở thử nghiệm model.
+Phục hồi nến/lệnh và thử nghiệm ablation Alpha.18 vẫn có trong
+[hướng dẫn Alpha.18](CHANGELOG_V4_ALPHA18.md).
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc
@@ -177,8 +180,8 @@ python training_app.py
 ```
 
 Trình duyệt sẽ tự mở `http://127.0.0.1:8765`. Có thể double-click
-`start_training_app.bat` thay cho câu lệnh trên. Dashboard tự cập nhật mỗi 5
-giây và hiển thị ngay:
+`start_training_app.bat` thay cho câu lệnh trên. Bảng giá/PnL cập nhật mỗi 1
+giây sau phản hồi; các báo cáo còn lại mỗi 5 giây. Dashboard hiển thị:
 
 - equity, balance, PnL đã chốt/chưa chốt và drawdown;
 - setup đang chờ entry, live vừa chạm vùng, chờ nến đóng/xác nhận và số nến còn lại;

@@ -1647,6 +1647,18 @@ class FeedbackConfig:
 # ALPHA.18 — FROZEN PROSPECTIVE PAPER TRIAL
 # =============================================================================
 @dataclass(frozen=True)
+class LivePricesConfig:
+    enabled: bool = os.getenv('LIVE_PRICES_ENABLED', 'true').lower() == 'true'
+    max_symbols: int = int(os.getenv('LIVE_PRICES_MAX_SYMBOLS', '100'))
+    stale_seconds: int = 15
+    rest_seconds: int = 5
+
+    def validate(self):
+        if not 1 <= self.max_symbols <= 500:
+            raise ValueError('Live price symbol budget must be between 1 and 500')
+
+
+@dataclass(frozen=True)
 class ForwardTrialConfig:
     enabled: bool = os.getenv("FORWARD_TRIAL_ENABLED", "true").lower() == "true"
     enrollment_days: int = 14
@@ -1780,6 +1792,7 @@ FEEDBACK = FeedbackConfig()
 ACTIVE_LEARNING = ActiveLearningConfig()
 LEARNING_EFFICACY = LearningEfficacyConfig()
 FORWARD_TRIAL = ForwardTrialConfig()
+LIVE_PRICES = LivePricesConfig()
 DRIFT = DriftConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()

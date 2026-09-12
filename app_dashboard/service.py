@@ -34,6 +34,7 @@ from learning.regime_evaluation import load_latest_regime_evaluation
 from learning.execution_lab import load_latest_execution_lab
 from learning.feedback_evaluation import load_latest_feedback
 from learning.forward_trial import trial_status
+from learning.model_governance import governance_status
 from learning.paper_recovery import recovery_status
 from learning.policy_governance import load_latest_policy_governance
 from learning.store import LearningStore
@@ -98,6 +99,8 @@ class DashboardService:
         )
         self._lock = threading.RLock()
         self._cache: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
+        self._price_lock = threading.Lock()
+        self._price_cache = None
 
     def _cached(
         self,
@@ -173,6 +176,7 @@ class DashboardService:
                 "plan_status": dict(raw.get("plan_status") or {}),
                 "last_model_run": self._model_summary(raw.get("last_model_run")),
                 "economic_shadow": self.economic_trainer.status(),
+                "model_governance": governance_status(self.store,self.economic_trainer.config),
                 "forward_trial": trial_status(self.store, self.learning_config.strategy_version,
                     self.economic_trainer.lifecycle.policy_version, self.economic_trainer.config.target_version),
                 "paper_recovery": recovery_status(self.store),
@@ -426,6 +430,19 @@ class DashboardService:
 
         key = ("dashboard", waiting_limit, position_limit, history_limit)
         return self._cached(key, build, force=force)
+
+    def live_board(self) -> Dict[str, Any]:
+        """Small display snapshot; never waits on training/history report cache."""
+        with self._price_lock:
+            now = time.monotonic()
+            if self._price_cache and now-self._price_cache[0] < 0.5:
+                return copy.deepcopy(self._price_cache[1])
+            board = self.tracker.active_board(waiting_limit=100, position_limit=100, lightweight=True)
+            value = {'board':board, 'account':dict(board.get('portfolio') or {}),
+                     'generated_at_ms':board.get('generated_at_ms', _now_ms()),
+                     'refresh_seconds':1, 'read_only':True}
+            self._price_cache = (now, value)
+            return copy.deepcopy(value)
 
     def trade_events(self, paper_trade_id: str) -> list[Dict[str, Any]]:
         trade_id = str(paper_trade_id or "").strip()

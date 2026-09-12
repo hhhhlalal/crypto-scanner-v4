@@ -370,6 +370,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
     sub.add_parser("learning-efficacy-report", help="Alpha.17: đọc so sánh hiệu quả học và tối đa 20 lần train; không train lại")
     sub.add_parser("learning-efficacy-status", help="Đọc kết quả so sánh hiệu quả học gần nhất")
+    managed = sub.add_parser("model-governance-start", help="Alpha.19: thử candidate với incumbent, tự quản lý shadow sau khi đủ gate")
+    managed.add_argument("--run-id", required=True)
+    sub.add_parser("model-governance-status", help="Đọc trạng thái model và các gate đang chặn")
+    sub.add_parser("model-governance-check", help="Đánh giá gate và thực hiện promotion/rollback shadow khi đủ bằng chứng")
+    for name in ("model-governance-stop", "model-governance-rollback"):
+        managed = sub.add_parser(name)
+        managed.add_argument("--reason", required=True)
     trial = sub.add_parser("forward-trial-start", help="Alpha.18: đóng băng cặp model Alpha.17 để ghi dự báo paper mới")
     trial.add_argument("--run-id", required=True)
     sub.add_parser("forward-trial-status", help="Chỉ đọc trạng thái và báo cáo thử nghiệm đã cache")
@@ -639,6 +646,24 @@ def main() -> None:
                 finally:
                     await collector.close()
             _print(asyncio.run(repair()))
+    elif args.command.startswith("model-governance-"):
+        from learning.model_governance import ModelGovernance, governance_status
+        if args.command == "model-governance-status":
+            _print(governance_status(store))
+        else:
+            manager = ModelGovernance(store)
+            try:
+                if args.command == "model-governance-start":
+                    result = manager.start(args.run_id)
+                elif args.command == "model-governance-stop":
+                    result = manager.stop(args.reason)
+                elif args.command == "model-governance-rollback":
+                    result = manager.rollback(args.reason)
+                else:
+                    result = manager.tick(evaluate_now=True)
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+            _print(result)
     elif args.command.startswith("forward-trial-"):
         from learning.forward_trial import ForwardTrial, trial_status
 

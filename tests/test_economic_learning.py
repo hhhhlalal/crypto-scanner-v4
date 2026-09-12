@@ -1,3 +1,4 @@
+import threading
 import json
 import sys
 import tempfile
@@ -39,7 +40,7 @@ class _ConstantModel:
     def __init__(self, value):
         self.value = float(value)
 
-    def predict(self, matrix):
+    def predict(self, matrix, **kwargs):
         return np.full(len(matrix), self.value, dtype=float)
 
 
@@ -257,6 +258,7 @@ class EconomicLearningTests(unittest.TestCase):
 
     def test_shadow_predictor_never_changes_decision_fields(self):
         predictor = EconomicSetupPredictor.__new__(EconomicSetupPredictor)
+        predictor._bundle_lock = threading.RLock()
         predictor.config = types.SimpleNamespace(target_version="two-stage-fill-net-r-v1")
         predictor.feature_order = list(ECONOMIC_FEATURE_ORDER)
         predictor.fill_model = _ConstantModel(0.70)

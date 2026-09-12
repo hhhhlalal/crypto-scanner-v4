@@ -577,6 +577,18 @@ class DataCollector:
 
         return await asyncio.gather(*(one(item) for item in requests))
 
+    async def fetch_live_mark_prices(self):
+        """Uncached bulk USD-M marks with their original exchange timestamps."""
+        if EXCHANGE.exchange_id not in ('binance', 'binanceusdm') or EXCHANGE.testnet:
+            return []
+        session = await self._get_session()
+        async with self._limiter:
+            async with session.get(BINANCE_FUTURES_MARK_FUNDING_URL,
+                                   timeout=aiohttp.ClientTimeout(total=6)) as response:
+                response.raise_for_status()
+                payload = await response.json()
+        return payload if isinstance(payload, list) else []
+
     async def fetch_intrabar_candles(
         self,
         watchlist: List[Dict[str, Any]],

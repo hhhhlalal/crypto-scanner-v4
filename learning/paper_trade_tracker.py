@@ -1416,9 +1416,9 @@ class PaperTradeTracker:
                         UPDATE paper_trades
                         SET live_mark_price=?, live_mark_time_ms=?,
                             live_mark_source='intrabar_kline'
-                        WHERE paper_trade_id=?
+                        WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?
                         """,
-                        (mark, candle_observed_ms, trade["paper_trade_id"]),
+                        (mark, candle_observed_ms, trade["paper_trade_id"], candle_observed_ms),
                     )
                     marks_updated += 1
 
@@ -1629,6 +1629,7 @@ class PaperTradeTracker:
         waiting_limit: Optional[int] = None,
         position_limit: Optional[int] = None,
         now_ms: Optional[int] = None,
+        lightweight: bool = False,
     ) -> Dict[str, Any]:
         """Snapshot thân thiện với UI cho setup chờ và vị thế đang mở.
 
@@ -1661,6 +1662,9 @@ class PaperTradeTracker:
         )
         generated_ms = int(now_ms if now_ms is not None else _now_ms())
         current_marks = self._universe_mark_map(universe)
+        from live_prices import price_snapshot, contract_id
+        from config import LIVE_PRICES
+        quotes, feed_health = price_snapshot(self.store)
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
         with self.store._connect() as conn:
             rows = conn.execute(
@@ -1672,14 +1676,13 @@ class PaperTradeTracker:
                 tuple(sorted(ACTIVE_STATUSES)),
             ).fetchall()
             latest_alert_rows = conn.execute(
-                """
+                f"""
                 SELECT a.*
-                FROM paper_intrabar_alerts AS a
-                JOIN (
-                    SELECT paper_trade_id, MAX(alert_id) AS max_alert_id
-                    FROM paper_intrabar_alerts GROUP BY paper_trade_id
-                ) AS latest ON latest.max_alert_id=a.alert_id
-                """
+                FROM paper_trades AS t JOIN paper_intrabar_alerts AS a
+                ON a.alert_id=(SELECT MAX(alert_id) FROM paper_intrabar_alerts
+                              WHERE paper_trade_id=t.paper_trade_id)
+                WHERE t.status IN ({placeholders})
+                """, tuple(sorted(ACTIVE_STATUSES))
             ).fetchall()
 
         latest_alert_by_trade: Dict[str, Dict[str, Any]] = {}
@@ -1713,6 +1716,10 @@ class PaperTradeTracker:
                     "source": row["live_mark_source"] or "ticker_last",
                 }
             closed_mark = _number(row["last_mark_price"])
+            quote = quotes.get((row['exchange'], contract_id(row['exchange'], exact)))
+            if quote and (live is None or quote['event_ms'] >= int(live.get('time_ms') or 0)
+                          or generated_ms-quote['event_ms'] <= LIVE_PRICES.stale_seconds*1000):
+                live = {'price':quote['price'], 'time_ms':quote['event_ms'], 'source':quote['source']}
             if live is None and closed_mark is not None and closed_mark > 0:
                 live = {
                     "price": closed_mark,
@@ -1753,7 +1760,11 @@ class PaperTradeTracker:
                 "mark_time_utc": _iso_ms(mark_time_ms),
                 "mark_source": str(live.get("source") or "unknown"),
                 "mark_age_seconds": round(age_seconds, 1) if age_seconds is not None else None,
-                "mark_stale": bool(age_seconds is not None and age_seconds > stale_seconds),
+                "mark_stale": bool(age_seconds is None or age_seconds > (
+                    LIVE_PRICES.stale_seconds if quote else stale_seconds)),
+                "mark_live": bool(quote and live.get('source') in ('mark_ws','mark_rest')
+                                  and age_seconds is not None and age_seconds <= LIVE_PRICES.stale_seconds),
+                "mark_stale_after_seconds": LIVE_PRICES.stale_seconds if quote else stale_seconds,
                 "setup_grade": row["setup_grade"],
                 "setup_score": _number(row["setup_score"]),
                 "funding_rate": _number(row["funding_rate"]),
@@ -1935,7 +1946,7 @@ class PaperTradeTracker:
         recent_limit = max(
             1, int(getattr(self.config, "board_recent_events_limit", 10))
         )
-        recent_events = self.recent_events(recent_limit)
+        recent_events = [] if lightweight else self.recent_events(recent_limit)
         for event in recent_events:
             event["event_age_seconds"] = round(
                 max(0.0, (generated_ms - int(event["event_time_ms"])) / 1000.0),
@@ -1944,6 +1955,7 @@ class PaperTradeTracker:
         board = {
             "enabled": True,
             "generated_at_ms": generated_ms,
+            "price_feed": feed_health,
             "generated_at_utc": _iso_ms(generated_ms),
             "waiting_total": len(waiting),
             "waiting_confirmation_total": sum(
@@ -1980,7 +1992,7 @@ class PaperTradeTracker:
             "long_open_omitted": max(0, len(longs) - position_cap),
             "short_open_omitted": max(0, len(shorts) - position_cap),
         }
-        return self.portfolio.enrich_board(board)
+        return self.portfolio.enrich_board(board, display_quotes=quotes)
 
     @staticmethod
     def _direction_summary(rows: Sequence[Any], side: str) -> Dict[str, Any]:

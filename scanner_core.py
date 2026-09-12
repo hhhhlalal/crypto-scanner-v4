@@ -406,7 +406,7 @@ class ScannerCore:
                 except Exception as exc:  # persistence lỗi chỉ vô hiệu hóa price influence
                     log.debug(f"[{score.symbol}] Không lưu được liquidity snapshot: {exc}")
             finalized_score = finalize_setup_score(score, liquidity, taker_flows.get(score.symbol))
-            finalized_score = self.economic_predictor.annotate(finalized_score)
+            finalized_score = await asyncio.to_thread(self.economic_predictor.annotate, finalized_score)
             finalized_score.feedback_eligible = True
             if finalized_score.actionable:
                 finalized.append(finalized_score)
@@ -561,7 +561,7 @@ class ScannerCore:
                 result.symbols_failed += 1
                 continue
             try:
-                result.scores[symbol] = _score_one(symbol)
+                result.scores[symbol] = await asyncio.to_thread(_score_one, symbol)
                 result.symbols_scanned += 1
             except Exception as e:  # noqa: BLE001
                 log.error(f"[{symbol}] Lỗi khi chấm điểm: {e}")
@@ -591,7 +591,7 @@ class ScannerCore:
                     bundle.open_interest = payload.get("open_interest")
                     bundle.open_interest_change_pct = payload.get("open_interest_change_pct")
                     bundle.long_short_ratio = payload.get("long_short_ratio")
-                    result.scores[symbol] = _score_one(symbol)
+                    result.scores[symbol] = await asyncio.to_thread(_score_one, symbol)
                 log.info(
                     f"Derivatives shortlist: enrich {len(derivative_data)}/"
                     f"{len(derivative_symbols)} coin tiềm năng"

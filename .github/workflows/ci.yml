@@ -48,3 +48,6 @@ jobs:
 
       - name: Check dashboard JavaScript
         run: node --check app_dashboard/static/app.js
+
+      - name: Test dashboard price ordering and freshness
+        run: node --test tests/test_dashboard_prices.js

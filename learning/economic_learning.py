@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import math
 import os
 import shutil
@@ -28,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from config import ACTIVE_LEARNING, DRIFT, ECONOMIC_LEARNING, LEARNING, LEARNING_EFFICACY, TRADE_LIFECYCLE
+from learning.model_bundles import active_paths, ModelRegistry, publish_training_pair
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
 from learning.data_quality import timeframe_to_milliseconds
@@ -564,8 +566,7 @@ class EconomicSetupTrainer:
                 int(frame["event_time_ms"].max()) - int(frame["event_time_ms"].min())
             ) / 86_400_000.0
         active_meta = EconomicSetupPredictor.load_pair_metadata(
-            self.config.active_fill_model_path,
-            self.config.active_profit_model_path,
+            *active_paths(self.config),
         )
         return {
             "mode": self.config.mode,
@@ -810,8 +811,7 @@ class EconomicSetupTrainer:
         return reports
 
     def _evaluate_incumbent(self, test: pd.DataFrame) -> Optional[Dict[str, Any]]:
-        fill_path = str(self.config.active_fill_model_path)
-        profit_path = str(self.config.active_profit_model_path)
+        fill_path, profit_path = active_paths(self.config)
         metadata = EconomicSetupPredictor.load_pair_metadata(fill_path, profit_path)
         if not os.path.exists(fill_path) and not os.path.exists(profit_path):
             return None
@@ -827,7 +827,10 @@ class EconomicSetupTrainer:
 
             lgb, *_ = AdaptiveTrainer._imports()
             fill_model, profit_model = lgb.Booster(model_file=fill_path), lgb.Booster(model_file=profit_path)
-            return {"by_source": self._evaluate_sources(fill_model, profit_model, metadata, test)}
+            return {"by_source": self._evaluate_sources(fill_model, profit_model, metadata, test),
+                    "model_run_id":metadata['run_id'],
+                    "model_hashes":{h:hashlib.sha256(Path(p).read_bytes()).hexdigest()
+                                    for h,p in (('fill',fill_path),('profit',profit_path))}}
         except Exception as exc:
             log.warning(f"Không đánh giá được economic shadow incumbent: {exc}")
             return {"status": "unavailable_comparable_incumbent"}
@@ -1128,6 +1131,9 @@ class EconomicSetupTrainer:
         promoted, decision_reason = self._promotion_decision(
             candidate_metrics, incumbent_metrics, promote_requested
         )
+        registry_state = ModelRegistry(self.config).read()
+        if promoted and registry_state and registry_state.get("managed"):
+            promoted, decision_reason = False, "managed_incumbent_requires_forward_trial"
         metadata["decision_reason"] = decision_reason
         metadata["metrics"] = _json_safe(candidate_metrics)
 
@@ -1139,20 +1145,13 @@ class EconomicSetupTrainer:
         EfficacyLedger(self.store).record(efficacy)
 
         if promoted:
-            active_pairs = (
-                (fill_path, Path(self.config.active_fill_model_path)),
-                (profit_path, Path(self.config.active_profit_model_path)),
-            )
-            for source, destination in active_pairs:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
-                shutil.copy2(
-                    Path(f"{source}.meta.json"),
-                    Path(f"{destination}.meta.json"),
-                )
-            log.info(
-                f"Economic model {run_id} đã promote vào SHADOW; chưa tác động tín hiệu"
-            )
+            promoted = publish_training_pair(self.config, fill_path, profit_path)
+            if not promoted:
+                decision_reason = "managed_incumbent_requires_forward_trial"
+                metadata["decision_reason"] = decision_reason
+                for path in (fill_path, profit_path):
+                    Path(f"{path}.meta.json").write_text(json.dumps(metadata, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+            log.info(f"Economic atomic shadow publication: {run_id} promoted={promoted}")
         else:
             log.info(f"Economic model {run_id} giữ ở candidate: {decision_reason}")
 
@@ -1284,8 +1283,7 @@ class EconomicSetupTrainer:
 
     def backtest_active(self) -> Dict[str, Any]:
         """Replay active shadow on the holdout; captured forecasts have a separate report."""
-        fill_path = str(self.config.active_fill_model_path)
-        profit_path = str(self.config.active_profit_model_path)
+        fill_path, profit_path = active_paths(self.config)
         metadata = EconomicSetupPredictor.load_pair_metadata(fill_path, profit_path)
         frame = self.dataset()
         if (
@@ -1355,6 +1353,7 @@ class EconomicSetupPredictor:
         expected_policy_version: str = TRADE_LIFECYCLE.policy_version,
     ):
         self.config = config
+        self._bundle_lock = threading.RLock()
         self.expected_strategy_version = expected_strategy_version
         self.expected_policy_version = expected_policy_version
         self.feature_order = list(ECONOMIC_FEATURE_ORDER)
@@ -1381,9 +1380,8 @@ class EconomicSetupPredictor:
     ) -> Dict[str, Any]:
         """Chỉ nhận metadata khi hai head thật sự thuộc cùng một model run.
 
-        Việc promote cần copy bốn file. Nếu process dừng giữa chừng, check này
-        làm predictor fail-closed thay vì vô tình ghép fill head mới với profit
-        head cũ.
+        Alpha.19 resolve con trỏ bundle trước khi gọi hàm này. Metadata legacy
+        vẫn được kiểm tra đủ hai head để từ chối các cặp file không cùng run.
         """
         fill = cls.load_metadata(fill_model_path)
         profit = cls.load_metadata(profit_model_path)
@@ -1420,13 +1418,16 @@ class EconomicSetupPredictor:
         return self.fill_model is not None and self.profit_model is not None
 
     def reload(self) -> bool:
+        with self._bundle_lock:
+            return self._reload()
+
+    def _reload(self) -> bool:
         self.fill_model = None
         self.profit_model = None
         self.metadata = {}
         if not self.config.enabled or self.config.mode != "shadow":
             return False
-        fill_path = str(self.config.active_fill_model_path)
-        profit_path = str(self.config.active_profit_model_path)
+        fill_path, profit_path = active_paths(self.config)
         if not os.path.exists(fill_path) or not os.path.exists(profit_path):
             return False
         metadata = self.load_pair_metadata(fill_path, profit_path)
@@ -1473,13 +1474,17 @@ class EconomicSetupPredictor:
 
         calibration = (self.metadata.get("calibration") or {}).get(head) or {}
         value = AdaptiveTrainer._apply_calibration(
-            model.predict(vector),
+            model.predict(vector, num_threads=1),
             float(calibration.get("coef", 1.0)),
             float(calibration.get("intercept", 0.0)),
         )
         return float(value[0])
 
     def annotate(self, score: Any) -> Any:
+        with self._bundle_lock:
+            return self._annotate(score)
+
+    def _annotate(self, score: Any) -> Any:
         """Gắn dự đoán shadow và bảo toàn mọi trường quyết định hiện hữu."""
         for field in ("economic_fill_probability", "economic_profit_probability",
                       "economic_expected_net_r", "economic_model_run_id", "economic_target_version",
