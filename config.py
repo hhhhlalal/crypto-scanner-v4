@@ -1617,6 +1617,29 @@ class FeedbackConfig:
 
 
 # =============================================================================
+# ALPHA.16 — BOUNDED ACTIVE PAPER LEARNING
+# =============================================================================
+@dataclass(frozen=True)
+class ActiveLearningConfig:
+    enabled: bool = os.getenv("ACTIVE_LEARNING_ENABLED", "true").lower() == "true"
+    max_candidates: int = int(os.getenv("ACTIVE_LEARNING_MAX_CANDIDATES", "200"))
+    coverage_window: int = int(os.getenv("ACTIVE_LEARNING_COVERAGE_WINDOW", "500"))
+    exploration_slots: int = int(os.getenv("ACTIVE_LEARNING_EXPLORATION_SLOTS", "1"))
+    training_enabled: bool = os.getenv("ACTIVE_LEARNING_TRAINING_ENABLED", "true").lower() == "true"
+    training_max_samples: int = int(os.getenv("ACTIVE_LEARNING_TRAINING_MAX_SAMPLES", "1000"))
+    training_max_fraction: float = float(os.getenv("ACTIVE_LEARNING_TRAINING_MAX_FRACTION", "0.25"))
+    sample_weight: float = float(os.getenv("ACTIVE_LEARNING_SAMPLE_WEIGHT", "0.25"))
+
+    def validate(self) -> None:
+        if (not 20 <= self.max_candidates <= 1000 or not 50 <= self.coverage_window <= 2000
+                or not 1 <= self.exploration_slots <= 20
+                or not 1 <= self.training_max_samples <= 5000
+                or not 0 < self.training_max_fraction <= 0.25
+                or not 0 < self.sample_weight <= 0.25):
+            raise ValueError("Invalid active learning budget or proxy weight")
+
+
+# =============================================================================
 # ALPHA.15 — DRIFT AND CONTROLLED SHADOW REFRESH
 # =============================================================================
 @dataclass(frozen=True)
@@ -1683,6 +1706,7 @@ REGIME_EVALUATION = RegimeEvaluationConfig()
 EXECUTION_LAB = ExecutionLabConfig()
 POLICY_GOVERNANCE = PolicyGovernanceConfig()
 FEEDBACK = FeedbackConfig()
+ACTIVE_LEARNING = ActiveLearningConfig()
 DRIFT = DriftConfig()
 ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
@@ -1698,6 +1722,7 @@ REGIME_EVALUATION.validate()
 EXECUTION_LAB.validate()
 POLICY_GOVERNANCE.validate()
 FEEDBACK.validate()
+ACTIVE_LEARNING.validate()
 DRIFT.validate()
 ECONOMIC_LEARNING.validate()
 EXIT_POLICY_LAB.validate()

@@ -1,5 +1,27 @@
 # Chạy nhanh module Training & Backtest
 
+Alpha.16 thêm active paper learning. Cập nhật source rồi khởi động lại scanner
+và Training App; giữ DB, model và `.env` hiện có. Chạy:
+
+```powershell
+python learning_cli.py --version
+python learning_cli.py feedback-update
+python learning_cli.py active-learning-report
+python learning_cli.py active-learning-status
+```
+
+Version phải là `4.0.0-alpha.16-active-paper-learning`. Scanner tự chọn các
+mẫu shadow mới; lệnh báo cáo không tạo mẫu hay train. Dashboard thêm bảng
+**Chọn mẫu để học**. Ban đầu `no_data`, chưa có lần train mới hoặc số nhãn bổ
+sung bằng 0 là bình thường: cần setup mới, hết horizon và đủ dữ liệu train
+gốc. Không xóa DB hoặc nới gate để tăng số mẫu.
+
+Muốn giữ việc chọn mẫu nhưng chưa dùng nhãn vào train, đặt
+`ACTIVE_LEARNING_TRAINING_ENABLED=false` rồi khởi động lại. Đặt
+`ACTIVE_LEARNING_ENABLED=false` để dùng chọn mẫu hash có giới hạn và ngừng
+augmentation. Chi tiết cách đọc báo cáo và kiểm tra trên DB đang chạy tại
+[CHANGELOG_V4_ALPHA16.md](CHANGELOG_V4_ALPHA16.md).
+
 Alpha.15 theo dõi drift và điều chỉnh lịch học khi đã đủ phản hồi paper:
 
 ```powershell

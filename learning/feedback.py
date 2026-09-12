@@ -6,7 +6,8 @@ import time
 from collections import Counter
 from types import SimpleNamespace
 
-from config import FEEDBACK, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
+from config import ACTIVE_LEARNING, ECONOMIC_LEARNING, FEEDBACK, LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
+from learning.active_learning import ActivePaperSampler, feature_hash
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_replay import closed_bar_prefix, finite, fingerprint, load_paths, policy_snapshot
@@ -62,10 +63,11 @@ def forecast_snapshot(score, now, signal=0):
 
 class FeedbackEngine:
     def __init__(self, store, learning_config=LEARNING, lifecycle=TRADE_LIFECYCLE,
-                 tracker_config=PAPER_TRACKER, config=FEEDBACK):
+                 tracker_config=PAPER_TRACKER, config=FEEDBACK, active_config=ACTIVE_LEARNING):
         self.store, self.learning, self.lifecycle = store, learning_config, lifecycle
         self.tracker, self.config = tracker_config, config
         self.ledger = FeedbackStore(store)
+        self.sampler = ActivePaperSampler(learning_config, lifecycle, tracker_config, config, active_config)
 
     @staticmethod
     def _now(now_ms):
@@ -80,7 +82,7 @@ class FeedbackEngine:
         """
         if not self.config.enabled:
             return {"status": "disabled"}
-        from learning.economic_learning import score_features
+        from learning.economic_learning import ECONOMIC_FEATURE_ORDER, score_features
 
         now = self._now(now_ms)
         counts = Counter()
@@ -93,16 +95,23 @@ class FeedbackEngine:
                     and getattr(score, "feedback_eligible", False)
                     and getattr(score, "trade_plan", None) is not None
                     and getattr(score, "setup_rejection_reasons", None)]
-        rejected.sort(key=lambda score: fingerprint([score.symbol,
-            getattr(ta_lookup.get(str(score.symbol).upper()), "as_of_ms", None)]))
         candidates = [(score, trade_id, "paper_forward") for score, trade_id in selected]
-        candidates += [(score, None, "rejected_shadow") for score in rejected[:self.config.max_rejected_per_cycle]]
+        captured_rejected = []
         with self.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             active_rejected = conn.execute("""SELECT COUNT(*) FROM feedback_predictions p
                 JOIN feedback_progress s USING(prediction_id) WHERE p.strategy_version=?
                 AND p.source='rejected_shadow' AND s.status='pending'""",
                 (self.learning.strategy_version,)).fetchone()[0]
+            budget = max(0, min(self.config.max_rejected_per_cycle,
+                               self.config.max_capture_per_cycle-len(candidates),
+                               self.config.max_active_rejected-active_rejected))
+            if rejected and active_rejected >= self.config.max_active_rejected:
+                counts["rejected_capacity"] += 1
+            chosen, sampling, batch_key = self.sampler.prepare(
+                conn, rejected, ta_lookup, exchange, now, budget, forecast_snapshot, counts)
+            selected_meta = {item["symbol"]: item["selection"] for item in chosen}
+            candidates += [(item["score"], None, "rejected_shadow") for item in chosen]
             for score, trade_id, source in candidates[:self.config.max_capture_per_cycle]:
                 if score is None:
                     counts["missing_score"] += 1
@@ -173,6 +182,9 @@ class FeedbackEngine:
                 forecast, forecast_status = forecast_snapshot(score, now, signal)
                 regime = classify_regime(getattr(score, "ml_features", {}), side=plan["side"])
                 snapshot = {**forecast, "plan": plan, "policy": policy,
+                    "active_learning": selected_meta.get(str(score.symbol).upper()) if source == "rejected_shadow" else None,
+                    "feature_snapshot_schema_hash": feature_hash(ECONOMIC_FEATURE_ORDER),
+                    "learning_target_version": ECONOMIC_LEARNING.target_version,
                     "regime": regime.combined_regime, "regime_version": regime.regime_version,
                     "features": {key: finite(value) for key, value in score_features(score).items()},
                     "rejection_reasons": list(getattr(score, "setup_rejection_reasons", []) or []),
@@ -189,9 +201,16 @@ class FeedbackEngine:
                 inserted = self.ledger.insert_prediction(conn, prediction)
                 counts[source if inserted else "duplicate"] += 1
                 active_rejected += int(inserted and source == "rejected_shadow")
+                if inserted and source == "rejected_shadow":
+                    captured_rejected.append(prediction["prediction_id"])
+                    counts["selected_"+snapshot["active_learning"]["lane"]] += 1
+            sampling.update(captured=len(captured_rejected), captured_prediction_ids=captured_rejected)
+            if batch_key is not None:
+                conn.execute("INSERT INTO feedback_selection_batches VALUES (?,?,?,?,?,?,?)",
+                             (sampling["batch_id"], *batch_key, now, encode(sampling)))
         counts["capture_limit"] = self.config.max_capture_per_cycle
         self.store.set_metadata(f"feedback_capture_latest:{self.learning.strategy_version}:{self.lifecycle.policy_version}",
-                                encode({**dict(counts), "generated_at_ms": now}))
+                                encode({**dict(counts), "generated_at_ms": now, "active_learning": sampling}))
         return dict(counts)
 
     def _observation(self, prediction, now):

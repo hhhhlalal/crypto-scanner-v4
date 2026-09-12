@@ -46,6 +46,18 @@ class FeedbackStore:
                 CREATE TABLE IF NOT EXISTS feedback_cursors (
                     strategy_version TEXT PRIMARY KEY, last_label_id INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS feedback_selection_batches (
+                    batch_id TEXT PRIMARY KEY, strategy_version TEXT NOT NULL,
+                    policy_version TEXT NOT NULL, exchange TEXT NOT NULL,
+                    signal_time_ms INTEGER NOT NULL, recorded_at_ms INTEGER NOT NULL,
+                    summary_json TEXT NOT NULL,
+                    UNIQUE(strategy_version,policy_version,exchange,signal_time_ms));
+                CREATE TRIGGER IF NOT EXISTS feedback_selection_batches_no_update
+                    BEFORE UPDATE ON feedback_selection_batches BEGIN
+                    SELECT RAISE(ABORT,'selection batches are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS feedback_selection_batches_no_delete
+                    BEFORE DELETE ON feedback_selection_batches BEGIN
+                    SELECT RAISE(ABORT,'selection batches are immutable'); END;
                 CREATE INDEX IF NOT EXISTS ix_feedback_report ON feedback_predictions
                     (strategy_version,policy_version,source,signal_time_ms);
                 CREATE INDEX IF NOT EXISTS ix_feedback_symbol ON feedback_predictions
@@ -53,6 +65,8 @@ class FeedbackStore:
                 CREATE INDEX IF NOT EXISTS ix_feedback_due ON feedback_progress(status,next_check_ms);
                 CREATE INDEX IF NOT EXISTS ix_feedback_model_window ON feedback_predictions
                     (strategy_version,policy_version,source,model_run_id,signal_time_ms,prediction_id);
+                CREATE INDEX IF NOT EXISTS ix_feedback_coverage ON feedback_predictions
+                    (strategy_version,policy_version,signal_time_ms,prediction_id);
                 CREATE TRIGGER IF NOT EXISTS feedback_predictions_no_update
                     BEFORE UPDATE ON feedback_predictions BEGIN
                     SELECT RAISE(ABORT,'feedback predictions are immutable'); END;

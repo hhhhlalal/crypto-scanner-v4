@@ -248,6 +248,23 @@
       <section class="panel policy-lab-panel">
         <header class="panel-header">
           <div>
+            <p class="eyebrow">ACTIVE LEARNING · SHADOW OBSERVATIONS</p>
+            <h2>Chọn mẫu để học</h2>
+          </div>
+          <span id="active-learning-state" class="quiet-pill">Chưa chạy</span>
+        </header>
+        <div class="policy-lab-grid">
+          <div><span>Ứng viên hợp lệ / đã xét</span><strong id="active-learning-pool">--</strong></div>
+          <div><span>Mẫu mới ghi / ngân sách</span><strong id="active-learning-captured">--</strong></div>
+          <div><span>Mẫu shadow đang chờ kết quả</span><strong id="active-learning-pending">--</strong></div>
+          <div><span>Lần train gần nhất · nhãn bổ sung</span><strong id="active-learning-trained">--</strong></div>
+        </div>
+        <footer class="panel-footer" id="active-learning-note">Các mẫu mô phỏng được theo dõi riêng theo model và cách chọn.</footer>
+      </section>
+
+      <section class="panel policy-lab-panel">
+        <header class="panel-header">
+          <div>
             <p class="eyebrow">DRIFT · CONTROLLED LEARNING</p>
             <h2>Khi thị trường và sai số dự báo thay đổi</h2>
           </div>
