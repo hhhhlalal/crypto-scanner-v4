@@ -150,10 +150,11 @@ h3 { margin-bottom: 0; font-size: 0.96rem; }
 .overview-grid .health-panel { grid-column: 1 / -1; }
 .chart-picker { display: grid; gap: .5rem; padding: 1rem; color: var(--muted); }
 .chart-picker select { width: 100%; min-width: 0; background: #111c29; color: #dfebf4; border: 1px solid #26394d; border-radius: 8px; padding: .6rem; }
-.candle-chart-wrap { padding: 0 .6rem; min-height: 260px; }
+.candle-chart-wrap { position: relative; padding: 0 .6rem; min-height: 260px; }
 #candle-chart { width: 100%; height: auto; display: block; }
 .benchmark-wrap { padding: .4rem 1rem; }
 .benchmark-wrap h3 { font-size: .9rem; margin: 0; }
+.chart-caption { margin: .6rem 0 .8rem; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
 #benchmark-chart { display: block; width: 100%; height: 150px; }
 .chart-axis { fill: #91a8bf; font-size: 11px; }
 .chart-grid { stroke: #233448; stroke-width: .7; }
@@ -170,7 +171,8 @@ h3 { margin-bottom: 0; font-size: 0.96rem; }
 #equity-chart { display: block; width: 100%; height: 130px; overflow: visible; }
 .chart-line { fill: none; stroke: var(--cyan); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .chart-area { fill: rgba(54, 213, 242, 0.08); stroke: none; }
-.empty-inline { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); font-size: 0.85rem; }
+.empty-inline { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; color: var(--muted); font-size: 0.85rem; text-align: center; }
+.empty-inline[hidden] { display: none; }
 
 .health-grid, .rate-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--line-soft); }
 .health-grid > div, .rate-grid > div { min-height: 72px; padding: 0.75rem 1rem; background: var(--surface); }
