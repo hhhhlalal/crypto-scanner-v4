@@ -1,6 +1,14 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.20 — biểu đồ giá và các lab quan sát thị trường.**
+**Hiện tại: Alpha.21.1 — đồng bộ phiên bản, mục 1.1 của Phase 1.**
+`VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
+khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
+Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
+này cạnh `app_version.py` khi đóng gói/copy source. Xem
+[changelog Phase 1](CHANGELOG_V4_ALPHA21.md). Confluence và scanner heartbeat
+thuộc các PR kế tiếp của Phase 1.
+
+Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
 Macro correlation đo vàng/WTI/DXY ở chế độ shadow; ORB/Fibonacci được kiểm chứng
 offline với research/holdout riêng, không thay đổi tín hiệu hay entry production.

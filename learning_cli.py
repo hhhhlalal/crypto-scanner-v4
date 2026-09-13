@@ -258,7 +258,7 @@ def _bootstrap(args, store: LearningStore) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Crypto Scanner Learning & Backtest")
     parser.add_argument(
-        "--version", action="version", version=f"Crypto Scanner {APP_VERSION}"
+        "--version", action="version", version=APP_VERSION
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
