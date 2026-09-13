@@ -2,6 +2,7 @@ import json
 import math
 import tempfile
 import unittest
+from types import SimpleNamespace
 from datetime import date, timedelta
 
 import numpy as np
@@ -9,7 +10,7 @@ import pandas as pd
 
 from learning.store import LearningStore
 from learning_cli import build_parser
-from macro_correlation import MacroCorrelation, SOURCES, DAY, day_end_ms, parse_daily_csv, parse_yahoo_chart
+from macro_correlation import MacroCorrelation, SOURCES, DAY, day_end_ms, parse_daily_csv, parse_yahoo_chart, read_provider_body
 from test_market_observatory import add_bar
 
 
@@ -111,6 +112,20 @@ class MacroCorrelationTests(unittest.TestCase):
         self.assertEqual(short['stability_status'],'measured')
         self.assertEqual(set(report['missing_assets']),{'WTI','DXY'})
         self.assertTrue(self.macro.status()['shadow_only'])
+
+
+class MacroDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chunked_download_is_read_to_eof_and_size_limited(self):
+        async def chunks(_size):
+            for value in (b'Date,Close\n2026-',b'08-27,100\n'):
+                yield value
+        response = SimpleNamespace(content=SimpleNamespace(iter_chunked=chunks))
+        self.assertEqual(parse_daily_csv(await read_provider_body(response)),[('2026-08-27',100)])
+        async def oversized(_size):
+            yield b' '*2_000_001
+            yield b' '*2_000_001
+        response.content.iter_chunked = oversized
+        with self.assertRaises(ValueError): await read_provider_body(response)
 
 
 if __name__=='__main__': unittest.main()

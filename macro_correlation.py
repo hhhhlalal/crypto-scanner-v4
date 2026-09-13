@@ -20,7 +20,6 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 import numpy as np
-import pandas as pd
 
 from config import EXCHANGE
 
@@ -46,6 +45,17 @@ SOURCES = {
     'DXY':MacroSource('DXY','yahoo','DX-Y.NYB','US Dollar Index, not a broad trade-weighted dollar proxy',
                      'https://finance.yahoo.com/quote/DX-Y.NYB/history/'),
 }
+
+
+async def read_provider_body(response):
+    """Read to EOF with a hard bound; a single StreamReader.read(n) may be partial."""
+    parts, total = [], 0
+    async for chunk in response.content.iter_chunked(65536):
+        total += len(chunk)
+        if total>4_000_000:
+            raise ValueError('Provider response exceeds 4MB limit')
+        parts.append(chunk)
+    return b''.join(parts).decode('utf-8')
 
 
 def day_end_ms(day):
@@ -160,10 +170,7 @@ class MacroCorrelation:
                         url = f'https://query1.finance.yahoo.com/v8/finance/chart/{quote(source.ticker,safe="")}?range=2y&interval=1d'
                     async with session.get(url) as response:
                         response.raise_for_status()
-                        body = await response.content.read(4_000_001)
-                        if len(body)>4_000_000:
-                            raise ValueError('Provider response exceeds 4MB limit')
-                    text = body.decode('utf-8')
+                        text = await read_provider_body(response)
                     rows = parse_daily_csv(text) if source.provider=='stooq' else parse_yahoo_chart(json.loads(text),source)
                     cutoff = (date.today()-timedelta(days=740)).isoformat()
                     rows = [r for r in rows if r[0]>=cutoff]
