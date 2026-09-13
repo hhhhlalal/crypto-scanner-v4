@@ -171,18 +171,25 @@ class SessionBreakoutLab:
         # Outcome Factory already built causal plan snapshots. Do not generate new signals here,
         # or select rows using observed labels/outcomes (including pending plans avoids survivorship).
         with self.store._connect() as conn:
-            rows = conn.execute('''SELECT sample_id,exchange,symbol,timeframe,event_time_ms,
+            rows = conn.execute('''WITH snapshots AS (SELECT sample_id,exchange,symbol,timeframe,event_time_ms,
                 strategy_version,plan_policy_version AS source_policy_version,
                 feature_json,regime_version,market_regime,trend_regime,volatility_regime,regime_quality,
                 current_price,atr,side,entry_low,entry_high,entry_price,stop_loss,take_profit_1,
                 setup_score,funding_rate,funding_rate_mean,funding_interval_hours,next_funding_time_ms,
-                funding_cost_pct,funding_adjusted_rr1,mark_index_basis_pct
+                funding_cost_pct,funding_adjusted_rr1,mark_index_basis_pct,
+                ROW_NUMBER() OVER (PARTITION BY event_time_ms/86400000
+                    ORDER BY event_time_ms,symbol,sample_id) AS day_row,
+                COUNT(*) OVER (PARTITION BY event_time_ms/86400000) AS day_count
                 FROM signal_samples WHERE strategy_version=? AND plan_policy_version=?
                 AND sample_source=? AND research_only=1 AND actionable=1 AND side IN ('LONG','SHORT')
+                AND event_time_ms>=?) SELECT * FROM snapshots
+                WHERE (day_row-1)%MAX(1,(day_count+7)/8)=0
                 ORDER BY event_time_ms DESC,sample_id DESC LIMIT 10000''',
-                (self.learning_config.strategy_version,self.lifecycle.policy_version,OUTCOME_FACTORY.sample_source)).fetchall()
+                (self.learning_config.strategy_version,self.lifecycle.policy_version,OUTCOME_FACTORY.sample_source,
+                 int(time.time()*1000)-366*DAY)).fetchall()
         frame = pd.DataFrame.from_records([dict(r) for r in reversed(rows)])
         if not frame.empty:
+            frame = frame.drop(columns=['day_row','day_count'])
             frame['paper_trade_id'] = 'historical:'+frame.pop('sample_id').astype(str)
             frame['tracking_horizon_bars'] = int(self.learning_config.label_horizon_bars)
         return frame
@@ -300,6 +307,7 @@ class SessionBreakoutLab:
             'calendar_version':CALENDAR_VERSION,'holdout_opened':False,'cost_model':asdict(self.cost),
             'hypotheses':['orb_15m','fib_retracement'], 'selection_target':'paired net R per original setup',
             'max_mature_plans':2000,'historical_snapshot_query_limit':10000,
+            'sampling':'historical: <=8 time-spaced snapshots per UTC day over 366 days; mature cap evenly spans time',
             'gates':{'research_terminal':120,'research_filled':40,'holdout_terminal':60,'holdout_filled':20,
                      'paired_coverage':.95,'minimum_time_blocks':8,'minimum_known_regimes':2}}
         plans = self._load_plans()
@@ -308,7 +316,8 @@ class SessionBreakoutLab:
         # Maturity, not observed terminal status, determines inclusion; no survivorship filter.
         horizons = plans.apply(lambda r:timeframe_to_milliseconds(r['timeframe'])*int(r['tracking_horizon_bars']),axis=1)
         plans = plans.loc[plans['event_time_ms']+horizons<=now].copy()
-        plans = plans.tail(2000).copy()
+        if len(plans)>2000:
+            plans = plans.iloc[np.linspace(0,len(plans)-1,2000,dtype=int)].copy()
         if len(plans)<180:
             return self._persist({**report,'reason':'need_180_mature_plan_snapshots','plans':len(plans)})
         split = self.entry._split(plans)

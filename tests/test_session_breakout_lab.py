@@ -161,6 +161,24 @@ class SessionLabTests(unittest.TestCase):
         self.assertEqual(out['filter_status'],'rejected')
         self.assertEqual(out['plan_r_multiple'],0)
 
+    def test_dense_historical_days_keep_old_and_new_dates_without_outcome_selection(self):
+        t = ms('2026-01-02T00:00:00')
+        plan = SimpleNamespace(side='LONG',entry_low=99,entry_high=101,entry=100,stop_loss=98,take_profit_1=104)
+        for day in (0,200):
+            for hour in range(24):
+                self.store.upsert_signal_sample(exchange='binance',symbol='BTC/USDT',timeframe='1h',
+                    event_time_ms=t+day*DAY+hour*HOUR,strategy_version=LEARNING.strategy_version,
+                    features={'trend_score':70},total_score=80,verdict='STRONG_BULLISH',
+                    current_price=100,atr=1,trade_plan=plan,sample_source=OUTCOME_FACTORY.sample_source,
+                    research_only=True,actionable=True)
+        lab = SessionBreakoutLab(self.store)
+        original = lab._load_plans()
+        self.assertGreater(original['event_time_ms'].max()-original['event_time_ms'].min(),199*DAY)
+        self.assertLessEqual(original.groupby(original['event_time_ms']//DAY).size().max(),8)
+        with self.store._connect() as conn:
+            conn.execute("UPDATE signal_samples SET plan_r_multiple=999,plan_status='TP1',label=1")
+        self.assertEqual(original['paper_trade_id'].tolist(),lab._load_plans()['paper_trade_id'].tolist())
+
     def test_research_selects_only_one_holdout_and_reruns_cannot_switch_winner(self):
         t = ms('2025-10-01T10:00:00')
         plans = pd.DataFrame([{**_plan(t+i*DAY),'paper_trade_id':str(i),

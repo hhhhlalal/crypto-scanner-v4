@@ -111,8 +111,12 @@ Mặc định dùng plan snapshot **historical_proxy** đã có của Outcome Fa
 strategy, policy và source. Không tự tạo tín hiệu mới, không lọc cohort theo outcome
 đã thắng/thua/terminal; chọn theo snapshot có plan actionable và đã qua label horizon.
 Nguồn `paper_plans` replay snapshot paper theo cùng nguyên tắc, có experiment riêng.
-Hai provenance không trộn. Tối đa 2.000 plan trưởng thành, truy vấn historical tối đa
-10.000 snapshot gần nhất. Hết dữ liệu thì trả `insufficient_data`.
+Hai provenance không trộn. Historical lấy tối đa tám snapshot trải theo thời gian
+mỗi ngày UTC trong 366 ngày gần nhất (truy vấn bị chặn ở 10.000 hàng). Nếu quá 2.000
+plan trưởng thành, lấy đều theo thứ tự thời gian để giữ cả đầu và cuối lịch sử.
+Việc chọn mẫu không đọc outcome, label hay lợi nhuận. Metric mô tả cohort lấy mẫu
+này, không đại diện cho toàn bộ lệnh theo tỷ trọng giao dịch thực tế của bot.
+Hết dữ liệu thì trả `insufficient_data`.
 
 **ORB:** nến vùng mở phiên là tổng vùng **09:30–09:45 America/New_York**. Có thể dùng
 đúng một nến 15m, ba nến 5m hoặc 15 nến 1m, tuyệt đối không chia nến 1h thành nến nhỏ.
