@@ -196,6 +196,7 @@ async def run_forever() -> None:
     intrabar_task = None
     learning_task = None
     price_task = None
+    chart_task = None
     governance_task = None
     first_cycle = True
 
@@ -205,6 +206,9 @@ async def run_forever() -> None:
             from live_prices import LivePriceService
             price_task = asyncio.create_task(LivePriceService(
                 scanner.learning.store, scanner.collector).run(stop_event))
+            from learning.market_observatory import run_market_observatory
+            chart_task = asyncio.create_task(run_market_observatory(
+                scanner.learning.store, scanner.collector, scanner.learning.paper_tracker, stop_event))
             governance_task = asyncio.create_task(_run_model_governance_loop(scanner, stop_event))
         # Hiển thị trạng thái đã lưu ngay lập tức; người dùng không phải chờ
         # quét xong hàng trăm coin mới biết đang có lệnh nào mở.
@@ -259,6 +263,8 @@ async def run_forever() -> None:
         stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
         if price_task:
             await price_task
+        if chart_task:
+            await chart_task
         if governance_task:
             await governance_task
         if news_monitor_task:

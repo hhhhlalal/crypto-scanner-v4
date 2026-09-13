@@ -49,5 +49,8 @@ jobs:
       - name: Check dashboard JavaScript
         run: node --check app_dashboard/static/app.js
 
+      - name: Check market chart JavaScript
+        run: node --check app_dashboard/static/market_charts.js
+
       - name: Test dashboard price ordering and freshness
-        run: node --test tests/test_dashboard_prices.js
+        run: node --test tests/test_dashboard_prices.js tests/test_market_charts.js

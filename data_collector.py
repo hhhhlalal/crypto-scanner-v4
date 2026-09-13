@@ -21,6 +21,7 @@ OHLCV cache theo thời điểm đóng nến, TA không repaint; ticker dùng bu
 snapshot để một universe 150 coin không tạo 150 request giống nhau.
 """
 import asyncio
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -588,6 +589,96 @@ class DataCollector:
                 response.raise_for_status()
                 payload = await response.json()
         return payload if isinstance(payload, list) else []
+
+    async def fetch_display_history(self, symbol: str, timeframe: str):
+        """Same exchange/limiter as the scanner; unclosed bars stay display-only."""
+        from learning.market_observatory import TIMEFRAMES, valid_candle
+        if timeframe not in TIMEFRAMES:
+            return []
+        # Request-start time prevents a slow REST response from overwriting newer WS candles.
+        now = await self.get_server_time_ms()
+        async with self._limiter:
+            raw = await self.exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=120)
+        interval = timeframe_to_milliseconds(timeframe)
+        result = []
+        for values in raw or []:
+            if len(values) < 6:
+                continue
+            row = dict(zip(('event_time_ms','open','high','low','close','volume'), values[:6]))
+            if not valid_candle(row) or int(row['event_time_ms']) > now:
+                continue
+            result.append({**row,'symbol':symbol,'timeframe':timeframe,
+                'observed_at_ms':now,'closed':int(row['event_time_ms'])+interval<=now,
+                'source':'collector_rest'})
+        return result
+
+    @staticmethod
+    def parse_display_candle(payload, watched, now_ms):
+        from learning.market_observatory import valid_candle
+        from live_prices import contract_id
+        if not isinstance(payload, dict):
+            return None
+        data = payload.get('data',payload)
+        if not isinstance(data,dict) or data.get('e') != 'kline' or data.get('st',1) != 1:
+            return None
+        k = data.get('k')
+        if not isinstance(k,dict):
+            return None
+        pair = next(((s,tf) for s,tf in watched
+                     if contract_id('binance',s)==data.get('s') and tf==k.get('i')),None)
+        if pair is None:
+            return None
+        try:
+            event, opened = int(data['E']), int(k['t'])
+            interval = timeframe_to_milliseconds(pair[1])
+            if (event>now_ms+2000 or now_ms-event>15000 or opened>event
+                    or opened % interval or opened+interval<event-15000
+                    or (k.get('x') is True and opened+interval>event+1000)):
+                return None
+            row = {name:float(k[key]) for name,key in
+                   [('open','o'),('high','h'),('low','l'),('close','c'),('volume','v')]}
+            row.update(symbol=pair[0],timeframe=pair[1],event_time_ms=opened,
+                       observed_at_ms=event,closed=k.get('x') is True,source='collector_ws')
+            return row if valid_candle(row) else None
+        except (KeyError,TypeError,ValueError,OverflowError):
+            return None
+
+    async def stream_display_candles(self, watchlist, accept, stop):
+        """One public OHLCV stream for open setups; no marks-to-candle synthesis."""
+        from live_prices import WS_URL, contract_id
+        delay = 1
+        while not stop.is_set():
+            try:
+                if not watchlist():
+                    await asyncio.wait_for(stop.wait(),timeout=1)
+                    continue
+                session = await self._get_session()
+                async with session.ws_connect(WS_URL,heartbeat=20,max_msg_size=1024*1024) as ws:
+                    subscribed = set()
+                    while not stop.is_set():
+                        wanted = {contract_id('binance',s).lower()+'@kline_'+tf for s,tf in watchlist()}
+                        for method, changed in (('UNSUBSCRIBE',subscribed-wanted),('SUBSCRIBE',wanted-subscribed)):
+                            if changed:
+                                await ws.send_json({'method':method,'params':sorted(changed),'id':int(time.time()*1000)})
+                        subscribed = wanted
+                        msg = await ws.receive(timeout=12)
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            payload = json.loads(msg.data)
+                            if isinstance(payload,dict) and ('code' in payload or 'error' in payload):
+                                raise ValueError('Candle subscription rejected')
+                            row = self.parse_display_candle(payload,watchlist(),int(time.time()*1000))
+                            if row:
+                                accept(row)
+                                delay = 1
+                        elif msg.type in (aiohttp.WSMsgType.CLOSED,aiohttp.WSMsgType.CLOSE,aiohttp.WSMsgType.ERROR):
+                            raise ConnectionError('Candle stream closed')
+            except (aiohttp.ClientError,asyncio.TimeoutError,ConnectionError,ValueError,OSError) as exc:
+                log.debug('Display candle reconnect: {}',type(exc).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(),timeout=delay)
+            except asyncio.TimeoutError:
+                pass
+            delay = min(30,delay*2)
 
     async def fetch_intrabar_candles(
         self,

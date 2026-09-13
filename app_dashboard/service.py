@@ -101,6 +101,10 @@ class DashboardService:
         self._cache: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
         self._price_lock = threading.Lock()
         self._price_cache = None
+        from learning.market_observatory import MarketObservatory
+        self.observatory = MarketObservatory(self.store)
+        self._chart_lock = threading.Lock()
+        self._benchmark_cache = None
 
     def _cached(
         self,
@@ -449,6 +453,20 @@ class DashboardService:
         if not _TRADE_ID_RE.fullmatch(trade_id):
             raise ValueError("paper_trade_id không hợp lệ")
         return self.tracker.portfolio.enrich_events(self.tracker.events(trade_id))
+
+    def market_chart(self, trade_id: str = '') -> Dict[str, Any]:
+        if len(trade_id) > 128:
+            raise ValueError('paper_trade_id quá dài')
+        return self.observatory.chart(self.live_board()['board'],trade_id)
+
+    def market_benchmark(self) -> Dict[str, Any]:
+        with self._chart_lock:
+            now = time.monotonic()
+            if self._benchmark_cache and now-self._benchmark_cache[0]<30:
+                return copy.deepcopy(self._benchmark_cache[1])
+            result = self.observatory.benchmark(self.live_board()['account'])
+            self._benchmark_cache = (now,result)
+            return copy.deepcopy(result)
 
     def health(self) -> Dict[str, Any]:
         generated_at_ms = _now_ms()

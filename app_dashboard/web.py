@@ -89,6 +89,13 @@ def create_web_app(service: DashboardService) -> web.Application:
     async def live_board(request: web.Request) -> web.Response:
         return web.json_response(await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].live_board))
 
+    async def market_chart(request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(
+            request.app[DASHBOARD_SERVICE_KEY].market_chart,request.query.get('trade_id','')))
+
+    async def market_benchmark(request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].market_benchmark))
+
     async def trade_events(request: web.Request) -> web.Response:
         trade_id = request.match_info["paper_trade_id"]
         events = await asyncio.to_thread(
@@ -115,6 +122,8 @@ def create_web_app(service: DashboardService) -> web.Application:
     app.router.add_get("/api/v1/health", health)
     app.router.add_get("/api/v1/dashboard", dashboard)
     app.router.add_get("/api/v1/live-board", live_board)
+    app.router.add_get("/api/v1/market-chart", market_chart)
+    app.router.add_get("/api/v1/market-benchmark", market_benchmark)
     app.router.add_get("/api/v1/account/history", account_history)
     app.router.add_get("/api/v1/training/jobs", training_jobs)
     app.router.add_get("/api/v1/trades/{paper_trade_id}/events", trade_events)
