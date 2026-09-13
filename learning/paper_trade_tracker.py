@@ -1749,6 +1749,7 @@ class PaperTradeTracker:
             )
             common = {
                 "paper_trade_id": str(row["paper_trade_id"]),
+                "exchange": str(row["exchange"]),
                 "symbol": exact,
                 "side": str(row["side"]),
                 "status": str(row["status"]),
@@ -1846,6 +1847,7 @@ class PaperTradeTracker:
                     "planned_entry": float(row["planned_entry"]),
                     "stop_loss": float(row["stop_loss"]),
                     "take_profit_1": float(row["take_profit_1"]),
+                    "take_profit_2": _number(row["take_profit_2"]),
                     "wait_bars": wait_bars,
                     "entry_bars_remaining": max(0, int(row["entry_expiry_bars"]) - wait_bars),
                     "entry_distance_pct": round(distance_pct, 4),

@@ -262,6 +262,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser('macro-correlation-collect',help='Tải daily macro keyless; chỉ lưu dữ liệu quan sát')
+    macro_import = sub.add_parser('macro-correlation-import',help='Nhập CSV Date,Close có nguồn gốc rõ ràng')
+    macro_import.add_argument('--asset',choices=('XAUUSD','WTI','DXY'),required=True)
+    macro_import.add_argument('--csv',required=True)
+    macro_import.add_argument('--source-url',required=True,help='URL mô tả nguồn của file, không tự tải URL này')
+    macro_import.add_argument('--instrument',required=True,help='Mô tả chính xác spot/index/futures và đơn vị')
+    macro = sub.add_parser('macro-correlation-status',help='Rolling macro 30/90 ngày và độ ổn định; shadow-only')
+    macro.add_argument('--latest',action='store_true',help='Chỉ xem báo cáo đã lưu')
+    macro.add_argument('--symbols',default='BTC/USDT,ETH/USDT,BNB/USDT,SOL/USDT,XRP/USDT')
+    macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
+    macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
+    session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
+    session_lab.add_argument('--latest',action='store_true')
+    session_lab.add_argument('--source',choices=('historical_proxy','paper_plans'),default='historical_proxy')
+
     collect = sub.add_parser("collect", help="Backfill OHLCV lịch sử vào SQLite")
     collect.add_argument("--symbols", help="Danh sách cố định: BTC/USDT,ETH/USDT")
     collect.add_argument(
@@ -529,7 +544,28 @@ def main() -> None:
     if args.command in {"collect", "collect-funding"} and args.top_liquid is not None and args.top_liquid < 0:
         parser.error("--top-liquid phải >= 0")
     store = LearningStore(LEARNING.database_path)
-    if args.command == "collect":
+    if args.command == 'macro-correlation-collect':
+        from macro_correlation import MacroCorrelation
+        _print(asyncio.run(MacroCorrelation(store).collect()))
+    elif args.command == 'macro-correlation-import':
+        from pathlib import Path
+        from macro_correlation import MacroCorrelation, parse_daily_csv
+        path = Path(args.csv)
+        if path.stat().st_size>4_000_000:
+            parser.error('CSV tối đa 4MB')
+        source = {'provider':'user_csv','reference_url':args.source_url,
+                  'instrument':args.instrument,'asset':args.asset}
+        _print(MacroCorrelation(store).ingest(args.asset,parse_daily_csv(path.read_text(encoding='utf-8-sig')),source=source))
+    elif args.command == 'macro-correlation-status':
+        from macro_correlation import MacroCorrelation
+        macro = MacroCorrelation(store,args.exchange)
+        _print(macro.status() if args.latest else macro.run(
+            coins=tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),as_of_ms=args.as_of_ms))
+    elif args.command == 'session-breakout-lab':
+        from learning.session_breakout_lab import SessionBreakoutLab
+        lab = SessionBreakoutLab(store,source=args.source)
+        _print(lab.latest() if args.latest else lab.run())
+    elif args.command == "collect":
         asyncio.run(_collect(args, store))
     elif args.command == "collect-funding":
         asyncio.run(_collect_funding(args, store))

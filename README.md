@@ -1,11 +1,12 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.19 — cập nhật giá nhanh và quản lý model shadow.**
-Giá mark dùng WebSocket 1s độc lập với vòng quét; bảng lệnh/PnL có API riêng,
-REST dự phòng và tuổi giá hiển thị ngay cả khi mất kết nối.
-Thử candidate với incumbent trên cùng tín hiệu paper mới, thay bundle nguyên tử,
-giữ bản trước và rollback theo bằng chứng mới. Giữ PAPER/READ-ONLY.
-Xem [hướng dẫn Alpha.19](CHANGELOG_V4_ALPHA19.md) để cập nhật và mở thử nghiệm model.
+**Hiện tại: Alpha.20 — biểu đồ giá và các lab quan sát thị trường.**
+Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
+Macro correlation đo vàng/WTI/DXY ở chế độ shadow; ORB/Fibonacci được kiểm chứng
+offline với research/holdout riêng, không thay đổi tín hiệu hay entry production.
+Xem [hướng dẫn Alpha.20](CHANGELOG_V4_ALPHA20.md), gồm giới hạn nguồn macro,
+ý nghĩa benchmark và các lệnh chạy lab. Giá mark/PnL và quản lý model
+[Alpha.19](CHANGELOG_V4_ALPHA19.md) tiếp tục hoạt động.
 Phục hồi nến/lệnh và thử nghiệm ablation Alpha.18 vẫn có trong
 [hướng dẫn Alpha.18](CHANGELOG_V4_ALPHA18.md).
 
