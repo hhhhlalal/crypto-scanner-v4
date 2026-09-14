@@ -325,27 +325,18 @@ class IndicatorThresholds:
 @dataclass(frozen=True)
 class ConsensusConfig:
     """
-    Cấu hình cơ chế ĐỒNG THUẬN ĐA PHƯƠNG PHÁP (multi-method consensus).
-
-    Thay vì chỉ dựa vào MỘT con số Trend_Score tổng hợp duy nhất, hệ thống
-    còn đếm xem bao nhiêu trong số các phương pháp kỹ thuật ĐỘC LẬP (EMA
-    ribbon, MACD, RSI, StochRSI, SuperTrend, ADX/DI, Donchian breakout,
-    Ichimoku, ROC...) đang "biểu quyết" cùng một hướng. Tỷ lệ đồng thuận
-    (confluence_ratio) càng cao thì tín hiệu càng đáng tin cậy.
-
-    Một khuyến nghị LONG/SHORT "mạnh" chỉ được đưa ra khi CẢ HAI điều kiện
-    đúng: (1) Total_Score vượt ngưỡng, VÀ (2) đủ số phương pháp đồng thuận.
-    Điều này giúp lọc bỏ các trường hợp điểm số cao chỉ vì 1-2 chỉ báo lệch
-    mạnh trong khi đa số chỉ báo còn lại không đồng ý.
+    Gate đồng thuận giữa các family: trend structure, momentum oscillator,
+    trend strength và breakout. Mỗi family có tối đa một vote có hướng;
+    hoà là trung lập. Đây là nhóm theo công thức, không phải kiểm định
+    tính độc lập thống kê hay xác suất lệnh thắng.
     """
 
-    # Tỷ lệ tối thiểu các phương pháp phải đồng thuận (cùng hướng) để một
-    # tín hiệu được coi là "mạnh" (STRONG). VD 0.65 = ít nhất 65% phương
-    # pháp (vd 8/11) phải cùng hướng.
+    # 0.65 vẫn nhận 2/3 hoặc 3/4 family có hướng, loại 1/2. Sau trộn
+    # trọng số timeframe tỷ lệ có nhiều mức hơn 0.5, 2/3, 0.75, 1.0.
+    # Giữ default đến khi có đối chiếu grade trên bars thực tế trước merge.
     min_confluence_ratio: float = float(os.getenv("MIN_CONFLUENCE_RATIO", "0.65"))
 
-    # Setup hạng B được phát hiện sớm hơn hạng A, nhưng vẫn cần đa số phương
-    # pháp cùng hướng. Đây không phải cơ chế "đủ số lượng bằng mọi giá".
+    # Gate B dùng cùng phép đo family; không tự hạ ngưỡng để bù số setup.
     qualified_min_confluence_ratio: float = float(
         os.getenv("QUALIFIED_MIN_CONFLUENCE_RATIO", "0.58")
     )

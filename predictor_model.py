@@ -152,7 +152,7 @@ class ScoreResult:
     factor_breakdown: Dict[str, float] = field(default_factory=dict)
 
     # --- Đồng thuận đa phương pháp & tín hiệu bổ sung ---
-    confluence_ratio: float = 0.5          # % phương pháp kỹ thuật đồng thuận, xem ta_engine
+    confluence_ratio: float = 0.5          # đồng thuận family cho gate/grade, xem ta_engine
     short_term_score: float = 50.0         # xu hướng ngắn hạn (15m+1h)
     medium_term_score: float = 50.0        # xu hướng trung hạn (4h+1D)
     wave_signal: Optional[str] = None      # "BREAKOUT_BULLISH" | "BREAKOUT_BEARISH" | None
@@ -234,7 +234,13 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
         "relative_volume": float(ta_result.relative_volume),
         "volume_delta_ratio": float(ta_result.volume_delta_ratio),
         "buy_pressure_pct": float(ta_result.buy_pressure_pct),
-        "confluence_ratio": float(ta_result.confluence_ratio),
+        # Model/DB cũ đã học tỷ lệ vote thô. Giữ feature này để việc đổi gate
+        # theo family không âm thầm đổi P(up), Total_Score hoặc hướng lệnh.
+        "confluence_ratio": float(
+            ta_result.legacy_confluence_ratio
+            if ta_result.legacy_confluence_ratio is not None
+            else ta_result.confluence_ratio
+        ),
         "short_medium_spread": float(ta_result.short_term_score - ta_result.medium_term_score),
     }
 
@@ -1125,11 +1131,9 @@ class MultiFactorScorer:
                 total_score = _clip(0.8 * total_score + 0.2 * ml_score_0_100)
 
         # ---- Verdict theo NGƯỠNG ĐIỂM + ĐỒNG THUẬN ĐA PHƯƠNG PHÁP ----
-        # Đây là bước quan trọng nhất để đảm bảo "tính toán chính xác dựa
-        # trên nhiều phương pháp khác nhau": Total_Score cao/thấp chỉ là
-        # ĐIỀU KIỆN CẦN. Điều kiện ĐỦ là đa số các phương pháp kỹ thuật độc
-        # lập (EMA, MACD, RSI, SuperTrend, ADX, Donchian, Ichimoku, ROC...)
-        # phải cùng đồng ý. Gate STRONG tạo hạng A; gate QUALIFIED thấp hơn
+        # Total_Score cao/thấp là điều kiện cần. Gate bổ sung kiểm tra tỷ lệ
+        # đồng thuận giữa các family (trend, momentum, ADX/DI, breakout).
+        # Gate STRONG tạo hạng A; gate QUALIFIED thấp hơn
         # một nấc tạo ứng viên hạng B, nhưng vẫn bắt buộc volume cùng phe và
         # còn phải qua taker/order-book/R:R trước khi được thông báo.
         verdict = "NEUTRAL"

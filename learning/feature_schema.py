@@ -12,7 +12,6 @@ MODEL_FEATURE_ORDER = [
     "relative_volume",
     "volume_delta_ratio",
     "buy_pressure_pct",
-    "confluence_ratio",
+    "confluence_ratio",  # Legacy raw-vote feature; family confluence is used by setup gates.
     "short_medium_spread",
 ]
-
