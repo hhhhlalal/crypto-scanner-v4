@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from config import RISK, SCALP
-from ta_engine import TAResult
+from ta_engine import TAResult, _compute_raw_confluence
 from utils.logger import get_logger
 from volume_profile import compute_volume_profile, nearest_level
 
@@ -159,7 +159,11 @@ def determine_tide(ta_result: TAResult) -> Optional[str]:
     sig_1h = ta_result.per_tf.get(SCALP.tide_timeframe)
     if sig_1h is None:
         return None
-    if sig_1h.confluence_ratio < SCALP.min_tide_confluence:
+    # Family confluence changes swing grading only in Phase 1.2. Preserve
+    # the existing scalp entry gate, including callers with no raw-vote data.
+    raw_votes = getattr(sig_1h, 'votes', None)
+    tide_confluence = _compute_raw_confluence(raw_votes) if raw_votes else sig_1h.confluence_ratio
+    if tide_confluence < SCALP.min_tide_confluence:
         return None
     if sig_1h.trend_sub_score >= SCALP.tide_bullish_threshold:
         return "BULLISH"

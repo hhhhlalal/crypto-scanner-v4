@@ -1,12 +1,13 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.1 — đồng bộ phiên bản, mục 1.1 của Phase 1.**
+**Hiện tại: Alpha.21.2 — confluence theo nhóm, mục 1.2 của Phase 1.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
 này cạnh `app_version.py` khi đóng gói/copy source. Xem
-[changelog Phase 1](CHANGELOG_V4_ALPHA21.md). Confluence và scanner heartbeat
-thuộc các PR kế tiếp của Phase 1.
+[changelog Phase 1](CHANGELOG_V4_ALPHA21.md). PR confluence cần đối chiếu
+phân bố grade trên `bars` thực tế trước merge; ngưỡng vẫn là 0.65/0.58.
+Scanner heartbeat thuộc PR kế tiếp của Phase 1.
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
@@ -264,9 +265,9 @@ liệu gap hoặc stale không nên được biến thành tín hiệu chỉ đ�
 
 Đây là phần lõi trả lời câu hỏi *"nên LONG hay SHORT, và độ tin cậy tới đâu"*.
 
-### 6.1. Không chỉ 1 công thức — mà là 11 "chuyên gia" độc lập biểu quyết
+### 6.1. Điểm trend từ 11 vote, đồng thuận từ 4 nhóm
 
-Mỗi khung thời gian (15m/1h/4h/1D) được **11 phương pháp kỹ thuật độc lập**
+Mỗi khung thời gian (15m/1h/4h/1D) được **11 phương pháp kỹ thuật**
 chấm điểm bằng phiếu bầu +1 (bullish) / -1 (bearish) / 0 (trung lập):
 
 1. EMA Ribbon (20/50/200) thẳng hàng
@@ -283,15 +284,51 @@ chấm điểm bằng phiếu bầu +1 (bullish) / -1 (bearish) / 0 (trung lập
 10. **Ichimoku Cloud** — vị trí giá so với đám mây (xác nhận đa đường)
 11. **Rate of Change (ROC)** — động lượng giá đang mạnh dần hay yếu dần
 
-Tỷ lệ đồng thuận (`confluence_ratio`) = % phương pháp cùng hướng với đa số.
+Điểm trend 0–100 tiếp tục dùng đủ 11 vote thô. `confluence_ratio` gộp vote
+theo bốn nhóm trước khi tính tỷ lệ đồng thuận:
+
+| Nhóm | Các vote |
+|---|---|
+| `trend_structure` | EMA ribbon, giá/EMA200, SuperTrend, Ichimoku |
+| `momentum_oscillator` | MACD histogram, MACD cross, RSI, StochRSI, ROC |
+| `trend_strength_filter` | ADX/DI |
+| `breakout` | Donchian breakout |
+
+Trong nhóm, phía có nhiều vote có hướng hơn nhận +1/-1; hoà là 0. Nhóm
+trung lập không vào mẫu số; tất cả trung lập trả 0.5. Vote chưa được ánh xạ
+có nhóm riêng `method:<name>`. Nhóm theo công thức không đồng nghĩa độc lập
+thống kê; 1.0 cũng có thể chỉ đến từ một nhóm có hướng. Tỷ lệ mới không
+nhất thiết luôn thấp hơn tỷ lệ cũ.
+
+Sau trộn trọng số timeframe, tỷ lệ vẫn có nhiều mức trung gian. Default
+STRONG 0.65 và QUALIFIED 0.58 được giữ lại để review bằng dữ liệu thực tế.
 Một khuyến nghị **STRONG LONG/SHORT (hạng A)** chỉ xuất hiện khi Total_Score vượt
 ngưỡng, `confluence_ratio >= 65%`, trend đúng hướng **và** dòng volume đúng
 phe trên đủ khung thời gian (`volume_alignment_ratio`).
-Nếu điểm cao nhưng các phương pháp "cãi nhau" (confluence thấp), hệ thống
 Setup **QUALIFIED (hạng B)** dùng một gate sớm hơn nhưng vẫn bắt buộc volume
 cùng phe, relative volume, đa khung, trend, vùng retest và R:R. Hạng B nên giảm
 size so với A. Nếu còn thấp hơn gate B, hệ thống báo `WEAK_*` và **không đưa ra
 Entry/SL/TP**.
+
+Feature ML mang tên `confluence_ratio` vẫn giữ tỷ lệ vote thô đã dùng để
+train model; `TAResult.legacy_confluence_ratio` giữ giá trị này. Nhờ đó vector
+ML, P(up), Total_Score và hướng nền không bị đổi bởi phép đo family. Gate,
+phần đóng góp confluence trong `setup_score` và `setup_grade` có thể đổi.
+Gate TIDE của scalp giữ phép đo vote thô để timing entry hiện có không đổi.
+
+Đối chiếu offline bằng các hàm TA/scorer/finalizer hiện có, không gọi API:
+
+```powershell
+python learning_cli.py confluence-audit --db data/learning.db --max-samples 240 --stride 4 --output confluence-audit.json
+```
+
+Lệnh chỉ đọc DB, không tạo/migrate DB hoặc mở holdout. Báo cáo gồm phân bố
+A/B/none cũ–mới, bảng chuyển grade, coverage, nhóm theo từng timeframe và
+ngưỡng đã dùng. Mỗi timeframe cần ít nhất 210 nến warmup, cửa sổ không có gap
+và chỉ dùng nến đã đóng tại signal-time. ML tắt, sentiment/derivatives trung
+lập, thiếu order book/taker lịch sử: đây là đối chiếu **historical proxy**,
+không phải kết quả PnL hay tái hiện đầy đủ setup live. `insufficient_data`
+không được coi là đã hoàn tất điều kiện so sánh trước merge.
 
 ### 6.2. Xu hướng ngắn hạn vs trung hạn
 

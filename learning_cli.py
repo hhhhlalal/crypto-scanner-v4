@@ -5,6 +5,7 @@ Ví dụ:
   python learning_cli.py bootstrap --stride 4
   python learning_cli.py replay-plans
   python learning_cli.py analyze-outcomes
+  python learning_cli.py confluence-audit --db data/learning.db --output confluence-audit.json
   python learning_cli.py entry-policy-lab
   python learning_cli.py policy-lab
   python learning_cli.py regime-evaluation
@@ -261,6 +262,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--version", action="version", version=APP_VERSION
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    confluence = sub.add_parser('confluence-audit', help='Đối chiếu grade cũ/nhóm trên bars đã lưu, chỉ đọc DB')
+    confluence.add_argument('--db', default=LEARNING.database_path)
+    confluence.add_argument('--exchange', help='Giới hạn một exchange; mặc định đối chiếu riêng từng exchange')
+    confluence.add_argument('--symbols', help='Danh sách symbol cách nhau bằng dấu phẩy; mặc định dùng các series đủ dữ liệu')
+    confluence.add_argument('--max-samples', type=int, default=240, help='Ngân sách tổng snapshot, tối đa 2000')
+    confluence.add_argument('--stride', type=int, default=4, help='Bước lấy mẫu theo số nến label timeframe')
+    confluence.add_argument('--as-of-ms', type=int, help='Chỉ dùng nến đã đóng tới epoch-ms này')
+    confluence.add_argument('--output', help='Lưu JSON UTF-8 để review; không ghi báo cáo vào DB')
 
     sub.add_parser('macro-correlation-collect',help='Tải daily macro keyless; chỉ lưu dữ liệu quan sát')
     macro_import = sub.add_parser('macro-correlation-import',help='Nhập CSV Date,Close có nguồn gốc rõ ràng')
@@ -539,6 +549,28 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == 'confluence-audit':
+        import sqlite3
+        from pathlib import Path
+        from learning.confluence_audit import audit_confluence
+
+        try:
+            if args.output:
+                output = Path(args.output).expanduser().resolve()
+                source = Path(args.db).expanduser().resolve()
+                protected = {source, Path(str(source) + '-wal'), Path(str(source) + '-shm')}
+                if output in protected or (output.exists() and source.exists() and output.samefile(source)):
+                    parser.error('--output không được trùng DB đầu vào hoặc file WAL/SHM')
+            report = audit_confluence(
+                args.db, exchange=args.exchange, symbols=_csv(args.symbols) if args.symbols else None,
+                max_samples=args.max_samples, stride=args.stride, as_of_ms=args.as_of_ms,
+            )
+            if args.output:
+                output.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf-8')
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        _print(report)
+        return  # Do not construct LearningStore: audit must not migrate/write the input DB.
     if args.command in {"collect", "collect-funding"} and not args.symbols and not args.top_liquid:
         parser.error(f"{args.command} cần --symbols hoặc --top-liquid N")
     if args.command in {"collect", "collect-funding"} and args.top_liquid is not None and args.top_liquid < 0:

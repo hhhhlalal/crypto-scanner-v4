@@ -105,10 +105,9 @@ class TimeframeSignal:
     # Extension, điều chỉnh theo nhịp độ thị trường) cho khung này.
     price_projection: Optional[PriceProjection] = None
 
-    # Phiếu bầu của TỪNG phương pháp độc lập cho khung thời gian này:
-    # {"ema_ribbon": +1, "macd_momentum": -1, ...} -> dùng để tính confluence_ratio.
+    # Vote thô giữ nguyên cho trend_sub_score; confluence gộp theo family trước.
     votes: Dict[str, int] = field(default_factory=dict)
-    confluence_ratio: float = 0.0  # tỷ lệ phương pháp đồng thuận theo hướng đa số, [0.5, 1.0]
+    confluence_ratio: float = 0.0  # tỷ lệ family có hướng đồng thuận, [0.5, 1.0]
 
 
 @dataclass
@@ -141,6 +140,10 @@ class TAResult:
 
     # --- "Đón sóng": tín hiệu breakout Donchian mới nhất trên khung chính ---
     wave_signal: Optional[str] = None  # "BREAKOUT_BULLISH" | "BREAKOUT_BEARISH" | None
+
+    # Giữ ngữ nghĩa feature cũ cho model đã train và lịch sử đã lưu.
+    # None hỗ trợ TAResult do caller/test cũ tự dựng, chỉ có confluence_ratio.
+    legacy_confluence_ratio: Optional[float] = None
 
 
 def _clip(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -416,17 +419,24 @@ def compute_timeframe_signal(tf: str, df: Optional[pd.DataFrame]) -> Optional[Ti
 
 
 # =============================================================================
-# ĐỒNG THUẬN ĐA PHƯƠNG PHÁP: 11 "chuyên gia" độc lập biểu quyết +1/0/-1
+# VOTE THÔ CHO ĐIỂM TREND; FAMILY VOTES CHO ĐO ĐỒNG THUẬN
 # =============================================================================
+CONFLUENCE_FAMILIES = {
+    "trend_structure": ("ema_ribbon", "price_vs_ema200", "supertrend", "ichimoku_cloud"),
+    "momentum_oscillator": ("macd_momentum", "macd_cross", "rsi", "stoch_rsi", "roc_momentum"),
+    "trend_strength_filter": ("adx_di",),
+    "breakout": ("donchian_breakout",),
+}
+_VOTE_FAMILY = {
+    method: family for family, methods in CONFLUENCE_FAMILIES.items() for method in methods
+}
+
+
 def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
     """
-    Thay vì tin tưởng một công thức duy nhất, hệ thống hỏi ý kiến 11 phương
-    pháp phân tích kỹ thuật ĐỘC LẬP với nhau, mỗi phương pháp "biểu quyết"
-    +1 (bullish) / -1 (bearish) / 0 (trung lập/không rõ) cho khung thời
-    gian này. Kết quả biểu quyết vừa dùng để tính điểm (0-100), vừa dùng để
-    tính TỶ LỆ ĐỒNG THUẬN (confluence_ratio, xem _compute_confluence) —
-    đây chính là cơ chế "tính toán chính xác dựa trên nhiều phương pháp
-    khác nhau" mà một công thức cộng điểm đơn thuần không thể hiện được.
+    Mỗi phương pháp trả +1 (bullish), -1 (bearish) hoặc 0 (trung lập).
+    Điểm 0-100 vẫn dùng đủ 11 vote thô. Confluence gộp các biến thể cùng
+    nguồn thông tin trước; không coi 11 chỉ báo là 11 bằng chứng độc lập.
 
       1. EMA Ribbon thẳng hàng (20/50/200)
       2. Giá so với EMA200 (bộ lọc xu hướng dài hạn)
@@ -503,19 +513,37 @@ def _score_from_votes(votes: Dict[str, int]) -> float:
     return _clip(score)
 
 
-def _compute_confluence(votes: Dict[str, int]) -> float:
+def _aggregate_family_votes(votes: Dict[str, int]) -> Dict[str, int]:
+    """Đa số có hướng trong từng family; hoà/không có hướng trả 0.
+
+    Vote lạ tự có family ``method:<name>`` để không va chạm tên family
+    chuẩn. Không sửa input hoặc cân lại vote dùng tính điểm trend.
     """
-    Tỷ lệ đồng thuận trong [0.5, 1.0]: trong số các phiếu CÓ HƯỚNG (khác
-    0), bao nhiêu phần trăm nghiêng về phía đa số. Phiếu trung lập (vd ADX
-    khi sideway) không tính vào mẫu số vì chúng không phản đối hướng nào.
-    0.5 = chia đôi hoàn toàn (không đáng tin); 1.0 = mọi phương pháp đồng ý.
-    """
+    balances: Dict[str, int] = {}
+    for method, vote in votes.items():
+        family = _VOTE_FAMILY.get(method, f"method:{method}")
+        balances[family] = balances.get(family, 0) + int(vote > 0) - int(vote < 0)
+    return {family: int(balance > 0) - int(balance < 0) for family, balance in balances.items()}
+
+
+def _compute_raw_confluence(votes: Dict[str, int]) -> float:
+    """Phép đo cũ cho feature ML, gate TIDE scalp và đối chiếu offline."""
     directional = [v for v in votes.values() if v != 0]
     if not directional:
         return 0.5
     bullish = sum(1 for v in directional if v > 0)
     bearish = len(directional) - bullish
     return max(bullish, bearish) / len(directional)
+
+
+def _compute_confluence(votes: Dict[str, int]) -> float:
+    """Tỷ lệ family có hướng nghiêng về phía đa số; rỗng/trung lập là 0.5.
+
+    Family trung lập không vào mẫu số, giữ quy ước cũ. 1.0 có thể chỉ
+    đến từ một family có hướng; không chứng minh đủ bốn family xác nhận
+    hoặc độc lập thống kê. Trộn nhiều timeframe vẫn cho giá trị liên tục.
+    """
+    return _compute_raw_confluence(_aggregate_family_votes(votes))
 
 
 def _score_timeframe_volume(sig: TimeframeSignal) -> float:
@@ -551,6 +579,7 @@ def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResul
     weighted_trend = 0.0
     weighted_volume = 0.0
     weighted_confluence = 0.0
+    weighted_legacy_confluence = 0.0
     weighted_relative_volume = 0.0
     weighted_delta = 0.0
     weighted_buy_pressure = 0.0
@@ -574,6 +603,7 @@ def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResul
         weighted_trend += sig.trend_sub_score * trend_w
         weighted_volume += sig.volume_sub_score * volume_w
         weighted_confluence += sig.confluence_ratio * trend_w
+        weighted_legacy_confluence += _compute_raw_confluence(sig.votes) * trend_w
         weighted_relative_volume += sig.relative_volume * volume_w
         weighted_delta += sig.volume_delta_ratio * volume_w
         weighted_buy_pressure += sig.buy_pressure_pct * volume_w
@@ -585,6 +615,7 @@ def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResul
         # một vài khung bị thiếu dữ liệu) để không làm điểm bị kéo lệch về 50.
         result.trend_score = _clip(weighted_trend / trend_total_weight)
         result.confluence_ratio = weighted_confluence / trend_total_weight
+        result.legacy_confluence_ratio = weighted_legacy_confluence / trend_total_weight
     else:
         result.notes.append("no_timeframes_available")
 
