@@ -6,7 +6,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from config import TIMEFRAMES
 from learning.confluence_audit import audit_confluence
@@ -22,7 +24,8 @@ SCHEMA = '''CREATE TABLE bars (
 
 
 def add_fixture(path, exchange='test', symbol='TEST/USDT'):
-    with sqlite3.connect(path) as connection:
+    # The connection context commits/rolls back; closing releases the DB handle.
+    with closing(sqlite3.connect(path)) as connection, connection:
         for timeframe in TIMEFRAMES.timeframes:
             interval = timeframe_to_milliseconds(timeframe)
             rows = []
@@ -40,8 +43,28 @@ class ConfluenceAuditTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name) / 'learning.db'
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute(SCHEMA)
+
+    def test_fixture_and_audit_close_connections_without_garbage_collection(self):
+        real_connect = sqlite3.connect
+        opened = []
+
+        def tracked_connect(*args, **kwargs):
+            connection = real_connect(*args, **kwargs)
+            # Keep strong references: cleanup must not depend on GC timing/OS.
+            opened.append(connection)
+            self.addCleanup(connection.close)
+            return connection
+
+        with patch('sqlite3.connect', side_effect=tracked_connect):
+            add_fixture(self.path)
+            report = audit_confluence(str(self.path), as_of_ms=END, max_samples=1)
+        self.assertEqual(report['status'], 'descriptive_only')
+        self.assertGreaterEqual(len(opened), 2)  # Fixture writer and audit reader.
+        for connection in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute('SELECT 1')
 
     def test_real_ta_replay_is_bounded_read_only_and_conserves_base_scores(self):
         add_fixture(self.path)
@@ -62,7 +85,7 @@ class ConfluenceAuditTests(unittest.TestCase):
     def test_future_extreme_bars_cannot_change_an_as_of_comparison(self):
         add_fixture(self.path)
         before = audit_confluence(str(self.path), as_of_ms=END, max_samples=2, stride=1)
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             for tf in TIMEFRAMES.timeframes:
                 for index in range(4):
                     connection.execute('INSERT INTO bars VALUES (?,?,?,?,?,?,?,?,?,?)', (
@@ -87,16 +110,16 @@ class ConfluenceAuditTests(unittest.TestCase):
         self.assertEqual(empty['status'], 'insufficient_data')
         self.assertIsNone(empty['summary']['grades']['family']['A']['fraction'])
         add_fixture(self.path)
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute('DELETE FROM bars WHERE timeframe=?', ('1d',))
         missing = audit_confluence(str(self.path), as_of_ms=END, max_samples=1)
         self.assertEqual(missing['sampling']['insufficient_warmup_series'], 1)
         self.assertEqual(missing['summary']['samples'], 0)
         # Restore daily history, then create an interior hourly hole in every sampled window.
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute('DELETE FROM bars')
         add_fixture(self.path)
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute('DELETE FROM bars WHERE timeframe=? AND event_time_ms=?', ('1h', END-100*3600000))
         gapped = audit_confluence(str(self.path), as_of_ms=END, max_samples=2)
         self.assertEqual(gapped['summary']['samples'], 0)
@@ -110,7 +133,7 @@ class ConfluenceAuditTests(unittest.TestCase):
                                    capture_output=True, text=True, encoding='utf-8', timeout=30)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(output.read_text(encoding='utf-8'))['status'], 'insufficient_data')
-        with sqlite3.connect(self.path) as connection:
+        with closing(sqlite3.connect(self.path)) as connection, connection:
             self.assertEqual(connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(), [('bars',)])
         self.assertFalse((Path(self.tmp.name)/'data').exists())
         before = self.path.read_bytes()

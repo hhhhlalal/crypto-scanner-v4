@@ -159,3 +159,21 @@ hoàn tất toàn bộ điều kiện nghiệm thu chỉ vì test code xanh.
   skip; 7 test JavaScript pass. `py_compile` sạch trên 102 file Python,
   `git diff --check` sạch. CLI, `APP_VERSION` và `VERSION.txt` cùng trả
   `4.0.0-alpha.21.2-family-confluence`.
+
+### Sửa CI Windows trong cùng mục 1.2
+
+- CI Windows Python 3.13 phát hiện 5 test lỗi khi dọn thư mục tạm vì fixture
+  giữ file SQLite mở (`WinError 32`). Context của connection chỉ kết thúc
+  transaction, không tự đóng connection. Các assertion tính toán không lỗi.
+- Fixture và các truy vấn chuẩn bị/kiểm tra dữ liệu test nay dùng
+  `contextlib.closing` bên ngoài transaction để commit/rollback rồi đóng file
+  tường minh, không phụ thuộc garbage collector hoặc hành vi xoá file của OS.
+- Thêm regression test giữ tham chiếu mạnh tới connection, xác nhận writer
+  fixture và reader audit đã đóng khi trả về; test tái hiện được lỗi cũ trên
+  Linux. Không skip test Windows hoặc bỏ qua lỗi cleanup.
+- Bản sửa chỉ đổi test và changelog. Giữ phiên bản mục 1.2; `VERSION.txt`,
+  `APP_VERSION` và CLI vẫn đồng bộ. Không sửa runtime confluence/scorer,
+  thresholds, entry/exit/capital, DB người vận hành hoặc cơ chế chống leakage.
+- Sau sửa, `python -m pytest tests/ -q`: **406 test pass**, không skip;
+  `py_compile` trên 102 file Python, đối chiếu version và `git diff --check`
+  đều sạch. CI Windows phải chạy xanh trước khi đóng việc sửa lỗi này.
