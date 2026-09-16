@@ -177,3 +177,120 @@ hoàn tất toàn bộ điều kiện nghiệm thu chỉ vì test code xanh.
 - Sau sửa, `python -m pytest tests/ -q`: **406 test pass**, không skip;
   `py_compile` trên 102 file Python, đối chiếu version và `git diff --check`
   đều sạch. CI Windows phải chạy xanh trước khi đóng việc sửa lỗi này.
+
+
+## 5. Mục 1.3 — scanner health-check / heartbeat
+
+### Vấn đề
+
+Trước bản này, nếu vòng lặp chính (`main.py:run_forever`) lỗi liên tục nhiều
+chu kỳ, bị exchange rate-limit/chặn IP kéo dài, hoặc gửi thông báo ntfy thất
+bại liên tiếp, hệ thống chỉ ghi log — không có cảnh báo chủ động. Vận hành
+24/7 không người canh có thể gặp tình huống scanner "chết âm thầm" (hoặc chỉ
+gửi thông báo thất bại âm thầm) mà không ai biết cho tới khi tự phát hiện.
+
+### Thay đổi
+
+- Thêm `scanner_health.py` (module mới, root level — cùng nhóm với
+  `notifier.py`/`scanner_core.py`, không phải `learning/*`): `HealthDecision`
+  (dataclass quyết định) và `ScannerHealthMonitor` (state machine đếm lỗi/
+  heartbeat). Toàn bộ logic THUẦN, không I/O, nhận đồng hồ (`_now`) tiêm vào
+  được để test không phụ thuộc thời gian thật.
+- `ScannerHealthMonitor.observe_cycle(cycle_ok, notify_ok)` gọi đúng 1 lần
+  sau mỗi chu kỳ quét, trả về quyết định gồm 4 cờ độc lập:
+  `send_failure_alert` (lỗi chu kỳ quét liên tiếp ≥ ngưỡng),
+  `send_notify_failure_alert` (gửi ntfy thất bại liên tiếp ≥ ngưỡng — **elif**
+  với alert phía trên, không gửi 2 cảnh báo lỗi cùng lúc 1 chu kỳ),
+  `send_recovery_notice` (chỉ bắn đúng 1 lần khi vừa hồi phục sau 1 chuỗi lỗi
+  thật, không lặp lại ở các chu kỳ ok kế tiếp), `send_heartbeat` (định kỳ,
+  bị nén lại nếu cùng chu kỳ đã có 1 trong 2 loại alert lỗi ở trên).
+- Heartbeat KHÔNG bắn ở chu kỳ đầu tiên: mốc heartbeat được đặt tại thời điểm
+  khởi tạo monitor, không phải `None` — vì chu kỳ đầu đã có báo cáo đầy đủ
+  riêng ("1 • Tin tức thị trường"), heartbeat chỉ có ý nghĩa sau khi đã chạy
+  một khoảng thời gian.
+- Thêm `ScannerHealthConfig` vào `config.py` (mục 10, theo đúng pattern
+  dataclass + `validate()` + singleton + gọi validate ngay khi import — như
+  mọi config khác): `SCANNER_HEALTH_ENABLED` (mặc định `true`),
+  `SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES` (mặc định `3`),
+  `SCANNER_HEALTH_FAILURE_ALERT_COOLDOWN_SECONDS` (mặc định `1800`),
+  `SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS` (mặc định `3600`).
+- Thêm `NtfyNotifier.send_system_alert(title, message, ...)` trong
+  `notifier.py` — tái dùng đúng `_send_lock`/`_send_text` (cùng cơ chế HTTP/
+  retry với các `send_*` khác), không tạo kết nối/luồng gửi riêng. Priority
+  mặc định `"4"` (dưới mức `"5"` của breaking news, để không lấn át tin thật
+  sự khẩn cấp).
+- Nối vào `main.py:run_forever`: khởi tạo `health_monitor` từ
+  `SCANNER_HEALTH` (bỏ qua hoàn toàn — no-op — nếu tắt qua `.env`). Tách 3
+  lệnh gửi thông báo hiện có (`send_report`/`send_setup_updates`,
+  `send_paper_updates`) vào một `try/except` RIÊNG để `notify_ok` phản ánh
+  đúng bước gửi, không lẫn với lỗi bước quét. Gọi `observe_cycle(...)` sau
+  mỗi chu kỳ (dù thành công hay lỗi) rồi thực thi quyết định qua
+  `_apply_health_decision()` — hàm này CHỈ làm I/O (log + gọi
+  `send_system_alert` nếu ntfy đang bật), không có logic quyết định riêng.
+  Luôn `log.critical`/`log.info` bất kể ntfy bật hay tắt, để tắt ntfy (mặc
+  định) không đồng nghĩa mất hoàn toàn tín hiệu vận hành.
+
+### Sửa kèm (phát hiện khi làm mục 1.3, cùng nhóm lỗi với mục 1.1)
+
+- `main.py --version` có 2 chỗ (early-exit trước khi import aiohttp/ccxt, và
+  action `version` của argparse) vẫn còn tiền tố `"Crypto Scanner "` thừa —
+  sót lại từ trước mục 1.1 (mục 1.1 khi đó chỉ sửa `learning_cli.py`). Đã bỏ
+  tiền tố ở cả 2 chỗ để khớp `VERSION.txt`, cùng lý do và cùng cách làm mục
+  1.1 đã áp dụng cho `learning_cli.py`. Nhánh argparse thực tế không thể
+  chạm tới khi gọi `python main.py --version` (early-exit ở đầu file luôn
+  chặn trước) — sửa để nhất quán/phòng hờ nếu sau này có người tái cấu trúc
+  bỏ early-exit, không phải vì nhánh đó đang chạy sai trong thực tế.
+- Tách notify khỏi cycle trong vòng lặp chính (xem trên) cũng vô tình sửa
+  một điểm log gây hiểu nhầm có sẵn: trước đây nếu `send_report` ném lỗi,
+  log sẽ ghi "Chu kỳ quét gặp lỗi không lường trước" dù bản thân việc QUÉT
+  đã thành công — chỉ bước GỬI thất bại. Nay log đúng nguồn gốc lỗi.
+
+### Không thay đổi ở mục 1.3
+
+PAPER/READ-ONLY. Không đổi công thức signal/score, `confluence_ratio`,
+entry/exit policy, phân bổ vốn. Không đổi hành vi của bất kỳ `send_*` nào đã
+có trên `NtfyNotifier` (chỉ thêm method mới). Không đổi nội dung hay tần suất
+báo cáo định kỳ (`send_report`/`send_setup_updates`/`send_paper_updates`) —
+chỉ bọc thêm try/except quan sát xung quanh, không đổi cách chúng được gọi.
+Không đổi bất kỳ config nào khác ngoài việc thêm mới `ScannerHealthConfig`.
+
+### Kiểm định mục 1.3
+
+- `tests/test_scanner_health.py` (mới, 13 test, KHÔNG cần network/DB/aiohttp/
+  ccxt/lightgbm — chạy được bằng `python -m unittest` với môi trường chỉ có
+  Python chuẩn + stdlib): ngưỡng cảnh báo đúng biên, cooldown chặn spam đúng
+  hạn rồi cho phép lại sau khi hết hạn, reset bộ đếm khi thành công, hồi phục
+  chỉ báo đúng 1 lần sau chuỗi lỗi thật (không báo hồi phục nếu chưa từng lỗi
+  tới ngưỡng), đếm lỗi gửi thông báo độc lập với lỗi chu kỳ quét,
+  `notify_ok=None` không ảnh hưởng bộ đếm, cả 2 loại lỗi cùng lúc chỉ gửi 1
+  cảnh báo gộp (không phải 2), heartbeat không bắn ở chu kỳ đầu và bị nén khi
+  trùng chu kỳ có alert lỗi, config sai bị từ chối ngay khi khởi tạo,
+  `from_config()` đọc đúng giá trị từ `config.SCANNER_HEALTH`.
+- Thêm `test_main_py_version_flag_matches_version_file` vào
+  `tests/test_app_version.py`, cùng dạng với test đã có cho
+  `learning_cli.py` — chạy `main.py --version` qua subprocess thật, so với
+  `VERSION.txt`.
+- Kiểm thử cục bộ trong môi trường KHÔNG có `aiohttp`/`ccxt`/`lightgbm`/
+  `pandas-ta-classic` cài sẵn (chỉ có Python 3.12 + pandas/numpy/scipy/
+  scikit-learn có sẵn từ trước — không tự ý cài thêm gói nào):
+  `python -m unittest discover -s tests -p "test_*.py"` chạy được **379/379
+  test được thu thập, trong đó 361 pass thật, 12 skip có điều kiện rõ ràng
+  (lightgbm/aiohttp), và đúng 6 lỗi import/setUpClass — cả 6 đều bắt nguồn từ
+  `market_data.py`/`live_prices.py` cần `aiohttp` hoặc `learning/trainer.py`
+  cần `lightgbm`, không file nào trong số đó bị đụng tới ở mục 1.3.** Không
+  chạy được `pytest` đầy đủ như CI (thiếu `aiohttp`/`ccxt`/`lightgbm`/
+  `pandas-ta-classic` trong môi trường kiểm thử này) — **CI Windows/Linux đầy
+  đủ dependency vẫn cần chạy xanh trước khi merge**, đây chỉ là xác nhận cục
+  bộ tối đa có thể trong điều kiện môi trường hạn chế, không thay thế CI.
+  `python -m py_compile` sạch trên toàn bộ file `.py` trong repo.
+  `python main.py --version`, `python learning_cli.py --version` và
+  `VERSION.txt` cùng trả `4.0.0-alpha.21.3-scanner-heartbeat`.
+
+### Còn để ngỏ, không thuộc phạm vi mục 1.3
+
+- Không thêm cấu hình gửi cảnh báo qua kênh nào khác ngoài ntfy/log — nếu
+  ntfy tắt (mặc định) và không ai đọc log, vẫn không có cách "đánh thức"
+  người vận hành. Đây là giới hạn đã biết, không phải lỗi.
+- Ngưỡng mặc định (3 lỗi liên tiếp, cooldown 30 phút, heartbeat 1 giờ) là ước
+  lượng hợp lý ban đầu, CHƯA được kiểm chứng bằng dữ liệu vận hành thật —
+  người vận hành nên tự điều chỉnh qua `.env` sau một thời gian quan sát.

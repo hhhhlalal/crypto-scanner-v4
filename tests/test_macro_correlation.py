@@ -10,6 +10,7 @@ import pandas as pd
 
 from learning.store import LearningStore
 from learning_cli import build_parser
+from config import MACRO_CORRELATION
 from macro_correlation import MacroCorrelation, SOURCES, DAY, day_end_ms, parse_daily_csv, parse_yahoo_chart, read_provider_body
 from test_market_observatory import add_bar
 
@@ -99,6 +100,18 @@ class MacroCorrelationTests(unittest.TestCase):
         self.assertEqual(build_parser().parse_args(['macro-correlation-status','--latest']).latest,True)
         with self.assertRaises(ValueError): self.macro.run(coins=('DOGE/USDT',))
 
+    def test_run_uses_configured_universe_not_a_fixed_constant(self):
+        # Trước mục 2.1, universe coin hardcode module-level (COINS); giờ
+        # phải đọc từ config truyền vào constructor - test 1 universe KHÁC
+        # mặc định (bỏ BTC/USDT) để chắc chắn không còn tham chiếu hardcode.
+        from dataclasses import replace
+        custom = replace(MACRO_CORRELATION, coins=('ETH/USDT','SOL/USDT'))
+        macro = MacroCorrelation(self.store,'binance',config=custom)
+        with self.assertRaises(ValueError):
+            macro.run(coins=('BTC/USDT',))  # BTC/USDT không còn trong universe đã cấu hình
+        report = macro.run(coins=('ETH/USDT',),as_of_ms=self.asof)
+        self.assertIn(report['status'],('no_data','measured'))
+
     def test_independent_sign_stability_and_source_scopes(self):
         dates = [d.date().isoformat() for d in pd.bdate_range('2025-10-01',periods=210)]
         x = np.array([math.sin(i*.71)*.02 for i in range(len(dates))])
@@ -126,6 +139,32 @@ class MacroDownloadTests(unittest.IsolatedAsyncioTestCase):
             yield b' '*2_000_001
         response.content.iter_chunked = oversized
         with self.assertRaises(ValueError): await read_provider_body(response)
+
+
+class MacroCorrelationConfigTests(unittest.TestCase):
+    """MACRO_CORRELATION.validate() - mục 2.1 Phase 2. Giá trị mặc định đã
+    được xác nhận khớp hành vi cũ (COINS/nguồn/ngưỡng cũ) qua toàn bộ test
+    phía trên; ở đây chỉ test các ràng buộc validate() mới."""
+
+    def test_defaults_are_valid(self):
+        MACRO_CORRELATION.validate()
+
+    def test_short_window_must_be_smaller_than_long_window(self):
+        from dataclasses import replace
+        with self.assertRaises(ValueError):
+            replace(MACRO_CORRELATION, short_window_days=90, long_window_days=30).validate()
+
+    def test_lookback_must_cover_long_window(self):
+        from dataclasses import replace
+        with self.assertRaises(ValueError):
+            replace(MACRO_CORRELATION, lookback_days=10).validate()
+
+    def test_coins_cannot_exceed_five_or_contain_duplicates(self):
+        from dataclasses import replace
+        with self.assertRaises(ValueError):
+            replace(MACRO_CORRELATION, coins=('BTC/USDT','ETH/USDT','BNB/USDT','SOL/USDT','XRP/USDT','DOT/USDT')).validate()
+        with self.assertRaises(ValueError):
+            replace(MACRO_CORRELATION, coins=('BTC/USDT','BTC/USDT')).validate()
 
 
 if __name__=='__main__': unittest.main()

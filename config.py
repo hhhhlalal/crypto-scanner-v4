@@ -15,7 +15,7 @@ sửa code -> tách biệt config khỏi logic, đúng chuẩn 12-factor app.
 import os
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 try:
     from dotenv import load_dotenv
@@ -1752,6 +1752,188 @@ class DriftConfig:
 
 
 # =============================================================================
+# 9b. MACRO CORRELATION (do tuong quan BTC/coin voi dau/vang/DXY - shadow-only)
+# =============================================================================
+# Truoc ban nay, macro_correlation.py hardcode COINS/nguong mau toi thieu/
+# lookback ngay trong module - khac voi convention moi lab khac (deu co
+# dataclass config + validate() de doi duoc qua .env). Gop y nay CHI dua cac
+# nguong da co san (khong doi cong thuc/gia tri mac dinh) vao config; SOURCES
+# (dinh nghia provider Stooq/Yahoo) CO CHU Y giu lai o macro_correlation.py
+# vi la du lieu cau truc long nhau (URL, ma ticker...), khong phai nguong so -
+# ep vao bien .env phang se roi hon la ro rang hon.
+@dataclass(frozen=True)
+class MacroCorrelationConfig:
+    coins: Tuple[str, ...] = tuple(
+        symbol.strip()
+        for symbol in os.getenv(
+            "MACRO_CORRELATION_COINS", "BTC/USDT,ETH/USDT,BNB/USDT,SOL/USDT,XRP/USDT"
+        ).split(",")
+        if symbol.strip()
+    )
+    short_window_days: int = int(os.getenv("MACRO_CORRELATION_SHORT_WINDOW_DAYS", "30"))
+    long_window_days: int = int(os.getenv("MACRO_CORRELATION_LONG_WINDOW_DAYS", "90"))
+    # Gia tri mac dinh 20/60 tuong duong ty le bao phu ~66% cho ca 2 cua so -
+    # giu dung 2 con so hardcode cu (20 cho window=30, 60 cho window=90),
+    # KHONG doi cong thuc, chi dua ra config.
+    short_window_min_pairs: int = int(os.getenv("MACRO_CORRELATION_SHORT_WINDOW_MIN_PAIRS", "20"))
+    long_window_min_pairs: int = int(os.getenv("MACRO_CORRELATION_LONG_WINDOW_MIN_PAIRS", "60"))
+    lookback_days: int = int(os.getenv("MACRO_CORRELATION_LOOKBACK_DAYS", "740"))
+    stale_after_days: int = int(os.getenv("MACRO_CORRELATION_STALE_AFTER_DAYS", "7"))
+    min_periods_for_stability: int = int(
+        os.getenv("MACRO_CORRELATION_MIN_PERIODS_FOR_STABILITY", "3")
+    )
+    provider_timeout_seconds: int = int(os.getenv("MACRO_CORRELATION_PROVIDER_TIMEOUT_SECONDS", "15"))
+
+    def validate(self) -> None:
+        if not self.coins:
+            raise ValueError("MACRO_CORRELATION_COINS không được rỗng")
+        if len(self.coins) > 5:
+            raise ValueError(
+                "MACRO_CORRELATION_COINS tối đa 5 coin (giới hạn hiện có của MacroCorrelation.run())"
+            )
+        if len(set(self.coins)) != len(self.coins):
+            raise ValueError("MACRO_CORRELATION_COINS có coin trùng lặp")
+        if self.short_window_days <= 0 or self.long_window_days <= 0:
+            raise ValueError("MACRO_CORRELATION_*_WINDOW_DAYS phải > 0")
+        if self.short_window_days >= self.long_window_days:
+            raise ValueError(
+                "MACRO_CORRELATION_SHORT_WINDOW_DAYS phải nhỏ hơn LONG_WINDOW_DAYS"
+            )
+        if self.short_window_min_pairs < 2 or self.long_window_min_pairs < 2:
+            raise ValueError("MACRO_CORRELATION_*_MIN_PAIRS phải >= 2 để tính được correlation")
+        if self.lookback_days < self.long_window_days:
+            raise ValueError("MACRO_CORRELATION_LOOKBACK_DAYS phải >= LONG_WINDOW_DAYS")
+        if self.stale_after_days <= 0:
+            raise ValueError("MACRO_CORRELATION_STALE_AFTER_DAYS phải > 0")
+        if self.min_periods_for_stability < 1:
+            raise ValueError("MACRO_CORRELATION_MIN_PERIODS_FOR_STABILITY phải >= 1")
+        if self.provider_timeout_seconds <= 0:
+            raise ValueError("MACRO_CORRELATION_PROVIDER_TIMEOUT_SECONDS phải > 0")
+
+
+# =============================================================================
+# 9c. SESSION BREAKOUT LAB (gia thuyet ORB 15 phut + Fibonacci retracement)
+# =============================================================================
+# Cung ly do/pattern voi MacroCorrelationConfig o tren. CO CHU Y KHONG dua
+# vao day (day la DINH NGHIA cua phuong phap dang kiem chung, doi so la doi
+# hang muc thu nghiem chu khong phai "tune" no):
+#   - Ty le Fibonacci .382/.5/.618 trong fibonacci_filter()
+#   - Random seed co dinh cua bootstrap trong paired_evidence() - CO CHU Y
+#     khong cho doi qua .env, de khong ai "quay lai" toi khi ra ket qua
+#     "significant" (p-hacking qua seed)
+#   - Muc alpha .025 (da gan voi cach giai thich Bonferroni in thang trong
+#     report - doi so se lam sai chu thich do)
+#   - Danh sach khung thoi gian ORB thu (15m/5m/1m) va tap gia tri
+#     bar_interval_ms cho phep trong orb_filter() - gan chat hai cho voi
+#     nhau trong code, tach ra config de rong hon rui ro hon la ro rang hon
+#   - Cong thuc lay mau "<=8 snapshot/ngay" nhung trong SQL (_load_plans) -
+#     thay doi con so nay dai hoi sinh lai cong thuc ceiling-division trong
+#     chuoi SQL, rui ro cao hon loi ich cho 1 lan don gian hoa
+#
+# Moi nguong MAU TOI THIEU deu dung max(NGUONG_HIEN_TAI, os.getenv(...)):
+# floor = CHINH gia tri hardcode cu (khong phai so moi tu suy doan), de
+# operator CHI co the siet chat hon qua .env, khong bao gio vo tinh lam yeu
+# bang chung thong ke can thiet so voi thiet ke ban dau.
+@dataclass(frozen=True)
+class SessionBreakoutLabConfig:
+    bootstrap_draws: int = max(500, int(os.getenv("SESSION_BREAKOUT_LAB_BOOTSTRAP_DRAWS", "2000")))
+    min_block_days: int = max(7, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_BLOCK_DAYS", "7")))
+    min_time_blocks: int = max(8, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_TIME_BLOCKS", "8")))
+    min_paired_setups: int = max(60, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_PAIRED_SETUPS", "60")))
+    min_research_terminal: int = max(120, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_RESEARCH_TERMINAL", "120")))
+    min_research_filled: int = max(40, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_RESEARCH_FILLED", "40")))
+    min_holdout_terminal: int = max(60, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_HOLDOUT_TERMINAL", "60")))
+    min_holdout_filled: int = max(20, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_HOLDOUT_FILLED", "20")))
+    min_paired_coverage: float = max(0.95, float(os.getenv("SESSION_BREAKOUT_LAB_MIN_PAIRED_COVERAGE", "0.95")))
+    min_known_regimes: int = max(2, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_KNOWN_REGIMES", "2")))
+    min_mature_plans_for_research: int = max(
+        180, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_MATURE_PLANS", "180"))
+    )
+    max_mature_plans: int = int(os.getenv("SESSION_BREAKOUT_LAB_MAX_MATURE_PLANS", "2000"))
+    history_lookback_days: int = int(os.getenv("SESSION_BREAKOUT_LAB_HISTORY_LOOKBACK_DAYS", "366"))
+    historical_snapshot_query_limit: int = int(
+        os.getenv("SESSION_BREAKOUT_LAB_HISTORICAL_SNAPSHOT_QUERY_LIMIT", "10000")
+    )
+
+    def validate(self) -> None:
+        if self.bootstrap_draws < 500:
+            raise ValueError("SESSION_BREAKOUT_LAB_BOOTSTRAP_DRAWS phải >= 500")
+        if self.min_block_days < 7:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_BLOCK_DAYS phải >= 7")
+        if self.min_time_blocks < 8:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_TIME_BLOCKS phải >= 8")
+        if self.min_paired_setups < 60:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_PAIRED_SETUPS phải >= 60")
+        if self.min_research_terminal < 120:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_RESEARCH_TERMINAL phải >= 120")
+        if self.min_research_filled < 40:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_RESEARCH_FILLED phải >= 40")
+        if self.min_holdout_terminal < 60:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_HOLDOUT_TERMINAL phải >= 60")
+        if self.min_holdout_filled < 20:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_HOLDOUT_FILLED phải >= 20")
+        if not (0.95 <= self.min_paired_coverage <= 1.0):
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_PAIRED_COVERAGE phải trong [0.95, 1.0]")
+        if self.min_known_regimes < 2:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_KNOWN_REGIMES phải >= 2")
+        if self.min_mature_plans_for_research < 180:
+            raise ValueError("SESSION_BREAKOUT_LAB_MIN_MATURE_PLANS phải >= 180")
+        if self.max_mature_plans < self.min_mature_plans_for_research:
+            raise ValueError(
+                "SESSION_BREAKOUT_LAB_MAX_MATURE_PLANS phải >= MIN_MATURE_PLANS"
+            )
+        if self.history_lookback_days < 30:
+            raise ValueError("SESSION_BREAKOUT_LAB_HISTORY_LOOKBACK_DAYS phải >= 30")
+        if self.historical_snapshot_query_limit < self.max_mature_plans:
+            raise ValueError(
+                "SESSION_BREAKOUT_LAB_HISTORICAL_SNAPSHOT_QUERY_LIMIT phải >= MAX_MATURE_PLANS "
+                "(nếu không, mẫu bị cắt trước khi kịp lấy đủ MAX_MATURE_PLANS)"
+            )
+
+
+# =============================================================================
+# 10. SUC KHOE VAN HANH SCANNER (health-check / heartbeat)
+# =============================================================================
+# Khac voi moi config o tren (chat luong tin hieu), day la theo doi tien
+# trinh scanner chinh (main.py:run_forever) con song/hoat dong binh thuong
+# hay khong. Neu scanner loi lien tiep nhieu chu ky, bi rate-limit/chan IP
+# keo dai, hoac gui thong bao that bai lien tiep, truoc day he thong chi
+# ghi log - khong ai duoc bao chu dong. Xem scanner_health.py.
+@dataclass(frozen=True)
+class ScannerHealthConfig:
+    enabled: bool = os.getenv("SCANNER_HEALTH_ENABLED", "true").lower() == "true"
+    # So chu ky loi LIEN TIEP (hoac so lan gui ntfy that bai lien tiep)
+    # truoc khi coi la can canh bao chu dong.
+    max_consecutive_failures: int = int(
+        os.getenv("SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES", "3")
+    )
+    # Khong gui lap lai cung 1 loai canh bao trong khoang thoi gian nay,
+    # tranh spam khi loi keo dai nhieu gio/ngay.
+    failure_alert_cooldown_seconds: int = int(
+        os.getenv("SCANNER_HEALTH_FAILURE_ALERT_COOLDOWN_SECONDS", "1800")
+    )
+    # Heartbeat DINH KY, doc lap voi viec co setup/tin tuc moi hay khong -
+    # de phan biet "im lang vi thi truong khong co gi" voi "im lang vi
+    # scanner da chet". Mac dinh 1 gio; dat rat lon (vd 86400) neu chi muon
+    # nhan canh bao loi, khong muon heartbeat dinh ky.
+    heartbeat_interval_seconds: int = int(
+        os.getenv("SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS", "3600")
+    )
+
+    def validate(self) -> None:
+        if self.max_consecutive_failures < 1:
+            raise ValueError("SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES phai >= 1")
+        if self.failure_alert_cooldown_seconds < 60:
+            raise ValueError(
+                "SCANNER_HEALTH_FAILURE_ALERT_COOLDOWN_SECONDS phai >= 60 giay"
+            )
+        if self.heartbeat_interval_seconds < 300:
+            raise ValueError(
+                "SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS phai >= 300 giay"
+            )
+
+
+# =============================================================================
 # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
 # =============================================================================
 EXCHANGE = ExchangeConfig()
@@ -1789,6 +1971,9 @@ ECONOMIC_LEARNING = EconomicLearningConfig()
 PAPER_TRACKER = PaperTrackerConfig()
 PAPER_PORTFOLIO = PaperPortfolioConfig()
 TRAINING_APP = TrainingAppConfig()
+MACRO_CORRELATION = MacroCorrelationConfig()
+SESSION_BREAKOUT_LAB = SessionBreakoutLabConfig()
+SCANNER_HEALTH = ScannerHealthConfig()
 
 # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
 TIMEFRAMES.validate()
@@ -1809,3 +1994,6 @@ ENTRY_POLICY_LAB.validate()
 PAPER_TRACKER.validate()
 PAPER_PORTFOLIO.validate()
 TRAINING_APP.validate()
+MACRO_CORRELATION.validate()
+SESSION_BREAKOUT_LAB.validate()
+SCANNER_HEALTH.validate()

@@ -26,10 +26,10 @@ from app_version import APP_VERSION
 # Cho phép kiểm tra đúng gói vừa giải nén ngay cả trước khi cài dependencies.
 # Khối này phải đứng trước các import aiohttp/ccxt bên dưới.
 if __name__ == "__main__" and "--version" in sys.argv[1:]:
-    print(f"Crypto Scanner {APP_VERSION}")
+    print(APP_VERSION)
     raise SystemExit(0)
 
-from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, TRAINING_APP
+from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, SCANNER_HEALTH, TRAINING_APP
 from learning.paper_dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
@@ -37,6 +37,7 @@ from learning.paper_dashboard import (
 from news_monitor import NewsMonitor
 from notifier import NtfyNotifier
 from scanner_core import ScannerCore
+from scanner_health import HealthDecision, ScannerHealthMonitor
 from utils.logger import get_logger
 
 log = get_logger("main")
@@ -199,6 +200,14 @@ async def run_forever() -> None:
     chart_task = None
     governance_task = None
     first_cycle = True
+    # Xem scanner_health.py: theo dõi RIÊNG việc scanner còn sống/hoạt động
+    # bình thường hay không (khác chất lượng tín hiệu). None khi tắt qua
+    # .env -> mọi observe_cycle bên dưới là no-op an toàn.
+    health_monitor = (
+        ScannerHealthMonitor.from_config(SCANNER_HEALTH)
+        if SCANNER_HEALTH.enabled
+        else None
+    )
 
     try:
         _print_version_banner()
@@ -217,16 +226,29 @@ async def run_forever() -> None:
         )
         while not stop_event.is_set():
             cycle_started = time.monotonic()
+            cycle_ok = True
+            notify_ok = None  # None = ntfy tắt hoặc chưa tới bước gửi
             try:
                 cycle = await scanner.run_cycle()
-                if first_cycle:
-                    # Chỉ vòng khởi động có chuỗi news -> movers -> setups.
-                    await ntfy.send_report(cycle)
-                    first_cycle = False
-                else:
-                    # Vòng sau chỉ gửi setup mới/đổi đáng kể, không lặp tin cũ.
-                    await ntfy.send_setup_updates(cycle)
-                await ntfy.send_paper_updates(cycle)
+                try:
+                    if first_cycle:
+                        # Chỉ vòng khởi động có chuỗi news -> movers -> setups.
+                        await ntfy.send_report(cycle)
+                        first_cycle = False
+                    else:
+                        # Vòng sau chỉ gửi setup mới/đổi đáng kể, không lặp tin cũ.
+                        await ntfy.send_setup_updates(cycle)
+                    await ntfy.send_paper_updates(cycle)
+                    if ntfy.enabled:
+                        notify_ok = True
+                except Exception as notify_exc:  # noqa: BLE001
+                    # Tách riêng khỏi lỗi chu kỳ quét: bản thân scan đã
+                    # thành công, chỉ bước GỬI thất bại (vd ntfy.sh sập) -
+                    # trước đây bị gộp chung nhãn "chu kỳ quét gặp lỗi",
+                    # dễ hiểu nhầm nguyên nhân khi xem log.
+                    log.exception(f"Gửi thông báo ntfy thất bại: {notify_exc}")
+                    if ntfy.enabled:
+                        notify_ok = False
                 _print_summary(cycle)
 
                 # Scheduler được hỏi ở nền sau mỗi vòng nhưng SQLite chỉ
@@ -250,6 +272,13 @@ async def run_forever() -> None:
                     )
             except Exception as e:  # noqa: BLE001
                 log.exception(f"Chu kỳ quét gặp lỗi không lường trước: {e}")
+                cycle_ok = False
+
+            if health_monitor is not None:
+                decision = health_monitor.observe_cycle(
+                    cycle_ok=cycle_ok, notify_ok=notify_ok
+                )
+                await _apply_health_decision(ntfy, decision, SCANNER_HEALTH)
 
             # Nhịp start-to-start: thời gian quét không còn bị cộng thêm vào
             # interval như trước. Giữ nghỉ tối thiểu 5s nếu một vòng bị quá hạn.
@@ -276,6 +305,57 @@ async def run_forever() -> None:
         await news_monitor.close()
         await scanner.close()
         log.info("Đã tắt scanner an toàn")
+
+
+async def _apply_health_decision(
+    ntfy: NtfyNotifier, decision: HealthDecision, config
+) -> None:
+    """Thực hiện I/O (log + ntfy) dựa trên quyết định THUẦN của
+    ScannerHealthMonitor. Tách khỏi scanner_health.py để logic quyết định
+    test được không cần network (xem tests/test_scanner_health.py); hàm
+    này chỉ là lớp "thi hành" mỏng, không có logic quyết định riêng.
+
+    Luôn log ở mức critical/info bất kể ntfy có bật hay không -> tắt ntfy
+    (mặc định) không có nghĩa là mất hoàn toàn tín hiệu, chỉ là không có
+    push notification.
+    """
+    if decision.send_failure_alert:
+        msg = (
+            f"Scanner lỗi {decision.consecutive_cycle_failures} chu kỳ quét "
+            "LIÊN TIẾP. Kiểm tra log để biết nguyên nhân (rate-limit, mất "
+            "mạng, lỗi dữ liệu...)."
+        )
+        log.critical(msg)
+        if ntfy.enabled:
+            await ntfy.send_system_alert("⚠️ Scanner lỗi liên tiếp", msg)
+    elif decision.send_notify_failure_alert:
+        msg = (
+            f"Gửi thông báo ntfy thất bại {decision.consecutive_notify_failures} "
+            "lần LIÊN TIẾP. Scanner vẫn đang quét bình thường — chỉ bước gửi "
+            "thông báo đang gặp sự cố (vd ntfy.sh sập hoặc mất mạng)."
+        )
+        log.critical(msg)
+        # Cố ý vẫn thử: nếu lần gọi này thành công, người vận hành vẫn nhận
+        # được cảnh báo cho các lần thất bại trước đó.
+        if ntfy.enabled:
+            await ntfy.send_system_alert("⚠️ Gửi thông báo thất bại liên tiếp", msg)
+
+    if decision.send_recovery_notice:
+        msg = "Scanner đã quét lại bình thường sau khi gặp lỗi liên tiếp trước đó."
+        log.info(msg)
+        if ntfy.enabled:
+            await ntfy.send_system_alert(
+                "✅ Scanner đã phục hồi", msg, priority="3", tags="white_check_mark"
+            )
+
+    if decision.send_heartbeat:
+        hours = config.heartbeat_interval_seconds / 3600
+        msg = f"Scanner vẫn đang chạy bình thường (heartbeat mỗi {hours:g} giờ)."
+        log.info(msg)
+        if ntfy.enabled:
+            await ntfy.send_system_alert(
+                "💓 Heartbeat", msg, priority="1", tags="heartbeat"
+            )
 
 
 def _print_summary(cycle) -> None:
@@ -322,9 +402,7 @@ def _print_paper_transitions(events) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-Factor Crypto Scanner")
     parser.add_argument("--once", action="store_true", help="Chạy đúng 1 chu kỳ rồi thoát")
-    parser.add_argument(
-        "--version", action="version", version=f"Crypto Scanner {APP_VERSION}"
-    )
+    parser.add_argument("--version", action="version", version=APP_VERSION)
     args = parser.parse_args()
 
     if args.once:

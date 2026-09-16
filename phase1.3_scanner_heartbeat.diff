@@ -1,0 +1,284 @@
+--- /tmp/version_before.txt	2026-09-15 10:24:22.771648258 +0000
++++ VERSION.txt	2026-09-15 10:22:55.009527717 +0000
+@@ -1 +1 @@
+-4.0.0-alpha.21.2-family-confluence
++4.0.0-alpha.21.3-scanner-heartbeat
+--- /tmp/config_before_health.py	2026-09-15 10:16:45.549505756 +0000
++++ config.py	2026-09-15 10:16:45.623454833 +0000
+@@ -1752,6 +1752,48 @@
+ 
+ 
+ # =============================================================================
++# 10. SUC KHOE VAN HANH SCANNER (health-check / heartbeat)
++# =============================================================================
++# Khac voi moi config o tren (chat luong tin hieu), day la theo doi tien
++# trinh scanner chinh (main.py:run_forever) con song/hoat dong binh thuong
++# hay khong. Neu scanner loi lien tiep nhieu chu ky, bi rate-limit/chan IP
++# keo dai, hoac gui thong bao that bai lien tiep, truoc day he thong chi
++# ghi log - khong ai duoc bao chu dong. Xem scanner_health.py.
++@dataclass(frozen=True)
++class ScannerHealthConfig:
++    enabled: bool = os.getenv("SCANNER_HEALTH_ENABLED", "true").lower() == "true"
++    # So chu ky loi LIEN TIEP (hoac so lan gui ntfy that bai lien tiep)
++    # truoc khi coi la can canh bao chu dong.
++    max_consecutive_failures: int = int(
++        os.getenv("SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES", "3")
++    )
++    # Khong gui lap lai cung 1 loai canh bao trong khoang thoi gian nay,
++    # tranh spam khi loi keo dai nhieu gio/ngay.
++    failure_alert_cooldown_seconds: int = int(
++        os.getenv("SCANNER_HEALTH_FAILURE_ALERT_COOLDOWN_SECONDS", "1800")
++    )
++    # Heartbeat DINH KY, doc lap voi viec co setup/tin tuc moi hay khong -
++    # de phan biet "im lang vi thi truong khong co gi" voi "im lang vi
++    # scanner da chet". Mac dinh 1 gio; dat rat lon (vd 86400) neu chi muon
++    # nhan canh bao loi, khong muon heartbeat dinh ky.
++    heartbeat_interval_seconds: int = int(
++        os.getenv("SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS", "3600")
++    )
++
++    def validate(self) -> None:
++        if self.max_consecutive_failures < 1:
++            raise ValueError("SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES phai >= 1")
++        if self.failure_alert_cooldown_seconds < 60:
++            raise ValueError(
++                "SCANNER_HEALTH_FAILURE_ALERT_COOLDOWN_SECONDS phai >= 60 giay"
++            )
++        if self.heartbeat_interval_seconds < 300:
++            raise ValueError(
++                "SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS phai >= 300 giay"
++            )
++
++
++# =============================================================================
+ # SINGLETON INSTANCES — import trực tiếp các biến này ở nơi khác
+ # =============================================================================
+ EXCHANGE = ExchangeConfig()
+@@ -1789,6 +1831,7 @@
+ PAPER_TRACKER = PaperTrackerConfig()
+ PAPER_PORTFOLIO = PaperPortfolioConfig()
+ TRAINING_APP = TrainingAppConfig()
++SCANNER_HEALTH = ScannerHealthConfig()
+ 
+ # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
+ TIMEFRAMES.validate()
+@@ -1809,3 +1852,4 @@
+ PAPER_TRACKER.validate()
+ PAPER_PORTFOLIO.validate()
+ TRAINING_APP.validate()
++SCANNER_HEALTH.validate()
+--- /tmp/notifier_before_health.py	2026-09-15 10:18:15.819010316 +0000
++++ notifier.py	2026-09-15 10:18:15.829381844 +0000
+@@ -816,6 +816,23 @@
+                 tags="rotating_light,newspaper",
+             )
+ 
++    async def send_system_alert(
++        self, title: str, message: str, *, priority: str = "4", tags: str = "warning"
++    ) -> bool:
++        """Canh bao VAN HANH (health-check/heartbeat cua scanner_health.py) -
++        khong gan voi ScanCycleResult/BreakingNewsAlert nao, chi la 1 doan
++        text ngan. Tai dung dung 1 co che HTTP/lock/retry voi cac send_*
++        khac o tren; KHONG tao ket noi/luong gui rieng.
++
++        Priority mac dinh "4" (cao, duoi muc "5" cua breaking news) vi day
++        la canh bao ve chinh he thong dang gap su co - nguoi van hanh can
++        thay ngay, nhung khong nen lan at tin breaking news that su khan cap.
++        """
++        if not self.enabled:
++            return False
++        async with self._send_lock:
++            return await self._send_text(message, base_title=title, priority=priority, tags=tags)
++
+     async def _send_text(self, text: str, base_title: str, priority: str, tags: str) -> bool:
+         chunks = _chunk_text(text)
+         total = len(chunks)
+--- /tmp/main_before_health.py	2026-09-15 10:18:20.491477987 +0000
++++ main.py	2026-09-15 10:19:31.336551300 +0000
+@@ -26,10 +26,10 @@
+ # Cho phép kiểm tra đúng gói vừa giải nén ngay cả trước khi cài dependencies.
+ # Khối này phải đứng trước các import aiohttp/ccxt bên dưới.
+ if __name__ == "__main__" and "--version" in sys.argv[1:]:
+-    print(f"Crypto Scanner {APP_VERSION}")
++    print(APP_VERSION)
+     raise SystemExit(0)
+ 
+-from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, TRAINING_APP
++from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, SCANNER_HEALTH, TRAINING_APP
+ from learning.paper_dashboard import (
+     format_paper_board_lines,
+     format_paper_transition_lines,
+@@ -37,6 +37,7 @@
+ from news_monitor import NewsMonitor
+ from notifier import NtfyNotifier
+ from scanner_core import ScannerCore
++from scanner_health import HealthDecision, ScannerHealthMonitor
+ from utils.logger import get_logger
+ 
+ log = get_logger("main")
+@@ -199,6 +200,14 @@
+     chart_task = None
+     governance_task = None
+     first_cycle = True
++    # Xem scanner_health.py: theo dõi RIÊNG việc scanner còn sống/hoạt động
++    # bình thường hay không (khác chất lượng tín hiệu). None khi tắt qua
++    # .env -> mọi observe_cycle bên dưới là no-op an toàn.
++    health_monitor = (
++        ScannerHealthMonitor.from_config(SCANNER_HEALTH)
++        if SCANNER_HEALTH.enabled
++        else None
++    )
+ 
+     try:
+         _print_version_banner()
+@@ -217,16 +226,29 @@
+         )
+         while not stop_event.is_set():
+             cycle_started = time.monotonic()
++            cycle_ok = True
++            notify_ok = None  # None = ntfy tắt hoặc chưa tới bước gửi
+             try:
+                 cycle = await scanner.run_cycle()
+-                if first_cycle:
+-                    # Chỉ vòng khởi động có chuỗi news -> movers -> setups.
+-                    await ntfy.send_report(cycle)
+-                    first_cycle = False
+-                else:
+-                    # Vòng sau chỉ gửi setup mới/đổi đáng kể, không lặp tin cũ.
+-                    await ntfy.send_setup_updates(cycle)
+-                await ntfy.send_paper_updates(cycle)
++                try:
++                    if first_cycle:
++                        # Chỉ vòng khởi động có chuỗi news -> movers -> setups.
++                        await ntfy.send_report(cycle)
++                        first_cycle = False
++                    else:
++                        # Vòng sau chỉ gửi setup mới/đổi đáng kể, không lặp tin cũ.
++                        await ntfy.send_setup_updates(cycle)
++                    await ntfy.send_paper_updates(cycle)
++                    if ntfy.enabled:
++                        notify_ok = True
++                except Exception as notify_exc:  # noqa: BLE001
++                    # Tách riêng khỏi lỗi chu kỳ quét: bản thân scan đã
++                    # thành công, chỉ bước GỬI thất bại (vd ntfy.sh sập) -
++                    # trước đây bị gộp chung nhãn "chu kỳ quét gặp lỗi",
++                    # dễ hiểu nhầm nguyên nhân khi xem log.
++                    log.exception(f"Gửi thông báo ntfy thất bại: {notify_exc}")
++                    if ntfy.enabled:
++                        notify_ok = False
+                 _print_summary(cycle)
+ 
+                 # Scheduler được hỏi ở nền sau mỗi vòng nhưng SQLite chỉ
+@@ -250,6 +272,13 @@
+                     )
+             except Exception as e:  # noqa: BLE001
+                 log.exception(f"Chu kỳ quét gặp lỗi không lường trước: {e}")
++                cycle_ok = False
++
++            if health_monitor is not None:
++                decision = health_monitor.observe_cycle(
++                    cycle_ok=cycle_ok, notify_ok=notify_ok
++                )
++                await _apply_health_decision(ntfy, decision, SCANNER_HEALTH)
+ 
+             # Nhịp start-to-start: thời gian quét không còn bị cộng thêm vào
+             # interval như trước. Giữ nghỉ tối thiểu 5s nếu một vòng bị quá hạn.
+@@ -278,6 +307,57 @@
+         log.info("Đã tắt scanner an toàn")
+ 
+ 
++async def _apply_health_decision(
++    ntfy: NtfyNotifier, decision: HealthDecision, config
++) -> None:
++    """Thực hiện I/O (log + ntfy) dựa trên quyết định THUẦN của
++    ScannerHealthMonitor. Tách khỏi scanner_health.py để logic quyết định
++    test được không cần network (xem tests/test_scanner_health.py); hàm
++    này chỉ là lớp "thi hành" mỏng, không có logic quyết định riêng.
++
++    Luôn log ở mức critical/info bất kể ntfy có bật hay không -> tắt ntfy
++    (mặc định) không có nghĩa là mất hoàn toàn tín hiệu, chỉ là không có
++    push notification.
++    """
++    if decision.send_failure_alert:
++        msg = (
++            f"Scanner lỗi {decision.consecutive_cycle_failures} chu kỳ quét "
++            "LIÊN TIẾP. Kiểm tra log để biết nguyên nhân (rate-limit, mất "
++            "mạng, lỗi dữ liệu...)."
++        )
++        log.critical(msg)
++        if ntfy.enabled:
++            await ntfy.send_system_alert("⚠️ Scanner lỗi liên tiếp", msg)
++    elif decision.send_notify_failure_alert:
++        msg = (
++            f"Gửi thông báo ntfy thất bại {decision.consecutive_notify_failures} "
++            "lần LIÊN TIẾP. Scanner vẫn đang quét bình thường — chỉ bước gửi "
++            "thông báo đang gặp sự cố (vd ntfy.sh sập hoặc mất mạng)."
++        )
++        log.critical(msg)
++        # Cố ý vẫn thử: nếu lần gọi này thành công, người vận hành vẫn nhận
++        # được cảnh báo cho các lần thất bại trước đó.
++        if ntfy.enabled:
++            await ntfy.send_system_alert("⚠️ Gửi thông báo thất bại liên tiếp", msg)
++
++    if decision.send_recovery_notice:
++        msg = "Scanner đã quét lại bình thường sau khi gặp lỗi liên tiếp trước đó."
++        log.info(msg)
++        if ntfy.enabled:
++            await ntfy.send_system_alert(
++                "✅ Scanner đã phục hồi", msg, priority="3", tags="white_check_mark"
++            )
++
++    if decision.send_heartbeat:
++        hours = config.heartbeat_interval_seconds / 3600
++        msg = f"Scanner vẫn đang chạy bình thường (heartbeat mỗi {hours:g} giờ)."
++        log.info(msg)
++        if ntfy.enabled:
++            await ntfy.send_system_alert(
++                "💓 Heartbeat", msg, priority="1", tags="heartbeat"
++            )
++
++
+ def _print_summary(cycle) -> None:
+     log.info("=" * 60)
+     log.info(f"PUMP MOVERS: {[m.symbol for m in cycle.pump_movers]}")
+@@ -322,9 +402,7 @@
+ if __name__ == "__main__":
+     parser = argparse.ArgumentParser(description="Multi-Factor Crypto Scanner")
+     parser.add_argument("--once", action="store_true", help="Chạy đúng 1 chu kỳ rồi thoát")
+-    parser.add_argument(
+-        "--version", action="version", version=f"Crypto Scanner {APP_VERSION}"
+-    )
++    parser.add_argument("--version", action="version", version=APP_VERSION)
+     args = parser.parse_args()
+ 
+     if args.once:
+--- /tmp/test_app_version_before.py	2026-09-15 10:20:32.462798544 +0000
++++ tests/test_app_version.py	2026-09-15 10:20:57.471967915 +0000
+@@ -29,6 +29,27 @@
+             self.assertEqual(APP_VERSION + "\n", expected)
+             self.assertFalse(list(Path(directory).rglob("*.db")))
+ 
++    def test_main_py_version_flag_matches_version_file(self):
++        # main.py --version dùng đường early-exit riêng (đứng TRƯỚC import
++        # aiohttp/ccxt để chạy được cả khi chưa cài dependency) thay vì qua
++        # argparse như learning_cli.py. Đường early-exit này từng có tiền
++        # tố "Crypto Scanner " thừa, khác VERSION.txt - test khoá lại để
++        # không tái diễn. (main.py cũng sửa action="version" của argparse
++        # cho nhất quán, dù nhánh đó không thể chạm tới khi "--version" đã
++        # bị early-exit chặn trước - xem khối if ở đầu main.py.)
++        expected = (ROOT / "VERSION.txt").read_text(encoding="utf-8")
++        result = subprocess.run(
++            [sys.executable, str(ROOT / "main.py"), "--version"],
++            cwd=str(ROOT),
++            capture_output=True,
++            text=True,
++            encoding="utf-8",
++            timeout=30,
++        )
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(result.stdout, expected)
++        self.assertEqual(APP_VERSION + "\n", expected)
++
+     def test_only_version_file_needs_to_change_for_a_new_release(self):
+         with tempfile.TemporaryDirectory() as directory:
+             module = Path(directory) / "app_version.py"

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from config import LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY
+from config import LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY, SESSION_BREAKOUT_LAB
 from learning.backtest import CostModel
 from learning.session_breakout_lab import SessionBreakoutLab, fibonacci_filter, orb_filter, paired_evidence, DAY
 from learning.store import LearningStore
@@ -222,6 +222,36 @@ class SessionLabTests(unittest.TestCase):
         split = result['split']
         self.assertEqual(split['purge_ms'],4*HOUR)
         self.assertLess(split['research_end_ms'],split['holdout_start_ms'])
+
+
+class SessionBreakoutLabConfigTests(unittest.TestCase):
+    """SESSION_BREAKOUT_LAB.validate() - mục 2.1 Phase 2: đưa hằng số hardcode
+    cũ (bootstrap draws, ngưỡng mẫu...) vào config.py theo đúng convention.
+    Chỉ test các nhánh validate() mới thêm; giá trị mặc định đã được xác
+    nhận khớp hành vi cũ qua toàn bộ test phía trên (không đổi behavior)."""
+
+    def test_defaults_are_valid(self):
+        SESSION_BREAKOUT_LAB.validate()
+
+    def test_floor_cannot_be_weakened_below_original_hardcoded_value(self):
+        # max(SAN, os.getenv(...)) nghĩa là truyền số NHỎ HƠN sàn vẫn phải bị
+        # validate() chặn - kiểm tra trực tiếp validate() (không qua env) để
+        # không phụ thuộc việc os.getenv đã áp dụng max() từ trước.
+        from dataclasses import replace as _replace
+        with self.assertRaises(ValueError):
+            _replace(SESSION_BREAKOUT_LAB, min_paired_setups=10).validate()
+        with self.assertRaises(ValueError):
+            _replace(SESSION_BREAKOUT_LAB, bootstrap_draws=10).validate()
+
+    def test_max_mature_plans_must_cover_min_research_floor(self):
+        from dataclasses import replace as _replace
+        with self.assertRaises(ValueError):
+            _replace(SESSION_BREAKOUT_LAB, max_mature_plans=50).validate()
+
+    def test_query_limit_must_cover_max_mature_plans(self):
+        from dataclasses import replace as _replace
+        with self.assertRaises(ValueError):
+            _replace(SESSION_BREAKOUT_LAB, historical_snapshot_query_limit=100).validate()
 
 
 if __name__=='__main__': unittest.main()

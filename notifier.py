@@ -816,6 +816,23 @@ class NtfyNotifier:
                 tags="rotating_light,newspaper",
             )
 
+    async def send_system_alert(
+        self, title: str, message: str, *, priority: str = "4", tags: str = "warning"
+    ) -> bool:
+        """Canh bao VAN HANH (health-check/heartbeat cua scanner_health.py) -
+        khong gan voi ScanCycleResult/BreakingNewsAlert nao, chi la 1 doan
+        text ngan. Tai dung dung 1 co che HTTP/lock/retry voi cac send_*
+        khac o tren; KHONG tao ket noi/luong gui rieng.
+
+        Priority mac dinh "4" (cao, duoi muc "5" cua breaking news) vi day
+        la canh bao ve chinh he thong dang gap su co - nguoi van hanh can
+        thay ngay, nhung khong nen lan at tin breaking news that su khan cap.
+        """
+        if not self.enabled:
+            return False
+        async with self._send_lock:
+            return await self._send_text(message, base_title=title, priority=priority, tags=tags)
+
     async def _send_text(self, text: str, base_title: str, priority: str, tags: str) -> bool:
         chunks = _chunk_text(text)
         total = len(chunks)

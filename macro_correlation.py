@@ -21,11 +21,10 @@ from zoneinfo import ZoneInfo
 import aiohttp
 import numpy as np
 
-from config import EXCHANGE
+from config import EXCHANGE, MACRO_CORRELATION, MacroCorrelationConfig
 
 DAY = 86_400_000
 VERSION = 'macro-correlation-v1'
-COINS = ('BTC/USDT','ETH/USDT','BNB/USDT','SOL/USDT','XRP/USDT')
 
 
 @dataclass(frozen=True)
@@ -108,9 +107,10 @@ def parse_yahoo_chart(payload, source):
 
 
 class MacroCorrelation:
-    def __init__(self, store, exchange=None):
+    def __init__(self, store, exchange=None, config: MacroCorrelationConfig = None):
         self.store = store
         self.exchange = exchange or EXCHANGE.exchange_id
+        self.config = config or MACRO_CORRELATION
         with store._connect() as conn:  # sqlite3 + WAL + short transaction, shared repository pattern
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS macro_daily_vintages (
@@ -161,7 +161,7 @@ class MacroCorrelation:
 
     async def collect(self):
         """Best-effort, keyless public downloads. Provider errors are visible, never substituted."""
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.config.provider_timeout_seconds)) as session:
             async def one(source):
                 try:
                     if source.provider=='stooq':
@@ -172,7 +172,7 @@ class MacroCorrelation:
                         response.raise_for_status()
                         text = await read_provider_body(response)
                     rows = parse_daily_csv(text) if source.provider=='stooq' else parse_yahoo_chart(json.loads(text),source)
-                    cutoff = (date.today()-timedelta(days=740)).isoformat()
+                    cutoff = (date.today()-timedelta(days=self.config.lookback_days)).isoformat()
                     rows = [r for r in rows if r[0]>=cutoff]
                     result = self.ingest(source.asset,rows)
                     return {**result,'status':'ok' if rows else 'no_data'}
@@ -186,7 +186,7 @@ class MacroCorrelation:
 
     def crypto_daily(self, coin, as_of_ms):
         """Closed UTC daily endpoints; hourly fallback requires all 24 bars, without fill."""
-        start = as_of_ms-740*DAY
+        start = as_of_ms-self.config.lookback_days*DAY
         with self.store._connect() as conn:
             daily = conn.execute("""SELECT event_time_ms,close FROM bars WHERE exchange=?
                 AND symbol IN (?,?) AND timeframe='1d' AND event_time_ms>=?
@@ -206,9 +206,14 @@ class MacroCorrelation:
                 prices[datetime.fromtimestamp(r['event_time_ms']/1000,timezone.utc).date().isoformat()] = r['close']
         return prices
 
-    @staticmethod
-    def rolling(rows, crypto, window):
-        """Returns span identical pairs of session dates, including a Friday-to-Monday span."""
+    def rolling(self, rows, crypto, window):
+        """Returns span identical pairs of session dates, including a Friday-to-Monday span.
+
+        Nguong so mau toi thieu lay tu self.config (short_window_min_pairs
+        neu window khop short_window_days, con lai dung long_window_min_pairs
+        - giu dung ngu nghia fallback cua nhanh if/else hardcode truoc day:
+        BAT KY window nao khac short_window_days deu dung nguong "dai").
+        """
         pairs = []
         ordered = sorted(rows,key=lambda r:r['session_date'])
         # Omitted weekends/holidays have no synthetic returns. Explicit missing closes break a pair.
@@ -218,34 +223,43 @@ class MacroCorrelation:
             if any(v is None or not math.isfinite(float(v)) or v<=0 for v in values):
                 continue
             pairs.append((b,math.log(values[1]/values[0]),math.log(values[3]/values[2])))
+        min_pairs = (
+            self.config.short_window_min_pairs
+            if window == self.config.short_window_days
+            else self.config.long_window_min_pairs
+        )
         output = []
         for end,_,_ in pairs:
             start = (date.fromisoformat(end)-timedelta(days=window)).isoformat()
             sample = [(x,y) for d,x,y in pairs if start<d<=end]
             count = len(sample)
             corr = None
-            if count >= (20 if window==30 else 60):
+            if count >= min_pairs:
                 array = np.asarray(sample)
                 if np.std(array[:,0])>1e-12 and np.std(array[:,1])>1e-12:
                     corr = float(np.corrcoef(array.T)[0,1])
             output.append({'period_end':end,'pairs':count,'correlation':corr})
         return output
 
-    def run(self, *, coins=COINS, as_of_ms=None):
-        coins = tuple(dict.fromkeys(coins))
-        if not coins or len(coins)>5 or any(c not in COINS for c in coins):
-            raise ValueError('Use BTC/USDT and up to four from ETH/USDT,BNB/USDT,SOL/USDT,XRP/USDT')
+    def run(self, *, coins=None, as_of_ms=None):
+        universe = self.config.coins
+        coins = universe if coins is None else tuple(dict.fromkeys(coins))
+        if not coins or len(coins)>len(universe) or any(c not in universe for c in coins):
+            raise ValueError(f'coins phải là tập con của {universe} (xem MACRO_CORRELATION_COINS)')
         now = int(time.time()*1000)
         cutoff = now if as_of_ms is None else int(as_of_ms)
         if cutoff>now or cutoff<=0:
             raise ValueError('as_of_ms must be a past/current timestamp')
+        lookback_ms = self.config.lookback_days*DAY
+        windows = (self.config.short_window_days, self.config.long_window_days)
+        stale_after_ms = self.config.stale_after_days*DAY
         with self.store._connect() as conn:
             rows = conn.execute("""SELECT v.* FROM macro_daily_vintages v WHERE observed_at_ms<=?
                 AND session_date>=? AND observed_at_ms=(SELECT MAX(w.observed_at_ms)
                 FROM macro_daily_vintages w WHERE w.asset=v.asset AND w.source_id=v.source_id
                 AND w.session_date=v.session_date AND w.observed_at_ms<=?)
                 ORDER BY asset,source_id,session_date""",
-                (cutoff,datetime.fromtimestamp((cutoff-740*DAY)/1000,timezone.utc).date().isoformat(),cutoff)).fetchall()
+                (cutoff,datetime.fromtimestamp((cutoff-lookback_ms)/1000,timezone.utc).date().isoformat(),cutoff)).fetchall()
         groups = {}
         for r in rows:
             groups.setdefault((r['asset'],r['source_id']),[]).append(dict(r))
@@ -255,7 +269,7 @@ class MacroCorrelation:
         for coin in coins:
             crypto = self.crypto_daily(coin,cutoff)
             for (asset,source_id),data in groups.items():
-                for window in (30,90):
+                for window in windows:
                     result = self.rolling(data,crypto,window)
                     valid = [r for r in result if r['correlation'] is not None]
                     # Compare non-overlapping endpoints for stability, not daily overlapping windows.
@@ -266,11 +280,11 @@ class MacroCorrelation:
                     signs = [1 if r['correlation']>0 else -1 if r['correlation']<0 else 0 for r in independent]
                     flips = sum(a*b<0 for a,b in zip(signs,signs[1:]))
                     last = result[-1] if result else {'period_end':None,'pairs':0,'correlation':None}
-                    stale = last['period_end'] is None or cutoff-day_end_ms(last['period_end'])>7*DAY
+                    stale = last['period_end'] is None or cutoff-day_end_ms(last['period_end'])>stale_after_ms
                     measurements.append({'coin':coin,'asset':asset,'source_id':source_id,'window_days':window,
                         **last,'stale':stale,'status':'stale' if stale else 'ok' if last['correlation'] is not None else 'insufficient_data',
                         'source':json.loads(data[-1]['source_json']), 'stability_periods':len(independent),
-                        'sign_changes':flips,'stability_status':'descriptive_only' if len(independent)<3 else 'measured',
+                        'sign_changes':flips,'stability_status':'descriptive_only' if len(independent)<self.config.min_periods_for_stability else 'measured',
                         'nonoverlapping_periods':independent})
                     history.extend((run_id,self.exchange,coin,asset,source_id,window,r['period_end'],
                                     r['pairs'],r['correlation'],cutoff) for r in result)
@@ -278,7 +292,7 @@ class MacroCorrelation:
             'shadow_only':True,'auto_applied':False,'status':'measured' if measurements else 'no_data',
             'vintage':'observed_at_or_before_as_of; historical curves are descriptive at this vintage only',
             'alignment':'provider session date vs crypto UTC day close; identical return endpoints; no interpolation',
-            'windows':'30/90 calendar days, minimum 20/60 return pairs',
+            'windows':f'{windows[0]}/{windows[1]} calendar days, minimum {self.config.short_window_min_pairs}/{self.config.long_window_min_pairs} return pairs',
             'missing_assets':[a for a in SOURCES if not any(k[0]==a for k in groups)],
             'exchange':self.exchange,'measurements':measurements}
         with self.store._connect() as conn:
