@@ -1,13 +1,17 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.2 — confluence theo nhóm, mục 1.2 của Phase 1.**
+**Hiện tại: Alpha.21.6 — hoàn thiện scanner health-check, mục 1.3 Phase 1.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
 này cạnh `app_version.py` khi đóng gói/copy source. Xem
 [changelog Phase 1](CHANGELOG_V4_ALPHA21.md). PR confluence cần đối chiếu
 phân bố grade trên `bars` thực tế trước merge; ngưỡng vẫn là 0.65/0.58.
-Scanner heartbeat thuộc PR kế tiếp của Phase 1.
+Scanner health chạy độc lập trong `main.py`; xem [review bản push mới](docs/reviews/2026-09-19-upstream-review.md).
+Bật push bằng `NTFY_ENABLED=true` và topic đã cấu hình. Health mặc định cảnh báo sau
+3 chu kỳ lỗi, 5 phút rate-limit kéo dài, 10 phút report chưa gửi được; heartbeat mỗi giờ.
+Các ngưỡng `SCANNER_HEALTH_*` nằm trong `.env.example`. Health trong process không
+thay thế watchdog bên ngoài khi process chết; giữ PAPER/READ-ONLY.
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
