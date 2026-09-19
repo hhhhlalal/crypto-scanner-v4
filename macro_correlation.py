@@ -111,6 +111,7 @@ class MacroCorrelation:
         self.store = store
         self.exchange = exchange or EXCHANGE.exchange_id
         self.config = config or MACRO_CORRELATION
+        self.config.validate()
         with store._connect() as conn:  # sqlite3 + WAL + short transaction, shared repository pattern
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS macro_daily_vintages (
@@ -179,8 +180,9 @@ class MacroCorrelation:
                 except Exception as exc:
                     return {'asset':source.asset,'status':'unavailable','error':type(exc).__name__,
                             'detail':str(exc)[:220], 'source':asdict(source)}
-            results = await asyncio.gather(*(one(s) for s in SOURCES.values()))
-        report = {'observed_at_ms':int(time.time()*1000),'sources':results,'shadow_only':True}
+            results = await asyncio.gather(*(one(SOURCES[a]) for a in self.config.assets))
+        report = {'observed_at_ms':int(time.time()*1000),'sources':results,'shadow_only':True,
+                  'config':asdict(self.config)}
         self.store.set_metadata('macro_collection_latest',json.dumps(report,ensure_ascii=False))
         return report
 
@@ -207,13 +209,11 @@ class MacroCorrelation:
         return prices
 
     def rolling(self, rows, crypto, window):
-        """Returns span identical pairs of session dates, including a Friday-to-Monday span.
-
-        Nguong so mau toi thieu lay tu self.config (short_window_min_pairs
-        neu window khop short_window_days, con lai dung long_window_min_pairs
-        - giu dung ngu nghia fallback cua nhanh if/else hardcode truoc day:
-        BAT KY window nao khac short_window_days deu dung nguong "dai").
-        """
+        """Identical session endpoints; advance the window without rescanning all history."""
+        thresholds = {self.config.short_window_days:self.config.short_window_min_pairs,
+                      self.config.long_window_days:self.config.long_window_min_pairs}
+        if window not in thresholds:
+            raise ValueError('window must match a configured short or long window')
         pairs = []
         ordered = sorted(rows,key=lambda r:r['session_date'])
         # Omitted weekends/holidays have no synthetic returns. Explicit missing closes break a pair.
@@ -223,15 +223,15 @@ class MacroCorrelation:
             if any(v is None or not math.isfinite(float(v)) or v<=0 for v in values):
                 continue
             pairs.append((b,math.log(values[1]/values[0]),math.log(values[3]/values[2])))
-        min_pairs = (
-            self.config.short_window_min_pairs
-            if window == self.config.short_window_days
-            else self.config.long_window_min_pairs
-        )
+        min_pairs = thresholds[window]
         output = []
-        for end,_,_ in pairs:
+        left = 0
+        for right, (end,_,_) in enumerate(pairs):
             start = (date.fromisoformat(end)-timedelta(days=window)).isoformat()
-            sample = [(x,y) for d,x,y in pairs if start<d<=end]
+            while left <= right and pairs[left][0] <= start:
+                left += 1
+            # Same ordered sample and NumPy reduction as before: avoid cumulative-sum drift.
+            sample = [(x,y) for _,x,y in pairs[left:right+1]]
             count = len(sample)
             corr = None
             if count >= min_pairs:
@@ -262,9 +262,11 @@ class MacroCorrelation:
                 (cutoff,datetime.fromtimestamp((cutoff-lookback_ms)/1000,timezone.utc).date().isoformat(),cutoff)).fetchall()
         groups = {}
         for r in rows:
-            groups.setdefault((r['asset'],r['source_id']),[]).append(dict(r))
+            if r['asset'] in self.config.assets:
+                groups.setdefault((r['asset'],r['source_id']),[]).append(dict(r))
         digest = hashlib.sha256(json.dumps([dict(r) for r in rows],sort_keys=True).encode()).hexdigest()
-        run_id = hashlib.sha256(f'{VERSION}:{self.exchange}:{coins}:{cutoff}:{now}:{digest}'.encode()).hexdigest()[:24]
+        config_json = json.dumps(asdict(self.config),sort_keys=True)
+        run_id = hashlib.sha256(f'{VERSION}:{self.exchange}:{coins}:{cutoff}:{now}:{digest}:{config_json}'.encode()).hexdigest()[:24]
         measurements, history = [], []
         for coin in coins:
             crypto = self.crypto_daily(coin,cutoff)
@@ -293,7 +295,8 @@ class MacroCorrelation:
             'vintage':'observed_at_or_before_as_of; historical curves are descriptive at this vintage only',
             'alignment':'provider session date vs crypto UTC day close; identical return endpoints; no interpolation',
             'windows':f'{windows[0]}/{windows[1]} calendar days, minimum {self.config.short_window_min_pairs}/{self.config.long_window_min_pairs} return pairs',
-            'missing_assets':[a for a in SOURCES if not any(k[0]==a for k in groups)],
+            'config':asdict(self.config),
+            'missing_assets':[a for a in self.config.assets if not any(k[0]==a for k in groups)],
             'exchange':self.exchange,'measurements':measurements}
         with self.store._connect() as conn:
             conn.execute('INSERT OR IGNORE INTO macro_correlation_runs VALUES (?,?,?,?)',

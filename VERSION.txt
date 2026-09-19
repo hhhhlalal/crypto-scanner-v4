@@ -1,1 +1,1 @@
-4.0.0-alpha.21.6-scanner-health-hardening
+4.0.0-alpha.21.7-lab-config-hardening

@@ -9,13 +9,16 @@ from __future__ import annotations
 import json
 import math
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
-from config import LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY
+from config import (
+    LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY, SESSION_BREAKOUT_LAB,
+    SessionBreakoutLabConfig, REGIME_EVALUATION, RegimeEvaluationConfig,
+)
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.entry_policy_lab import EntryPolicyCandidate, EntryPolicyLab, _json_safe, _metrics
@@ -35,8 +38,9 @@ class SessionPolicyCandidate(EntryPolicyCandidate):
     filter_kind: str = 'none'
 
 
-def fibonacci_filter(history, *, signal_ms, interval_ms, side, entry):
-    """Last alternating 2-left/2-right confirmed pivots; 38.2–61.8% band, 50% midpoint."""
+def fibonacci_filter(history, *, signal_ms, interval_ms, side, entry, config=SESSION_BREAKOUT_LAB):
+    """Confirmed pivots; default 38.2–61.8% band, fixed 50% midpoint."""
+    config.validate()
     bars = sorted([b for b in history if int(b['event_time_ms'])+interval_ms<=signal_ms],
                   key=lambda b:b['event_time_ms'])[-120:]
     if (len(bars)<20 or bars[-1]['event_time_ms']+interval_ms!=signal_ms
@@ -65,7 +69,7 @@ def fibonacci_filter(history, *, signal_ms, interval_ms, side, entry):
     span = abs(last[1]-first[1])
     if span<=0:
         return {'status':'rejected','reason':'zero_swing'}
-    levels = {str(r):last[1]+(-1 if side=='LONG' else 1)*span*r for r in (.382,.5,.618)}
+    levels = {str(r):last[1]+(-1 if side=='LONG' else 1)*span*r for r in (config.fib_low,.5,config.fib_high)}
     inside = min(levels.values())<=entry<=max(levels.values())
     return {'status':'accepted' if inside else 'rejected','levels':levels,
             'pivot_times_ms':[first[2],last[2]],'confirmed_at_ms':last[2]+3*interval_ms,
@@ -110,8 +114,20 @@ An intrabar high alone never establishes the order of breakout and fill.
     return {'status':'rejected','reason':'no_closed_bar_breakout'}
 
 
-def paired_evidence(baseline, candidate, cost, *, horizon_ms, draws=2000):
-    """Paired moving-block bootstrap, 7+ day blocks; all coins in a day stay together."""
+def paired_evidence(baseline, candidate, cost, *, horizon_ms, draws=None, config=SESSION_BREAKOUT_LAB):
+    """Paired moving-block bootstrap, 7+ day blocks; all coins in a day stay together.
+
+    Nguong mau (block toi thieu/so block toi thieu/so cap toi thieu) va so
+    lan bootstrap lay tu `config` (xem SessionBreakoutLabConfig) - CO CHU Y
+    KHONG dua random seed va muc alpha .025 vao config, xem ghi chu tai dinh
+    nghia SessionBreakoutLabConfig trong config.py.
+    """
+    config.validate()
+    draws = config.bootstrap_draws if draws is None else draws
+    if type(draws) is not int or draws <= 0:
+        raise ValueError("draws must be a positive integer")
+    if not math.isfinite(horizon_ms) or horizon_ms < 0:
+        raise ValueError("horizon_ms must be finite and nonnegative")
     if baseline.empty or candidate.empty:
         return {'status':'insufficient_data','significant':False}
     a,b = enrich_plan_outcomes(baseline,cost),enrich_plan_outcomes(candidate,cost)
@@ -124,12 +140,12 @@ def paired_evidence(baseline, candidate, cost, *, horizon_ms, draws=2000):
     day_frame = pd.DataFrame({'day':days,'delta':delta.reindex(a['paper_trade_id']).to_numpy()})
     grouped = day_frame.groupby('day')['delta'].agg(['sum','count'])
     grouped = grouped.reindex(range(int(days.min()),int(days.max())+1),fill_value=0)
-    block = max(7,math.ceil(horizon_ms/DAY)+1)
+    block = max(config.min_block_days,math.ceil(horizon_ms/DAY)+1)
     # Empty calendar spans do not create independent evidence.
     blocks = len(set((days-days.min())//block))
     common = {'paired_setups':len(delta),'delta_net_r_per_setup':float(delta.mean()),
               'block_days':block,'effective_time_blocks':blocks,'significant':False}
-    if blocks<8 or len(delta)<60:
+    if blocks<config.min_time_blocks or len(delta)<config.min_paired_setups:
         return {**common,'status':'insufficient_time_blocks'}
     rng = np.random.default_rng(20260912)
     values = grouped[['sum','count']].to_numpy()
@@ -147,11 +163,15 @@ def paired_evidence(baseline, candidate, cost, *, horizon_ms, draws=2000):
 
 
 class SessionBreakoutLab:
-    def __init__(self, store, learning_config=LEARNING, lifecycle=TRADE_LIFECYCLE, source='historical_proxy'):
+    def __init__(self, store, learning_config=LEARNING, lifecycle=TRADE_LIFECYCLE, source='historical_proxy',
+                 config=SESSION_BREAKOUT_LAB, regime_config=REGIME_EVALUATION):
+        config.validate()
+        regime_config.validate()
+        self.regime_config = regime_config
         if source not in ('historical_proxy','paper_plans'):
             raise ValueError('Choose one provenance: historical_proxy or paper_plans')
         self.source = source
-        self.store,self.learning_config,self.lifecycle = store,learning_config,lifecycle
+        self.store,self.learning_config,self.lifecycle,self.config = store,learning_config,lifecycle,config
         self.entry = EntryPolicyLab(store,learning_config,lifecycle)
         self.cost = self.entry.cost
         self._history = {}
@@ -184,9 +204,10 @@ class SessionBreakoutLab:
                 AND sample_source=? AND research_only=1 AND actionable=1 AND side IN ('LONG','SHORT')
                 AND event_time_ms>=?) SELECT * FROM snapshots
                 WHERE (day_row-1)%MAX(1,(day_count+7)/8)=0
-                ORDER BY event_time_ms DESC,sample_id DESC LIMIT 10000''',
+                ORDER BY event_time_ms DESC,sample_id DESC LIMIT ?''',
                 (self.learning_config.strategy_version,self.lifecycle.policy_version,OUTCOME_FACTORY.sample_source,
-                 int(time.time()*1000)-366*DAY)).fetchall()
+                 int(time.time()*1000)-self.config.history_lookback_days*DAY,
+                 self.config.historical_snapshot_query_limit)).fetchall()
         frame = pd.DataFrame.from_records([dict(r) for r in reversed(rows)])
         if not frame.empty:
             frame = frame.drop(columns=['day_row','day_count'])
@@ -216,7 +237,7 @@ class SessionBreakoutLab:
         interval = timeframe_to_milliseconds(source['timeframe'])
         if policy.filter_kind=='fib_retracement':
             bars = self._bars(source['exchange'],source['symbol'],source['timeframe'],t-120*interval,t-interval)
-            return fibonacci_filter(bars,signal_ms=t,interval_ms=interval,side=source['side'],entry=source['entry_price'])
+            return fibonacci_filter(bars,signal_ms=t,interval_ms=interval,side=source['side'],entry=source['entry_price'],config=self.config)
         expiry = t+min(policy.entry_expiry_bars,int(source['tracking_horizon_bars']))*interval
         day = datetime.fromtimestamp(t/1000,NY).date()
         try:
@@ -281,9 +302,9 @@ class SessionBreakoutLab:
                 'paired_coverage':len(valid_ids)/total if total else 0,
                 'excluded_missing_data':total-len(valid_ids),
                 'filter_status_counts':candidate['filter_status'].value_counts().to_dict() if len(candidate) else {},
-                'evidence':paired_evidence(a,b,self.cost,horizon_ms=horizon),
-                'baseline_regimes':regime_breakdown(a,self.cost),
-                'filtered_regimes':regime_breakdown(b,self.cost)}
+                'evidence':paired_evidence(a,b,self.cost,horizon_ms=horizon,config=self.config),
+                'baseline_regimes':regime_breakdown(a,self.cost,self.regime_config),
+                'filtered_regimes':regime_breakdown(b,self.cost,self.regime_config)}
 
     def latest(self):
         raw = self.store.get_metadata('session_breakout_latest:'+self.key)
@@ -295,31 +316,45 @@ class SessionBreakoutLab:
         return result
 
     def run(self):
+        # Cache is useful across the two candidates, never across research runs.
+        self._history.clear()
+        original = self.config, self.regime_config, self.cost
+        try:
+            return self._run()
+        finally:
+            self._history.clear()
+            self.config, self.regime_config, self.cost = original
+
+    def _run(self):
         with self.store._connect() as conn:
             existing = conn.execute('SELECT * FROM session_lab_experiments WHERE experiment_key=?',(self.key,)).fetchone()
         if existing:
             if existing['report_json']:
                 return self._persist(json.loads(existing['report_json']))
             return self._finish(json.loads(existing['state_json']))
+        cfg = self.config
         now = int(time.time()*1000)
         report = {'version':VERSION,'generated_at_ms':now,'advisory_only':True,'auto_applied':False,
             'status':'insufficient_data','source':'historical_proxy_from_'+self.source,
             'calendar_version':CALENDAR_VERSION,'holdout_opened':False,'cost_model':asdict(self.cost),
+            'config':asdict(cfg),'regime_config':asdict(self.regime_config),
             'hypotheses':['orb_15m','fib_retracement'], 'selection_target':'paired net R per original setup',
-            'max_mature_plans':2000,'historical_snapshot_query_limit':10000,
-            'sampling':'historical: <=8 time-spaced snapshots per UTC day over 366 days; mature cap evenly spans time',
-            'gates':{'research_terminal':120,'research_filled':40,'holdout_terminal':60,'holdout_filled':20,
-                     'paired_coverage':.95,'minimum_time_blocks':8,'minimum_known_regimes':2}}
+            'max_mature_plans':cfg.max_mature_plans,'historical_snapshot_query_limit':cfg.historical_snapshot_query_limit,
+            'sampling':f'historical: <=8 time-spaced snapshots per UTC day over {cfg.history_lookback_days} days; mature cap evenly spans time',
+            'gates':{'research_terminal':cfg.min_research_terminal,'research_filled':cfg.min_research_filled,
+                     'holdout_terminal':cfg.min_holdout_terminal,'holdout_filled':cfg.min_holdout_filled,
+                     'paired_coverage':cfg.min_paired_coverage,'minimum_time_blocks':cfg.min_time_blocks,
+                     'minimum_known_regimes':cfg.min_known_regimes}}
         plans = self._load_plans()
         if plans.empty:
             return self._persist({**report,'reason':'no_plan_snapshots'})
         # Maturity, not observed terminal status, determines inclusion; no survivorship filter.
         horizons = plans.apply(lambda r:timeframe_to_milliseconds(r['timeframe'])*int(r['tracking_horizon_bars']),axis=1)
         plans = plans.loc[plans['event_time_ms']+horizons<=now].copy()
-        if len(plans)>2000:
-            plans = plans.iloc[np.linspace(0,len(plans)-1,2000,dtype=int)].copy()
-        if len(plans)<180:
-            return self._persist({**report,'reason':'need_180_mature_plan_snapshots','plans':len(plans)})
+        if len(plans)>cfg.max_mature_plans:
+            plans = plans.iloc[np.linspace(0,len(plans)-1,cfg.max_mature_plans,dtype=int)].copy()
+        if len(plans)<cfg.min_mature_plans_for_research:
+            return self._persist({**report,'reason':f'need_{cfg.min_mature_plans_for_research}_mature_plan_snapshots','plans':len(plans)})
         split = self.entry._split(plans)
         research = self.entry._slice(plans,split,'research')
         # Strict inequality keeps research labels from reaching the first holdout timestamp.
@@ -327,7 +362,7 @@ class SessionBreakoutLab:
         holdout = self.entry._slice(plans,split,'holdout')
         report['split'] = {**split,'research_plans':len(research),'holdout_plans':len(holdout),
                            'purged_plans':len(plans)-len(research)-len(holdout)}
-        if len(research)<120 or len(holdout)<60:
+        if len(research)<cfg.min_research_terminal or len(holdout)<cfg.min_holdout_terminal:
             return self._persist({**report,'reason':'insufficient_split_after_horizon_purge'})
         cache = self.entry._bar_cache(research)
         baseline,_ = self.entry._replay(research,self.entry.baseline_policy(),cache)
@@ -338,14 +373,16 @@ class SessionBreakoutLab:
             comparison = self._comparison(baseline,frame,len(research),split['purge_ms'])
             comparisons.append({'name':candidate.name,'parameters':asdict(candidate),'research':comparison})
         report['candidates'] = comparisons
-        eligible = [c for c in comparisons if c['research']['paired_coverage']>=.95
-                    and c['research']['filtered']['filled']>=40
-                    and c['research']['filtered']['terminal_plans']>=120
+        eligible = [c for c in comparisons if c['research']['paired_coverage']>=cfg.min_paired_coverage
+                    and c['research']['filtered']['filled']>=cfg.min_research_filled
+                    and c['research']['filtered']['terminal_plans']>=cfg.min_research_terminal
                     and c['research']['evidence'].get('significant')]
         if not eligible:
             return self._persist({**report,'reason':'no_significant_research_candidate; holdout remains sealed'})
         winner = max(eligible,key=lambda c:(c['research']['evidence']['delta_net_r_per_setup'],c['name']))
-        state = {'report':report,'selected':winner['parameters'],
+        state = {'snapshot_version':1,'config':asdict(cfg),
+                 'regime_config':asdict(self.regime_config),
+                 'report':report,'selected':winner['parameters'],
                  'baseline_policy':asdict(self.entry.baseline_policy()),
                  'holdout_plans':_json_safe(holdout.to_dict('records'))}
         # Claim the selection BEFORE any holdout replay, even across concurrent CLI runs.
@@ -356,6 +393,22 @@ class SessionBreakoutLab:
         return self._persist(json.loads(frozen['report_json'])) if frozen['report_json'] else self._finish(json.loads(frozen['state_json']))
 
     def _finish(self, state):
+        # Never adopt today's environment for an already selected holdout.
+        # Legacy unfinished selections lack a recoverable regime/config snapshot.
+        if state.get('snapshot_version') != 1:
+            return self._persist({**state['report'], 'status':'blocked_missing_config_snapshot',
+                'reason':'legacy selection retained; cannot safely reconstruct evaluation config',
+                'holdout_opened':None, 'holdout_replayed_this_run':False, 'resume_blocked':True})
+        for name, cls in (('config', SessionBreakoutLabConfig), ('regime_config', RegimeEvaluationConfig)):
+            snapshot = state.get(name)
+            if not isinstance(snapshot, dict) or set(snapshot) != {f.name for f in fields(cls)}:
+                raise ValueError('Incomplete frozen '+name+'; holdout remains sealed')
+        self.config = SessionBreakoutLabConfig(**state['config'])
+        self.regime_config = RegimeEvaluationConfig(**state['regime_config'])
+        self.config.validate()
+        self.regime_config.validate()
+        if state['report'].get('calendar_version') != CALENDAR_VERSION:
+            raise ValueError('Calendar changed since selection; holdout remains sealed')
         plans = pd.DataFrame.from_records(state['holdout_plans'])
         selected = SessionPolicyCandidate(**state['selected'])
         report = state['report']
@@ -371,11 +424,13 @@ class SessionBreakoutLab:
         base_regimes = comparison['baseline_regimes'].get('by_market_regime',{})
         regime_deltas = {k:v['average_utility_r_per_setup']-base_regimes[k]['average_utility_r_per_setup']
                          for k,v in qualified.items() if base_regimes.get(k,{}).get('sample_gate_passed')}
-        regime_ok = (len(regime_deltas)>=2 and min(regime_deltas.values())>=0
+        regime_ok = (len(regime_deltas)>=self.config.min_known_regimes and min(regime_deltas.values())>=0
                      and regimes.get('classification_coverage',{}).get('complete_rate',0)>=.8)
         metric = comparison['filtered']
         pf = metric.get('profit_factor_r')
-        passed = (comparison['paired_coverage']>=.95 and metric['terminal_plans']>=60 and metric['filled']>=20
+        passed = (comparison['paired_coverage']>=self.config.min_paired_coverage
+                  and metric['terminal_plans']>=self.config.min_holdout_terminal
+                  and metric['filled']>=self.config.min_holdout_filled
                   and comparison['evidence'].get('significant') and (metric.get('average_net_r') or 0)>0
                   and (pf=='inf' or isinstance(pf,(int,float)) and pf>1) and regime_ok)
         report.update(status='review_candidate' if passed else 'not_validated',holdout_opened=True,
