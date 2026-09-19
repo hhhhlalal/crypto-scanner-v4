@@ -1,6 +1,7 @@
 # Alpha.21 — Phase 1: sửa tồn đọng
 
-Phiên bản hiện tại: `4.0.0-alpha.21.2-family-confluence`.
+Phiên bản hiện tại: `4.0.0-alpha.21.6-scanner-health-hardening`.
+Mục 1.3 tiếp nối bản push 1e32524 được mô tả tại mục 6; các phần dưới giữ lịch sử nghiệm thu.
 Mục 1.1 đã merge qua PR #22. Mục **1.2 — confluence theo nhóm** có code,
 test và lệnh đối chiếu offline trong PR riêng; còn chờ dữ liệu `bars` thực tế
 để hoàn tất điều kiện so sánh trước merge. Mục 1.3 (scanner health-check /
@@ -301,3 +302,47 @@ Không đổi bất kỳ config nào khác ngoài việc thêm mới `ScannerHea
 Khôi phục newline cuối chuỗi Alpha.21.5 để output `learning_cli.py --version`
 và `main.py --version` khớp chính xác file. Giữ APP_VERSION đọc cùng nguồn;
 không sửa assertion, thuật toán, chính sách hoặc dữ liệu vận hành.
+
+## 6. Alpha.21.6 — hoàn thiện mục 1.3 sau review commit 1e32524
+
+Tiếp nối implementation người vận hành đã push; không áp lại bản cũ hoặc
+hạ version về Alpha.21.3. Review chi tiết và các việc để PR riêng tại
+[review upstream](docs/reviews/2026-09-19-upstream-review.md).
+
+### Đổi gì
+
+- Sửa newline cuối `VERSION.txt`; hai CLI và `APP_VERSION` tiếp tục cùng một
+  nguồn version. Giữ test so sánh chính xác, không bỏ qua lỗi baseline.
+- Heartbeat/health chạy task riêng trong `main.py`, độc lập với setup mới và
+  việc scan đang await I/O. Scan hoàn tất nhưng 0 symbol được đánh giá tính
+  là lỗi vận hành; 0 setup với symbol hợp lệ không phải lỗi.
+- Thu thập 418/429 và CCXT RateLimitExceeded/DDoSProtection ngay trước các
+  fallback có sẵn; không thêm request, không thay cache/limiter/cutoff.
+  Lỗi lặp đủ 300s, không có khoảng yên lặng quá 180s, mới cảnh báo kéo dài.
+- Theo dõi report/setup/paper/intrabar/news theo từng batch gửi thật. Batch
+  thất bại một phần không được coi thành công; no-op và heartbeat không xóa
+  lỗi report. Cảnh báo khi pending/failed quá 600s. Startup full report lỗi
+  sẽ được thử lại với snapshot chu kỳ tiếp theo cho đến khi gửi thành công.
+- Mặc định: 3 chu kỳ lỗi; heartbeat 3600s; cooldown 1800s; scan stale 900s;
+  poll 10s; health delivery timeout 30s kể cả chờ lock. Cấu hình trong
+  `ScannerHealthConfig.validate()` và `.env.example`; giữ tên env cũ.
+- Gộp điều kiện đến hạn vào một thông báo, báo DEGRADED khi còn sự cố.
+  Timeout/lỗi gửi health không làm dừng scanner; thử lại sau cooldown,
+  dọn task khi shutdown. `NTFY_ENABLED=false` vẫn không gửi HTTP; ghi log.
+
+### Không đổi gì / giới hạn
+
+PAPER/READ-ONLY; không đặt lệnh thật. Không đổi công thức signal/score,
+confluence, entry/exit, phân bổ vốn, kết quả paper, schema DB, model,
+point-in-time query, purge gap hay điều kiện mở holdout một lần.
+Không nối bản lab root, đổi status CLI hoặc triển khai Phase 3 trong mục này.
+Health chỉ giám sát trong process: không phát hiện được process đã chết hoặc
+whole event loop bị chặn; kênh ntfy hỏng hoàn toàn thì chỉ log cho tới khi gửi
+lại được. Restart làm reset bộ đếm RAM. Không gửi thông báo thật trong test.
+
+### Kiểm định
+
+Test đồng hồ giả, HTTP loopback và stub transport: gửi False/partial, no-op,
+pending timeout, 429 trước cache fallback, heartbeat độc lập, DEGRADED trong
+cooldown, giới hạn cấu hình và shutdown. Giữ nguyên test cũ.
+Kết quả full regression và CI được ghi trong PR theo đúng commit đã kiểm thử.

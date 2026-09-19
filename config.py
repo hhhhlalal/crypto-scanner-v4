@@ -1920,6 +1920,13 @@ class ScannerHealthConfig:
         os.getenv("SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS", "3600")
     )
 
+    rate_limit_after_seconds: float = float(os.getenv("SCANNER_HEALTH_RATE_LIMIT_SECONDS", "300"))
+    rate_limit_quiet_seconds: float = float(os.getenv("SCANNER_HEALTH_RATE_QUIET_SECONDS", "180"))
+    report_failure_after_seconds: float = float(os.getenv("SCANNER_HEALTH_REPORT_FAILURE_SECONDS", "600"))
+    stale_after_seconds: float = float(os.getenv("SCANNER_HEALTH_STALE_SECONDS", "900"))
+    check_interval_seconds: float = float(os.getenv("SCANNER_HEALTH_CHECK_SECONDS", "10"))
+    notification_timeout_seconds: float = float(os.getenv("SCANNER_HEALTH_SEND_TIMEOUT_SECONDS", "30"))
+
     def validate(self) -> None:
         if self.max_consecutive_failures < 1:
             raise ValueError("SCANNER_HEALTH_MAX_CONSECUTIVE_FAILURES phai >= 1")
@@ -1931,6 +1938,17 @@ class ScannerHealthConfig:
             raise ValueError(
                 "SCANNER_HEALTH_HEARTBEAT_INTERVAL_SECONDS phai >= 300 giay"
             )
+
+        windows = (self.rate_limit_after_seconds, self.rate_limit_quiet_seconds,
+                   self.report_failure_after_seconds, self.stale_after_seconds,
+                   self.heartbeat_interval_seconds, self.failure_alert_cooldown_seconds)
+        if any(not math.isfinite(v) or v <= 0 for v in (*windows, self.check_interval_seconds,
+                                                       self.notification_timeout_seconds)):
+            raise ValueError("Scanner health durations must be finite and positive")
+        if self.check_interval_seconds > min(windows):
+            raise ValueError("Health polling must not exceed the shortest diagnostic window")
+        if self.notification_timeout_seconds > self.failure_alert_cooldown_seconds:
+            raise ValueError("Health notification timeout must not exceed alert cooldown")
 
 
 # =============================================================================

@@ -257,9 +257,29 @@ class DataCollector:
             "source": "exchange_metadata",
         }
 
+    async def _exchange_call(self, method, *args, **kwargs):
+        # Record throttling before existing callers swallow errors or reuse cache.
+        try:
+            return await method(*args, **kwargs)
+        except Exception as exc:
+            monitor = getattr(self, "health_monitor", None)
+            if monitor is not None:
+                if isinstance(exc, (ccxt_async.RateLimitExceeded, ccxt_async.DDoSProtection)):
+                    monitor.record_http_status(429)
+                else:
+                    monitor.record_http_status(getattr(exc, "status", None))
+            raise
+
+    async def _observe_http_response(self, _session, _context, params):
+        monitor = getattr(self, "health_monitor", None)
+        if monitor is not None:
+            monitor.record_http_status(params.response.status)
+
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession()
+            trace = aiohttp.TraceConfig()
+            trace.on_request_end.append(self._observe_http_response)
+            self._session = aiohttp.ClientSession(trace_configs=[trace])
         return self._session
 
     async def close(self) -> None:
@@ -286,7 +306,7 @@ class DataCollector:
         local_before_ms = int(time.time() * 1000)
         try:
             async with self._limiter:
-                server_ms = int(await self.exchange.fetch_time())
+                server_ms = int(await self._exchange_call(self.exchange.fetch_time))
             local_after_ms = int(time.time() * 1000)
             local_midpoint_ms = (local_before_ms + local_after_ms) // 2
             self._server_clock_offset_ms = server_ms - local_midpoint_ms
@@ -336,7 +356,7 @@ class DataCollector:
             # Binance Futures/Swap dùng symbol unified dạng BTC/USDT:USDT,
             # nên không thể lọc đơn giản bằng sym.endswith("/USDT").
             # Dùng metadata của market để chọn đúng contract USDT đang hoạt động.
-            await self.exchange.load_markets()
+            await self._exchange_call(self.exchange.load_markets)
             markets = self.exchange.markets
             allowed_symbols = set()
             for symbol, market in markets.items():
@@ -349,7 +369,7 @@ class DataCollector:
                 ):
                     allowed_symbols.add(symbol)
 
-            tickers = await self.exchange.fetch_tickers()
+            tickers = await self._exchange_call(self.exchange.fetch_tickers)
             # fetch_universe chạy ngay sau bước này có thể dùng cùng snapshot,
             # không cần gọi lại endpoint bulk ticker.
             self._latest_tickers = tickers
@@ -488,7 +508,7 @@ class DataCollector:
                 return cached
             try:
                 async with self._limiter:
-                    raw = await self.exchange.fetch_ohlcv(
+                    raw = await self._exchange_call(self.exchange.fetch_ohlcv,
                         symbol, timeframe=timeframe, limit=TIMEFRAMES.ohlcv_limit
                     )
                 if not raw or len(raw) < 60:
@@ -546,7 +566,7 @@ class DataCollector:
                 if item['exchange'] != self.exchange.id:
                     raise ValueError('Exchange mismatch')
                 async with self._limiter:
-                    await self.exchange.load_markets()
+                    await self._exchange_call(self.exchange.load_markets)
                     symbol = item['symbol']
                     canonical = symbol.upper().split(':', 1)[0]
                     markets = self.exchange.markets
@@ -557,7 +577,7 @@ class DataCollector:
                         symbol = sorted(futures)[0]
                     if symbol not in markets or not (markets[symbol].get('swap') or markets[symbol].get('future')):
                         raise ValueError('Paper market unavailable')
-                    raw = await asyncio.wait_for(self.exchange.fetch_ohlcv(symbol,
+                    raw = await asyncio.wait_for(self._exchange_call(self.exchange.fetch_ohlcv, symbol,
                         timeframe=item['timeframe'], since=item['since_ms'],
                         limit=min(1000, max(1, item['limit']))), timeout=15)
                 if not raw:
@@ -598,7 +618,7 @@ class DataCollector:
         # Request-start time prevents a slow REST response from overwriting newer WS candles.
         now = await self.get_server_time_ms()
         async with self._limiter:
-            raw = await self.exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=120)
+            raw = await self._exchange_call(self.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=120)
         interval = timeframe_to_milliseconds(timeframe)
         result = []
         for values in raw or []:
@@ -704,7 +724,7 @@ class DataCollector:
             try:
                 interval_ms = timeframe_to_milliseconds(timeframe)
                 async with self._limiter:
-                    raw = await self.exchange.fetch_ohlcv(
+                    raw = await self._exchange_call(self.exchange.fetch_ohlcv,
                         symbol, timeframe=timeframe, limit=2
                     )
                 if not raw:
@@ -765,7 +785,7 @@ class DataCollector:
             return cached
         try:
             async with self._limiter:
-                tickers = await self.exchange.fetch_tickers()
+                tickers = await self._exchange_call(self.exchange.fetch_tickers)
             if tickers:
                 self._latest_tickers = tickers
                 self._latest_tickers_at = time.monotonic()
@@ -776,7 +796,7 @@ class DataCollector:
 
     async def _fetch_ticker(self, symbol: str) -> Dict:
         async with self._limiter:
-            return await self.exchange.fetch_ticker(symbol)
+            return await self._exchange_call(self.exchange.fetch_ticker, symbol)
 
     @staticmethod
     def _optional_float(value: Any) -> Optional[float]:
@@ -893,7 +913,7 @@ class DataCollector:
                 ]
             if self.exchange.has.get("fetchFundingRateHistory"):
                 async with self._limiter:
-                    rows = await self.exchange.fetch_funding_rate_history(
+                    rows = await self._exchange_call(self.exchange.fetch_funding_rate_history,
                         symbol, limit=FUNDING.history_limit
                     )
                 return [
@@ -916,7 +936,7 @@ class DataCollector:
             return {}
         try:
             async with self._limiter:
-                return await self.exchange.fetch_funding_rate(symbol) or {}
+                return await self._exchange_call(self.exchange.fetch_funding_rate, symbol) or {}
         except Exception as e:
             log.debug(f"[{symbol}] Lỗi fetch funding rate: {e}")
             return {}
@@ -991,7 +1011,7 @@ class DataCollector:
         try:
             if self.exchange.has.get("fetchOpenInterestHistory"):
                 async with self._limiter:
-                    hist = await self.exchange.fetch_open_interest_history(
+                    hist = await self._exchange_call(self.exchange.fetch_open_interest_history,
                         symbol, timeframe="5m", limit=6
                     )
                 vals = [
@@ -1004,7 +1024,7 @@ class DataCollector:
                     result["oi_change_pct"] = ((vals[-1] - vals[0]) / vals[0]) * 100.0
             elif self.exchange.has.get("fetchOpenInterest"):
                 async with self._limiter:
-                    oi = await self.exchange.fetch_open_interest(symbol)
+                    oi = await self._exchange_call(self.exchange.fetch_open_interest, symbol)
                 result["oi"] = oi.get("openInterestAmount") or oi.get("openInterestValue")
         except Exception as e:
             log.debug(f"[{symbol}] Lỗi fetch open interest: {e}")
@@ -1140,7 +1160,7 @@ class DataCollector:
         """Fetch order book live cho một ứng viên đã qua vòng lọc sơ bộ."""
         try:
             async with self._limiter:
-                return await self.exchange.fetch_order_book(symbol, limit=limit)
+                return await self._exchange_call(self.exchange.fetch_order_book, symbol, limit=limit)
         except Exception as e:
             log.debug(f"[{symbol}] Lỗi fetch order book: {e}")
             return None
