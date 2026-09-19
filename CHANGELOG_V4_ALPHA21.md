@@ -294,3 +294,10 @@ Không đổi bất kỳ config nào khác ngoài việc thêm mới `ScannerHea
 - Ngưỡng mặc định (3 lỗi liên tiếp, cooldown 30 phút, heartbeat 1 giờ) là ước
   lượng hợp lý ban đầu, CHƯA được kiểm chứng bằng dữ liệu vận hành thật —
   người vận hành nên tự điều chỉnh qua `.env` sau một thời gian quan sát.
+
+
+## Sửa hợp đồng VERSION.txt sau commit 1e32524
+
+Khôi phục newline cuối chuỗi Alpha.21.5 để output `learning_cli.py --version`
+và `main.py --version` khớp chính xác file. Giữ APP_VERSION đọc cùng nguồn;
+không sửa assertion, thuật toán, chính sách hoặc dữ liệu vận hành.
