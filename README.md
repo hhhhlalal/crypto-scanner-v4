@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.7 — thống nhất lab/config và giữ cấu hình holdout, mục 2.1 Phase 2.**
+**Hiện tại: Alpha.21.8 — bảng tổng quan status, mục 2.2 Phase 2.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -20,6 +20,18 @@ Selection cũ chưa hoàn tất nhưng thiếu snapshot sẽ báo `blocked_missi
 không xóa bản ghi để thử lại trên cùng holdout. Chi tiết tại
 [changelog Phase 2](CHANGELOG_V4_ALPHA21_PHASE2.md) và
 [đánh giá cắt gọn](docs/reviews/2026-09-19-simplification.md).
+
+Xem nhanh 10 trạng thái bằng `python learning_cli.py overview`; thêm `--json`
+để lấy các dòng có cấu trúc. Các lệnh status cũ và JSON của `status` giữ nguyên.
+Overview gọi lại các hàm status/cache, không chạy research, bootstrap, training,
+repair hoặc promotion. Macro dùng báo cáo đã lưu (như `macro-correlation-status --latest`).
+Constructor hiện có vẫn có thể khởi tạo bảng SQLite còn thiếu; đây không phải
+kết nối DB read-only cưỡng chế. Thời gian hiển thị UTC, không có timestamp thì `-`;
+`reported` chỉ xác nhận đọc được dữ liệu, không xác nhận scanner khỏe hay lab đạt gate.
+Trạng thái được giữ theo nguồn; không tự gắn `stale` bằng một ngưỡng tuổi mới.
+Dòng `status` tóm tắt dataset qua `LearningStore.status()`; lỗi ở một dòng hiện
+`error` và loại exception, các dòng khác vẫn tiếp tục. Lệnh trả exit code 0 khi
+bảng được tạo, kể cả có dòng lỗi: script giám sát cần kiểm tra `rows[].status`.
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.

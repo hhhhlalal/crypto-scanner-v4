@@ -20,6 +20,7 @@ Ví dụ:
   python learning_cli.py paper-trades --limit 20
   python learning_cli.py train
   python learning_cli.py status
+  python learning_cli.py overview
 """
 
 from __future__ import annotations
@@ -543,6 +544,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     training_jobs.add_argument("--limit", type=int, default=20)
     sub.add_parser("status", help="Thống kê dataset/model registry")
+    overview = sub.add_parser("overview", help="Bảng tổng quan 10 status; không chạy research/worker")
+    overview.add_argument("--json", action="store_true", help="Xuất các dòng tổng quan dạng JSON")
     return parser
 
 
@@ -576,7 +579,14 @@ def main() -> None:
     if args.command in {"collect", "collect-funding"} and args.top_liquid is not None and args.top_liquid < 0:
         parser.error("--top-liquid phải >= 0")
     store = LearningStore(LEARNING.database_path)
-    if args.command == 'macro-correlation-collect':
+    if args.command == 'overview':
+        from learning.overview import collect_overview, render_overview
+        rows = collect_overview(store)
+        if args.json:
+            _print({"rows": rows})
+        else:
+            print(render_overview(rows))
+    elif args.command == 'macro-correlation-collect':
         from macro_correlation import MacroCorrelation
         _print(asyncio.run(MacroCorrelation(store).collect()))
     elif args.command == 'macro-correlation-import':
