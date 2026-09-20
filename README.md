@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.6 — hoàn thiện scanner health-check, mục 1.3 Phase 1.**
+**Hiện tại: Alpha.21.7 — thống nhất lab/config và giữ cấu hình holdout, mục 2.1 Phase 2.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -12,6 +12,14 @@ Bật push bằng `NTFY_ENABLED=true` và topic đã cấu hình. Health mặc �
 3 chu kỳ lỗi, 5 phút rate-limit kéo dài, 10 phút report chưa gửi được; heartbeat mỗi giờ.
 Các ngưỡng `SCANNER_HEALTH_*` nằm trong `.env.example`. Health trong process không
 thay thế watchdog bên ngoài khi process chết; giữ PAPER/READ-ONLY.
+
+Mục 2.1 dùng một implementation tại `learning/session_breakout_lab.py`; file ở root
+chỉ giữ import tương thích. Dùng duy nhất `.env.example` (đã hợp nhất `env.example`).
+Cấu hình lab/regime được lưu trước khi mở holdout; đổi `.env` không mở lại kết quả đã chốt.
+Selection cũ chưa hoàn tất nhưng thiếu snapshot sẽ báo `blocked_missing_config_snapshot`;
+không xóa bản ghi để thử lại trên cùng holdout. Chi tiết tại
+[changelog Phase 2](CHANGELOG_V4_ALPHA21_PHASE2.md) và
+[đánh giá cắt gọn](docs/reviews/2026-09-19-simplification.md).
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.

@@ -1,9 +1,10 @@
 # Alpha.21 — Phase 2: bổ sung cho nhất quán convention
 
-Phiên bản hiện tại: `4.0.0-alpha.21.4-lab-config-consistency`.
-Phase 1 (mục 1.1, 1.3) đã merge; mục 1.2 vẫn đang chờ dữ liệu `bars` thực tế
-theo đúng thiết kế, không đổi gì thêm ở đây. Đây là changelog chung cho toàn
-bộ Phase 2; các PR sau cập nhật tiếp file này.
+Phiên bản hiện tại: `4.0.0-alpha.21.7-lab-config-hardening`.
+Phase 1 đã merge qua PR #22/#23/#24. Phần Alpha.21.7 cuối file là bản nghiệm thu
+mục 2.1 sau review; các mục cũ bên dưới được giữ làm lịch sử bản push, không phải
+xác nhận rằng đường import của bản cũ đã dùng config. Mục 2.2 `overview` vẫn còn
+phải hoàn thiện trước khi bắt đầu Phase 3.
 
 ## 1. Mục 2.1 — đưa macro_correlation.py và session_breakout_lab.py về đúng
 convention cấu hình
@@ -227,3 +228,47 @@ hoạt động y hệt, độc lập với `status`.
 - Phase 3 (hợp nhất governance kernel, tách `config.py`, dọn changelog,
   chính sách khai tử lab) chưa bắt đầu — theo đúng nguyên tắc đã đặt ra:
   Phase 3 chỉ bắt đầu sau khi Phase 1 VÀ Phase 2 đã merge và test xanh.
+
+
+## 3. Alpha.21.7 — hoàn thiện 2.1 và cắt gọn có đối chiếu
+
+### Thay đổi
+
+- Một implementation session lab trong `learning/`; root là shim import tương thích.
+  Giữ keyword `draws` của `paired_evidence` cho các caller cũ.
+- Hợp nhất mẫu config vào `.env.example`, bỏ file `env.example` trùng 450 dòng.
+  Không sửa `.env` của người vận hành.
+- CLI macro dùng universe cấu hình khi không truyền `--symbols`; thêm tập asset
+  cho các provider đã có, giữ identity/ticker trong registry. Validate config inject,
+  giới hạn minimum pairs theo calendar window và từ chối window không được cấu hình.
+- Session config có band Fibonacci mặc định .382/.618; seed, alpha, midpoint,
+  ORB timeframe và sampling mặc định giữ nguyên. SQL LIMIT dùng bind parameter.
+- Selection lưu đầy đủ lab config, regime config, cost, policy và plan như snapshot;
+  resume dùng snapshot, không dùng environment mới. Không thay experiment key khi
+  đổi config và không mở lại kết quả đã chốt. Snapshot thiếu trường/calendar khác
+  bị chặn trước replay. Legacy selection dở thiếu snapshot được giữ nguyên và báo
+  `blocked_missing_config_snapshot`; không giả định holdout cũ chưa từng được đọc.
+- Cache history session chỉ sống trong một lần run và được dọn cả khi exception.
+- Rolling macro tiến con trỏ cửa sổ thay vì quét toàn bộ lịch sử; giữ cùng sample
+  và NumPy reduction. Report lưu config; run ID macro phân biệt config thực dùng.
+
+### Giữ nguyên / phạm vi
+
+Giữ mặc định các ngưỡng hiện hành, công thức thống kê, chia research/holdout, purge,
+seed và one-shot selection. Không thay signal/score/confluence, model features,
+entry/exit, capital, lịch chạy scanner hoặc schema DB. Config tùy chỉnh nay có
+hiệu lực trên CLI thật; điều đó có thể đổi kết quả nghiên cứu theo chủ ý operator.
+Không thêm tự động promote và không chạy lab trên DB thật trong quá trình nâng cấp.
+Chưa triển khai overview hoặc bất kỳ phần Phase 3 nào.
+
+### Kiểm định
+
+Test đường CLI bằng environment khác mặc định, root import tương thích, band/gate,
+bootstrap block dài hơn horizon, crash/resume sau thay đổi config và regime,
+legacy/incomplete snapshot, one-shot rerun, validation, và rolling tương đương
+chính xác trên dữ liệu có gap/close âm. Local: 454 test Python (66 subtests),
+7 test JavaScript pass; 108 file Python compile sạch; hai CLI và VERSION.txt khớp.
+CI Linux/Windows được ghi trong PR theo đúng commit.
+Benchmark offline dữ liệu tổng hợp, median 5 lần, Python 3.12: rolling 520 phiên
+nhanh hơn 1.35–1.47x; 2.000 phiên nhanh hơn 2.25–2.51x, output bằng nhau chính xác.
+Đây chỉ là phép tính rolling; chưa phải tăng tốc scanner hay đo RAM production.

@@ -280,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     macro_import.add_argument('--instrument',required=True,help='Mô tả chính xác spot/index/futures và đơn vị')
     macro = sub.add_parser('macro-correlation-status',help='Rolling macro 30/90 ngày và độ ổn định; shadow-only')
     macro.add_argument('--latest',action='store_true',help='Chỉ xem báo cáo đã lưu')
-    macro.add_argument('--symbols',default='BTC/USDT,ETH/USDT,BNB/USDT,SOL/USDT,XRP/USDT')
+    macro.add_argument('--symbols',help='Mặc định dùng MACRO_CORRELATION_COINS')
     macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
     macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
     session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
@@ -592,7 +592,8 @@ def main() -> None:
         from macro_correlation import MacroCorrelation
         macro = MacroCorrelation(store,args.exchange)
         _print(macro.status() if args.latest else macro.run(
-            coins=tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),as_of_ms=args.as_of_ms))
+            coins=None if args.symbols is None else tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),
+            as_of_ms=args.as_of_ms))
     elif args.command == 'session-breakout-lab':
         from learning.session_breakout_lab import SessionBreakoutLab
         lab = SessionBreakoutLab(store,source=args.source)

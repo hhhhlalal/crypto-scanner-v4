@@ -1770,6 +1770,8 @@ class MacroCorrelationConfig:
         ).split(",")
         if symbol.strip()
     )
+    assets: Tuple[str, ...] = tuple(a.strip() for a in os.getenv(
+        "MACRO_CORRELATION_ASSETS", "XAUUSD,WTI,DXY").split(",") if a.strip())
     short_window_days: int = int(os.getenv("MACRO_CORRELATION_SHORT_WINDOW_DAYS", "30"))
     long_window_days: int = int(os.getenv("MACRO_CORRELATION_LONG_WINDOW_DAYS", "90"))
     # Gia tri mac dinh 20/60 tuong duong ty le bao phu ~66% cho ca 2 cua so -
@@ -1785,6 +1787,17 @@ class MacroCorrelationConfig:
     provider_timeout_seconds: int = int(os.getenv("MACRO_CORRELATION_PROVIDER_TIMEOUT_SECONDS", "15"))
 
     def validate(self) -> None:
+        integer_fields = (self.short_window_days, self.long_window_days, self.short_window_min_pairs,
+                          self.long_window_min_pairs, self.lookback_days, self.stale_after_days,
+                          self.min_periods_for_stability, self.provider_timeout_seconds)
+        if any(type(v) is not int for v in integer_fields):
+            raise ValueError("Macro windows and limits must be integers")
+        if (not self.assets or len(set(self.assets)) != len(self.assets)
+                or any(a not in ('XAUUSD', 'WTI', 'DXY') for a in self.assets)):
+            raise ValueError("MACRO_CORRELATION_ASSETS must be a unique subset of XAUUSD,WTI,DXY")
+        if (self.short_window_min_pairs > self.short_window_days
+                or self.long_window_min_pairs > self.long_window_days):
+            raise ValueError("Macro minimum pairs cannot exceed calendar window days")
         if not self.coins:
             raise ValueError("MACRO_CORRELATION_COINS không được rỗng")
         if len(self.coins) > 5:
@@ -1817,7 +1830,7 @@ class MacroCorrelationConfig:
 # Cung ly do/pattern voi MacroCorrelationConfig o tren. CO CHU Y KHONG dua
 # vao day (day la DINH NGHIA cua phuong phap dang kiem chung, doi so la doi
 # hang muc thu nghiem chu khong phai "tune" no):
-#   - Ty le Fibonacci .382/.5/.618 trong fibonacci_filter()
+#   - Fibonacci midpoint .5; band bounds are configurable and frozen at selection.
 #   - Random seed co dinh cua bootstrap trong paired_evidence() - CO CHU Y
 #     khong cho doi qua .env, de khong ai "quay lai" toi khi ra ket qua
 #     "significant" (p-hacking qua seed)
@@ -1836,6 +1849,8 @@ class MacroCorrelationConfig:
 # bang chung thong ke can thiet so voi thiet ke ban dau.
 @dataclass(frozen=True)
 class SessionBreakoutLabConfig:
+    fib_low: float = float(os.getenv("SESSION_BREAKOUT_LAB_FIB_LOW", "0.382"))
+    fib_high: float = float(os.getenv("SESSION_BREAKOUT_LAB_FIB_HIGH", "0.618"))
     bootstrap_draws: int = max(500, int(os.getenv("SESSION_BREAKOUT_LAB_BOOTSTRAP_DRAWS", "2000")))
     min_block_days: int = max(7, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_BLOCK_DAYS", "7")))
     min_time_blocks: int = max(8, int(os.getenv("SESSION_BREAKOUT_LAB_MIN_TIME_BLOCKS", "8")))
@@ -1856,6 +1871,21 @@ class SessionBreakoutLabConfig:
     )
 
     def validate(self) -> None:
+        integer_fields = (self.bootstrap_draws, self.min_block_days, self.min_time_blocks,
+                          self.min_paired_setups, self.min_research_terminal, self.min_research_filled,
+                          self.min_holdout_terminal, self.min_holdout_filled, self.min_known_regimes,
+                          self.min_mature_plans_for_research, self.max_mature_plans,
+                          self.history_lookback_days, self.historical_snapshot_query_limit)
+        if any(type(v) is not int for v in integer_fields):
+            raise ValueError("Session lab sample and bootstrap limits must be integers")
+        if not 0 < self.fib_low < .5 < self.fib_high < 1:
+            raise ValueError("Fibonacci band must satisfy 0 < low < .5 < high < 1")
+        if (self.min_research_filled > self.min_research_terminal
+                or self.min_holdout_filled > self.min_holdout_terminal
+                or self.min_mature_plans_for_research < self.min_research_terminal + self.min_holdout_terminal):
+            raise ValueError("Session lab filled/split gates cannot exceed available sample gates")
+        # Actual block is max(min_block_days, ceil(label horizon / DAY) + 1).
+        # Mixed timeframe plans therefore always get blocks longer than their horizon.
         if self.bootstrap_draws < 500:
             raise ValueError("SESSION_BREAKOUT_LAB_BOOTSTRAP_DRAWS phải >= 500")
         if self.min_block_days < 7:
