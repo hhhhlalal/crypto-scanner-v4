@@ -17,6 +17,7 @@ from config import (EXECUTION_LAB, LEARNING, POLICY_GOVERNANCE,
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_replay import ExecutionScenario, finite, fingerprint, load_paths, replay_execution
 from learning.policy_registry import PolicyRegistry, encode
+from learning.governance_kernel import gated_transition
 from learning.regime import classify_regime
 
 DAY_MS = 86_400_000
@@ -267,20 +268,28 @@ class PolicyGovernance:
             if stage not in required or state["phase"] != required[stage]:
                 raise ValueError("Invalid promotion stage")
             # Never trust a cached report or caller-supplied performance.
-            stats = self._evidence(conn, state, now)
-            if not stats["promotion_eligible"]:
-                failed = [key for key, passed in stats["gates"].items() if not passed]
-                raise ValueError("Promotion blocked: " + ", ".join(failed))
-            self.registry.policy(conn, state["champion_id"])
-            if state["challenger_id"]:
-                self.registry.policy(conn, state["challenger_id"])
-            if stage == "canary":
-                values = ("canary", state["champion_id"], state["challenger_id"], None)
-            elif stage == "champion":
-                values = ("monitoring", state["challenger_id"], None, state["champion_id"])
-            else:
-                values = ("idle", state["champion_id"], None, None)
-            self.registry.change(conn, state, *values, now, "promoted_" + stage, stats)
+            def require_eligible(stats):
+                if not stats["promotion_eligible"]:
+                    failed = [key for key, passed in stats["gates"].items() if not passed]
+                    raise ValueError("Promotion blocked: " + ", ".join(failed))
+
+            def validate_artifacts():
+                self.registry.policy(conn, state["champion_id"])
+                if state["challenger_id"]:
+                    self.registry.policy(conn, state["challenger_id"])
+
+            def publish(stats):
+                if stage == "canary":
+                    values = ("canary", state["champion_id"], state["challenger_id"], None)
+                elif stage == "champion":
+                    values = ("monitoring", state["challenger_id"], None, state["champion_id"])
+                else:
+                    values = ("idle", state["champion_id"], None, None)
+                return self.registry.change(conn, state, *values, now, "promoted_" + stage, stats)
+
+            gated_transition(evaluate=lambda: self._evidence(conn, state, now),
+                             require_eligible=require_eligible,
+                             validate_artifacts=validate_artifacts, publish=publish)
         return self._publish(now)
 
     def rollback(self, reason, *, now_ms=None):
