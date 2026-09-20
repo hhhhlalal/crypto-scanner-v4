@@ -53,3 +53,24 @@ epoch and audit rows must all match their pre-operation snapshots. Existing
 policy tests cover full lifecycle, stale workers, competing registrations,
 prospective enrollment, corrupt candidates, restart rollback and paper isolation.
 Full-suite and CI results are recorded in the Phase 3 changelog and PR.
+
+
+## Follow-up 3.1b — model adapter (separate PR)
+
+Started only after the full policy suite and PR #27 CI passed. ModelRegistry now
+uses publish_with_audit; ModelGovernance rollback uses restore_target. The model
+keeps its prospective/historical/health gate orchestration because a failed gate
+is a normal promotion_blocked result, not the ValueError contract used by policy.
+Forcing it through the policy-style raising callback would add control-flow
+exceptions without removing domain logic. All successful model publications
+still share the state/audit sequence via ModelRegistry.write_conn.
+
+Sealing happens once, before pointer write, as before. write_conn returns the
+sealed state; _rollback still returns its local, unsealed updated state. Model
+transactions/triggers and artifact validation remain in their original modules.
+
+Trial creation uses the learning DB, while model pointer/audit use the registry
+DB. Audit failure must roll back the pointer/audit, but cannot undo a monitor
+already started in the separate DB. The existing resume_existing behavior reuses
+that monitor on retry; new fault-injection coverage verifies identity and window
+are preserved. This migration does not promise a cross-database transaction.

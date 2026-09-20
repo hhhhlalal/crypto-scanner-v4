@@ -20,6 +20,7 @@ from pathlib import Path
 
 from learning.learning_efficacy import seal_report
 from learning.policy_registry import encode
+from learning.governance_kernel import publish_with_audit
 
 
 def sealed(value):
@@ -135,10 +136,15 @@ class ModelRegistry:
     @staticmethod
     def write_conn(conn, state, reason):
         state = seal_report({**state, 'version':'shadow-registry-v1', 'updated_at_ms':int(time.time()*1000)})
-        conn.execute('INSERT OR REPLACE INTO shadow_registry VALUES (1,?)', (encode(state),))
-        conn.execute('INSERT INTO shadow_registry_events(at_ms,reason,state_json) VALUES (?,?,?)',
-                     (state['updated_at_ms'],reason,encode(state)))
-        return state
+
+        def write_state():
+            conn.execute('INSERT OR REPLACE INTO shadow_registry VALUES (1,?)', (encode(state),))
+            return state
+
+        return publish_with_audit(write_state=write_state,
+            append_event=lambda updated: conn.execute(
+                'INSERT INTO shadow_registry_events(at_ms,reason,state_json) VALUES (?,?,?)',
+                (updated['updated_at_ms'],reason,encode(updated))))
 
 
 def active_paths(config):

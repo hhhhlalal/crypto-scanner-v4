@@ -1,6 +1,6 @@
 # Alpha.21 — Phase 3: incremental governance refactor
 
-Current version: `4.0.0-alpha.21.9-policy-governance-kernel`.
+Current version: `4.0.0-alpha.21.10-model-governance-kernel`.
 This is the single changelog for Phase 3; later steps append here.
 Phase 1 and Phase 2 merged before this work (PR #26 CI successful).
 
@@ -29,3 +29,30 @@ restart rollback or monitoring completion yields identical reports and registry
 snapshots (80,144 serialized bytes). CI results are tracked on the PR.
 Phase 3.1b and 3.2–3.4 are not part of this PR.
 VERSION.txt remains the single version source.
+
+
+## 3.1b — model migration after policy CI passed
+
+PR #27 policy CI is successful on Ubuntu Python 3.10/3.13 and Windows 3.13
+(commit 233af069); this is a separate dependent PR, not a combined migration.
+
+- ModelRegistry.write_conn uses publish_with_audit. Seal, timestamp, SQL,
+  event payload, return value and enclosing registry transaction remain intact.
+- ModelGovernance._rollback uses restore_target. Missing-target error, bundle
+  integrity checks, phase/reason, return contract and trial cleanup stay intact.
+- Model promotion gates stay in the model adapter: a failed gate returns
+  promotion_blocked, whereas policy raises. No artificial exception translation
+  or shared phase names. All model publications flow through registry write_conn.
+- Keep original files and the kernel/policy implementation unchanged.
+- Failure-injection tests cover audit INSERT failure in promotion and rollback,
+  monitor resume after failed publication, invalid targets, sealed event/state
+  equivalence and the original unsealed local rollback return value.
+
+Unchanged: artifact freezing and hashes, immutable audit triggers, shared lock,
+trial/evidence identities, historical/health gates, training, signal/score,
+entry/exit, allocation, schema and holdout. Registry and trial ledger remain
+separate transactions; kernel does not claim cross-database atomicity.
+Validation: 474 Python tests and 66 subtests pass, including all existing model
+and policy cases; 7 JavaScript tests pass; 112 Python files compile cleanly.
+Both CLIs match VERSION.txt; JS syntax and git diff --check pass. CI results are
+recorded on the separate model PR. No work on 3.2–3.4 in this PR.
