@@ -1,10 +1,10 @@
 # Alpha.21 — Phase 2: bổ sung cho nhất quán convention
 
-Phiên bản hiện tại: `4.0.0-alpha.21.7-lab-config-hardening`.
+Phiên bản hiện tại: `4.0.0-alpha.21.8-status-overview`.
 Phase 1 đã merge qua PR #22/#23/#24. Phần Alpha.21.7 cuối file là bản nghiệm thu
 mục 2.1 sau review; các mục cũ bên dưới được giữ làm lịch sử bản push, không phải
-xác nhận rằng đường import của bản cũ đã dùng config. Mục 2.2 `overview` vẫn còn
-phải hoàn thiện trước khi bắt đầu Phase 3.
+xác nhận rằng đường import của bản cũ đã dùng config. Mục 2.2 `overview` được bổ sung ở Alpha.21.8 bên dưới.
+Phase 3 vẫn chờ toàn bộ Phase 2 merge và test xanh.
 
 ## 1. Mục 2.1 — đưa macro_correlation.py và session_breakout_lab.py về đúng
 convention cấu hình
@@ -272,3 +272,27 @@ CI Linux/Windows được ghi trong PR theo đúng commit.
 Benchmark offline dữ liệu tổng hợp, median 5 lần, Python 3.12: rolling 520 phiên
 nhanh hơn 1.35–1.47x; 2.000 phiên nhanh hơn 2.25–2.51x, output bằng nhau chính xác.
 Đây chỉ là phép tính rolling; chưa phải tăng tốc scanner hay đo RAM production.
+
+
+## 4. Alpha.21.8 — mục 2.2: bảng overview
+
+- Thêm `learning_cli.py overview` với 10 dòng: dataset/status, active learning,
+  drift, feedback, forward trial, learning efficacy, macro correlation,
+  model governance, paper repair và policy governance; hỗ trợ `--json`.
+- Gọi lại status reader/cache hiện có, chia sẻ một lần đọc feedback. Không chạy
+  lab, collect, train, repair hay promote. Constructor hiện có có thể khởi tạo
+  bảng còn thiếu; không cam kết DB read-only cưỡng chế.
+- Giữ trạng thái nguồn, lỗi từng dòng được cô lập (kể cả import lỗi); chỉ hiển thị
+  loại exception. Không tự đánh giá lại gate hoặc gắn stale bằng ngưỡng mới.
+- Thời điểm UTC lấy từ report/state đã lưu; không dùng thời điểm đọc policy
+  hoặc ngày bắt đầu trial làm thời điểm cập nhật. Dataset không có timestamp
+  cập nhật đáng tin cậy thì để trống. `reported` không phải kết luận health.
+- Giữ nguyên mọi lệnh status cũ và định dạng JSON của chúng. Không thay signal,
+  score/confluence, entry/exit, model, vốn hay logic nghiên cứu/holdout.
+- Phiên bản tiếp tục đọc duy nhất từ VERSION.txt. Không bắt đầu Phase 3.
+
+Kiểm định: 5 test mới kiểm tra đường CLI thật, parser cũ, cache dùng lại, timestamp,
+thiếu dữ liệu, lỗi riêng lẻ và không chạy research/publish. Local: 459 test Python
+(66 subtests), 7 test JavaScript pass; 110 file Python compile sạch, hai CLI khớp
+VERSION.txt. CI được cập nhật theo commit trong PR. Lệnh trả 0 nếu tạo được bảng; consumer JSON phải
+kiểm tra trạng thái từng dòng.
