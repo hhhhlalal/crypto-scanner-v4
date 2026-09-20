@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.10 — model dùng governance kernel, mục 3.1b Phase 3.**
+**Hiện tại: Alpha.21.11 — tách config thành package, mục 3.2 Phase 3.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -39,6 +39,11 @@ policy xanh. Giữ transaction và gate cũ; model không đạt gate vẫn tr�
 `promotion_blocked`. Hai migration nằm trong hai PR riêng. Xem
 [changelog Phase 3](CHANGELOG_V4_ALPHA21_PHASE3.md) và
 [đối chiếu hai luồng governance](docs/reviews/2026-09-20-governance-kernel.md).
+
+Mục 3.2 chia định nghĩa cấu hình thành `config/base.py`, `config/labs.py` và
+`config/governance.py`. `config/__init__.py` nạp môi trường, re-export toàn bộ
+tên cũ, tạo 38 singleton và validate theo thứ tự cũ. Mọi `from config import X`
+vẫn dùng như trước; không cần sửa caller hay `.env`.
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
@@ -80,7 +85,7 @@ Không cần mở port, port-forward, domain, VPS hay Cloudflare Tunnel.
 ```text
 crypto_scanner/
 ├── main.py
-├── config.py
+├── config/
 ├── notifier.py          # NtfyNotifier + webhook JSON tùy chọn
 ├── data_collector.py
 ├── sentiment_analyzer.py
