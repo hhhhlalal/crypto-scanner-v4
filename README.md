@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.9 — governance kernel và policy, mục 3.1a Phase 3.**
+**Hiện tại: Alpha.21.10 — model dùng governance kernel, mục 3.1b Phase 3.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -33,9 +33,10 @@ Dòng `status` tóm tắt dataset qua `LearningStore.status()`; lỗi ở một 
 `error` và loại exception, các dòng khác vẫn tiếp tục. Lệnh trả exit code 0 khi
 bảng được tạo, kể cả có dòng lỗi: script giám sát cần kiểm tra `rows[].status`.
 
-Mục 3.1a tách trình tự gate/validation/publication vào governance kernel và
-chuyển policy sang kernel; giữ transaction, gate và hành vi cũ. Model được
-chuyển ở PR riêng sau khi policy test xanh. Xem
+Mục 3.1a tách trình tự gate/validation/publication và chuyển policy sang kernel.
+Mục 3.1b chuyển model sang cùng kernel cho state/audit và rollback, sau khi CI
+policy xanh. Giữ transaction và gate cũ; model không đạt gate vẫn trả
+`promotion_blocked`. Hai migration nằm trong hai PR riêng. Xem
 [changelog Phase 3](CHANGELOG_V4_ALPHA21_PHASE3.md) và
 [đối chiếu hai luồng governance](docs/reviews/2026-09-20-governance-kernel.md).
 

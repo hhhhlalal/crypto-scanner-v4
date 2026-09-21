@@ -237,3 +237,74 @@ class GovernanceTests(unittest.TestCase):
         with self.store._connect() as conn:
             conn.execute("UPDATE paper_trades SET status='DATA_REPAIR_PENDING'")
         self.assertIn('candle_repair_pending',self.manager.health()['reasons'])
+
+    def _audit_rows(self):
+        with self.manager.registry.transaction() as conn:
+            return conn.execute('SELECT * FROM shadow_registry_events ORDER BY id').fetchall()
+
+    def _fail_audit_inserts(self):
+        with self.manager.registry.transaction() as conn:
+            conn.execute("""CREATE TRIGGER fail_test_audit BEFORE INSERT ON shadow_registry_events
+                BEGIN SELECT RAISE(ABORT,'audit insert failed'); END""")
+
+    def test_kernel_audit_failure_preserves_pointer_and_monitor_resume(self):
+        self.start()
+        self.heartbeat()
+        report = self.transition_report()
+        before, events = self.manager.registry.read(), self._audit_rows()
+        self._fail_audit_inserts()
+        with mock.patch.object(self.fixture.trial,'evaluate',return_value=report), \
+             mock.patch.object(self.manager.trainer,'_promotion_decision',return_value=(True,'ok')):
+            with self.assertRaisesRegex(sqlite3.IntegrityError,'audit insert failed'):
+                self.manager.tick()
+            self.assertEqual(self.manager.registry.read(),before)
+            self.assertEqual(self._audit_rows(),events)
+            # Trial ledger is a separate DB. Retry must reuse the existing window.
+            monitor = self.manager.trials['monitor']._trial()
+            self.assertIsNotNone(monitor)
+            with self.manager.registry.transaction() as conn:
+                conn.execute('DROP TRIGGER fail_test_audit')
+            self.assertEqual(self.manager.tick()['status'],'promoted_shadow')
+            resumed = self.manager.trials['monitor']._trial()
+            self.assertEqual(resumed['trial_id'],monitor['trial_id'])
+            self.assertEqual(resumed['started_at_ms'],monitor['started_at_ms'])
+
+    def test_kernel_rollback_audit_failure_keeps_active_and_previous(self):
+        self.start()
+        with self.manager.registry.transaction() as conn:
+            state = self.manager.registry.read_conn(conn)
+            self.manager.registry.write_conn(conn,
+                {**state,'previous':state['active'],'active':state['candidate']},'test_promotion')
+        before, events = self.manager.registry.read(), self._audit_rows()
+        self._fail_audit_inserts()
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'audit insert failed'):
+            self.manager.rollback('test')
+        self.assertEqual(self.manager.registry.read(),before)
+        self.assertEqual(self._audit_rows(),events)
+        self.assertEqual(self.manager.trials['challenger']._trial()['trial_id'],before['trial_id'])
+
+    def test_kernel_invalid_rollback_target_is_rejected_before_publication(self):
+        self.start()
+        state = self.manager.registry.read()
+        invalid = {**state,'previous':{'version':'invalid'}}
+        with self.manager.registry.transaction() as conn, \
+             mock.patch.object(self.manager.registry,'write_conn') as write:
+            with self.assertRaisesRegex(ValueError,'Invalid shadow bundle'):
+                self.manager._rollback(conn,invalid,'test')
+            write.assert_not_called()
+        self.assertEqual(self.manager.registry.read(),state)
+
+    def test_kernel_registry_seal_and_rollback_return_contract(self):
+        self.start()
+        before = self.manager.registry.read()
+        state = {**before,'previous':before['active'],'active':before['candidate']}
+        with self.manager.registry.transaction() as conn:
+            result = self.manager._rollback(conn,state,'test')
+        expected = {**state,'active':state['previous'],'previous':None,
+                    'phase':'rolled_back','last_reason':'test'}
+        self.assertEqual(result,expected)
+        saved = self.manager.registry.read()
+        self.assertEqual(saved,seal_report({**expected,'version':'shadow-registry-v1',
+                                           'updated_at_ms':int(self.fixture.clock)}))
+        audit = self._audit_rows()[-1]
+        self.assertEqual(json.loads(audit[3]),saved)
