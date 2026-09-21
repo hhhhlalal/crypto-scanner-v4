@@ -6,6 +6,8 @@ one download are a *current vintage description*, never historical tradable evid
 """
 from __future__ import annotations
 
+from learning.lab_lifecycle import annotate_report
+
 import asyncio
 import csv
 import hashlib
@@ -298,6 +300,7 @@ class MacroCorrelation:
             'config':asdict(self.config),
             'missing_assets':[a for a in self.config.assets if not any(k[0]==a for k in groups)],
             'exchange':self.exchange,'measurements':measurements}
+        report = annotate_report(self.store, 'macro_correlation', self.exchange, report)
         with self.store._connect() as conn:
             conn.execute('INSERT OR IGNORE INTO macro_correlation_runs VALUES (?,?,?,?)',
                          (run_id,cutoff,now,json.dumps(report,ensure_ascii=False,allow_nan=False)))
@@ -310,4 +313,5 @@ class MacroCorrelation:
         report = next((r for r in (json.loads(row[0]) for row in rows) if r.get('exchange')==self.exchange),
                       {'status':'no_report','shadow_only':True,'exchange':self.exchange})
         collection = self.store.get_metadata('macro_collection_latest')
-        return {**report,'collection':json.loads(collection) if collection else None}
+        return annotate_report(self.store, 'macro_correlation', self.exchange,
+            {**report,'collection':json.loads(collection) if collection else None})

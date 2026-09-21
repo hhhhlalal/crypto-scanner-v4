@@ -546,6 +546,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Thống kê dataset/model registry")
     overview = sub.add_parser("overview", help="Bảng tổng quan 10 status; không chạy research/worker")
     overview.add_argument("--json", action="store_true", help="Xuất các dòng tổng quan dạng JSON")
+    lifecycle = sub.add_parser("lab-lifecycle", help="Đọc/ghi quyết định review vòng đời lab; không chạy nghiên cứu")
+    from learning.lab_lifecycle import LABS, STATUSES
+    lifecycle.add_argument("--lab", choices=LABS, required=True)
+    lifecycle.add_argument("--scope", required=True, help="Dùng lifecycle.scope từ report tương ứng")
+    lifecycle.add_argument("--set-status", choices=STATUSES)
+    lifecycle.add_argument("--reason")
+    lifecycle.add_argument("--evidence-ref", action="append", default=[])
+    lifecycle.add_argument("--expected-revision", type=int)
     return parser
 
 
@@ -579,7 +587,19 @@ def main() -> None:
     if args.command in {"collect", "collect-funding"} and args.top_liquid is not None and args.top_liquid < 0:
         parser.error("--top-liquid phải >= 0")
     store = LearningStore(LEARNING.database_path)
-    if args.command == 'overview':
+    if args.command == 'lab-lifecycle':
+        from learning.lab_lifecycle import lifecycle_status, record_decision
+        try:
+            if args.set_status:
+                report = record_decision(store, args.lab, args.scope, args.set_status,
+                    reason=args.reason, evidence_refs=args.evidence_ref,
+                    expected_revision=args.expected_revision)
+            else:
+                report = lifecycle_status(store, args.lab, args.scope)
+        except (ValueError, TypeError) as error:
+            parser.error(str(error))
+        _print(report)
+    elif args.command == 'overview':
         from learning.overview import collect_overview, render_overview
         rows = collect_overview(store)
         if args.json:

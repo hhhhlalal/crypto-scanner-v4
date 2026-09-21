@@ -7,6 +7,8 @@ trade plan, ranking, paper allocation, or exchange state.
 
 from __future__ import annotations
 
+from learning.lab_lifecycle import annotate_report
+
 import json
 import math
 import time
@@ -519,7 +521,7 @@ class RegimeAwareEvaluator:
         return self._persist(report)
 
     def _persist(self, report: Dict[str, Any]) -> Dict[str, Any]:
-        safe = _json_safe(report)
+        safe = _json_safe(annotate_report(self.store, "regime_evaluation", str(getattr(self.learning, "strategy_version", "unknown")), report))
         requested_source = str(safe.get("requested_source") or "all")
         key = (
             self.metadata_key
@@ -549,4 +551,4 @@ def load_latest_regime_evaluation(
         decoded = json.loads(raw)
     except (TypeError, json.JSONDecodeError):
         return None
-    return decoded if isinstance(decoded, dict) else None
+    return annotate_report(store, "regime_evaluation", strategy_version, decoded) if isinstance(decoded, dict) else None
