@@ -1,6 +1,8 @@
 """Bounded daily execution research, separate from the paper ledger."""
 from __future__ import annotations
 
+from learning.lab_lifecycle import annotate_report
+
 import json
 import time
 from dataclasses import asdict, replace
@@ -64,6 +66,7 @@ class ExecutionLab:
                 matched_terminal_plans=len(pairs),
                 stress_delta_utility_r=(sum(b["utility_r"] - a["utility_r"] for a, b in pairs) / len(pairs)
                                         if pairs else None))
+        report = annotate_report(self.store, "execution", self.learning.strategy_version, report)
         self.store.set_metadata(f"execution_lab_latest:{self.learning.strategy_version}",
                                 json.dumps(report, sort_keys=True, allow_nan=False))
         return report
@@ -75,4 +78,4 @@ def load_latest_execution_lab(store, strategy_version):
         report = json.loads(raw) if raw else None
     except (TypeError, ValueError):
         return None
-    return report if isinstance(report, dict) else None
+    return annotate_report(store, "execution", strategy_version, report) if isinstance(report, dict) else None

@@ -16,6 +16,7 @@ from learning.economic_learning import EconomicSetupTrainer
 from learning.forward_trial import ForwardTrial, _sealed, _report_matches
 from learning.model_bundles import ModelRegistry, active_paths, freeze_bundle, validate_bundle
 from learning.policy_registry import encode
+from learning.governance_kernel import restore_target
 from live_prices import PriceStore, price_snapshot, contract_id, ACTIVE
 
 
@@ -137,10 +138,13 @@ class ModelGovernance:
         previous = state.get('previous')
         if not previous:
             raise ValueError('No previous model bundle available')
-        validate_bundle(previous)
-        state = {**state,'active':previous,'previous':None,'phase':'rolled_back','last_reason':reason}
-        self.registry.write_conn(conn,state,reason)
-        return state
+        def publish(target):
+            updated = {**state,'active':target,'previous':None,'phase':'rolled_back','last_reason':reason}
+            self.registry.write_conn(conn,updated,reason)
+            # Preserve the original return contract (unsealed local state).
+            return updated
+
+        return restore_target(previous, validate=validate_bundle, publish=publish)
 
     def rollback(self, reason):
         if not str(reason).strip():

@@ -114,7 +114,10 @@ class TrainingDashboardServiceTests(unittest.TestCase):
             json.dumps(report),
         )
         actual = self.service.learning_summary(force=True)["regime_evaluation"]
-        self.assertEqual(actual, report)
+        self.assertEqual({key: value for key, value in actual.items() if key != "lifecycle"}, report)
+        self.assertEqual(actual["lifecycle"]["status"], "active")
+        self.assertEqual(actual["lifecycle"]["scope"], LEARNING.strategy_version)
+        self.assertEqual(actual["lifecycle"]["revision"], 0)
         self.assertNotIn("terminal_outcomes", actual)
 
     def test_snapshot_separates_waiting_and_open_with_account_pnl(self):
