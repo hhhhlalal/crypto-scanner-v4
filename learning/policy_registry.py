@@ -6,6 +6,7 @@ from dataclasses import asdict
 from typing import Any
 
 from learning.execution_replay import ENGINE_VERSION, ExecutionScenario, fingerprint, policy_snapshot
+from learning.governance_kernel import publish_with_audit, restore_target
 
 
 def encode(value):
@@ -106,15 +107,17 @@ class PolicyRegistry:
             return state
 
     def change(self, conn, state, phase, champion, challenger, previous, now, kind, reason):
-        conn.execute("""UPDATE shadow_policy_state SET phase=?, champion_id=?, challenger_id=?,
-            previous_id=?, epoch=epoch+1, phase_started_at_ms=?, updated_at_ms=?
-            WHERE strategy=? AND epoch=?""",
-            (phase, champion, challenger, previous, now, now, self.strategy, state["epoch"]))
-        updated = self.state(conn)
-        self.event(conn, updated, kind, now, {"reason": reason, "before": state,
-                                            "after_champion_id": champion,
-                                            "after_challenger_id": challenger})
-        return updated
+        def write_state():
+            conn.execute("""UPDATE shadow_policy_state SET phase=?, champion_id=?, challenger_id=?,
+                previous_id=?, epoch=epoch+1, phase_started_at_ms=?, updated_at_ms=?
+                WHERE strategy=? AND epoch=?""",
+                (phase, champion, challenger, previous, now, now, self.strategy, state["epoch"]))
+            return self.state(conn)
+
+        return publish_with_audit(write_state=write_state,
+            append_event=lambda updated: self.event(conn, updated, kind, now,
+                {"reason": reason, "before": state, "after_champion_id": champion,
+                 "after_challenger_id": challenger}))
 
     def register(self, name, policy, now):
         with self.store._connect() as conn:
@@ -140,6 +143,10 @@ class PolicyRegistry:
             raise ValueError("No rollback target")
         # Verify the target exists before moving the pointer. Its frozen
         # artifact remains available even after a process restart.
-        if not conn.execute("SELECT 1 FROM shadow_policies WHERE policy_id=?", (champion,)).fetchone():
-            raise ValueError("Missing rollback artifact")
-        return self.change(conn, state, "idle", champion, None, None, now, "rollback", reason)
+        def validate(target):
+            if not conn.execute("SELECT 1 FROM shadow_policies WHERE policy_id=?", (target,)).fetchone():
+                raise ValueError("Missing rollback artifact")
+
+        return restore_target(champion, validate=validate,
+            publish=lambda target: self.change(conn, state, "idle", target, None, None,
+                                               now, "rollback", reason))

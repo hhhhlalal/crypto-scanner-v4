@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.8 — bảng tổng quan status, mục 2.2 Phase 2.**
+**Hiện tại: Alpha.21.9 — governance kernel và policy, mục 3.1a Phase 3.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -32,6 +32,12 @@ Trạng thái được giữ theo nguồn; không tự gắn `stale` bằng mộ
 Dòng `status` tóm tắt dataset qua `LearningStore.status()`; lỗi ở một dòng hiện
 `error` và loại exception, các dòng khác vẫn tiếp tục. Lệnh trả exit code 0 khi
 bảng được tạo, kể cả có dòng lỗi: script giám sát cần kiểm tra `rows[].status`.
+
+Mục 3.1a tách trình tự gate/validation/publication vào governance kernel và
+chuyển policy sang kernel; giữ transaction, gate và hành vi cũ. Model được
+chuyển ở PR riêng sau khi policy test xanh. Xem
+[changelog Phase 3](CHANGELOG_V4_ALPHA21_PHASE3.md) và
+[đối chiếu hai luồng governance](docs/reviews/2026-09-20-governance-kernel.md).
 
 Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt động:
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
