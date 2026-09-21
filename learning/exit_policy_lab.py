@@ -7,6 +7,8 @@ Không có code trong module này sửa policy live hoặc gửi lệnh tới s�
 
 from __future__ import annotations
 
+from learning.lab_lifecycle import annotate_report
+
 import json
 import math
 import time
@@ -160,7 +162,7 @@ class ExitPolicyLab:
         return f"exit_policy_lab_latest:{strategy}"
 
     def _persist(self, report: Dict[str, Any]) -> Dict[str, Any]:
-        safe = _json_safe(report)
+        safe = _json_safe(annotate_report(self.store, "exit_policy", self.learning_config.strategy_version, report))
         self.store.set_metadata(
             self.metadata_key,
             json.dumps(safe, ensure_ascii=False, sort_keys=True, allow_nan=False),
@@ -487,4 +489,4 @@ def load_latest_exit_policy_lab(
         value = json.loads(raw)
     except (TypeError, json.JSONDecodeError):
         return None
-    return value if isinstance(value, dict) else None
+    return annotate_report(store, "exit_policy", strategy_version, value) if isinstance(value, dict) else None

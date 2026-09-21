@@ -6,6 +6,8 @@ holdout report are durable, so rerunning cannot quietly test a second winner.
 """
 from __future__ import annotations
 
+from learning.lab_lifecycle import annotate_report
+
 import json
 import math
 import time
@@ -308,10 +310,11 @@ class SessionBreakoutLab:
 
     def latest(self):
         raw = self.store.get_metadata('session_breakout_latest:'+self.key)
-        return json.loads(raw) if raw else {'status':'no_report','advisory_only':True}
+        return annotate_report(self.store, 'session_breakout', self.key,
+            json.loads(raw) if raw else {'status':'no_report','advisory_only':True})
 
     def _persist(self, report):
-        result = _json_safe(report)
+        result = _json_safe(annotate_report(self.store, 'session_breakout', self.key, report))
         self.store.set_metadata('session_breakout_latest:'+self.key,json.dumps(result,ensure_ascii=False,allow_nan=False))
         return result
 

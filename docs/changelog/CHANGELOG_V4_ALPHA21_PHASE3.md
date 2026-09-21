@@ -1,6 +1,6 @@
 # Alpha.21 — Phase 3: incremental governance refactor
 
-Current version: `4.0.0-alpha.21.12-changelog-history`.
+Current version: `4.0.0-alpha.21.13-lab-lifecycle`.
 This is the single changelog for Phase 3; later steps append here.
 Phase 1 and Phase 2 merged before this work (PR #26 CI successful).
 
@@ -99,3 +99,31 @@ changelog list are not reconstructed as part of this step. Validation recorded
 in PR: source hash preservation, V3 content preservation and links. Local: 481
 Python tests + 66 subtests, 7 JavaScript tests pass; 116 Python files compile
 cleanly, both CLI versions match VERSION.txt. Lab lifecycle (3.4) is separate.
+
+
+## 3.4 — explicit lab lifecycle and review receipts
+
+- Define active/rejected/retired in [LAB_LIFECYCLE](../LAB_LIFECYCLE.md).
+  Rejected requires three properly separated, pre-registered holdout cycles with
+  negative CI upper bounds after gates; data starvation is a retirement review,
+  not statistical rejection. Review after 90 days, no automatic expiry.
+- Add lifecycle.status/scope/revision metadata to entry/exit/execution/regime,
+  session-breakout and macro-correlation reports. Keep original status/verdict,
+  schema shape, measurements and cached/frozen report JSON unchanged on reads.
+- CLI lab-lifecycle reads or records operator decisions with reason/references
+  and expected revision. State and per-revision receipt share one transaction;
+  stale writers and reactivation of closed studies are rejected.
+- CLI validates references and state transitions, not CI correctness or evidence
+  independence. This is explicitly operator_review, not automated adjudication.
+- No module archived, no lab rejected/retired on the user's DB. No scheduler,
+  signal/score, policy/model, entry/exit, allocation or holdout changes. Existing
+  learning_metadata schema reused; receipts are application append-only, not
+  tamper-proof against direct DB edits. Write-only report sinks use default active.
+
+Verification: 493 Python tests + 66 subtests and 7 JavaScript tests pass;
+118 Python files compile cleanly, JS syntax/links/git diff --check pass, and
+both CLI versions match VERSION.txt. Twelve new lifecycle cases cover all six
+real report paths, legacy caches, CAS concurrency, failures in both transaction
+writes, invalid records/references and CLI. The existing dashboard exact-output
+test now requires old fields to remain identical and asserts the new annotation.
+CI status is recorded on the separate PR.

@@ -1,6 +1,6 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.12 — tổ chức changelog, mục 3.3 Phase 3.**
+**Hiện tại: Alpha.21.13 — vòng đời lab, mục 3.4 Phase 3.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
@@ -1208,3 +1208,10 @@ best/worst. Toàn bộ module là advisory-only: không lọc, rerank, đổi En
 cấp vốn hay đặt lệnh.
 
 Lịch sử phiên bản: [V3](V3_HISTORY.md) và [V4](docs/changelog/README.md).
+
+Vòng đời nghiên cứu: [LAB_LIFECYCLE](docs/LAB_LIFECYCLE.md). Sáu report lab có
+`lifecycle.status` (active/rejected/retired), tách biệt kết quả đánh giá `status`
+hiện có. Lệnh `learning_cli.py lab-lifecycle --lab ID --scope SCOPE` đọc nhãn;
+ghi quyết định cần lý do, tham chiếu review và revision hiện tại. Đây là review
+thủ công, không tự chứng minh CI, tắt scheduler hoặc mở lại holdout. Bản nâng cấp
+không reject/retire lab nào trên DB vận hành.
