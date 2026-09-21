@@ -307,7 +307,7 @@ không sửa assertion, thuật toán, chính sách hoặc dữ liệu vận hà
 
 Tiếp nối implementation người vận hành đã push; không áp lại bản cũ hoặc
 hạ version về Alpha.21.3. Review chi tiết và các việc để PR riêng tại
-[review upstream](docs/reviews/2026-09-19-upstream-review.md).
+[review upstream](../reviews/2026-09-19-upstream-review.md).
 
 ### Đổi gì
 
