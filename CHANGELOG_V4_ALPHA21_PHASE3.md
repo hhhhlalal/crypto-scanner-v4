@@ -1,6 +1,6 @@
 # Alpha.21 — Phase 3: incremental governance refactor
 
-Current version: `4.0.0-alpha.21.10-model-governance-kernel`.
+Current version: `4.0.0-alpha.21.11-config-package`.
 This is the single changelog for Phase 3; later steps append here.
 Phase 1 and Phase 2 merged before this work (PR #26 CI successful).
 
@@ -56,3 +56,29 @@ Validation: 474 Python tests and 66 subtests pass, including all existing model
 and policy cases; 7 JavaScript tests pass; 112 Python files compile cleanly.
 Both CLIs match VERSION.txt; JS syntax and git diff --check pass. CI results are
 recorded on the separate model PR. No work on 3.2–3.4 in this PR.
+
+
+## 3.2 — config package, public API preserved
+
+- Replace config.py with config/base.py, config/labs.py, config/governance.py
+  and config/__init__.py. Copy class bodies/constants/comments; do not retune.
+- Base holds exchange/universe/TA/consensus, scanner and operating settings.
+  Labs holds lab/evaluation/research settings. Governance holds policy,
+  economic model gate settings and forward trial settings.
+- Package init retains dotenv loading, all old imports (including the private
+  leverage parser), singleton construction and validation in original order.
+  Submodules contain definitions, not duplicate singleton instances.
+- PaperTracker.validate imports its two singleton dependencies from the package
+  at call time. Class import addresses remain config.ClassName for pickle
+  compatibility; submodule exports refer to those same class objects.
+- No existing from-config caller changed. New tests check all existing imports,
+  class/singleton/pickle identity, invalid environment startup and real CLI.
+
+Unchanged: environment names/defaults, validation rules, mutable default
+factories, trading/research/governance behavior, model artifacts and DB schema.
+Before/after comparison: 84 exports covering constants, class field/type
+signatures and 38 singleton values serialize identically (39,875 bytes).
+Validation: 481 Python tests + 66 subtests and 7 JavaScript tests pass; 116
+Python files compile cleanly. Both CLI versions match VERSION.txt; JS syntax
+and git diff --check pass. CI is tracked in the config PR. No changelog
+migration or lab lifecycle changes (3.3/3.4) are included here.
