@@ -1,13 +1,13 @@
 # Alpha.21 — Phase 3: incremental governance refactor
 
-Current version: `4.0.0-alpha.21.11-config-package`.
+Current version: `4.0.0-alpha.21.12-changelog-history`.
 This is the single changelog for Phase 3; later steps append here.
 Phase 1 and Phase 2 merged before this work (PR #26 CI successful).
 
 ## 3.1a — kernel plus policy migration
 
 - Compare all four governance/registry modules in
-  [the extraction review](docs/reviews/2026-09-20-governance-kernel.md).
+  [the extraction review](../reviews/2026-09-20-governance-kernel.md).
 - Add artifact-independent callbacks for gate/validation/publication order,
   transactional state-and-audit order, and rollback target validation.
 - Migrate only policy_governance.py and policy_registry.py. Transaction owners,
@@ -82,3 +82,20 @@ Validation: 481 Python tests + 66 subtests and 7 JavaScript tests pass; 116
 Python files compile cleanly. Both CLI versions match VERSION.txt; JS syntax
 and git diff --check pass. CI is tracked in the config PR. No changelog
 migration or lab lifecycle changes (3.3/3.4) are included here.
+
+
+## 3.3 — preserve and organize historical changelogs
+
+- Restore pre-deletion files from f521604ce0cacecf379ad9eb00e1df1c0765c108.
+- Combine the eight requested V3 changelogs in root V3_HISTORY.md with a table
+  of contents. Every original file's byte sequence is retained as one section.
+- Restore Alpha.1–20 and architecture audit byte-for-byte in docs/changelog/;
+  move the current Alpha.21 / Phase 2 / Phase 3 files there too.
+- Update README links and relative links in moved documents, add history index.
+
+No runtime/config/strategy/entry/exit/research behavior changed. VERSION.txt is
+still the only version source. Other deleted documents outside the requested
+changelog list are not reconstructed as part of this step. Validation recorded
+in PR: source hash preservation, V3 content preservation and links. Local: 481
+Python tests + 66 subtests, 7 JavaScript tests pass; 116 Python files compile
+cleanly, both CLI versions match VERSION.txt. Lab lifecycle (3.4) is separate.

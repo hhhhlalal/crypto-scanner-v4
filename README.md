@@ -1,11 +1,11 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.11 — tách config thành package, mục 3.2 Phase 3.**
+**Hiện tại: Alpha.21.12 — tổ chức changelog, mục 3.3 Phase 3.**
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file
 này cạnh `app_version.py` khi đóng gói/copy source. Xem
-[changelog Phase 1](CHANGELOG_V4_ALPHA21.md). PR confluence cần đối chiếu
+[changelog Phase 1](docs/changelog/CHANGELOG_V4_ALPHA21.md). PR confluence cần đối chiếu
 phân bố grade trên `bars` thực tế trước merge; ngưỡng vẫn là 0.65/0.58.
 Scanner health chạy độc lập trong `main.py`; xem [review bản push mới](docs/reviews/2026-09-19-upstream-review.md).
 Bật push bằng `NTFY_ENABLED=true` và topic đã cấu hình. Health mặc định cảnh báo sau
@@ -18,7 +18,7 @@ chỉ giữ import tương thích. Dùng duy nhất `.env.example` (đã hợp n
 Cấu hình lab/regime được lưu trước khi mở holdout; đổi `.env` không mở lại kết quả đã chốt.
 Selection cũ chưa hoàn tất nhưng thiếu snapshot sẽ báo `blocked_missing_config_snapshot`;
 không xóa bản ghi để thử lại trên cùng holdout. Chi tiết tại
-[changelog Phase 2](CHANGELOG_V4_ALPHA21_PHASE2.md) và
+[changelog Phase 2](docs/changelog/CHANGELOG_V4_ALPHA21_PHASE2.md) và
 [đánh giá cắt gọn](docs/reviews/2026-09-19-simplification.md).
 
 Xem nhanh 10 trạng thái bằng `python learning_cli.py overview`; thêm `--json`
@@ -37,7 +37,7 @@ Mục 3.1a tách trình tự gate/validation/publication và chuyển policy san
 Mục 3.1b chuyển model sang cùng kernel cho state/audit và rollback, sau khi CI
 policy xanh. Giữ transaction và gate cũ; model không đạt gate vẫn trả
 `promotion_blocked`. Hai migration nằm trong hai PR riêng. Xem
-[changelog Phase 3](CHANGELOG_V4_ALPHA21_PHASE3.md) và
+[changelog Phase 3](docs/changelog/CHANGELOG_V4_ALPHA21_PHASE3.md) và
 [đối chiếu hai luồng governance](docs/reviews/2026-09-20-governance-kernel.md).
 
 Mục 3.2 chia định nghĩa cấu hình thành `config/base.py`, `config/labs.py` và
@@ -49,11 +49,11 @@ Các chức năng quan sát thị trường của Alpha.20 tiếp tục hoạt �
 Panel nến live dùng DataCollector, có overlay entry/SL/TP và so sánh hệ thống với BTC.
 Macro correlation đo vàng/WTI/DXY ở chế độ shadow; ORB/Fibonacci được kiểm chứng
 offline với research/holdout riêng, không thay đổi tín hiệu hay entry production.
-Xem [hướng dẫn Alpha.20](CHANGELOG_V4_ALPHA20.md), gồm giới hạn nguồn macro,
+Xem [hướng dẫn Alpha.20](docs/changelog/CHANGELOG_V4_ALPHA20.md), gồm giới hạn nguồn macro,
 ý nghĩa benchmark và các lệnh chạy lab. Giá mark/PnL và quản lý model
-[Alpha.19](CHANGELOG_V4_ALPHA19.md) tiếp tục hoạt động.
+[Alpha.19](docs/changelog/CHANGELOG_V4_ALPHA19.md) tiếp tục hoạt động.
 Phục hồi nến/lệnh và thử nghiệm ablation Alpha.18 vẫn có trong
-[hướng dẫn Alpha.18](CHANGELOG_V4_ALPHA18.md).
+[hướng dẫn Alpha.18](docs/changelog/CHANGELOG_V4_ALPHA18.md).
 
 Hệ thống Python bất đồng bộ quét động các cặp USDT Futures đủ thanh khoản,
 ưu tiên **volume có hướng**, tìm **vùng hồi/retest** thay vì đuổi giá, đọc
@@ -1069,7 +1069,7 @@ LIQUIDITY_PERSISTENT_WALL_PRICE_ADJUSTMENT=true
 ```
 
 Chi tiết migration và giới hạn mô phỏng nằm trong
-`CHANGELOG_V4_ALPHA5.md`.
+`docs/changelog/CHANGELOG_V4_ALPHA5.md`.
 
 ### 11.10. Economic Setup Learning — shadow-only (alpha.6)
 
@@ -1099,7 +1099,7 @@ AUC, Brier, số setup ngoài mẫu, coverage, average utility-R và profit fact
 Alpha.6 cũng audit order book ngay sau khi nến đóng xác nhận entry. Snapshot
 này đo spread/depth và khả năng fill giả định tại thời điểm bot nhận biết,
 nhưng không hồi tố execution hay PnL của paper account. Xem chi tiết tại
-`CHANGELOG_V4_ALPHA6.md`.
+`docs/changelog/CHANGELOG_V4_ALPHA6.md`.
 
 ### 11.11. Entry Policy Lab — research-only (alpha.7)
 
@@ -1206,3 +1206,5 @@ có nhiều provenance sẽ bị từ chối thay vì bị gộp. Segment dướ
 outcome hoặc 10 fill chỉ có nhãn `descriptive_only` và không tham gia xếp hạng
 best/worst. Toàn bộ module là advisory-only: không lọc, rerank, đổi Entry/Exit,
 cấp vốn hay đặt lệnh.
+
+Lịch sử phiên bản: [V3](V3_HISTORY.md) và [V4](docs/changelog/README.md).
