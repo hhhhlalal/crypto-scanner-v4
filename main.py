@@ -38,6 +38,7 @@ from news_monitor import NewsMonitor
 from notifier import NtfyNotifier
 from scanner_core import ScannerCore
 from scanner_health import HealthDecision, ScannerHealthMonitor
+from ops.runtime import record_cycle
 from utils.logger import get_logger
 
 log = get_logger("main")
@@ -232,6 +233,7 @@ async def run_forever() -> None:
         )
         while not stop_event.is_set():
             cycle_started = time.monotonic()
+            record_cycle("scanning")
             cycle_ok = True
             try:
                 cycle = await scanner.run_cycle()
@@ -279,6 +281,7 @@ async def run_forever() -> None:
 
             if health_monitor is not None:
                 health_monitor.observe_cycle(cycle_ok=cycle_ok, decide=False)
+            record_cycle("waiting", cycle_ok)
 
             # Nhịp start-to-start: thời gian quét không còn bị cộng thêm vào
             # interval như trước. Giữ nghỉ tối thiểu 5s nếu một vòng bị quá hạn.

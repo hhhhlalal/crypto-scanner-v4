@@ -14,7 +14,8 @@ except ImportError:  # status/DB inspection vẫn chạy được trước khi c
     def load_dotenv(*_args, **_kwargs):
         return False
 
-load_dotenv()  # nạp file .env nếu có (không bắt buộc khi deploy bằng env thật)
+if os.getenv("SCANNER_SKIP_DOTENV") != "1":
+    load_dotenv()  # CLI cũ vẫn nạp .env; service dùng file tường minh.
 
 
 from .base import (

@@ -1,6 +1,9 @@
 # Crypto Scanner v4 — Training App Alpha
 
-**Hiện tại: Alpha.21.13 — vòng đời lab, mục 3.4 Phase 3.**
+**Hiện tại: Alpha.22.1 — bộ chạy dịch vụ Linux.**
+Triển khai Ubuntu x64/ARM64: [LINUX_DEPLOYMENT](docs/LINUX_DEPLOYMENT.md).
+Bộ cài không tự bật scanner; cần chuyển dữ liệu và cấu hình trước khi start.
+Changelog: [Alpha.22](docs/changelog/CHANGELOG_V4_ALPHA22.md).
 `VERSION.txt` là nguồn phiên bản duy nhất; `APP_VERSION` đọc file này khi ứng dụng
 khởi động. `python learning_cli.py --version` in đúng một dòng giống `VERSION.txt`.
 Khi bump release, chỉ sửa `VERSION.txt` và cập nhật changelog tương ứng; giữ file

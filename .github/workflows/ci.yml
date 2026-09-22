@@ -54,3 +54,26 @@ jobs:
 
       - name: Test dashboard price ordering and freshness
         run: node --test tests/test_dashboard_prices.js tests/test_market_charts.js
+
+  linux-deployment:
+    name: Linux deployment / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ubuntu prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv libgomp1
+      - name: Install service without starting scanner
+        run: sudo bash deploy/linux/install.sh "$GITHUB_WORKSPACE"
+      - name: Test production runner on Linux
+        working-directory: /opt/crypto-scanner/current
+        run: |
+          sudo runuser -u crypto-scanner -- /opt/crypto-scanner/current/.venv/bin/python -m unittest discover -s tests -p test_service_runtime.py -v
+      - name: Test real systemd crash recovery with offline fixture
+        run: sudo env SCANNER_DISPOSABLE_CI=yes bash deploy/linux/smoke-test.sh "$GITHUB_WORKSPACE"

@@ -1,0 +1,39 @@
+[Unit]
+Description=Crypto Scanner continuous paper scanner
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=crypto-scanner
+Group=crypto-scanner
+WorkingDirectory=/var/lib/crypto-scanner
+RuntimeDirectory=crypto-scanner
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/crypto-scanner/current/.venv/bin/python /opt/crypto-scanner/current/ops/service.py run
+Restart=on-failure
+RestartSec=15
+RestartPreventExitStatus=73
+TimeoutStopSec=120
+KillSignal=SIGTERM
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/crypto-scanner /run/crypto-scanner
+StandardOutput=journal
+StandardError=journal
+LogNamespace=crypto-scanner
+SyslogIdentifier=crypto-scanner
+CPUAccounting=true
+MemoryAccounting=true
+
+[Install]
+WantedBy=multi-user.target
