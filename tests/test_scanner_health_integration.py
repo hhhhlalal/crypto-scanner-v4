@@ -225,12 +225,16 @@ class HealthIntegrationTests(unittest.IsolatedAsyncioTestCase):
               patch('main._run_scanner_health_loop', side_effect=monitor_task),
               patch('main._print_version_banner'), patch('main._print_paper_dashboard'),
               patch('main._print_summary'),
+              patch('main.record_cycle') as progress,
               patch('main.asyncio.Event', return_value=stop),
               patch('main.asyncio.wait_for', side_effect=no_delay),
               patch.object(asyncio.get_running_loop(), 'add_signal_handler')):
             await main.run_forever()
         self.assertEqual(records, [{'cycle_ok': False, 'decide': False},
                                    {'cycle_ok': True, 'decide': False}])
+        self.assertEqual([call.args for call in progress.call_args_list],
+                         [('scanning',), ('waiting', False),
+                          ('scanning',), ('waiting', True)])
         self.assertEqual(ntfy.send_report.await_count, 2)
         ntfy.send_setup_updates.assert_not_awaited()
         self.assertIs(scanner.collector.health_monitor, self.monitor)
