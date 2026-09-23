@@ -56,10 +56,11 @@ class LearningStore:
         ``WinError 32``. Mọi caller của store dùng ``with _connect()`` nên
         đóng connection tại đây là nguồn sửa duy nhất và an toàn nhất.
         """
-        conn = sqlite3.connect(self.database_path, timeout=30)
+        conn = sqlite3.connect(self.database_path, timeout=60)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=60000")
         conn.execute("PRAGMA foreign_keys=ON")
         try:
             with conn:

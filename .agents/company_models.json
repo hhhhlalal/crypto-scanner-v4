@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "version": "1.0.0",
+  "description": "Multi-model configuration mapping for the AI Software Company roles.",
+  "antigravity_ide_runtime": {
+    "supported_mode": "session_model_inheritance",
+    "note": "Inside Antigravity IDE interactive session, all agent personas execute via the active session model selected by the user in the IDE UI (currently Gemini 3.8 Flash). Model overrides per subagent prompt are not natively split into separate API backends in the same session without external tool dispatch.",
+    "current_active_model": "Gemini 3.8 Flash (High)"
+  },
+  "external_api_orchestrator": {
+    "enabled": false,
+    "budget_usd_cap": 0.0,
+    "note": "External API dispatch is disabled by default to avoid unauthorized API charges. Enable only with explicit user budget approval.",
+    "role_model_mapping": {
+      "tech-lead": {
+        "preferred_model": "gemini-2.5-pro",
+        "fallback_model": "gemini-2.5-flash",
+        "provider": "google-genai",
+        "max_tokens": 8192,
+        "temperature": 0.2
+      },
+      "architect": {
+        "preferred_model": "gemini-2.5-pro",
+        "fallback_model": "gemini-2.5-flash",
+        "provider": "google-genai",
+        "max_tokens": 8192,
+        "temperature": 0.2
+      },
+      "engineer": {
+        "preferred_model": "gemini-2.5-flash",
+        "fallback_model": "gemini-2.5-pro",
+        "provider": "google-genai",
+        "max_tokens": 16384,
+        "temperature": 0.1
+      },
+      "reviewer-qa": {
+        "preferred_model": "gemini-2.5-pro",
+        "fallback_model": "gemini-2.5-flash",
+        "provider": "google-genai",
+        "max_tokens": 8192,
+        "temperature": 0.1
+      },
+      "knowledge-curator": {
+        "preferred_model": "gemini-2.5-flash",
+        "fallback_model": "gemini-2.5-flash",
+        "provider": "google-genai",
+        "max_tokens": 4096,
+        "temperature": 0.2
+      }
+    }
+  }
+}

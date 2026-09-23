@@ -33,8 +33,8 @@ def _bounded_int(request: web.Request, name: str, default: int) -> int:
 async def _error_middleware(request: web.Request, handler: Any) -> web.StreamResponse:
     try:
         return await handler(request)
-    except web.HTTPException as exc:
-        return exc
+    except web.HTTPException:
+        raise
     except ValueError as exc:
         return web.Response(status=400, text=str(exc), content_type="text/plain")
     except Exception:  # noqa: BLE001 - API boundary must hide internals

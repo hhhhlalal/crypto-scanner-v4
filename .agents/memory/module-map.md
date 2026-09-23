@@ -1,0 +1,34 @@
+---
+type: architecture
+created: 2026-09-24
+updated: 2026-09-24
+status: verified
+---
+
+# Crypto Scanner v4 — Authoritative Module Map
+
+This document defines the structural boundaries, ownership, and dependency graph of the codebase.
+
+## 1. Module Overview
+
+| Module Layer | Primary Files | Responsibility & Boundaries | Upstream / Downstream |
+|---|---|---|---|
+| **Data Ingestion** | `data_collector.py`, `market_data.py`, `live_prices.py` | Async market data collection via CCXT and REST endpoints; candle cutoff sanitization; rate limiting. | Downstream: TA Engine, Predictor Model, Paper Tracker |
+| **Technical Analysis** | `ta_engine.py`, `volume_profile.py`, `price_projection.py` | CPU-bound indicator calculation; 11-vote consensus across 4 families; POC / Value Area / HVN liquidity levels. | Upstream: Data Ingestion. Downstream: Scanner Core, Predictor Model |
+| **Liquidity & Derivatives** | `liquidity_engine.py`, `macro_correlation.py`, `market_correlation.py` | Order book depth clustering (bid/ask clusters, imbalance); taker volume ratio; macro asset tracking (shadow mode). | Upstream: Data Ingestion. Downstream: Predictor Model |
+| **News & Sentiment** | `sentiment_analyzer.py`, `news_monitor.py` | RSS catalyst parsing (free, keyless); Fear & Greed index; fast breaking news alerts. | Downstream: Scanner Core, Notifier |
+| **Scoring & Trade Plan** | `predictor_model.py`, `scalp_engine.py` | Multi-factor scoring; funding-aware R:R adjustment; retest entry zone generation; setup grading (Grade A / B). | Upstream: TA, Liquidity, Sentiment. Downstream: Notifier, Learning Store |
+| **Core Orchestration** | `scanner_core.py`, `main.py`, `scanner_health.py` | Scan cycle lifecycle; task pool dispatch; intrabar monitoring loop; health watchdog. | Orchestrates all modules |
+| **Paper Simulation** | `learning/trade_lifecycle.py`, `learning/paper_portfolio.py`, `learning/paper_trade_tracker.py` | Causal trade state machine (WAIT_ENTRY -> LIVE_TOUCH -> CONFIRMED -> OPEN -> TP/SL); 1% risk portfolio sizing; USDT ledger. | Upstream: Predictor Model. Downstream: Learning Store, Dashboard |
+| **Machine Learning** | `learning/trainer.py`, `learning/regime.py`, `learning/meta_label.py`, `learning/economic_learning.py` | Purged Walk-Forward Cross-Validation; LightGBM binary classifier; probability calibration; regime classification; holdout promotion gates. | Upstream: Learning Store. Downstream: Model Registry |
+| **Persistence Store** | `learning/store.py` | SQLite append-only storage (`bars`, `signal_samples`, `paper_trades`, `paper_portfolio_positions`); WAL mode + busy timeout. | Shared database foundation |
+| **User Presentation** | `notifier.py`, `training_app.py`, `app_dashboard/*` | Push notifications via ntfy; local aiohttp web dashboard (port 8765) with static responsive UI. | Upstream: Paper Portfolio, Learning Store |
+| **Autonomous Agent** | `agent_wave_tracker.py`, `agent_web_app.py`, `agent_web/*` | User-driven Wave Tracker Agent CLI & Web Dashboard: interactive coin input, fixed capital testing, Entry/SL/TP points, auto-execution, live PnL reporting, trade error post-mortem, and feedback learning. | Orchestrates ScannerCore, PaperPortfolio, FeedbackEngine |
+
+
+
+## 2. Invariant Architecture Constraints
+
+1. **Zero Lookahead Bias**: No features or signals may be computed using unclosed candles or future prices.
+2. **Database Single-Writer Protection**: All SQLite database access MUST pass through `LearningStore._connect()` with WAL mode and `PRAGMA busy_timeout=60000` to prevent locked transactions.
+3. **Fail-Isolation**: If sentiment, news, or a single coin fails during a scan cycle, the core scanner MUST NOT crash; failures must be isolated.

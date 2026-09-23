@@ -1,0 +1,450 @@
+/* ==========================================================================
+   WAVE TRACKER AGENT DASHBOARD — CLIENT SCRIPT
+   ========================================================================== */
+
+function showLoading(text) {
+  const overlay = document.getElementById("loadingOverlay");
+  const label = document.getElementById("loadingText");
+  if (label) label.textContent = text || "Đang xử lý dữ liệu...";
+  if (overlay) overlay.classList.add("active");
+}
+
+function hideLoading() {
+  const overlay = document.getElementById("loadingOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+function switchTab(tabId) {
+  document.querySelectorAll(".tab-pane").forEach(pane => pane.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach(btn => btn.classList.remove("active"));
+  
+  const targetPane = document.getElementById(tabId);
+  if (targetPane) targetPane.classList.add("active");
+
+  const matchingBtn = Array.from(document.querySelectorAll(".tab-btn")).find(btn => 
+    btn.getAttribute("onclick") && btn.getAttribute("onclick").includes(tabId)
+  );
+  if (matchingBtn) matchingBtn.classList.add("active");
+
+  if (tabId === "tabErrors") {
+    loadErrors();
+  } else if (tabId === "tabPositions") {
+    loadPnl();
+  }
+}
+
+function addSymbol(sym) {
+  const input = document.getElementById("symbolsInput");
+  const current = input.value.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
+  if (!current.includes(sym.toUpperCase())) {
+    current.push(sym.toUpperCase());
+    input.value = current.join(", ");
+  }
+}
+
+function setPreset(preset) {
+  const input = document.getElementById("symbolsInput");
+  if (input) input.value = preset;
+}
+
+function clearSymbols() {
+  const input = document.getElementById("symbolsInput");
+  if (input) input.value = "";
+}
+
+function setCapital(amount) {
+  const input = document.getElementById("capitalInput");
+  if (input) {
+    input.value = amount;
+    fetch("/api/capital", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital: amount })
+    }).then(res => res.json()).then(data => {
+      loadPnl();
+    }).catch(err => console.error(err));
+  }
+}
+
+async function loadStatus() {
+  try {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    if (data.version) {
+      document.getElementById("appVersion").textContent = `v${data.version}`;
+    }
+    if (data.capital && !document.getElementById("capitalInput").value) {
+      document.getElementById("capitalInput").value = data.capital;
+    }
+  } catch (err) {
+    console.warn("Không kết nối được server status:", err);
+  }
+}
+
+async function loadPnl() {
+  try {
+    const res = await fetch("/api/pnl");
+    const data = await res.json();
+    if (data.status === "success") {
+      updateKpis(data.portfolio);
+      renderBoard(data.board);
+    }
+  } catch (err) {
+    console.error("Lỗi tải PnL:", err);
+  }
+}
+
+function updateKpis(p) {
+  if (!p) return;
+  const equity = p.equity_usdt || p.realized_balance_usdt || 100.0;
+  const balance = p.realized_balance_usdt || 100.0;
+  const realized = p.realized_pnl_usdt || 0.0;
+  const returnPct = p.return_pct || 0.0;
+  const unrealized = p.unrealized_pnl_usdt || 0.0;
+  const margin = p.margin_in_use_usdt || 0.0;
+  const winRate = p.win_rate_pct || 0.0;
+  const wins = p.winning_trades || 0;
+  const losses = p.losing_trades || 0;
+  const total = p.closed_trades || (wins + losses);
+  const dd = p.drawdown_pct || 0.0;
+
+  document.getElementById("kpiEquity").textContent = `${equity.toFixed(2)} USDT`;
+  document.getElementById("kpiBalance").textContent = `Số dư ví: ${balance.toFixed(2)} USDT`;
+
+  const realEl = document.getElementById("kpiRealized");
+  realEl.textContent = `${realized >= 0 ? "+" : ""}${realized.toFixed(2)} USDT`;
+  realEl.className = `kpi-value ${realized >= 0 ? "val-green" : "val-red"}`;
+  document.getElementById("kpiReturn").textContent = `Tỷ suất lợi nhuận: ${returnPct >= 0 ? "+" : ""}${returnPct.toFixed(2)}%`;
+
+  const unEl = document.getElementById("kpiUnrealized");
+  unEl.textContent = `${unrealized >= 0 ? "+" : ""}${unrealized.toFixed(2)} USDT`;
+  unEl.className = `kpi-value ${unrealized >= 0 ? "val-green" : "val-red"}`;
+  document.getElementById("kpiMargin").textContent = `Ký quỹ đang dùng: ${margin.toFixed(2)} USDT`;
+
+  document.getElementById("kpiWinRate").textContent = `${winRate.toFixed(1)}%`;
+  document.getElementById("kpiWinLoss").textContent = `Thắng: ${wins} | Thua: ${losses} | Tổng: ${total}`;
+
+  document.getElementById("kpiDrawdown").textContent = `-${Math.abs(dd).toFixed(2)}%`;
+}
+
+function renderBoard(board) {
+  const posTbody = document.getElementById("openPositionsTbody");
+  const waitTbody = document.getElementById("waitingOrdersTbody");
+
+  // Open Positions
+  const longs = (board && board.long_positions) || [];
+  const shorts = (board && board.short_positions) || [];
+  const allPos = [...longs, ...shorts];
+
+  if (!allPos.length) {
+    posTbody.innerHTML = `<tr><td colspan="8" class="empty-box">Chưa có vị thế nào đang mở. Bấm "Tự Động Vào Lệnh Paper" để kiểm tra.</td></tr>`;
+  } else {
+    posTbody.innerHTML = allPos.map(pos => {
+      const isLong = (pos.side || "").toUpperCase() === "LONG";
+      const pnlPct = pos.pnl_pct || 0.0;
+      const pnlUsdt = pos.pnl_usdt || 0.0;
+      const pnlClass = pnlPct >= 0 ? "val-green" : "val-red";
+      return `
+        <tr>
+          <td><strong>${pos.symbol}</strong></td>
+          <td><span class="badge ${isLong ? "badge-long" : "badge-short"}">${pos.side}</span></td>
+          <td>${pos.actual_entry_price || pos.entry_price || "—"}</td>
+          <td>${pos.mark_price || "—"}</td>
+          <td class="${pnlClass}">${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%</td>
+          <td class="${pnlClass}">${pnlUsdt >= 0 ? "+" : ""}${pnlUsdt.toFixed(2)} USDT</td>
+          <td>${pos.stop_loss || "—"}</td>
+          <td>${pos.take_profit_1 || "—"}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+
+  // Waiting setups
+  const waiting = (board && board.waiting) || [];
+  if (!waiting.length) {
+    waitTbody.innerHTML = `<tr><td colspan="7" class="empty-box">Không có lệnh nào đang chờ retest.</td></tr>`;
+  } else {
+    waitTbody.innerHTML = waiting.map(item => {
+      const isLong = (item.side || "").toUpperCase() === "LONG";
+      return `
+        <tr>
+          <td><strong>${item.symbol}</strong></td>
+          <td><span class="badge ${isLong ? "badge-long" : "badge-short"}">${item.side}</span></td>
+          <td><span class="badge badge-neutral">${item.status}</span></td>
+          <td>${item.entry_low} — ${item.entry_high}</td>
+          <td>${item.mark_price || "—"}</td>
+          <td>${item.distance_pct != null ? item.distance_pct.toFixed(2) + "%" : "—"}</td>
+          <td>${item.remaining_bars != null ? item.remaining_bars + " nến" : "—"}</td>
+        </tr>
+      `;
+    }).join("");
+  }
+}
+
+async function triggerScan() {
+  const symbolsInput = document.getElementById("symbolsInput").value;
+  const capital = parseFloat(document.getElementById("capitalInput").value) || 100.0;
+
+  showLoading("🌊 Đang theo dõi sóng & tính toán điểm Vào / SL / TP...");
+  try {
+    const res = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: symbolsInput, capital: capital })
+    });
+    const data = await res.json();
+    hideLoading();
+
+    if (data.status === "success") {
+      renderSetups(data.results, data.capital);
+      switchTab("tabSetups");
+      loadPnl();
+    } else {
+      alert("Lỗi khi quét sóng: " + (data.message || "Unknown error"));
+    }
+  } catch (err) {
+    hideLoading();
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+function renderSetups(results, capital) {
+  const container = document.getElementById("setupsContainer");
+  if (!results || !results.length) {
+    container.innerHTML = `<div class="empty-box">Không có kết quả phân tích sóng.</div>`;
+    return;
+  }
+
+  container.innerHTML = results.map(r => {
+    const sym = r.symbol;
+    const price = r.current_price || 0.0;
+    const wave = r.wave_signal || "TÍCH LŨY / CHƯA RÕ SÓNG";
+    const shortS = (r.short_term_score || 50).toFixed(1);
+    const medS = (r.medium_term_score || 50).toFixed(1);
+    const conf = ((r.confluence_ratio || 0) * 100).toFixed(0);
+
+    if (!r.has_setup) {
+      return `
+        <div class="setup-card neutral">
+          <div class="card-header-row">
+            <div>
+              <div class="coin-title">${sym}</div>
+              <div class="coin-price">${price.toLocaleString()} USDT</div>
+            </div>
+            <span class="badge badge-neutral">CHỜ SÓNG</span>
+          </div>
+          <div class="wave-info-box">
+            <div>🌊 <strong>Tín hiệu:</strong> ${wave}</div>
+            <div style="margin-top:4px;">📊 <strong>Ngắn hạn:</strong> ${shortS}/100 | <strong>Trung hạn:</strong> ${medS}/100 | <strong>Đồng thuận:</strong> ${conf}%</div>
+          </div>
+          <div style="color: var(--text-dim); font-size: 13px; text-align: center; padding: 12px 0;">
+            ⏳ Chưa đủ điều kiện retest an toàn. Hệ thống tiếp tục quan sát nến đóng.
+          </div>
+        </div>
+      `;
+    }
+
+    const side = r.side;
+    const isLong = side === "LONG";
+    const entry = r.entry;
+    const entryLow = r.entry_low;
+    const entryHigh = r.entry_high;
+    const sl = r.stop_loss;
+    const tp1 = r.take_profit_1;
+    const tp2 = r.take_profit_2;
+    const rr1 = (r.risk_reward_1 || 0).toFixed(2);
+    const rr2 = r.risk_reward_2 ? r.risk_reward_2.toFixed(2) : null;
+    const adjRr1 = r.funding_adjusted_rr1 ? r.funding_adjusted_rr1.toFixed(2) : null;
+    const grade = r.grade || "B";
+    const score = (r.score || 0).toFixed(1);
+    const sizing = r.sizing || {};
+
+    const slDist = entry ? (Math.abs(entry - sl) / entry * 100).toFixed(2) : "0.00";
+    const tp1Dist = entry ? (Math.abs(tp1 - entry) / entry * 100).toFixed(2) : "0.00";
+    const tp2Dist = (entry && tp2) ? (Math.abs(tp2 - entry) / entry * 100).toFixed(2) : "0.00";
+
+    return `
+      <div class="setup-card ${isLong ? "long" : "short"}">
+        <div class="card-header-row">
+          <div>
+            <div class="coin-title">${sym}</div>
+            <div class="coin-price">${price.toLocaleString()} USDT</div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <span class="badge badge-grade">HẠNG ${grade} · ${score}đ</span>
+            <span class="badge ${isLong ? "badge-long" : "badge-short"}">${isLong ? "🟢 LONG" : "🔴 SHORT"}</span>
+          </div>
+        </div>
+
+        <div class="wave-info-box">
+          <div>🌊 <strong>Sóng:</strong> ${wave}</div>
+          <div style="margin-top:4px;">📊 <strong>Ngắn hạn:</strong> ${shortS}/100 | <strong>Trung hạn:</strong> ${medS}/100 | <strong>Đồng thuận:</strong> ${conf}%</div>
+        </div>
+
+        <div class="levels-grid">
+          <div class="level-item" style="grid-column: span 2;">
+            <div class="label">📍 VÙNG VÀO LỆNH (RETEST ZONE)</div>
+            <div class="value" style="color: var(--accent-cyan);">${entryLow} — ${entryHigh} (Điểm chuẩn: ${entry})</div>
+          </div>
+          <div class="level-item">
+            <div class="label">🛑 CẮT LỖ (SL) -${slDist}%</div>
+            <div class="value val-red">${sl} <small style="font-size:10px; color:var(--text-dim);">[${(r.sl_basis || "ATR").toUpperCase()}]</small></div>
+          </div>
+          <div class="level-item">
+            <div class="label">🎯 CHỐT LỜI 1 (TP1) +${tp1Dist}%</div>
+            <div class="value val-green">${tp1} <small style="font-size:10px; color:var(--text-dim);">[R:R 1:${rr1}]</small></div>
+          </div>
+          ${tp2 ? `
+          <div class="level-item" style="grid-column: span 2;">
+            <div class="label">🎯 CHỐT LỜI 2 (TP2) +${tp2Dist}% ${adjRr1 ? `· R:R Funding: 1:${adjRr1}` : ""}</div>
+            <div class="value val-green">${tp2} <small style="font-size:10px; color:var(--text-dim);">[R:R 1:${rr2}]</small></div>
+          </div>` : ""}
+        </div>
+
+        ${sizing && sizing.notional_usdt ? `
+        <div class="sizing-box">
+          <div style="font-weight:600; color:var(--text-muted); margin-bottom:6px;">📦 ĐỊNH CỠ VỊ THẾ VỐN ${capital} USDT (RỦI RO 1% = ${sizing.risk_usdt} USDT):</div>
+          <div class="sizing-row">
+            <span>Khối lượng Notional:</span>
+            <span style="color:var(--text-main); font-weight:600;">${sizing.notional_usdt} USDT (${sizing.quantity} ${sym.split('/')[0]})</span>
+          </div>
+          <div class="sizing-row">
+            <span>Đòn bẩy / Ký quỹ Margin:</span>
+            <span style="color:var(--accent-cyan); font-weight:600;">${sizing.recommended_leverage}x / ${sizing.margin_required_usdt} USDT</span>
+          </div>
+        </div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+async function triggerTrade() {
+  const symbolsInput = document.getElementById("symbolsInput").value;
+  const capital = parseFloat(document.getElementById("capitalInput").value) || 100.0;
+
+  showLoading("⚡ Đang quét sóng & kiểm tra điều kiện vào lệnh Paper tự động...");
+  try {
+    const res = await fetch("/api/trade", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: symbolsInput, capital: capital })
+    });
+    const data = await res.json();
+    hideLoading();
+
+    if (data.status === "success") {
+      renderSetups(data.wave_results, data.capital);
+      updateKpis(data.portfolio);
+      renderBoard(data.board);
+      switchTab("tabPositions");
+    } else {
+      alert("Lỗi khi vào lệnh: " + (data.message || "Unknown error"));
+    }
+  } catch (err) {
+    hideLoading();
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+async function loadErrors() {
+  const container = document.getElementById("errorsContainer");
+  container.innerHTML = `<div class="empty-box">Đang tải lịch sử phân tích lỗi lệnh...</div>`;
+
+  try {
+    const res = await fetch("/api/errors?limit=15");
+    const data = await res.json();
+
+    if (!data.trades || !data.trades.length) {
+      container.innerHTML = `<div class="empty-box">Chưa có lệnh nào đã đóng trong lịch sử để phân tích lỗi.</div>`;
+      return;
+    }
+
+    container.innerHTML = data.trades.map(t => {
+      const isWin = t.verdict && t.verdict.includes("THẮNG");
+      const isLoss = t.verdict && t.verdict.includes("THUA");
+      const netR = t.net_r || 0.0;
+      const netClass = netR >= 0 ? "val-green" : "val-red";
+      const entryStr = t.entry != null ? Number(t.entry).toLocaleString() : "N/A";
+      const exitStr = t.exit != null ? Number(t.exit).toLocaleString() : "N/A";
+
+      return `
+        <div class="error-card">
+          <div class="error-header">
+            <div>
+              <strong style="font-size:16px;">${t.symbol}</strong> 
+              <span class="badge ${t.side === "LONG" ? "badge-long" : "badge-short"}">${t.side}</span>
+              <span style="margin-left:8px; font-size:12px; color:var(--text-dim); font-family:var(--font-mono);">Trạng thái: ${t.status}</span>
+            </div>
+            <div style="font-size:14px; font-weight:700;">${t.verdict}</div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:16px; font-family:var(--font-mono); font-size:13px; margin-bottom:12px; background:rgba(0,0,0,0.2); padding:10px 14px; border-radius:8px;">
+            <div>Entry: <strong>${entryStr}</strong></div>
+            <div>Exit: <strong>${exitStr}</strong></div>
+            <div>Net R: <strong class="${netClass}">${netR >= 0 ? "+" : ""}${netR.toFixed(2)}R</strong></div>
+            <div>Drawdown tối đa (MAE): <strong class="val-red">${t.mae_pct}%</strong></div>
+            <div>Lãi tối đa từng đạt (MFE): <strong class="val-green">${t.mfe_pct}%</strong></div>
+            <div>Thời gian giữ: <strong>${t.holding_bars} nến</strong></div>
+          </div>
+
+          <div class="diagnosis-box">
+            <strong>💡 Nhận xét nguyên nhân:</strong> ${t.diagnosis}
+          </div>
+
+          <div class="recommend-box">
+            <strong>🎯 Khuyến nghị cải thiện:</strong> ${t.recommendation}
+          </div>
+        </div>
+      `;
+    }).join("");
+  } catch (err) {
+    container.innerHTML = `<div class="empty-box" style="color:var(--accent-red)">Lỗi khi tải phân tích: ${err}</div>`;
+  }
+}
+
+async function triggerLearn() {
+  showLoading("🧠 Đang gán nhãn thực tế & cập nhật trọng số mô hình...");
+  try {
+    const res = await fetch("/api/learn", { method: "POST" });
+    const data = await res.json();
+    hideLoading();
+
+    const output = document.getElementById("learnOutput");
+    if (data.status === "success" && data.learning) {
+      const resData = data.learning.resolution || {};
+      const maint = data.learning.maintenance || {};
+      const job = maint.job || {};
+      const jobRes = job.result || {};
+
+      output.className = "";
+      output.style.textAlign = "left";
+      output.style.padding = "16px";
+      output.style.background = "rgba(0,0,0,0.25)";
+      output.style.borderRadius = "8px";
+      output.style.fontFamily = "var(--font-mono)";
+      output.style.fontSize = "13px";
+
+      output.innerHTML = `
+        <div style="color:var(--accent-cyan); font-weight:700; margin-bottom:8px;">✅ HOÀN TẤT CHU KỲ HỌC TẬP TỰ THÍCH ỨNG:</div>
+        <div>- Nhãn mới được phân giải (New Labels): <strong>${resData.new_labels || 0}</strong></div>
+        <div>- Mẫu kiểm tra (Inspected): <strong>${resData.inspected || 0}</strong> (Shadow rejected: ${resData.rejected_inspected || 0})</div>
+        <div>- Quarantined: <strong>${resData.quarantined || 0}</strong></div>
+        <div>- Shadow Model Governance: <strong>${jobRes.status || "idle"}</strong> (Promoted: ${jobRes.promoted || false})</div>
+        ${jobRes.decision_reason ? `<div>- Lý do đánh giá: <em>${jobRes.decision_reason}</em></div>` : ""}
+        <div style="margin-top:10px; color:var(--accent-green);">🎉 Kho tri thức đã cập nhật. Hệ thống sẽ áp dụng bài học này vào các chu kỳ quét kế tiếp!</div>
+      `;
+      switchTab("tabLearn");
+    } else {
+      alert("Lỗi kích hoạt học tập: " + (data.message || "Unknown"));
+    }
+  } catch (err) {
+    hideLoading();
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+// Khởi chạy khi load trang
+document.addEventListener("DOMContentLoaded", () => {
+  loadStatus();
+  loadPnl();
+});

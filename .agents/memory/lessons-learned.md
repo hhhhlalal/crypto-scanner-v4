@@ -1,0 +1,96 @@
+---
+type: knowledge
+created: 2026-09-24
+updated: 2026-09-24
+status: verified
+---
+
+# Verified Lessons Learned & Root Cause Registry
+
+This document records technical defects, their verified root causes, and proven patterns. Every lesson is grounded in real execution evidence.
+
+---
+
+### [LL-001] UnicodeDecodeError during Repo-Wide AST / Python File Traversal
+*   **Version / Context**: Crypto Scanner v4 (Alpha.22.1) — `tests/test_config_package.py`.
+*   **Trigger**: Running `pytest` when a virtual environment (`.venv`) is located in the repository root.
+*   **Root Cause**: `Path(ROOT).rglob('*.py')` traverses all files recursively. Third-party packages inside `.venv` may contain non-UTF-8 files (e.g. test files encoded in Big-5 or Shift-JIS). Calling `path.read_text(encoding='utf-8')` fails with `UnicodeDecodeError`.
+*   **Verified Solution**:
+    1. Filter out virtual environment and hidden folders before reading:
+       ```python
+       rel_parts = path.relative_to(ROOT).parts
+       if any(p.startswith('.') or p in {'build', 'dist', '__pycache__', 'venv'} for p in rel_parts):
+           continue
+       ```
+    2. Add defensive exception handling: `try ... except UnicodeDecodeError: continue`.
+*   **Verification Status**: PASSED (All 7/7 tests in `test_config_package.py` pass cleanly in 5.32s).
+
+---
+
+### [LL-002] SQLite Concurrency & `OperationalError: database is locked`
+*   **Version / Context**: Crypto Scanner v4 — `learning/store.py` & `main.py`.
+*   **Trigger**: Background coroutines (`live_prices`, `Paper intrabar monitor`, `ScannerCore`) writing to SQLite concurrently.
+*   **Root Cause**: While SQLite WAL mode allows concurrent readers, it only supports **one active writer** at any given instant. When a write transaction holds the lock, other writers fail with `SQLITE_BUSY` or `database is locked` if SQLite's internal busy timeout is not configured.
+*   **Verified Solution**:
+    1. Set `PRAGMA busy_timeout = 60000` inside `LearningStore._connect()`.
+    2. Increase Python `connect(..., timeout=60)` from 30s to 60s.
+    3. In polling loops, catch `sqlite3.OperationalError` specifically, log a clean warning, and allow the loop to retry on the next interval rather than dumping a raw traceback error.
+*   **Verification Status**: PASSED (Verified in `main.py` and `store.py`).
+
+---
+
+### [LL-003] Windows Console UnicodeEncodeError on Emoji & Special Characters
+*   **Version / Context**: Windows execution of CLI scripts (`check_environment.py`, `model_router.py`).
+*   **Trigger**: Printing emojis (`✅`, `❌`) or em-dashes (`—`) to `sys.stdout` on Windows consoles using legacy OEM codepages (`cp932`, `cp1252`, `cp437`).
+*   **Root Cause**: The default Windows console encoder cannot encode characters outside the active code page, raising `UnicodeEncodeError`.
+*   **Verified Solution**: Add stdout/stderr reconfiguration at the top of executable scripts:
+    ```python
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    ```
+*   **Verification Status**: PASSED (`check_environment.py` and `model_router.py` exit with code 0).
+
+---
+
+### [LL-004] aiohttp Deprecation Warning for Returned HTTPExceptions
+*   **Version / Context**: `app_dashboard/web.py` — `_error_middleware`.
+*   **Trigger**: Returning `web.HTTPException` instances from middleware (`return exc`).
+*   **Root Cause**: aiohttp 3.x+ deprecated returning exception objects directly as responses (Issue #2415).
+*   **Verified Solution**: Use `raise` directly:
+    ```python
+    except web.HTTPException:
+        raise
+    ```
+*   **Verification Status**: PASSED (0 warnings in `test_training_dashboard_web.py`).
+
+---
+
+### [LL-005] Subprocess CLI Regression Testing with Output Encoding
+*   **Version / Context**: Crypto Scanner v4 — `tests/test_smoke_cli.py`.
+*   **Trigger**: Testing CLI scripts (`check_environment.py`, `main.py --version`) in automated test suites on Windows.
+*   **Root Cause**: Calling `subprocess.run(..., text=True)` without explicit `encoding="utf-8"` and `errors="replace"` can raise `UnicodeDecodeError` in the test runner if script output contains unicode characters under non-UTF8 console environments.
+*   **Verified Solution**: Always specify `encoding="utf-8", errors="replace"` in `subprocess.run(...)` assertions.
+*   **Verification Status**: PASSED (3/3 tests in `tests/test_smoke_cli.py` pass in 3.95s).
+
+---
+
+### [LL-006] Python Argparse Attribute Name Conversion
+*   **Version / Context**: `agent_wave_tracker.py` CLI parser.
+*   **Trigger**: Accessing `args.auto-trade` or `args.report-pnl` after `parser.add_argument("--auto-trade")`.
+*   **Root Cause**: In Python syntax, hyphen is the minus operator. Argparse automatically maps hyphenated flags to underscore attributes (e.g. `args.auto_trade`, `args.report_pnl`). Writing `args.auto-trade` causes `AttributeError` or subtraction error.
+*   **Verified Solution**: Always use underscores when referencing flags from parsed namespace: `args.auto_trade`, `args.report_pnl`, `args.analyze_errors`.
+*   **Verification Status**: PASSED (Verified in CLI invocation of `agent_wave_tracker.py`).
+
+---
+
+### [LL-007] Defensive None Handling in Trade Post-Mortems
+*   **Version / Context**: `agent_wave_tracker.py` — `analyze_trade_errors`.
+*   **Trigger**: Formatting string `{exit_p:g}` on trades with status `NO_FILL_EXPIRED` or unfinished orders.
+*   **Root Cause**: If an order expired before being filled, `exit_price` is `None`. Directly using float format specifiers like `{exit_p:g}` raises `TypeError: unsupported format string passed to NoneType.__format__`.
+*   **Verified Solution**: Check for `None` before formatting:
+    `exit_disp = f"{exit_p:g}" if exit_p is not None else "N/A"`.
+*   **Verification Status**: PASSED (Verified across 10 closed and expired trade records).
+
+

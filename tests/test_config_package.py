@@ -17,9 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_all_existing_from_config_names_remain_available():
     names = set()
     for path in ROOT.rglob('*.py'):
-        if 'config' in path.relative_to(ROOT).parts:
+        rel_parts = path.relative_to(ROOT).parts
+        if any(part.startswith('.') or part in {'config', 'build', 'dist', '__pycache__', 'venv'} for part in rel_parts):
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        try:
+            content = path.read_text(encoding='utf-8')
+        except UnicodeDecodeError:
+            continue
+        for node in ast.walk(ast.parse(content)):
             if isinstance(node, ast.ImportFrom) and node.module == 'config':
                 names.update(alias.name for alias in node.names if alias.name != '*')
     assert len(names) > 40

@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Crypto Scanner — AI Wave Tracker & Paper Trading Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay">
+    <div class="spinner"></div>
+    <div id="loadingText" class="loading-text">Đang phân tích sóng thị trường...</div>
+  </div>
+
+  <div class="app-container">
+
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand-section">
+        <div class="brand-logo">🌊</div>
+        <div>
+          <h1 class="brand-title">AI Wave Tracker & Paper Trading Lab</h1>
+          <div class="brand-subtitle">Theo dõi sóng đa khung · Quản trị vốn cố định · Vào lệnh Causal · Học tập cải thiện</div>
+        </div>
+      </div>
+      <div class="header-meta">
+        <div class="status-badge">
+          <div class="pulse-dot"></div>
+          <span>LIVE PAPER SIMULATOR</span>
+        </div>
+        <div class="version-tag" id="appVersion">v4.0.0-alpha</div>
+      </div>
+    </header>
+
+    <!-- Control Hub -->
+    <section class="control-hub">
+      <div class="control-grid">
+        <div class="input-group">
+          <label for="symbolsInput">DANH SÁCH ĐỒNG COIN THEO DÕI (PHÂN CÁCH BẰNG DẤU PHẨY)</label>
+          <input type="text" id="symbolsInput" class="text-input" value="BTC/USDT, ETH/USDT, SOL/USDT" placeholder="vd: BTC, ETH, SOL, SUI, DOGE">
+          <div class="quick-chips">
+            <span class="chip" onclick="addSymbol('BTC/USDT')">+ BTC</span>
+            <span class="chip" onclick="addSymbol('ETH/USDT')">+ ETH</span>
+            <span class="chip" onclick="addSymbol('SOL/USDT')">+ SOL</span>
+            <span class="chip" onclick="addSymbol('BNB/USDT')">+ BNB</span>
+            <span class="chip" onclick="addSymbol('SUI/USDT')">+ SUI</span>
+            <span class="chip" onclick="addSymbol('DOGE/USDT')">+ DOGE</span>
+            <span class="chip" onclick="addSymbol('PEPE/USDT')">+ PEPE</span>
+            <span class="chip" onclick="setPreset('BTC/USDT, ETH/USDT, SOL/USDT, BNB/USDT, SUI/USDT')">⚡ TOP 5</span>
+            <span class="chip" onclick="clearSymbols()">🗑️ Xóa hết</span>
+          </div>
+        </div>
+
+        <div class="input-group">
+          <label for="capitalInput">VỐN CỐ ĐỊNH KIỂM THỬ (USDT)</label>
+          <input type="number" id="capitalInput" class="text-input" value="100" min="10" step="10">
+          <div class="quick-chips">
+            <span class="chip" onclick="setCapital(100)">100 USDT</span>
+            <span class="chip" onclick="setCapital(250)">250 USDT</span>
+            <span class="chip" onclick="setCapital(500)">500 USDT</span>
+            <span class="chip" onclick="setCapital(1000)">1,000 USDT</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="btn-group">
+        <button id="btnScan" class="btn btn-primary" onclick="triggerScan()">
+          <span>🌊</span> Quét Sóng & Lấy Điểm Vào
+        </button>
+        <button id="btnTrade" class="btn btn-success" onclick="triggerTrade()">
+          <span>⚡</span> Tự Động Vào Lệnh Paper
+        </button>
+        <button id="btnPnl" class="btn btn-secondary" onclick="loadPnl()">
+          <span>💼</span> Làm Mới PnL
+        </button>
+        <button id="btnErrors" class="btn btn-secondary" onclick="loadErrors()">
+          <span>🔍</span> Phân Tích Lỗi Lệnh
+        </button>
+        <button id="btnLearn" class="btn btn-purple" onclick="triggerLearn()">
+          <span>🧠</span> Kích Hoạt Học Tập
+        </button>
+      </div>
+    </section>
+
+    <!-- KPI Summary Grid -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Tổng Tài Sản (Equity / Vốn)</div>
+        <div class="kpi-value val-cyan" id="kpiEquity">100.00 USDT</div>
+        <div class="kpi-sub" id="kpiBalance">Số dư ví: 100.00 USDT</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Lợi Nhuận Đã Chốt (Realized)</div>
+        <div class="kpi-value" id="kpiRealized">+0.00 USDT</div>
+        <div class="kpi-sub" id="kpiReturn">Tỷ suất lợi nhuận: +0.00%</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Lãi/Lỗ Tạm Thời (Unrealized)</div>
+        <div class="kpi-value" id="kpiUnrealized">0.00 USDT</div>
+        <div class="kpi-sub" id="kpiMargin">Ký quỹ đang dùng: 0.00 USDT</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Tỷ Lệ Thắng (Win Rate)</div>
+        <div class="kpi-value" id="kpiWinRate">0.0%</div>
+        <div class="kpi-sub" id="kpiWinLoss">Thắng: 0 | Thua: 0 | Tổng: 0</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label">Quản Trị Rủi Ro & Drawdown</div>
+        <div class="kpi-value val-red" id="kpiDrawdown">-0.00%</div>
+        <div class="kpi-sub">Rủi ro tối đa: 1.0% / lệnh</div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs-nav">
+      <button class="tab-btn active" onclick="switchTab('tabSetups')">🌊 Sóng & Thiết Lập Lệnh</button>
+      <button class="tab-btn" onclick="switchTab('tabPositions')">💼 Vị Thế Mở & Lệnh Chờ</button>
+      <button class="tab-btn" onclick="switchTab('tabErrors')">🔍 Nhận Xét & Phân Tích Lỗi</button>
+      <button class="tab-btn" onclick="switchTab('tabLearn')">🧠 Báo Cáo Học Tập & Cải Thiện</button>
+    </nav>
+
+    <!-- TAB 1: WAVE SETUPS -->
+    <div id="tabSetups" class="tab-pane active">
+      <div id="setupsContainer" class="setup-cards-grid">
+        <div class="empty-box">
+          Bấm <strong>"Quét Sóng & Lấy Điểm Vào"</strong> hoặc <strong>"Tự Động Vào Lệnh Paper"</strong> để phân tích danh sách coin của bạn.
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: OPEN POSITIONS & WAITING -->
+    <div id="tabPositions" class="tab-pane">
+      <h3 style="margin-bottom: 14px; font-size: 16px;">🟢 VỊ THẾ ĐANG MỞ (OPEN POSITIONS)</h3>
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Coin</th>
+              <th>Hướng</th>
+              <th>Giá Vào (Entry)</th>
+              <th>Giá Hiện Tại (Mark)</th>
+              <th>PnL (%)</th>
+              <th>PnL (USDT)</th>
+              <th>Cắt Lỗ (SL)</th>
+              <th>Chốt Lời (TP1)</th>
+            </tr>
+          </thead>
+          <tbody id="openPositionsTbody">
+            <tr><td colspan="8" class="empty-box">Chưa có vị thế nào đang mở.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin-bottom: 14px; font-size: 16px; margin-top: 28px;">⏳ LỆNH ĐANG CHỜ KHỚP VÙNG RETEST (WAITING ORDERS)</h3>
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Coin</th>
+              <th>Hướng</th>
+              <th>Trạng Thái</th>
+              <th>Vùng Entry (Retest)</th>
+              <th>Giá Hiện Tại</th>
+              <th>Khoảng Cách (%)</th>
+              <th>Số Nến Còn Lại</th>
+            </tr>
+          </thead>
+          <tbody id="waitingOrdersTbody">
+            <tr><td colspan="7" class="empty-box">Chưa có lệnh chờ nào.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 3: ERROR POST-MORTEM & DIAGNOSTICS -->
+    <div id="tabErrors" class="tab-pane">
+      <div id="errorsContainer">
+        <div class="empty-box">Đang tải lịch sử phân tích lỗi...</div>
+      </div>
+    </div>
+
+    <!-- TAB 4: ADAPTIVE LEARNING -->
+    <div id="tabLearn" class="tab-pane">
+      <div id="learnContainer" class="error-card">
+        <h3 style="margin-bottom: 12px;">🧠 TRẠNG THÁI HỆ THỐNG TỰ HỌC & CẢI THIỆN (ADAPTIVE LEARNING)</h3>
+        <p style="color: var(--text-muted); margin-bottom: 16px; font-size: 14px;">
+          Hệ thống sử dụng cơ chế Feedback Engine để gán nhãn thực tế từ các lệnh đã đóng (Fill, Profit, Utility R), đối chiếu lỗi lệnh để cập nhật trọng số dự đoán kinh tế và điều chỉnh mô hình Shadow Model.
+        </p>
+        <div id="learnOutput" class="empty-box">
+          Bấm <strong>"Kích Hoạt Học Tập"</strong> để giải ngân nhãn mới và đồng bộ lại trọng số mô hình.
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

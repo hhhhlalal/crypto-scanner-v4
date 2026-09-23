@@ -18,6 +18,7 @@ Chạy một lần (không có news monitor, chỉ 1 chu kỳ quét chính):
 import argparse
 import asyncio
 import signal
+import sqlite3
 import sys
 import time
 
@@ -61,15 +62,29 @@ def _print_version_banner() -> None:
     log.info("#" * 100)
 
 
-async def run_once() -> None:
+async def run_once(
+    symbols: Optional[List[str]] = None,
+    capital: Optional[float] = None,
+) -> None:
     scanner = ScannerCore()
     ntfy = NtfyNotifier()
     try:
         _print_version_banner()
+        if capital is not None and scanner.learning is not None:
+            try:
+                acc = scanner.learning.paper_tracker.portfolio.account_id
+                with scanner.learning.store._connect() as conn:
+                    conn.execute(
+                        "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=? WHERE account_id=?",
+                        (float(capital), float(capital), acc),
+                    )
+                log.info(f"Đã đặt lại vốn cố định paper account {acc}: {capital} USDT")
+            except Exception as e:
+                log.warning(f"Không thể cập nhật vốn ban đầu: {e}")
         _print_paper_dashboard(
             scanner.paper_board(), title="PAPER SNAPSHOT TRƯỚC KHI QUÉT"
         )
-        cycle = await scanner.run_cycle()
+        cycle = await scanner.run_cycle(symbols=symbols)
         await ntfy.send_report(cycle)
         await ntfy.send_paper_updates(cycle)
         _print_summary(cycle)
@@ -133,6 +148,11 @@ async def _run_paper_intrabar_loop(
                             f"Paper intrabar: {len(alerts)} cảnh báo mới "
                             "(PROVISIONAL, chờ nến đóng)"
                         )
+        except sqlite3.OperationalError as exc:
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                log.warning(f"Paper intrabar monitor: Database đang bận khóa ({exc}), tự động thử lại ở nhịp poll kế tiếp.")
+            else:
+                log.exception(f"Paper intrabar monitor lỗi database trong 1 lượt poll: {exc}")
         except Exception as exc:  # một lượt poll lỗi không dừng scanner
             log.exception(f"Paper intrabar monitor lỗi trong 1 lượt poll: {exc}")
 
@@ -167,7 +187,10 @@ async def _run_model_governance_loop(scanner, stop_event):
             pass
 
 
-async def run_forever() -> None:
+async def run_forever(
+    symbols: Optional[List[str]] = None,
+    capital: Optional[float] = None,
+) -> None:
     scanner = ScannerCore()
     ntfy = NtfyNotifier()
     # CHIA SẺ collector với ScannerCore chính để dùng chung AsyncRateLimiter
@@ -215,6 +238,17 @@ async def run_forever() -> None:
     ntfy.health_monitor = health_monitor
     try:
         _print_version_banner()
+        if capital is not None and scanner.learning is not None:
+            try:
+                acc = scanner.learning.paper_tracker.portfolio.account_id
+                with scanner.learning.store._connect() as conn:
+                    conn.execute(
+                        "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=? WHERE account_id=?",
+                        (float(capital), float(capital), acc),
+                    )
+                log.info(f"Đã đặt lại vốn cố định paper account {acc}: {capital} USDT")
+            except Exception as e:
+                log.warning(f"Không thể cập nhật vốn ban đầu: {e}")
         if health_monitor is not None:
             health_task = asyncio.create_task(
                 _run_scanner_health_loop(ntfy, health_monitor, SCANNER_HEALTH, stop_event))
@@ -236,7 +270,7 @@ async def run_forever() -> None:
             record_cycle("scanning")
             cycle_ok = True
             try:
-                cycle = await scanner.run_cycle()
+                cycle = await scanner.run_cycle(symbols=symbols)
                 # No setups is normal; no successfully evaluated symbol is not.
                 cycle_ok = cycle.symbols_scanned > 0
                 try:
@@ -411,10 +445,14 @@ def _print_paper_transitions(events) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-Factor Crypto Scanner")
     parser.add_argument("--once", action="store_true", help="Chạy đúng 1 chu kỳ rồi thoát")
+    parser.add_argument("--symbols", type=str, default=None, help="Danh sách coin quét (phân cách bằng dấu phẩy, vd: BTC/USDT,ETH/USDT)")
+    parser.add_argument("--capital", type=float, default=None, help="Vốn paper cố định (USDT) cho tài khoản")
     parser.add_argument("--version", action="version", version=APP_VERSION)
     args = parser.parse_args()
 
+    symbols_list = [s.strip() for s in args.symbols.split(",") if s.strip()] if args.symbols else None
+
     if args.once:
-        asyncio.run(run_once())
+        asyncio.run(run_once(symbols=symbols_list, capital=args.capital))
     else:
-        asyncio.run(run_forever())
+        asyncio.run(run_forever(symbols=symbols_list, capital=args.capital))
