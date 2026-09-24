@@ -26,6 +26,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import math
+import re
+from dataclasses import replace
+from pathlib import Path
 import sqlite3
 import sys
 import time
@@ -53,8 +57,12 @@ log = get_logger("agent_wave_tracker")
 def normalize_symbol(s: str) -> str:
     """Chuẩn hóa ký hiệu coin thành định dạng chuẩn của sàn (vd: BTC -> BTC/USDT)."""
     clean = s.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]+(?:/[A-Z0-9]+)?(?::[A-Z0-9]+)?", clean):
+        raise ValueError("Invalid symbol")
     if "/" in clean:
         return clean
+    if clean == "USDT":
+        raise ValueError("Symbol requires a base asset")
     if clean.endswith("USDT"):
         base = clean[:-4]
         return f"{base}/USDT"
@@ -72,27 +80,25 @@ class WaveTrackerAgent:
     """Agent chuyên gia theo dõi sóng, phân tích lệnh, quản lý vốn cố định và học tập cải thiện."""
 
     def __init__(self, capital: Optional[float] = None, database_path: Optional[str] = None):
-        self.db_path = database_path or LEARNING.database_path
-        self.store = LearningStore(self.db_path)
-        self.capital = float(capital) if capital is not None else float(PAPER_PORTFOLIO.initial_balance_usdt)
-        self.scanner = ScannerCore()
-        self.portfolio = PaperPortfolio(self.store, PAPER_PORTFOLIO)
-        self.tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
-        self.feedback_engine = FeedbackEngine(self.store)
+        if capital is not None and (isinstance(capital, bool) or not math.isfinite(float(capital)) or float(capital) <= 0):
+            raise ValueError("Capital must be a finite positive number")
+        self.db_path = str(database_path or LEARNING.database_path)
+        self.learning_config = replace(LEARNING, database_path=self.db_path)
+        self.scanner = ScannerCore(learning_config=self.learning_config)
+        coordinator = self.scanner.learning
+        self.store = coordinator.store if coordinator is not None else LearningStore(self.db_path)
+        self.tracker = coordinator.paper_tracker if coordinator is not None else PaperTradeTracker(self.store, PAPER_TRACKER)
+        self.portfolio = self.tracker.portfolio
+        self.feedback_engine = coordinator.feedback if coordinator is not None else FeedbackEngine(self.store, self.learning_config)
+        if capital is not None:
+            self.portfolio.configure_initial_capital(capital)
+        with self.store._connect() as conn:
+            account = self.portfolio._account(conn)
+            self.capital = float(account["initial_balance_usdt"]) if account is not None else float(PAPER_PORTFOLIO.initial_balance_usdt)
 
     async def initialize_capital(self, capital: float) -> None:
-        """Cài đặt hoặc cập nhật mức vốn cố định cho tài khoản kiểm thử."""
-        self.capital = float(capital)
-        acc_id = self.portfolio.account_id
-        try:
-            with self.store._connect() as conn:
-                conn.execute(
-                    "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=? WHERE account_id=?",
-                    (self.capital, self.capital, acc_id),
-                )
-            log.info(f"Đã thiết lập vốn cố định cho Agent Paper Account [{acc_id}]: {self.capital:g} USDT")
-        except Exception as e:
-            log.warning(f"Lỗi khi cập nhật vốn cố định: {e}")
+        """Only an unused account can change its initial capital."""
+        self.capital = await asyncio.to_thread(self.portfolio.configure_initial_capital, capital)
 
     def calculate_position_sizing(
         self,
@@ -100,48 +106,52 @@ class WaveTrackerAgent:
         stop_loss: float,
         risk_pct: float = 0.01,
         max_leverage: float = 5.0,
+        *, snapshot: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Tính toán quản lý vốn: rủi ro 1% tài khoản, khối lượng, ký quỹ và đòn bẩy khuyến nghị."""
-        if entry <= 0 or stop_loss <= 0 or entry == stop_loss:
-            return {"error": "Invalid price geometry"}
-
-        risk_usdt = self.capital * risk_pct
-        stop_dist_pct = abs(entry - stop_loss) / entry
-
-        if stop_dist_pct <= 0:
-            return {"error": "Stop loss too close to entry"}
-
-        notional_usdt = risk_usdt / stop_dist_pct
-        max_notional = self.capital * max_leverage
-
-        capped = False
-        if notional_usdt > max_notional:
-            notional_usdt = max_notional
-            capped = True
-            risk_usdt = notional_usdt * stop_dist_pct
-
-        effective_leverage = notional_usdt / self.capital if self.capital > 0 else 1.0
-        rec_leverage = round(max(1.0, min(effective_leverage, max_leverage)), 1)
-        qty = notional_usdt / entry
-        margin_required = notional_usdt / rec_leverage
-
+        values = (entry, stop_loss, risk_pct, max_leverage, self.capital)
+        if any(isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0 for v in values):
+            return {"error": "Inputs must be finite positive numbers"}
+        if entry == stop_loss or not 0 < risk_pct <= 0.01 or max_leverage < 1:
+            return {"error": "Invalid price geometry, risk or leverage"}
+        snapshot = self.portfolio.snapshot() if snapshot is None else snapshot
+        equity = max(0.0, float(snapshot.get("risk_equity_usdt", 0)))
+        free_margin = max(0.0, float(snapshot.get("free_balance_usdt", 0)))
+        risk_budget = min(equity * risk_pct, max(0.0, float(snapshot.get("remaining_total_open_risk_usdt", 0))))
+        stop_fraction = abs(entry - stop_loss) / entry
+        # Preview includes round-trip fee/slippage. Funding and gaps remain uncertain.
+        cost_fraction = 2 * (self.learning_config.fee_bps_per_side + self.learning_config.slippage_bps_per_side) / 10000
+        leverage = min(max_leverage, float(PAPER_PORTFOLIO.hard_max_leverage))
+        margin_budget = min(free_margin, equity * PAPER_PORTFOLIO.max_margin_per_trade_pct / 100)
+        desired = risk_budget / (stop_fraction + cost_fraction)
+        notional = min(desired, margin_budget * leverage)
         return {
-            "capital_usdt": self.capital,
+            "capital_usdt": self.capital, "sizing_equity_usdt": equity,
             "risk_pct": risk_pct * 100,
-            "risk_usdt": round(risk_usdt, 2),
-            "stop_distance_pct": round(stop_dist_pct * 100, 2),
-            "notional_usdt": round(notional_usdt, 2),
-            "quantity": round(qty, 6),
-            "recommended_leverage": rec_leverage,
-            "margin_required_usdt": round(margin_required, 2),
-            "capped_by_max_leverage": capped,
+            "risk_usdt": round(notional * (stop_fraction + cost_fraction), 6),
+            "stop_risk_usdt": round(notional * stop_fraction, 6),
+            "estimated_cost_usdt": round(notional * cost_fraction, 6),
+            "stop_distance_pct": round(stop_fraction * 100, 4),
+            "notional_usdt": round(notional, 6), "quantity": notional / entry,
+            "recommended_leverage": leverage,
+            "margin_required_usdt": round(notional / leverage, 6),
+            "capped_by_max_leverage": notional < desired,
+            "preview_only": True,
+            "limitations": "Execution applies symbol leverage, exchange rules, depth and correlation gates; funding/gaps are not guaranteed",
         }
 
-    async def scan_waves(self, symbols: List[str]) -> Tuple[Any, List[Dict[str, Any]]]:
+    async def scan_waves(self, symbols: List[str], *, execute: bool = False) -> Tuple[Any, List[Dict[str, Any]]]:
         """Quét sóng thị trường, đánh giá cấu trúc đa khung và thiết lập điểm vào lệnh/SL/TP."""
         print(f"\n🌊 ĐANG THEO DÕI SÓNG CHO {len(symbols)} COIN: {', '.join(symbols)}...")
-        cycle = await self.scanner.run_cycle(symbols=symbols)
+        symbols = list(dict.fromkeys(normalize_symbol(s) for s in symbols))
+        if not 1 <= len(symbols) <= 50:
+            raise ValueError("Provide between 1 and 50 symbols")
+        if execute and self.scanner.learning is None:
+            raise ValueError("Paper execution requires an initialized learning coordinator")
+        cycle = await self.scanner.run_cycle(symbols=symbols, record_learning=execute)
+        selected = {score.symbol for score in cycle.trade_setups}
         results = []
+        snapshot = await asyncio.to_thread(self.portfolio.snapshot)
 
         for symbol in symbols:
             score = cycle.scores.get(symbol)
@@ -159,7 +169,7 @@ class WaveTrackerAgent:
                 "sizing": None,
             }
 
-            if score and score.trade_plan:
+            if score and score.trade_plan and score.actionable and symbol in selected:
                 plan = score.trade_plan
                 entry_data["has_setup"] = True
                 entry_data["grade"] = score.setup_grade or "Ungraded"
@@ -178,7 +188,7 @@ class WaveTrackerAgent:
                 entry_data["risk_reward_1"] = plan.risk_reward_1
                 entry_data["risk_reward_2"] = plan.risk_reward_2
                 entry_data["funding_adjusted_rr1"] = plan.funding_adjusted_rr1
-                entry_data["sizing"] = self.calculate_position_sizing(plan.entry, plan.stop_loss)
+                entry_data["sizing"] = self.calculate_position_sizing(plan.entry, plan.stop_loss, snapshot=snapshot)
 
             results.append(entry_data)
 
@@ -235,14 +245,13 @@ class WaveTrackerAgent:
                 print(f"      💰 R:R sau Funding (Horizon): 1:{adj_rr1:.2f}")
 
             if sizing and "error" not in sizing:
-                print(f"   📦 ĐỊNH CỠ LỆNH THEO VỐN {self.capital:g} USDT (Rủi ro 1% = {sizing['risk_usdt']} USDT):")
+                print(f"   📦 ƯỚC TÍNH (CHƯA QUA GATE THỰC THI) THEO VỐN {self.capital:g} USDT (Rủi ro ước tính: {sizing['risk_usdt']} USDT):")
                 print(f"      - Khối lượng vị thế: {sizing['notional_usdt']} USDT ({sizing['quantity']} {sym.split('/')[0]})")
                 print(f"      - Đòn bẩy khuyến nghị: {sizing['recommended_leverage']}x | Ký quỹ yêu cầu: {sizing['margin_required_usdt']} USDT")
         print("\n" + "=" * 95)
 
     def print_pnl_report(self) -> None:
         """Báo cáo PnL, số dư, tỷ lệ thắng, các vị thế mở và lệnh đang chờ."""
-        self.portfolio.sync()
         snapshot = self.portfolio.snapshot()
         board = self.tracker.active_board(universe=self.scanner.last_universe or None)
 
@@ -268,6 +277,8 @@ class WaveTrackerAgent:
         ORDER BY exit_time_ms DESC
         LIMIT ?
         """
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
         analyses = []
         with self.store._connect() as conn:
             rows = conn.execute(query, (limit,)).fetchall()
@@ -293,48 +304,25 @@ class WaveTrackerAgent:
             mfe_r = trade["mfe_r"] or 0.0
             holding = trade["holding_bars"] or 0
 
-            # Chẩn đoán nguyên nhân và nhận xét chuyên sâu
-            diagnosis = ""
-            recommendation = ""
-            is_win = status in ("TP1", "TP2") or net_r > 0
-
-            if is_win:
-                verdict = "✅ THẮNG (WIN)"
-                if mae_pct < 1.0:
-                    diagnosis = "ĐIỂM VÀO HOÀN HẢO (Sniping Retest): Giá phản ứng ngay tại vùng entry, hầu như không bị drawdown (MAE thấp)."
-                    recommendation = "Duy trì mô hình nhận diện Volume Profile HVN hiện tại."
-                else:
-                    diagnosis = "THẮNG TRẢI QUA RUNG LẮC: Lệnh chịu drawdown tạm thời trước khi tăng tốc đạt TP."
-                    recommendation = "Cân nhắc chia 2 mốc chốt lời để khóa lợi nhuận sớm hơn."
-            elif status in ("SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL"):
-                verdict = "❌ THUA (LOSS)"
-                sl_target = trade.get("stop_loss")
-                wick_dist = abs(exit_p - sl_target) / entry * 100 if (exit_p is not None and sl_target and entry) else 999.0
-                if mfe_r >= 0.8:
-                    diagnosis = f"THUA DO KHÔNG DỜI SL (Trailing Failure): Lệnh từng đạt lãi cao (+{mfe_r:.1f}R, MFE={mfe_pct:.2f}%) nhưng đảo chiều dính SL."
-                    recommendation = "Kích hoạt dời Stop Loss về Breakeven (hòa vốn) tự động khi giá đạt >= 0.8R."
-                elif wick_dist < 0.5:
-                    diagnosis = "BỊ QUÉT RÂU (Stop Hunt / Fakeout): Giá chỉ chạm nhẹ qua SL rồi quay đầu hoặc biến động nhiễu."
-                    recommendation = "Cần mở rộng vùng đệm Stop Loss ra ngoài vùng High Volume Node (HVN) thay vì chỉ dùng ATR cố định."
-                else:
-                    diagnosis = "ĐẢO CHIỀU CẤU TRÚC XU HƯỚNG: Lực đối ứng thị trường quá mạnh phá vỡ hoàn toàn vùng hỗ trợ/kháng cự."
-                    recommendation = "Tăng trọng số kiểm tra Taker Volume Flow và xu hướng khung lớn 4h trước khi cấp phép vào lệnh."
-            elif "TIME_STOP" in status:
-                verdict = "⏱️ HẾT HẠN (TIME STOP)"
-                diagnosis = "SÓNG TẮT / THỊ TRƯỜNG ĐI NGANG: Động lượng triệt tiêu, giá sideway không đạt mục tiêu trong thời gian quy định."
-                recommendation = "Đóng lệnh giải phóng vốn là quyết định đúng đắn, tránh giam vốn trong thị trường choppy."
-            elif "BREAKEVEN" in status:
-                verdict = "🛡️ HÒA VỐN (BREAKEVEN)"
-                diagnosis = "BẢO TOÀN VỐN THÀNH CÔNG: Giá đã chạy đúng hướng ban đầu và bảo vệ tài khoản khi thị trường suy yếu."
-                recommendation = "Hệ thống quản trị rủi ro hoạt động chính xác."
-            elif "NO_FILL" in status:
+            # Descriptive evidence only: an exit near SL does not prove a reversal or stop hunt.
+            if "NO_FILL" in status:
                 verdict = "⏳ CHƯA KHỚP (NO FILL)"
-                diagnosis = "LỆNH HẾT HẠN CHỜ (No Fill Expired): Giá không quay về retest vùng entry trong số nến quy định."
-                recommendation = "Kỷ luật không FOMO đuổi giá được thực thi nghiêm ngặt, bảo toàn 100% vốn."
+                diagnosis = "Setup kết thúc mà chưa khớp lệnh."
+            elif trade["net_r"] is None:
+                verdict = "⚪ CHƯA CÓ KẾT QUẢ NET"
+                diagnosis = "Chưa đủ dữ liệu chi phí và kết quả ròng để phân loại thắng/thua."
+            elif net_r > 0:
+                verdict = "✅ THẮNG (NET WIN)"
+                diagnosis = "Kết quả ròng dương sau chi phí được mô phỏng."
+            elif net_r < 0:
+                verdict = "❌ THUA (NET LOSS)"
+                diagnosis = "Kết quả ròng âm sau chi phí được mô phỏng."
             else:
-                verdict = f"⚪ {status}"
-                diagnosis = "Lệnh kết thúc theo trạng thái hệ thống."
-                recommendation = "Tiếp tục theo dõi."
+                verdict = "🛡️ HÒA VỐN (NET BREAKEVEN)"
+                diagnosis = "Kết quả ròng bằng không trong dữ liệu hiện có."
+            if status.startswith("SL"):
+                diagnosis += f" Lệnh thoát tại SL; MFE ghi nhận {mfe_r:.2f}R. Không đủ bằng chứng kết luận stop hunt hoặc lỗi trailing."
+            recommendation = "So sánh chính sách bằng replay point-in-time và tập đánh giá riêng trước khi thay đổi; không tự áp dụng từ một lệnh."
 
             item = {
                 "symbol": sym,
@@ -343,7 +331,7 @@ class WaveTrackerAgent:
                 "verdict": verdict,
                 "entry": entry,
                 "exit": exit_p,
-                "net_r": round(net_r, 2),
+                "net_r": round(net_r, 2) if trade["net_r"] is not None else None,
                 "mae_pct": round(mae_pct, 2),
                 "mfe_pct": round(mfe_pct, 2),
                 "holding_bars": holding,
@@ -366,8 +354,11 @@ class WaveTrackerAgent:
     async def run_feedback_learning(self) -> Dict[str, Any]:
         """Kích hoạt cơ chế Feedback Learning, gán nhãn thực tế từ các lệnh đã đóng và cập nhật mô hình."""
         print("\n🧠 ĐANG HỌC TẬP TỪ DỮ LIỆU ĐÃ THU ĐƯỢC (FEEDBACK ENGINE & ADAPTIVE LEARNING)...")
-        resolution = self.feedback_engine.resolve()
-        maintenance = await self.scanner.run_learning_maintenance()
+        resolution = await asyncio.to_thread(self.feedback_engine.resolve)
+        if Path(self.db_path).resolve() != Path(LEARNING.database_path).resolve():
+            maintenance = {"status": "disabled", "reason": "Custom DB requires isolated model configuration before training"}
+        else:
+            maintenance = await self.scanner.run_learning_maintenance()
 
         print("=" * 95)
         print("🎓 BÁO CÁO HỌC TẬP & CẢI THIỆN MÔ HÌNH:")
@@ -380,7 +371,7 @@ class WaveTrackerAgent:
                 print(f"  - Lý do quyết định mô hình: {res.get('decision_reason')}")
         else:
             print("  - Adaptive learning maintenance: Sẵn sàng ghi nhận dữ liệu mới.")
-        print("  => Các thông số rút ra từ sai số lệnh đã được nạp vào kho học tập để cải thiện các chu kỳ quét tiếp theo!")
+        print("  => Chỉ kết quả resolve/maintenance ở trên đã được xác nhận; không bảo đảm có model mới hoặc hiệu quả tốt hơn.")
         print("=" * 95)
         return {"resolution": resolution, "maintenance": maintenance}
 
@@ -431,7 +422,7 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
             agent.print_wave_analysis(wave_results)
         elif choice == "3":
             print(f"\n⚡ Đang chạy chu kỳ quét & kiểm tra vào lệnh tự động cho {len(symbols)} coin...")
-            cycle, wave_results = await agent.scan_waves(symbols)
+            cycle, wave_results = await agent.scan_waves(symbols, execute=True)
             agent.print_wave_analysis(wave_results)
             agent.print_pnl_report()
         elif choice == "4":
@@ -442,8 +433,8 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
             await agent.run_feedback_learning()
         elif choice == "7":
             print(f"\n🚀 BẮT ĐẦU CHẠY TOÀN TRÌNH TỰ ĐỘNG CHO {', '.join(symbols)}...")
-            # 1. Quét sóng & đưa ra điểm vào/SL/TP
-            _, wave_results = await agent.scan_waves(symbols)
+            # Explicit paper execution
+            _, wave_results = await agent.scan_waves(symbols, execute=True)
             agent.print_wave_analysis(wave_results)
             # 2. Báo cáo PnL & vị thế
             agent.print_pnl_report()
@@ -469,10 +460,15 @@ async def main() -> None:
     parser.add_argument("--watch", action="store_true", help="Chạy lặp lại liên tục theo chu kỳ")
     parser.add_argument("--interval", type=int, default=60, help="Khoảng thời gian nghỉ giữa các chu kỳ watch (giây, mặc định 60)")
     parser.add_argument("--version", action="version", version=f"Crypto Scanner Wave Agent v{APP_VERSION}")
+    parser.add_argument("--database", default=LEARNING.database_path, help="SQLite database path")
     args = parser.parse_args()
+    if args.interval <= 0:
+        parser.error("--interval must be positive")
+    if args.watch and not any((args.scan, args.auto_trade, args.report_pnl, args.analyze_errors, args.learn, args.all)):
+        args.scan = True
 
     symbols = parse_symbols_input(args.symbols) if args.symbols else ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
-    agent = WaveTrackerAgent(capital=args.capital)
+    agent = WaveTrackerAgent(capital=args.capital, database_path=args.database)
 
     try:
         if args.capital is not None:
@@ -485,7 +481,7 @@ async def main() -> None:
 
         async def _run_pipeline():
             if args.scan or args.auto_trade or args.all:
-                _, wave_results = await agent.scan_waves(symbols)
+                _, wave_results = await agent.scan_waves(symbols, execute=args.auto_trade or args.all)
                 agent.print_wave_analysis(wave_results)
 
             if args.report_pnl or args.auto_trade or args.all:

@@ -17,3 +17,12 @@
   stale state, reused PID, SIGKILL và lỗi ghi telemetry.
 
 Hướng dẫn và giới hạn: [LINUX_DEPLOYMENT](../LINUX_DEPLOYMENT.md).
+
+## Logic audit — Wave Tracker and Web Lab
+
+- Fix startup import failure, shared database wiring, and unsafe paper-capital resets.
+- Separate preview scans from explicit paper execution; display only final actionable setups.
+- Correct portfolio UI field mappings, zero balances, estimated sizing and evidence-based trade diagnostics.
+- Serialize API operations, reject invalid requests, keep PNL reads non-mutating and close resources on the server event loop.
+- Block custom-DB model maintenance until isolated publication paths are configured.
+- Review, compatibility notes and optimization priorities: [Wave Lab audit](../reviews/2026-09-23-wave-lab-audit.md).

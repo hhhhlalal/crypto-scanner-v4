@@ -88,26 +88,26 @@ class ScanCycleResult:
 
 
 class ScannerCore:
-    def __init__(self):
+    def __init__(self, *, learning_config=LEARNING):
         self.collector = DataCollector()
         self.sentiment = SentimentAnalyzer()
         self.market_data = MarketDataProvider()
         self.scorer = MultiFactorScorer(
             ml_predictor=MLTrendPredictor(
-                model_path=LEARNING.active_model_path,
-                expected_strategy_version=LEARNING.strategy_version,
+                model_path=learning_config.active_model_path,
+                expected_strategy_version=learning_config.strategy_version,
             )
         )
         self.economic_predictor = EconomicSetupPredictor(
-            expected_strategy_version=LEARNING.strategy_version,
+            expected_strategy_version=learning_config.strategy_version,
         )
         self.learning = None
-        if LEARNING.enabled:
+        if learning_config.enabled:
             try:
                 from learning.pipeline import AdaptiveLearningCoordinator
 
                 self.learning = AdaptiveLearningCoordinator(
-                    self.scorer, economic_predictor=self.economic_predictor
+                    self.scorer, config=learning_config, economic_predictor=self.economic_predictor
                 )
             except Exception as e:  # recorder lỗi không được chặn scanner chính
                 log.warning(f"Không khởi tạo được adaptive learning: {e}")
@@ -355,7 +355,7 @@ class ScannerCore:
         return [ranked[index] for index in sorted(selected_indices)]
 
     # ------------------------------------------------------------------
-    async def _finalize_trade_setups(self, scores: Dict[str, ScoreResult]) -> List[ScoreResult]:
+    async def _finalize_trade_setups(self, scores: Dict[str, ScoreResult], *, record_learning=True) -> List[ScoreResult]:
         """Shortlist trước, sau đó mới fetch depth live và chấm setup cuối."""
         candidates = [
             score for score in scores.values()
@@ -394,7 +394,7 @@ class ScannerCore:
         finalized: List[ScoreResult] = []
         for score in candidates:
             liquidity = analyze_order_book(score.symbol, books[score.symbol]) if score.symbol in books else None
-            if liquidity is not None and self.learning is not None:
+            if record_learning and liquidity is not None and self.learning is not None:
                 try:
                     liquidity.persistence = self.learning.store.record_liquidity_snapshot(
                         EXCHANGE.exchange_id,
@@ -492,7 +492,7 @@ class ScannerCore:
         return [row[-1] for row in candidates]
 
     # ------------------------------------------------------------------
-    async def run_cycle(self, symbols: Optional[List[str]] = None) -> ScanCycleResult:
+    async def run_cycle(self, symbols: Optional[List[str]] = None, *, record_learning=True) -> ScanCycleResult:
         cycle_start = time.perf_counter()
         result = ScanCycleResult()
 
@@ -624,7 +624,8 @@ class ScannerCore:
 
         # 6c. Fetch order book CHỈ cho shortlist rồi hoàn thiện entry/liquidity.
         try:
-            result.trade_setups = await self._finalize_trade_setups(result.scores)
+            result.trade_setups = await self._finalize_trade_setups(
+                result.scores, **({"record_learning": False} if not record_learning else {}))
         except Exception as e:  # noqa: BLE001
             log.error(f"Không thể hoàn thiện setup bằng order book: {e}")
             result.trade_setups = []
@@ -645,7 +646,7 @@ class ScannerCore:
 
         # Ghi point-in-time snapshot sau khi setup đã được finalize. Chạy ở
         # thread riêng để SQLite không block event loop/network scanner.
-        if self.learning is not None:
+        if record_learning and self.learning is not None:
             try:
                 recovery = getattr(self.learning, "paper_recovery", None)
                 repair_result = {}

@@ -55,12 +55,15 @@ function clearSymbols() {
 function setCapital(amount) {
   const input = document.getElementById("capitalInput");
   if (input) {
+    if (!Number.isFinite(amount) || amount <= 0) { alert("Vốn phải là số dương hữu hạn"); return; }
     input.value = amount;
     fetch("/api/capital", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ capital: amount })
     }).then(res => res.json()).then(data => {
+      if (data.status !== "success") alert(data.message || "Không cập nhật được vốn");
+      loadStatus();
       loadPnl();
     }).catch(err => console.error(err));
   }
@@ -73,7 +76,7 @@ async function loadStatus() {
     if (data.version) {
       document.getElementById("appVersion").textContent = `v${data.version}`;
     }
-    if (data.capital && !document.getElementById("capitalInput").value) {
+    if (data.capital != null) {
       document.getElementById("capitalInput").value = data.capital;
     }
   } catch (err) {
@@ -96,17 +99,18 @@ async function loadPnl() {
 
 function updateKpis(p) {
   if (!p) return;
-  const equity = p.equity_usdt || p.realized_balance_usdt || 100.0;
-  const balance = p.realized_balance_usdt || 100.0;
+  const equity = p.equity_usdt ?? p.realized_balance_usdt ?? 0.0;
+  const balance = p.realized_balance_usdt ?? 0.0;
   const realized = p.realized_pnl_usdt || 0.0;
-  const returnPct = p.return_pct || 0.0;
+  const returnPct = p.total_return_pct || 0.0;
   const unrealized = p.unrealized_pnl_usdt || 0.0;
-  const margin = p.margin_in_use_usdt || 0.0;
-  const winRate = p.win_rate_pct || 0.0;
-  const wins = p.winning_trades || 0;
-  const losses = p.losing_trades || 0;
-  const total = p.closed_trades || (wins + losses);
-  const dd = p.drawdown_pct || 0.0;
+  const margin = p.reserved_margin_usdt || 0.0;
+
+  const wins = p.winning_positions || 0;
+  const losses = p.losing_positions || 0;
+  const total = p.closed_positions || (wins + losses);
+  const winRate = total > 0 ? 100 * wins / total : 0;
+  const dd = p.current_drawdown_pct || 0.0;
 
   document.getElementById("kpiEquity").textContent = `${equity.toFixed(2)} USDT`;
   document.getElementById("kpiBalance").textContent = `Số dư ví: ${balance.toFixed(2)} USDT`;
@@ -142,7 +146,7 @@ function renderBoard(board) {
     posTbody.innerHTML = allPos.map(pos => {
       const isLong = (pos.side || "").toUpperCase() === "LONG";
       const pnlPct = pos.pnl_pct || 0.0;
-      const pnlUsdt = pos.pnl_usdt || 0.0;
+      const pnlUsdt = pos.account_unrealized_pnl_usdt ?? null;
       const pnlClass = pnlPct >= 0 ? "val-green" : "val-red";
       return `
         <tr>
@@ -151,7 +155,7 @@ function renderBoard(board) {
           <td>${pos.actual_entry_price || pos.entry_price || "—"}</td>
           <td>${pos.mark_price || "—"}</td>
           <td class="${pnlClass}">${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%</td>
-          <td class="${pnlClass}">${pnlUsdt >= 0 ? "+" : ""}${pnlUsdt.toFixed(2)} USDT</td>
+          <td class="${pnlClass}">${pnlUsdt == null ? "—" : (pnlUsdt >= 0 ? "+" : "") + pnlUsdt.toFixed(2) + " USDT"}</td>
           <td>${pos.stop_loss || "—"}</td>
           <td>${pos.take_profit_1 || "—"}</td>
         </tr>
@@ -173,8 +177,8 @@ function renderBoard(board) {
           <td><span class="badge badge-neutral">${item.status}</span></td>
           <td>${item.entry_low} — ${item.entry_high}</td>
           <td>${item.mark_price || "—"}</td>
-          <td>${item.distance_pct != null ? item.distance_pct.toFixed(2) + "%" : "—"}</td>
-          <td>${item.remaining_bars != null ? item.remaining_bars + " nến" : "—"}</td>
+          <td>${item.entry_distance_pct != null ? item.entry_distance_pct.toFixed(2) + "%" : "—"}</td>
+          <td>${item.entry_bars_remaining != null ? item.entry_bars_remaining + " nến" : "—"}</td>
         </tr>
       `;
     }).join("");
@@ -183,14 +187,13 @@ function renderBoard(board) {
 
 async function triggerScan() {
   const symbolsInput = document.getElementById("symbolsInput").value;
-  const capital = parseFloat(document.getElementById("capitalInput").value) || 100.0;
 
   showLoading("🌊 Đang theo dõi sóng & tính toán điểm Vào / SL / TP...");
   try {
     const res = await fetch("/api/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ symbols: symbolsInput, capital: capital })
+      body: JSON.stringify({ symbols: symbolsInput })
     });
     const data = await res.json();
     hideLoading();
@@ -303,7 +306,7 @@ function renderSetups(results, capital) {
 
         ${sizing && sizing.notional_usdt ? `
         <div class="sizing-box">
-          <div style="font-weight:600; color:var(--text-muted); margin-bottom:6px;">📦 ĐỊNH CỠ VỊ THẾ VỐN ${capital} USDT (RỦI RO 1% = ${sizing.risk_usdt} USDT):</div>
+          <div style="font-weight:600; color:var(--text-muted); margin-bottom:6px;">📦 ƯỚC TÍNH VỊ THẾ — CHƯA QUA GATE THỰC THI — VỐN ${capital} USDT (RỦI RO ƯỚC TÍNH: ${sizing.risk_usdt} USDT):</div>
           <div class="sizing-row">
             <span>Khối lượng Notional:</span>
             <span style="color:var(--text-main); font-weight:600;">${sizing.notional_usdt} USDT (${sizing.quantity} ${sym.split('/')[0]})</span>
@@ -320,14 +323,13 @@ function renderSetups(results, capital) {
 
 async function triggerTrade() {
   const symbolsInput = document.getElementById("symbolsInput").value;
-  const capital = parseFloat(document.getElementById("capitalInput").value) || 100.0;
 
   showLoading("⚡ Đang quét sóng & kiểm tra điều kiện vào lệnh Paper tự động...");
   try {
     const res = await fetch("/api/trade", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ symbols: symbolsInput, capital: capital })
+      body: JSON.stringify({ symbols: symbolsInput })
     });
     const data = await res.json();
     hideLoading();
@@ -362,7 +364,7 @@ async function loadErrors() {
     container.innerHTML = data.trades.map(t => {
       const isWin = t.verdict && t.verdict.includes("THẮNG");
       const isLoss = t.verdict && t.verdict.includes("THUA");
-      const netR = t.net_r || 0.0;
+      const netR = t.net_r ?? null;
       const netClass = netR >= 0 ? "val-green" : "val-red";
       const entryStr = t.entry != null ? Number(t.entry).toLocaleString() : "N/A";
       const exitStr = t.exit != null ? Number(t.exit).toLocaleString() : "N/A";
@@ -381,7 +383,7 @@ async function loadErrors() {
           <div style="display:flex; flex-wrap:wrap; gap:16px; font-family:var(--font-mono); font-size:13px; margin-bottom:12px; background:rgba(0,0,0,0.2); padding:10px 14px; border-radius:8px;">
             <div>Entry: <strong>${entryStr}</strong></div>
             <div>Exit: <strong>${exitStr}</strong></div>
-            <div>Net R: <strong class="${netClass}">${netR >= 0 ? "+" : ""}${netR.toFixed(2)}R</strong></div>
+            <div>Net R: <strong class="${netClass}">${netR == null ? "N/A" : (netR >= 0 ? "+" : "") + netR.toFixed(2) + "R"}</strong></div>
             <div>Drawdown tối đa (MAE): <strong class="val-red">${t.mae_pct}%</strong></div>
             <div>Lãi tối đa từng đạt (MFE): <strong class="val-green">${t.mfe_pct}%</strong></div>
             <div>Thời gian giữ: <strong>${t.holding_bars} nến</strong></div>
@@ -429,9 +431,9 @@ async function triggerLearn() {
         <div>- Nhãn mới được phân giải (New Labels): <strong>${resData.new_labels || 0}</strong></div>
         <div>- Mẫu kiểm tra (Inspected): <strong>${resData.inspected || 0}</strong> (Shadow rejected: ${resData.rejected_inspected || 0})</div>
         <div>- Quarantined: <strong>${resData.quarantined || 0}</strong></div>
-        <div>- Shadow Model Governance: <strong>${jobRes.status || "idle"}</strong> (Promoted: ${jobRes.promoted || false})</div>
+        <div>- Shadow Model Governance: <strong>${maint.status === "disabled" ? "disabled" : (jobRes.status || "idle")}</strong> (Promoted: ${jobRes.promoted || false})</div>
         ${jobRes.decision_reason ? `<div>- Lý do đánh giá: <em>${jobRes.decision_reason}</em></div>` : ""}
-        <div style="margin-top:10px; color:var(--accent-green);">🎉 Kho tri thức đã cập nhật. Hệ thống sẽ áp dụng bài học này vào các chu kỳ quét kế tiếp!</div>
+        <div style="margin-top:10px; color:var(--accent-green);">Chỉ kết quả phân giải và trạng thái tác vụ đã được xác nhận; chưa thể kết luận hiệu quả giao dịch được cải thiện.</div>
       `;
       switchTab("tabLearn");
     } else {

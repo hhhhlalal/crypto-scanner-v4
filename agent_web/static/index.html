@@ -58,7 +58,8 @@
 
         <div class="input-group">
           <label for="capitalInput">VỐN CỐ ĐỊNH KIỂM THỬ (USDT)</label>
-          <input type="number" id="capitalInput" class="text-input" value="100" min="10" step="10">
+          <input type="number" id="capitalInput" class="text-input" value="100" min="0.01" step="0.01">
+          <button class="btn" onclick="setCapital(Number(document.getElementById('capitalInput').value))">Lưu vốn ban đầu (chỉ tài khoản chưa giao dịch)</button>
           <div class="quick-chips">
             <span class="chip" onclick="setCapital(100)">100 USDT</span>
             <span class="chip" onclick="setCapital(250)">250 USDT</span>
@@ -197,7 +198,7 @@
           Hệ thống sử dụng cơ chế Feedback Engine để gán nhãn thực tế từ các lệnh đã đóng (Fill, Profit, Utility R), đối chiếu lỗi lệnh để cập nhật trọng số dự đoán kinh tế và điều chỉnh mô hình Shadow Model.
         </p>
         <div id="learnOutput" class="empty-box">
-          Bấm <strong>"Kích Hoạt Học Tập"</strong> để giải ngân nhãn mới và đồng bộ lại trọng số mô hình.
+          Bấm <strong>"Kích Hoạt Học Tập"</strong> để phân giải nhãn và kiểm tra tác vụ học theo gate hiện có. Không bảo đảm có model mới được thăng hạng.
         </div>
       </div>
     </div>

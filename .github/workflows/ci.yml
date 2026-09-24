@@ -53,7 +53,7 @@ jobs:
         run: node --check app_dashboard/static/market_charts.js
 
       - name: Test dashboard price ordering and freshness
-        run: node --test tests/test_dashboard_prices.js tests/test_market_charts.js
+        run: node --test tests/test_dashboard_prices.js tests/test_market_charts.js tests/test_agent_web_ui.js
 
   linux-deployment:
     name: Linux deployment / ${{ matrix.os }}

@@ -48,8 +48,7 @@ def main() -> None:
     if not (1 <= args.port <= 65535):
         raise SystemExit("--port phải nằm trong khoảng 1..65535")
 
-    capital = args.capital if args.capital is not None else float(PAPER_PORTFOLIO.initial_balance_usdt)
-    agent = WaveTrackerAgent(capital=capital, database_path=args.database)
+    agent = WaveTrackerAgent(capital=args.capital, database_path=args.database)
 
     app = create_agent_app(agent)
     url = f"http://{args.host}:{args.port}"
@@ -59,7 +58,7 @@ def main() -> None:
     print(f"🌐 Giao diện Web: {url}")
     print(f"💰 Vốn kiểm thử: {agent.capital:g} USDT | Tài khoản: {agent.portfolio.account_id}")
     print(f"📂 Cơ sở dữ liệu: {args.database}")
-    print("🔒 Chế độ: PAPER TESTING / READ-ONLY & CAUSAL EXECUTION")
+    print("🔒 Chế độ: PAPER TESTING — Scan xem trước; Trade/Learn thay đổi dữ liệu paper")
     print("💡 Nhấn Ctrl+C để dừng máy chủ web.")
     print("=" * 80)
 
@@ -70,8 +69,6 @@ def main() -> None:
         web.run_app(app, host=args.host, port=args.port, print=None)
     except KeyboardInterrupt:
         print("\nĐang tắt máy chủ Wave Tracker Agent...")
-    finally:
-        asyncio.run(agent.close())
 
 
 if __name__ == "__main__":
