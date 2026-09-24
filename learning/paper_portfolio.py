@@ -228,6 +228,33 @@ class PaperPortfolio:
             "SELECT * FROM paper_accounts WHERE account_id=?", (self.account_id,)
         ).fetchone()
 
+    def configure_initial_capital(self, capital: float) -> float:
+        """Change only a pristine account; a restart must never erase its ledger."""
+        if isinstance(capital, bool):
+            raise ValueError("Capital must be a finite positive number")
+        capital = float(capital)
+        if not math.isfinite(capital) or capital <= 0:
+            raise ValueError("Capital must be a finite positive number")
+        with self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            account = self._account(conn)
+            if account is None:
+                raise ValueError("Paper account is disabled or missing")
+            if capital == float(account["initial_balance_usdt"]):
+                return capital
+            has_history = conn.execute("SELECT 1 FROM paper_trades LIMIT 1").fetchone()
+            for table in ("paper_portfolio_positions", "paper_portfolio_events"):
+                has_history = has_history or conn.execute(
+                    f"SELECT 1 FROM {table} WHERE account_id=? LIMIT 1", (self.account_id,)
+                ).fetchone()
+            if has_history or account["realized_balance_usdt"] != account["initial_balance_usdt"]:
+                raise ValueError("Account has trading history; use a separate database for a new experiment")
+            conn.execute(
+                "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, updated_at_ms=? WHERE account_id=?",
+                (capital, capital, _now_ms(), self.account_id),
+            )
+        return capital
+
     def _position(self, conn: Any, trade_id: str) -> Optional[Any]:
         return conn.execute(
             """

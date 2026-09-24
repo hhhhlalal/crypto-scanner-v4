@@ -21,6 +21,7 @@ import signal
 import sqlite3
 import sys
 import time
+from typing import List, Optional
 
 from app_version import APP_VERSION
 
@@ -70,21 +71,14 @@ async def run_once(
     ntfy = NtfyNotifier()
     try:
         _print_version_banner()
-        if capital is not None and scanner.learning is not None:
-            try:
-                acc = scanner.learning.paper_tracker.portfolio.account_id
-                with scanner.learning.store._connect() as conn:
-                    conn.execute(
-                        "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=? WHERE account_id=?",
-                        (float(capital), float(capital), acc),
-                    )
-                log.info(f"Đã đặt lại vốn cố định paper account {acc}: {capital} USDT")
-            except Exception as e:
-                log.warning(f"Không thể cập nhật vốn ban đầu: {e}")
+        if capital is not None:
+            if scanner.learning is None:
+                raise ValueError("Cannot configure capital while learning is unavailable")
+            scanner.learning.paper_tracker.portfolio.configure_initial_capital(capital)
         _print_paper_dashboard(
             scanner.paper_board(), title="PAPER SNAPSHOT TRƯỚC KHI QUÉT"
         )
-        cycle = await scanner.run_cycle(symbols=symbols)
+        cycle = await scanner.run_cycle(**({"symbols": symbols} if symbols is not None else {}))
         await ntfy.send_report(cycle)
         await ntfy.send_paper_updates(cycle)
         _print_summary(cycle)
@@ -238,17 +232,10 @@ async def run_forever(
     ntfy.health_monitor = health_monitor
     try:
         _print_version_banner()
-        if capital is not None and scanner.learning is not None:
-            try:
-                acc = scanner.learning.paper_tracker.portfolio.account_id
-                with scanner.learning.store._connect() as conn:
-                    conn.execute(
-                        "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=? WHERE account_id=?",
-                        (float(capital), float(capital), acc),
-                    )
-                log.info(f"Đã đặt lại vốn cố định paper account {acc}: {capital} USDT")
-            except Exception as e:
-                log.warning(f"Không thể cập nhật vốn ban đầu: {e}")
+        if capital is not None:
+            if scanner.learning is None:
+                raise ValueError("Cannot configure capital while learning is unavailable")
+            scanner.learning.paper_tracker.portfolio.configure_initial_capital(capital)
         if health_monitor is not None:
             health_task = asyncio.create_task(
                 _run_scanner_health_loop(ntfy, health_monitor, SCANNER_HEALTH, stop_event))
@@ -270,7 +257,7 @@ async def run_forever(
             record_cycle("scanning")
             cycle_ok = True
             try:
-                cycle = await scanner.run_cycle(symbols=symbols)
+                cycle = await scanner.run_cycle(**({"symbols": symbols} if symbols is not None else {}))
                 # No setups is normal; no successfully evaluated symbol is not.
                 cycle_ok = cycle.symbols_scanned > 0
                 try:

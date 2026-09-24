@@ -33,7 +33,6 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.client.close()
-        await self.agent.close()
         self.tmp.cleanup()
 
     async def test_static_routes(self):
@@ -81,3 +80,60 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["status"], "success")
         self.assertEqual(data["capital"], 500.0)
         self.assertEqual(self.agent.capital, 500.0)
+
+    async def test_invalid_payloads_fail_without_scanning(self):
+        from unittest.mock import AsyncMock
+        self.agent.scan_waves = AsyncMock()
+        for body in ([], None, {"symbols": []}, {"symbols": [1]}, {"symbols": "<script>"}, {"capital": 100}):
+            resp = await self.client.post("/api/scan", json=body)
+            self.assertIn(resp.status, (400, 415))
+        self.agent.scan_waves.assert_not_awaited()
+        for value in (-1, 0, float("nan"), float("inf"), True):
+            resp = await self.client.post("/api/capital", json={"capital": value})
+            self.assertEqual(resp.status, 400)
+        self.assertEqual(self.agent.capital, 250)
+        for limit in ("-1", "100000", "abc"):
+            resp = await self.client.get("/api/errors?limit=" + limit)
+            self.assertEqual(resp.status, 400)
+
+    async def test_concurrent_mutation_is_rejected(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def slow_scan(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return SimpleNamespace(symbols_scanned=0), []
+        self.agent.scan_waves = AsyncMock(side_effect=slow_scan)
+        task = asyncio.create_task(self.client.post("/api/scan", json={"symbols": "BTC"}))
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            resp = await self.client.post("/api/capital", json={"capital": 600})
+            self.assertEqual(resp.status, 409)
+            self.assertEqual(self.agent.capital, 250)
+        finally:
+            release.set()
+            self.assertEqual((await task).status, 200)
+
+    async def test_scan_and_trade_have_distinct_effects(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        self.agent.scan_waves = AsyncMock(return_value=(SimpleNamespace(symbols_scanned=0, learning_summary={}), []))
+        for path, execute in (("scan", False), ("trade", True)):
+            resp = await self.client.post("/api/" + path, json={"symbols": "BTC,BTC"})
+            self.assertEqual(resp.status, 200)
+            data = await resp.json()
+            self.assertEqual(data["symbols_scanned"], 0)
+            self.agent.scan_waves.assert_awaited_with(["BTC/USDT"], execute=execute)
+
+    async def test_pnl_get_does_not_sync_ledger(self):
+        from unittest.mock import MagicMock
+        self.agent.portfolio.sync = MagicMock(side_effect=AssertionError("GET mutated ledger"))
+        resp = await self.client.get("/api/pnl")
+        self.assertEqual(resp.status, 200)
+        self.agent.portfolio.sync.assert_not_called()
+
+    async def test_cross_origin_capital_update_is_rejected(self):
+        resp = await self.client.post("/api/capital", json={"capital": 500}, headers={"Origin": "https://other.example"})
+        self.assertEqual(resp.status, 403)
