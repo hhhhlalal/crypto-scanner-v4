@@ -26,6 +26,7 @@ import pandas as pd
 from config import PAPER_PORTFOLIO
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import simulate_order_size
+from learning.risk_engine import RiskEngine
 from learning.store import LearningStore
 from market_correlation import compute_correlation, exposure_correlation
 
@@ -162,6 +163,23 @@ class PaperPortfolio:
             );
         CREATE INDEX IF NOT EXISTS idx_paper_portfolio_events_time
             ON paper_portfolio_events(account_id, event_time_ms);
+
+        CREATE TABLE IF NOT EXISTS paper_circuit_breaker_audit (
+            audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id TEXT NOT NULL,
+            event_time_ms INTEGER NOT NULL,
+            old_state TEXT NOT NULL,
+            new_state TEXT NOT NULL,
+            reasons_json TEXT NOT NULL DEFAULT '[]',
+            equity_usdt REAL,
+            drawdown_pct REAL,
+            consecutive_losses INTEGER,
+            details_json TEXT NOT NULL DEFAULT '{}',
+            created_at_ms INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_circuit_breaker_audit_time
+            ON paper_circuit_breaker_audit(account_id, event_time_ms);
         """
         now_ms = _now_ms()
         initial = float(getattr(self.config, "initial_balance_usdt", 100.0))
@@ -186,12 +204,34 @@ class PaperPortfolio:
                 "execution_json": "TEXT NOT NULL DEFAULT '{}'",
                 "circuit_breaker_status": "TEXT",
                 "circuit_breaker_json": "TEXT NOT NULL DEFAULT '{}'",
+                "estimated_costs_usdt": "REAL",
+                "total_risk_at_stop_usdt": "REAL",
+                "net_breakeven_price": "REAL",
+                "effective_leverage": "REAL",
             }
             for name, column_type in migrations.items():
                 if name not in columns:
                     conn.execute(
                         f"ALTER TABLE paper_portfolio_positions ADD COLUMN {name} {column_type}"
                     )
+            account_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(paper_accounts)")
+            }
+            if "equity_high_water_mark_usdt" not in account_cols:
+                conn.execute(
+                    "ALTER TABLE paper_accounts ADD COLUMN equity_high_water_mark_usdt REAL"
+                )
+                conn.execute(
+                    "UPDATE paper_accounts SET equity_high_water_mark_usdt=realized_balance_usdt WHERE equity_high_water_mark_usdt IS NULL"
+                )
+            if "circuit_breaker_state" not in account_cols:
+                conn.execute(
+                    "ALTER TABLE paper_accounts ADD COLUMN circuit_breaker_state TEXT DEFAULT 'ACTIVE'"
+                )
+            if "circuit_breaker_updated_at_ms" not in account_cols:
+                conn.execute(
+                    "ALTER TABLE paper_accounts ADD COLUMN circuit_breaker_updated_at_ms INTEGER"
+                )
             # Khôi phục allocation từng bị void nhầm bởi lỗi DATA_GAP terminal.
             # Lần void cũ không đổi balance (PnL=0), nên mở lại là idempotent.
             conn.execute(
@@ -216,10 +256,11 @@ class PaperPortfolio:
                     """
                     INSERT OR IGNORE INTO paper_accounts(
                         account_id, currency, initial_balance_usdt,
-                        realized_balance_usdt, started_at_ms, updated_at_ms
-                    ) VALUES (?, 'USDT', ?, ?, ?, ?)
+                        realized_balance_usdt, started_at_ms, updated_at_ms,
+                        equity_high_water_mark_usdt, circuit_breaker_state
+                    ) VALUES (?, 'USDT', ?, ?, ?, ?, ?, 'ACTIVE')
                     """,
-                    (self.account_id, initial, initial, now_ms, now_ms),
+                    (self.account_id, initial, initial, now_ms, now_ms, initial),
                 )
             conn.execute("PRAGMA optimize")
 
@@ -410,12 +451,25 @@ class PaperPortfolio:
             )
         equity = realized_balance + unrealized
         risk_equity = max(0.0, min(realized_balance, equity))
+        account = self._account(conn)
+        prev_hwm = (
+            float(account["equity_high_water_mark_usdt"])
+            if account and "equity_high_water_mark_usdt" in account.keys() and account["equity_high_water_mark_usdt"] is not None
+            else float(account["initial_balance_usdt"] if account else realized_balance)
+        )
+        current_hwm = max(prev_hwm, equity)
+        if account and current_hwm > prev_hwm:
+            conn.execute(
+                "UPDATE paper_accounts SET equity_high_water_mark_usdt=?, updated_at_ms=? WHERE account_id=?",
+                (current_hwm, int(as_of_ms), self.account_id),
+            )
         return {
             "as_of_ms": int(as_of_ms),
             "realized_balance_usdt": realized_balance,
             "unrealized_pnl_usdt": unrealized,
             "equity_usdt": equity,
             "risk_equity_usdt": risk_equity,
+            "equity_high_water_mark_usdt": current_hwm,
             "reserved_margin_usdt": sum(float(row["margin_usdt"] or 0.0) for row in rows),
             "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
             "missing_marks": missing_marks,
@@ -429,16 +483,27 @@ class PaperPortfolio:
         daily_limit = float(getattr(self.config, "max_daily_realized_loss_pct", 3.0))
         drawdown_limit = float(getattr(self.config, "max_equity_drawdown_pct", 10.0))
         streak_limit = max(1, int(getattr(self.config, "max_consecutive_losses", 4)))
+        cooldown_hours = float(getattr(self.config, "circuit_breaker_cooldown_hours", 4.0))
+        cooldown_ms = int(cooldown_hours * 3600_000)
         base = {
             "enabled": enabled,
             "as_of_ms": int(event_time_ms),
             "max_daily_realized_loss_pct": daily_limit,
             "max_equity_drawdown_pct": drawdown_limit,
             "max_consecutive_losses": streak_limit,
+            "cooldown_hours": cooldown_hours,
         }
         if not enabled:
-            return {**base, "allowed": True, "status": "DISABLED", "reasons": []}
+            return {
+                **base,
+                "allowed": True,
+                "status": "DISABLED",
+                "state": "DISABLED",
+                "reasons": [],
+                "budget_multiplier": 1.0,
+            }
 
+        # Daily loss calculation: UTC 00:00:00 midnight start
         day_start_ms = int(event_time_ms) // 86_400_000 * 86_400_000
         daily = conn.execute(
             """
@@ -454,6 +519,7 @@ class PaperPortfolio:
         day_start_balance = max(1e-12, realized - daily_pnl)
         daily_loss_pct = max(0.0, -daily_pnl / day_start_balance * 100.0)
 
+        # Drawdown calculation against BOTH balance peak and historical equity HWM
         account = self._account(conn)
         peak_row = conn.execute(
             """
@@ -464,16 +530,20 @@ class PaperPortfolio:
             """,
             (self.account_id, int(event_time_ms)),
         ).fetchone()
+        
+        hwm = float(equity_state.get("equity_high_water_mark_usdt") or (account["initial_balance_usdt"] if account else 100.0))
         peak = max(
-            float(account["initial_balance_usdt"]),
-            float(peak_row["peak"] or account["initial_balance_usdt"]),
+            float(account["initial_balance_usdt"] if account else 100.0),
+            float(peak_row["peak"] or (account["initial_balance_usdt"] if account else 100.0)),
+            hwm,
         )
         equity = float(equity_state["equity_usdt"])
         drawdown_pct = max(0.0, (peak - equity) / peak * 100.0) if peak > 0 else 100.0
 
+        # Consecutive loss calculation
         losses = conn.execute(
             """
-            SELECT net_pnl_usdt FROM paper_portfolio_positions
+            SELECT net_pnl_usdt, closed_at_ms FROM paper_portfolio_positions
             WHERE account_id=? AND allocation_status='CLOSED'
               AND closed_at_ms IS NOT NULL AND closed_at_ms<=?
             ORDER BY closed_at_ms DESC, paper_trade_id DESC
@@ -481,29 +551,94 @@ class PaperPortfolio:
             (self.account_id, int(event_time_ms)),
         ).fetchall()
         consecutive_losses = 0
+        last_loss_time_ms = 0
         for row in losses:
             if float(row["net_pnl_usdt"] or 0.0) < 0:
                 consecutive_losses += 1
+                if not last_loss_time_ms and row["closed_at_ms"]:
+                    last_loss_time_ms = int(row["closed_at_ms"])
             else:
                 break
 
-        reasons = []
+        # Check hard violations
+        hard_reasons = []
         if daily_loss_pct >= daily_limit:
-            reasons.append("DAILY_LOSS_LIMIT")
+            hard_reasons.append("DAILY_LOSS_LIMIT")
         if drawdown_pct >= drawdown_limit:
-            reasons.append("DRAWDOWN_LIMIT")
-        if consecutive_losses >= streak_limit:
-            reasons.append("CONSECUTIVE_LOSS_LIMIT")
+            hard_reasons.append("DRAWDOWN_LIMIT")
         if float(equity_state["risk_equity_usdt"]) <= 0:
-            reasons.append("NO_RISK_EQUITY")
+            hard_reasons.append("NO_RISK_EQUITY")
+
+        current_db_state = (
+            str(account["circuit_breaker_state"])
+            if account and "circuit_breaker_state" in account.keys() and account["circuit_breaker_state"] is not None
+            else "ACTIVE"
+        )
+        new_state = "ACTIVE"
+        reasons = list(hard_reasons)
+        budget_multiplier = 1.0
+
+        if hard_reasons:
+            new_state = "BLOCKED"
+            allowed = False
+            budget_multiplier = 0.0
+        elif consecutive_losses >= streak_limit:
+            # Check cooldown
+            elapsed = int(event_time_ms) - last_loss_time_ms if last_loss_time_ms else 0
+            if elapsed >= cooldown_ms:
+                # Cooldown passed and no hard blockers -> LIMITED_RETRY state
+                new_state = "LIMITED_RETRY"
+                allowed = True
+                budget_multiplier = 0.5  # Probe with half risk budget
+            else:
+                new_state = "COOLDOWN" if elapsed > 0 else "BLOCKED"
+                allowed = False
+                budget_multiplier = 0.0
+                reasons.append("CONSECUTIVE_LOSS_LIMIT")
+        else:
+            new_state = "ACTIVE"
+            allowed = True
+            budget_multiplier = 1.0
+
+        # Record audit trail if state transitioned
+        if account and new_state != current_db_state:
+            conn.execute(
+                """
+                INSERT INTO paper_circuit_breaker_audit (
+                    account_id, event_time_ms, old_state, new_state, reasons_json,
+                    equity_usdt, drawdown_pct, consecutive_losses, details_json, created_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    self.account_id,
+                    int(event_time_ms),
+                    current_db_state,
+                    new_state,
+                    json.dumps(reasons),
+                    equity,
+                    drawdown_pct,
+                    consecutive_losses,
+                    json.dumps({"daily_loss_pct": daily_loss_pct, "peak": peak}),
+                    _now_ms(),
+                ),
+            )
+            conn.execute(
+                "UPDATE paper_accounts SET circuit_breaker_state=?, circuit_breaker_updated_at_ms=? WHERE account_id=?",
+                (new_state, int(event_time_ms), self.account_id),
+            )
+
+        status = "PASSED" if allowed and not reasons else ("LIMITED_RETRY" if new_state == "LIMITED_RETRY" else "BLOCKED_" + "+".join(reasons))
         return {
             **base,
-            "allowed": not reasons,
-            "status": "PASSED" if not reasons else "BLOCKED_" + "+".join(reasons),
+            "allowed": allowed,
+            "status": status,
+            "state": new_state,
             "reasons": reasons,
+            "budget_multiplier": budget_multiplier,
             "daily_realized_pnl_usdt": _round(daily_pnl),
             "daily_realized_loss_pct": _round(daily_loss_pct, 4),
             "peak_balance_usdt": _round(peak),
+            "equity_high_water_mark_usdt": _round(hwm),
             "equity_usdt": _round(equity),
             "drawdown_pct": _round(drawdown_pct, 4),
             "consecutive_losses": consecutive_losses,
