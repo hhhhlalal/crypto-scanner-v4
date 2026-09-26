@@ -802,6 +802,12 @@ class ScannerConfig:
     direction_reserve_ratio: float = max(
         0.0, min(0.5, float(os.getenv("DIRECTION_RESERVE_RATIO", "0.35")))
     )
+    # Danh sách coin theo dõi trọng tâm (focus symbols) do người dùng lựa chọn,
+    # ví dụ: BTC/USDT, ETH/USDT, SOL/USDT, PAXG/USDT (vàng crypto / XAU).
+    # Giúp loại bỏ độ trễ khi quét hàng trăm coin, theo dõi real-time giá live.
+    focus_symbols: Tuple[str, ...] = tuple(
+        s.strip() for s in os.getenv("FOCUS_SYMBOLS", "BTC/USDT,ETH/USDT,SOL/USDT,PAXG/USDT").split(",") if s.strip()
+    )
 
 
 

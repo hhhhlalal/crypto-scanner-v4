@@ -9,12 +9,14 @@ from aiohttp import web
 
 from agent_wave_tracker import WaveTrackerAgent, normalize_symbol, parse_symbols_input
 from app_version import APP_VERSION
+from live_prices import LivePriceService, get_latest_live_prices
 from utils.logger import get_logger
 
 log = get_logger("agent_web.server")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 AGENT_KEY = web.AppKey("agent", WaveTrackerAgent)
 LOCK_KEY = web.AppKey("operation_lock", asyncio.Lock)
+LIVE_TASK_KEY = web.AppKey("live_service_task", asyncio.Task)
 
 
 def response(payload, status=200):
@@ -24,6 +26,9 @@ def response(payload, status=200):
 @web.middleware
 async def operation_guard(request, handler):
     if not request.path.startswith("/api/"):
+        return await handler(request)
+    # Các endpoint đọc giá live / cấu hình không bị chặn bởi mutation lock
+    if request.path in ("/api/live_prices", "/api/focus_symbols") and request.method == "GET":
         return await handler(request)
     if request.method == "POST":
         origin = request.headers.get("Origin")
@@ -53,8 +58,10 @@ async def object_body(request):
     return value
 
 
-def symbols_from(data):
-    raw = data.get("symbols", "BTC,ETH,SOL")
+def symbols_from(data, default_symbols=None):
+    raw = data.get("symbols")
+    if raw is None:
+        return list(default_symbols) if default_symbols else ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
     if isinstance(raw, str):
         symbols = parse_symbols_input(raw)
     elif isinstance(raw, list) and all(isinstance(s, str) for s in raw):
@@ -66,20 +73,41 @@ def symbols_from(data):
     return symbols
 
 
-def create_agent_app(agent):
+def create_agent_app(agent, *, start_live_prices: bool = True):
     app = web.Application(middlewares=[operation_guard], client_max_size=65536)
     app[AGENT_KEY] = agent
     app[LOCK_KEY] = asyncio.Lock()
+    stop_event = asyncio.Event()
+    live_service = LivePriceService(
+        store=agent.store,
+        collector=agent.scanner.collector,
+        focus_symbols=agent.get_focus_symbols(),
+    )
     for method, path, handler in (
         ("GET", "/", handle_index), ("GET", "/api/status", handle_status),
         ("POST", "/api/scan", handle_scan), ("POST", "/api/trade", handle_trade),
         ("GET", "/api/pnl", handle_pnl), ("GET", "/api/errors", handle_errors),
         ("POST", "/api/learn", handle_learn), ("POST", "/api/capital", handle_capital),
+        ("GET", "/api/live_prices", handle_live_prices),
+        ("GET", "/api/focus_symbols", handle_get_focus_symbols),
+        ("POST", "/api/focus_symbols", handle_post_focus_symbols),
     ):
         app.router.add_route(method, path, handler)
     app.router.add_static("/static/", STATIC_DIR)
+
+    async def start_background(app):
+        if start_live_prices:
+            app[LIVE_TASK_KEY] = asyncio.create_task(live_service.run(stop_event))
+
     async def cleanup(app):
+        stop_event.set()
+        task = app.get(LIVE_TASK_KEY)
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         await app[AGENT_KEY].close()
+
+    app.on_startup.append(start_background)
     app.on_cleanup.append(cleanup)
     return app
 
@@ -97,7 +125,7 @@ async def handle_status(request):
 async def scan(request, execute):
     agent = request.app[AGENT_KEY]
     data = await object_body(request)
-    symbols = symbols_from(data)
+    symbols = symbols_from(data, default_symbols=agent.get_focus_symbols())
     # Capital changes require their own explicit endpoint, never a scan side effect.
     if "capital" in data:
         raise ValueError("Use /api/capital to configure an unused account before scanning")
@@ -150,3 +178,41 @@ async def handle_capital(request):
     agent = request.app[AGENT_KEY]
     await agent.initialize_capital(data["capital"])
     return response({"status": "success", "capital": agent.capital})
+
+
+async def handle_live_prices(request):
+    agent = request.app[AGENT_KEY]
+    prices = await asyncio.to_thread(get_latest_live_prices, agent.store)
+    matching = None
+    if prices:
+        matching = await asyncio.to_thread(agent.update_with_live_prices, prices)
+    return response({
+        "status": "success",
+        "prices": prices,
+        "matching": matching,
+        "focus_symbols": agent.get_focus_symbols(),
+    })
+
+
+async def handle_get_focus_symbols(request):
+    agent = request.app[AGENT_KEY]
+    return response({
+        "status": "success",
+        "symbols": agent.get_focus_symbols(),
+    })
+
+
+async def handle_post_focus_symbols(request):
+    agent = request.app[AGENT_KEY]
+    data = await object_body(request)
+    raw = data.get("symbols")
+    if not raw:
+        raise ValueError("symbols is required")
+    if isinstance(raw, str):
+        symbols = parse_symbols_input(raw)
+    elif isinstance(raw, list) and all(isinstance(s, str) for s in raw):
+        symbols = [normalize_symbol(s) for s in raw]
+    else:
+        raise ValueError("symbols must be text or a list of symbols")
+    updated = await asyncio.to_thread(agent.set_focus_symbols, symbols)
+    return response({"status": "success", "symbols": updated})

@@ -31,7 +31,12 @@ def contract_id(exchange, symbol):
     if exchange not in ('binance', 'binanceusdm'):
         return None
     match = re.fullmatch(r'([A-Z0-9]+)/USDT(?::USDT)?', str(symbol).upper())
-    return match[1] + 'USDT' if match else None
+    if not match:
+        return None
+    base = match[1]
+    if base in ('XAU', 'GOLD'):
+        return 'PAXGUSDT'
+    return base + 'USDT'
 
 
 def parse_quote(payload, watched, received_ms, *, source='mark_ws', max_age_ms=15000):
@@ -64,7 +69,7 @@ class PriceStore:
                 event_ms INTEGER NOT NULL,received_ms INTEGER NOT NULL,source TEXT NOT NULL,
                 PRIMARY KEY(exchange,contract))''')
 
-    def watchlist(self, exchange, limit=100):
+    def watchlist(self, exchange, limit=100, extra_symbols=None):
         with self.store._connect() as conn:
             # Open exposure first; bounded even if a legacy DB has many setups.
             rows = conn.execute('''SELECT symbol, MAX(fill_time_ms IS NOT NULL) AS filled,
@@ -72,7 +77,22 @@ class PriceStore:
                 WHERE exchange=? AND status IN (?,?,?,?,?) GROUP BY symbol
                 ORDER BY filled DESC,newest DESC,symbol LIMIT ?''',
                 (exchange, *ACTIVE, min(500, max(1, limit)))).fetchall()
-        return {c for row in rows if (c := contract_id(exchange, row['symbol']))}
+            focus_row = conn.execute(
+                "SELECT value FROM learning_metadata WHERE key='user_focus_symbols'"
+            ).fetchone()
+        watched = {c for row in rows if (c := contract_id(exchange, row['symbol']))}
+        if focus_row and focus_row[0]:
+            try:
+                for sym in json.loads(focus_row[0]):
+                    if c := contract_id(exchange, sym):
+                        watched.add(c)
+            except Exception:
+                pass
+        if extra_symbols:
+            for sym in extra_symbols:
+                if c := contract_id(exchange, sym):
+                    watched.add(c)
+        return watched
 
     def write(self, exchange, quotes, health):
         with self.store._connect() as conn:
@@ -96,11 +116,32 @@ def price_snapshot(store):
     return {(r['exchange'], r['contract']): dict(r) for r in rows}, [json.loads(r[0]) for r in health]
 
 
+def get_latest_live_prices(store, exchange='binance') -> dict[str, dict]:
+    """Snapshot giá live mới nhất từ DB theo symbol hoặc contract."""
+    with store._connect() as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_prices'").fetchone():
+            return {}
+        rows = conn.execute('SELECT * FROM live_prices WHERE exchange=?', (exchange,)).fetchall()
+    result = {}
+    for r in rows:
+        d = dict(r)
+        contract = d['contract']
+        result[contract] = d
+        if contract.endswith('USDT'):
+            base = contract[:-4]
+            result[f"{base}/USDT"] = d
+            if base == "PAXG":
+                result["XAU/USDT"] = d
+                result["XAU"] = d
+    return result
+
+
 class LivePriceService:
-    def __init__(self, store, collector, config=LIVE_PRICES, exchange=EXCHANGE):
+    def __init__(self, store, collector, config=LIVE_PRICES, exchange=EXCHANGE, focus_symbols=None):
         config.validate()
         self.prices, self.collector, self.config = PriceStore(store), collector, config
         self.exchange, self.testnet = exchange.exchange_id, exchange.testnet
+        self.focus_symbols = list(focus_symbols) if focus_symbols else []
         self.watched, self.pending = set(), {}
         self.last_ws_ms = 0
         self.ws = None
@@ -189,7 +230,7 @@ class LivePriceService:
                 while not stop.is_set():
                     if time.monotonic() >= next_watch:
                         try:
-                            self.watched = await asyncio.to_thread(self.prices.watchlist, self.exchange, self.config.max_symbols)
+                            self.watched = await asyncio.to_thread(self.prices.watchlist, self.exchange, self.config.max_symbols, self.focus_symbols)
                         except Exception as exc:
                             log.warning('Price watchlist retry: {}', type(exc).__name__)
                         next_watch = time.monotonic()+5

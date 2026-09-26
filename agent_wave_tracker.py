@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import math
 import re
@@ -33,7 +34,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 if sys.platform == "win32":
     try:
@@ -57,6 +58,11 @@ log = get_logger("agent_wave_tracker")
 def normalize_symbol(s: str) -> str:
     """Chuẩn hóa ký hiệu coin thành định dạng chuẩn của sàn (vd: BTC -> BTC/USDT)."""
     clean = s.strip().upper()
+    # Hỗ trợ quy đổi Vàng sang PAXG/USDT (contract vàng crypto USD-M trên sàn Binance)
+    if clean in ("XAU", "GOLD", "XAU/USDT", "GOLD/USDT", "XAUUSDT", "GOLDUSDT"):
+        return "PAXG/USDT"
+    if clean.startswith("XAU/") or clean.startswith("GOLD/"):
+        return "PAXG/USDT"
     if not re.fullmatch(r"[A-Z0-9]+(?:/[A-Z0-9]+)?(?::[A-Z0-9]+)?", clean):
         raise ValueError("Invalid symbol")
     if "/" in clean:
@@ -99,6 +105,40 @@ class WaveTrackerAgent:
     async def initialize_capital(self, capital: float) -> None:
         """Only an unused account can change its initial capital."""
         self.capital = await asyncio.to_thread(self.portfolio.configure_initial_capital, capital)
+
+    def get_focus_symbols(self) -> List[str]:
+        """Lấy danh sách các coin trọng tâm hiện tại (từ DB hoặc cấu hình)."""
+        with self.store._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM learning_metadata WHERE key = 'user_focus_symbols'"
+            ).fetchone()
+            if row and row[0]:
+                try:
+                    loaded = json.loads(row[0])
+                    if isinstance(loaded, list) and loaded:
+                        return [str(s) for s in loaded]
+                except Exception:
+                    pass
+        return list(SCANNER.focus_symbols)
+
+    def set_focus_symbols(self, symbols: Sequence[str]) -> List[str]:
+        """Cập nhật danh sách coin trọng tâm do người dùng chọn."""
+        normalized = [normalize_symbol(s) for s in symbols]
+        unique_syms = list(dict.fromkeys(normalized))
+        if not 1 <= len(unique_syms) <= 50:
+            raise ValueError("Provide between 1 and 50 symbols")
+        with self.store._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO learning_metadata(key, value, updated_at_ms) VALUES (?, ?, ?)",
+                ("user_focus_symbols", json.dumps(unique_syms), int(time.time() * 1000)),
+            )
+        return unique_syms
+
+    def update_with_live_prices(
+        self, quotes: Dict[str, Dict[str, Any]], *, now_ms: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Khớp lệnh theo đúng giá live thời gian thực và cập nhật vị thế (không chờ nến đóng)."""
+        return self.tracker.update_with_live_prices(quotes, now_ms=now_ms)
 
     def calculate_position_sizing(
         self,
@@ -382,7 +422,7 @@ class WaveTrackerAgent:
 
 async def interactive_menu(agent: WaveTrackerAgent) -> None:
     """Giao diện dòng lệnh tương tác trực tiếp với người dùng."""
-    default_symbols = ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
+    default_symbols = agent.get_focus_symbols()
     symbols = default_symbols
 
     while True:

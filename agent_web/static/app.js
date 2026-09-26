@@ -445,8 +445,133 @@ async function triggerLearn() {
   }
 }
 
+/* ==========================================================================
+   LIVE REAL-TIME PRICE STREAMING & MATCHING
+   ========================================================================== */
+let lastLiveQuotes = {};
+
+async function loadLivePrices() {
+  try {
+    const res = await fetch("/api/live_prices");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.status !== "success" || !data.prices) return;
+
+    const prices = data.prices;
+    const container = document.getElementById("liveTickerGrid");
+    const statusInfo = document.getElementById("liveStreamStatus");
+    if (statusInfo) {
+      statusInfo.textContent = `🟢 Luồng Giá Live: Kết nối OK (${new Date().toLocaleTimeString()})`;
+    }
+
+    const focusList = data.focus_symbols || ["BTC/USDT", "ETH/USDT", "SOL/USDT", "PAXG/USDT"];
+
+    let html = "";
+    for (const sym of focusList) {
+      const canonical = sym.toUpperCase();
+      const base = canonical.split("/")[0];
+      const quote = (
+        prices[canonical] ||
+        prices[`${base}USDT`] ||
+        prices[base] ||
+        (base === "XAU" ? (prices["PAXG/USDT"] || prices["PAXGUSDT"]) : null) ||
+        (base === "PAXG" ? (prices["PAXG/USDT"] || prices["PAXGUSDT"]) : null)
+      );
+
+      const currentPrice = quote ? quote.price : null;
+      const lastQuote = lastLiveQuotes[canonical];
+      const prevPrice = lastQuote ? lastQuote.price : null;
+
+      let tickClass = "";
+      if (currentPrice !== null && prevPrice !== null) {
+        if (currentPrice > prevPrice) tickClass = "tick-up";
+        else if (currentPrice < prevPrice) tickClass = "tick-down";
+      }
+
+      const displayPrice = currentPrice !== null
+        ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+        : "---";
+      const source = quote ? (quote.source || "live") : "connecting...";
+      const timeStr = quote ? new Date(quote.event_ms || quote.time_ms).toLocaleTimeString() : "--:--:--";
+      const goldBadge = (base === "PAXG" || base === "XAU") ? "🥇 VÀNG" : "";
+
+      html += `
+        <div class="live-ticker-card" id="card-${base}">
+          <div class="live-ticker-top">
+            <span class="live-ticker-sym">${canonical} ${goldBadge ? `<span style="font-size:11px;color:var(--accent-amber)">${goldBadge}</span>` : ""}</span>
+            <span class="live-ticker-source">${source}</span>
+          </div>
+          <div class="live-ticker-price ${tickClass}" id="price-${base}">$${displayPrice}</div>
+          <div class="live-ticker-time">Thời điểm tick: ${timeStr}</div>
+        </div>
+      `;
+
+      if (quote) {
+        lastLiveQuotes[canonical] = quote;
+      }
+    }
+
+    if (container && html) {
+      container.innerHTML = html;
+    }
+
+    // Nếu có khớp lệnh theo giá live (Entry fill hoặc TP/SL exit), tự động cập nhật PnL
+    if (data.matching && (data.matching.filled > 0 || data.matching.exited > 0)) {
+      console.log("⚡ Khớp lệnh Live thời gian thực:", data.matching);
+      loadPnl();
+    }
+  } catch (err) {
+    console.debug("Lỗi cập nhật giá live:", err);
+  }
+}
+
+async function saveFocusSymbols() {
+  const input = document.getElementById("symbolsInput");
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) {
+    alert("Vui lòng nhập ít nhất một đồng coin.");
+    return;
+  }
+  try {
+    const res = await fetch("/api/focus_symbols", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: raw }),
+    });
+    const data = await res.json();
+    if (data.status === "success") {
+      alert(`✅ Đã lưu danh sách coin trọng tâm: ${data.symbols.join(", ")}`);
+      loadLivePrices();
+    } else {
+      alert("Lỗi: " + (data.message || "Không lưu được"));
+    }
+  } catch (err) {
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+async function loadFocusSymbols() {
+  try {
+    const res = await fetch("/api/focus_symbols");
+    const data = await res.json();
+    if (data.status === "success" && data.symbols && data.symbols.length > 0) {
+      const input = document.getElementById("symbolsInput");
+      if (input && !input.value) {
+        input.value = data.symbols.join(", ");
+      }
+    }
+  } catch (err) {
+    console.debug("Lỗi tải focus symbols:", err);
+  }
+}
+
 // Khởi chạy khi load trang
 document.addEventListener("DOMContentLoaded", () => {
   loadStatus();
+  loadFocusSymbols();
   loadPnl();
+  loadLivePrices();
+  // Polling giá live mỗi 1.5 giây để theo dõi realtime
+  setInterval(loadLivePrices, 1500);
 });

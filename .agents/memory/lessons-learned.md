@@ -93,4 +93,19 @@ This document records technical defects, their verified root causes, and proven 
     `exit_disp = f"{exit_p:g}" if exit_p is not None else "N/A"`.
 *   **Verification Status**: PASSED (Verified across 10 closed and expired trade records).
 
+---
+
+### [LL-008] Paper Portfolio Trusted Exit Statuses & Live-Price Settlement
+*   **Version / Context**: Crypto Scanner v4 — `learning/paper_trade_tracker.py`, `learning/paper_portfolio.py`, `learning/feedback.py`.
+*   **Trigger**: Real-time tick matching exiting positions via custom status strings (e.g. `TAKE_PROFIT_2`, `STOP_LOSS`).
+*   **Root Cause**: `PaperPortfolio._settle()` checks whether `trade["status"] in TRUSTED_EXIT_STATUSES`. The canonical set in `paper_portfolio.py` strictly recognizes:
+    `frozenset({"TP1", "SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL", "BREAKEVEN", "BREAKEVEN_AFTER_PARTIAL", "TIME_STOP", "TIME_STOP_AFTER_PARTIAL", "OPEN_EXPIRED", "OPEN_EXPIRED_PARTIAL"})`.
+    Any non-conforming status causes `allocation_status = 'VOID_UNTRUSTED_OUTCOME'`, preventing PnL credit to `paper_accounts.realized_balance_usdt` and preventing `FeedbackEngine` from resolving trade outcomes for self-learning.
+*   **Verified Solution**: Standardize all live-price exit transitions to the trusted nomenclature:
+    - Take Profit (partial or full): `TP1` (or `PARTIAL_TP` event with `PARTIAL_OPEN` state).
+    - Stop Loss: `SL` (or `SL_AFTER_PARTIAL` if partial TP was taken).
+    - Break-Even: `BREAKEVEN` (or `BREAKEVEN_AFTER_PARTIAL` if partial TP was taken).
+*   **Verification Status**: PASSED (Verified in `tests/test_live_price_matching.py` with 100% portfolio balance increase and feedback engine label resolution).
+
+
 

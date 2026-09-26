@@ -37,21 +37,35 @@
       </div>
     </header>
 
+    <!-- Real-Time Live Price Watchlist Strip -->
+    <section class="live-strip-section">
+      <div class="live-strip-header">
+        <div class="live-strip-title">
+          <span class="live-pulse-badge">🔴 LIVE TICK</span>
+          <span>THEO DÕI GIÁ TRỰC TIẾP & KHỚP LỆNH TỨC THÌ (BINANCE USD-M)</span>
+        </div>
+        <div class="live-status-info" id="liveStreamStatus">Đang kết nối luồng giá...</div>
+      </div>
+      <div class="live-ticker-grid" id="liveTickerGrid">
+        <div class="live-ticker-card placeholder-card">Đang đồng bộ giá live BTC, ETH, XAU/PAXG, SOL...</div>
+      </div>
+    </section>
+
     <!-- Control Hub -->
     <section class="control-hub">
       <div class="control-grid">
         <div class="input-group">
           <label for="symbolsInput">DANH SÁCH ĐỒNG COIN THEO DÕI (PHÂN CÁCH BẰNG DẤU PHẨY)</label>
-          <input type="text" id="symbolsInput" class="text-input" value="BTC/USDT, ETH/USDT, SOL/USDT" placeholder="vd: BTC, ETH, SOL, SUI, DOGE">
+          <input type="text" id="symbolsInput" class="text-input" value="BTC/USDT, ETH/USDT, SOL/USDT, PAXG/USDT" placeholder="vd: BTC, ETH, XAU, SOL, SUI, DOGE">
           <div class="quick-chips">
             <span class="chip" onclick="addSymbol('BTC/USDT')">+ BTC</span>
             <span class="chip" onclick="addSymbol('ETH/USDT')">+ ETH</span>
+            <span class="chip" onclick="addSymbol('XAU/USDT')">🥇 + XAU (Vàng)</span>
             <span class="chip" onclick="addSymbol('SOL/USDT')">+ SOL</span>
             <span class="chip" onclick="addSymbol('BNB/USDT')">+ BNB</span>
             <span class="chip" onclick="addSymbol('SUI/USDT')">+ SUI</span>
-            <span class="chip" onclick="addSymbol('DOGE/USDT')">+ DOGE</span>
-            <span class="chip" onclick="addSymbol('PEPE/USDT')">+ PEPE</span>
-            <span class="chip" onclick="setPreset('BTC/USDT, ETH/USDT, SOL/USDT, BNB/USDT, SUI/USDT')">⚡ TOP 5</span>
+            <span class="chip" onclick="setPreset('BTC/USDT, ETH/USDT, XAU/USDT, SOL/USDT')">⚡ FOCUS 4 (BTC, ETH, XAU, SOL)</span>
+            <span class="chip" onclick="saveFocusSymbols()">💾 Lưu Coin Trọng Tâm</span>
             <span class="chip" onclick="clearSymbols()">🗑️ Xóa hết</span>
           </div>
         </div>
