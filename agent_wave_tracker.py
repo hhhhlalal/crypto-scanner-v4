@@ -234,6 +234,118 @@ class WaveTrackerAgent:
 
         return cycle, results
 
+    async def scan_scalp(
+        self, symbols: List[str], *, execute: bool = False
+    ) -> Tuple[List[Any], List[Dict[str, Any]]]:
+        """Bắt sóng ngắn để đánh Scalp (Triple Screen, FVG, Micro-VWAP, DCA Zone)."""
+        symbols = list(dict.fromkeys(normalize_symbol(s) for s in symbols))
+        if not 1 <= len(symbols) <= 50:
+            raise ValueError("Provide between 1 and 50 symbols")
+
+        universe = await self.scanner.collector.fetch_universe(symbols, include_derivatives=False)
+        ta_by_symbol = await self.scanner._run_ta_pass(universe)
+        signals = await self.scanner._run_scalp_pass(ta_by_symbol, universe)
+
+        registration = None
+        if execute and signals:
+            registration = self.tracker.register_scalp_setups(
+                exchange="binance",
+                scalp_signals=signals,
+                ta_by_symbol=ta_by_symbol,
+            )
+
+        results = []
+        snapshot = await asyncio.to_thread(self.portfolio.snapshot)
+        for sig in signals:
+            sym = sig.symbol
+            plan = sig.trade_plan
+            data = {
+                "symbol": sym,
+                "tide": sig.tide,
+                "ripple_confirmed": sig.ripple_confirmed,
+                "wave_screens": sig.wave_screens_confirmed,
+                "fvg_zone": sig.fvg_zone,
+                "vwap_deviation": sig.vwap_deviation,
+                "confluence": sig.confluence_factors,
+                "dca_eligible": sig.dca_eligible,
+                "note": sig.note,
+                "plan": None,
+                "sizing": None,
+            }
+            if plan:
+                data["plan"] = {
+                    "side": plan.side,
+                    "entry": plan.entry,
+                    "entry_low": plan.entry_low,
+                    "entry_high": plan.entry_high,
+                    "stop_loss": plan.stop_loss,
+                    "take_profit_1": plan.take_profit,
+                    "take_profit_2": plan.take_profit_2,
+                    "risk_reward": plan.risk_reward,
+                    "basis": plan.basis,
+                    "dca_zone": plan.dca_zone,
+                }
+                data["sizing"] = self.calculate_position_sizing(
+                    plan.entry, plan.stop_loss, snapshot=snapshot
+                )
+            results.append(data)
+
+        return signals, results
+
+    def print_scalp_analysis(self, scalp_results: List[Dict[str, Any]]) -> None:
+        """In báo cáo phân tích sóng ngắn Scalping chi tiết."""
+        print("\n" + "=" * 95)
+        print(f"⚡ BÁO CÁO BẮT SÓNG NGẮN SCALP & DCA (VỐN KIỂM THỬ: {self.capital:g} USDT)")
+        print("=" * 95)
+
+        if not scalp_results:
+            print("⏳ Hiện chưa có setup Scalp nào đạt đủ đồng thuận chuyên gia (Triple Screen / FVG).")
+            print("=" * 95)
+            return
+
+        for res in scalp_results:
+            sym = res["symbol"]
+            tide = res["tide"]
+            conf = ", ".join(res["confluence"])
+            print(f"\n🔹 COIN: {sym} | Con nước chính (1h): {tide}")
+            print(f"   🌊 Đồng thuận: {conf}")
+            print(f"   📝 Ghi chú: {res['note']}")
+            plan = res["plan"]
+            if plan:
+                side_badge = "🟢 LONG SCALP" if plan["side"] == "LONG" else "🔴 SHORT SCALP"
+                print(f"   🎯 THIẾT LẬP: {side_badge} [Căn cứ: {plan['basis'].upper()}]")
+                print(f"      📍 Vùng vào lệnh (Sniper Retest): [{plan['entry_low']:g} — {plan['entry_high']:g}] (Entry: {plan['entry']:g})")
+                print(f"      🛑 Cắt Lỗ (SL): {plan['stop_loss']:g} | TP1: {plan['take_profit_1']:g} (R:R = 1:{plan['risk_reward']:.2f})")
+                if plan.get("take_profit_2"):
+                    print(f"      🎯 Chốt Lời 2 (TP2): {plan['take_profit_2']:g}")
+                if plan.get("dca_zone"):
+                    print(f"      🛡️ Vùng DCA an toàn nếu pullback: [{plan['dca_zone'][0]:g} — {plan['dca_zone'][1]:g}]")
+        print("\n" + "=" * 95)
+
+    async def run_auto_scalp_cycle(
+        self, symbols: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """Thực hiện một chu kỳ tự động hóa Scalp: quét sóng ngắn -> khớp live ticks -> tự động DCA -> kiểm tra TP/SL."""
+        syms = symbols or self.get_focus_symbols()
+        scalp_signals, scalp_results = await self.scan_scalp(syms, execute=True)
+        from live_prices import get_latest_live_prices
+        live_quotes = await asyncio.to_thread(get_latest_live_prices, self.store, "binance")
+        live_update = {}
+        if live_quotes:
+            live_update = await asyncio.to_thread(self.tracker.update_with_live_prices, live_quotes)
+        return {
+            "status": "success",
+            "timestamp": int(time.time() * 1000),
+            "timestamp_ms": int(time.time() * 1000),
+            "symbols_scanned": syms,
+            "symbols": syms,
+            "scalp_signals_count": len(scalp_signals),
+            "scalp_signals_found": len(scalp_signals),
+            "scalp_results": scalp_results,
+            "matching": live_update,
+            "live_matching": live_update,
+        }
+
     def print_wave_analysis(self, wave_results: List[Dict[str, Any]]) -> None:
         """In báo cáo phân tích sóng và các điểm Vào / SL / TP chi tiết ra màn hình."""
         print("\n" + "=" * 95)
@@ -437,10 +549,12 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
         print("5. Nhận xét & Phân tích lỗi các lệnh đã đóng (Error Analysis)")
         print("6. Kích hoạt Học tập & Cải thiện mô hình (Feedback Learning)")
         print("7. Chạy TOÀN TRÌNH TỰ ĐỘNG (Quét -> Vào lệnh -> Báo cáo -> Phân tích -> Học tập)")
+        print("8. ⚡ Bắt sóng ngắn SCALP chuyên gia & DCA (Triple Screen / FVG / Micro-VWAP)")
+        print("9. 🤖 Chạy 1 chu kỳ AUTO-SCALP (Quét sóng ngắn -> Khớp live tick -> Tự động DCA)")
         print("0. Thoát")
         print("#" * 80)
 
-        choice = input("👉 Chọn chức năng (0-7): ").strip()
+        choice = input("👉 Chọn chức năng (0-9): ").strip()
 
         if choice == "0":
             print("\nCảm ơn bạn đã sử dụng Wave Tracker Agent. Tạm biệt!")
@@ -473,18 +587,24 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
             await agent.run_feedback_learning()
         elif choice == "7":
             print(f"\n🚀 BẮT ĐẦU CHẠY TOÀN TRÌNH TỰ ĐỘNG CHO {', '.join(symbols)}...")
-            # Explicit paper execution
             _, wave_results = await agent.scan_waves(symbols, execute=True)
             agent.print_wave_analysis(wave_results)
-            # 2. Báo cáo PnL & vị thế
             agent.print_pnl_report()
-            # 3. Phân tích lỗi
             agent.analyze_trade_errors()
-            # 4. Học tập cải thiện
             await agent.run_feedback_learning()
             print("\n🎉 Hoàn tất chu kỳ làm việc của Wave Tracker Agent!")
+        elif choice == "8":
+            _, scalp_results = await agent.scan_scalp(symbols, execute=False)
+            agent.print_scalp_analysis(scalp_results)
+        elif choice == "9":
+            print(f"\n⚡ Đang chạy chu kỳ Auto-Scalp cho {len(symbols)} coin...")
+            auto_res = await agent.run_auto_scalp_cycle(symbols)
+            agent.print_scalp_analysis(auto_res.get("scalp_results", []))
+            match_res = auto_res.get("live_matching", {})
+            print(f"   🎯 Khớp lệnh Live: Filled={match_res.get('filled', 0)}, Exited={match_res.get('exited', 0)}, Transitions={len(match_res.get('transitions', []))}")
+            agent.print_pnl_report()
         else:
-            print("⚠️ Lựa chọn không hợp lệ, vui lòng chọn từ 0 đến 7.")
+            print("⚠️ Lựa chọn không hợp lệ, vui lòng chọn từ 0 đến 9.")
 
 
 async def main() -> None:
@@ -492,6 +612,8 @@ async def main() -> None:
     parser.add_argument("--symbols", type=str, default=None, help="Danh sách coin cần theo dõi (vd: BTC/USDT,ETH/USDT,SOL/USDT)")
     parser.add_argument("--capital", type=float, default=None, help="Số vốn cố định USDT để làm dữ liệu phân tích và test")
     parser.add_argument("--scan", action="store_true", help="Chỉ quét sóng và hiển thị điểm vào lệnh, SL, TP")
+    parser.add_argument("--scalp", action="store_true", help="Bắt sóng ngắn Scalping chuyên gia (Triple Screen, FVG, Micro-VWAP)")
+    parser.add_argument("--auto-scalp", action="store_true", help="Tự động hóa hoàn toàn Scalping: quét sóng ngắn, khớp live tick, tự động DCA")
     parser.add_argument("--auto-trade", action="store_true", help="Quét và tự động kiểm tra vào lệnh paper")
     parser.add_argument("--report-pnl", action="store_true", help="In báo cáo PnL và danh sách vị thế")
     parser.add_argument("--analyze-errors", action="store_true", help="Nhận xét và phân tích lỗi các lệnh đã đóng")
@@ -504,7 +626,7 @@ async def main() -> None:
     args = parser.parse_args()
     if args.interval <= 0:
         parser.error("--interval must be positive")
-    if args.watch and not any((args.scan, args.auto_trade, args.report_pnl, args.analyze_errors, args.learn, args.all)):
+    if args.watch and not any((args.scan, args.scalp, args.auto_scalp, args.auto_trade, args.report_pnl, args.analyze_errors, args.learn, args.all)):
         args.scan = True
 
     symbols = parse_symbols_input(args.symbols) if args.symbols else ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
@@ -515,16 +637,26 @@ async def main() -> None:
             await agent.initialize_capital(args.capital)
 
         # Nếu không có cờ lệnh nào -> mở menu tương tác
-        if not (args.scan or args.auto_trade or args.report_pnl or args.analyze_errors or args.learn or args.all or args.watch):
+        if not (args.scan or args.scalp or args.auto_scalp or args.auto_trade or args.report_pnl or args.analyze_errors or args.learn or args.all or args.watch):
             await interactive_menu(agent)
             return
 
         async def _run_pipeline():
+            if args.scalp:
+                _, scalp_results = await agent.scan_scalp(symbols, execute=args.auto_trade or args.all)
+                agent.print_scalp_analysis(scalp_results)
+
+            if args.auto_scalp:
+                auto_res = await agent.run_auto_scalp_cycle(symbols)
+                agent.print_scalp_analysis(auto_res.get("scalp_results", []))
+                match_res = auto_res.get("live_matching", {})
+                print(f"🎯 Khớp lệnh Live: Filled={match_res.get('filled', 0)}, Exited={match_res.get('exited', 0)}, Transitions={len(match_res.get('transitions', []))}")
+
             if args.scan or args.auto_trade or args.all:
                 _, wave_results = await agent.scan_waves(symbols, execute=args.auto_trade or args.all)
                 agent.print_wave_analysis(wave_results)
 
-            if args.report_pnl or args.auto_trade or args.all:
+            if args.report_pnl or args.auto_trade or args.all or args.auto_scalp:
                 agent.print_pnl_report()
 
             if args.analyze_errors or args.all:

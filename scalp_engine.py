@@ -28,7 +28,8 @@ R:R khiêm tốn ~1.2) — đúng bản chất scalping: nhiều lệnh nhỏ, t
 không ôm lệnh dài.
 """
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+import math
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -100,7 +101,11 @@ class ScalpTradePlan:
     stop_loss: float
     take_profit: float
     risk_reward: float
-    basis: str = "atr"  # "volume_profile" | "atr"
+    basis: str = "atr"  # "volume_profile" | "atr" | "fvg" | "vwap"
+    entry_low: Optional[float] = None
+    entry_high: Optional[float] = None
+    take_profit_2: Optional[float] = None
+    dca_zone: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -111,7 +116,12 @@ class ScalpSignal:
     wave_screens_confirmed: List[str] = field(default_factory=list)  # khung nào xác nhận pullback
     ripple_confirmed: bool = False  # Màn hình 3 (1m RSI-2) có xác nhận không
     trade_plan: Optional[ScalpTradePlan] = None
+    fvg_zone: Optional[Tuple[float, float]] = None
+    vwap_deviation: Optional[float] = None
+    confluence_factors: List[str] = field(default_factory=list)
+    dca_eligible: bool = False
     note: str = ""
+
 
 
 def compute_rsi_snapshot(ohlcv_by_tf: Dict[str, pd.DataFrame]) -> ScalpRSISnapshot:
@@ -172,12 +182,187 @@ def determine_tide(ta_result: TAResult) -> Optional[str]:
     return None
 
 
-def _build_scalp_trade_plan(side: str, entry: float, df_5m: Optional[pd.DataFrame]) -> Optional[ScalpTradePlan]:
+def compute_fair_value_gaps(df: pd.DataFrame, min_gap_pct: float = 0.05) -> List[Dict[str, Any]]:
+    """Phát hiện các khoảng trống thanh khoản FVG (Fair Value Gap - ICT/SMC).
+    Một nến 3 thanh [i-2, i-1, i]:
+      - Bullish FVG: Low[i] > High[i-2] -> vùng gap [High[i-2], Low[i]]
+      - Bearish FVG: High[i] < Low[i-2] -> vùng gap [High[i], Low[i-2]]
     """
-    SL/TP siết chặt cho scalp — ưu tiên vùng thanh khoản micro trên khung
-    5m (tái dùng volume_profile.py), fallback ATR(5m) siết chặt nếu không
-    tìm được vùng phù hợp. Khác build_smart_trade_plan (swing) ở chỗ dùng
-    ATR khung NHỎ (5m) và R:R khiêm tốn hơn nhiều (đúng bản chất scalp).
+    if df is None or len(df) < 5:
+        return []
+    high = df["high"].values
+    low = df["low"].values
+    close = df["close"].values
+    n = len(df)
+    fvgs = []
+    start_idx = max(2, n - 20)
+    for i in range(start_idx, n):
+        cur_c = close[i]
+        if cur_c <= 0:
+            continue
+        if low[i] > high[i - 2]:
+            gap_size = low[i] - high[i - 2]
+            gap_pct = gap_size / cur_c * 100.0
+            if gap_pct >= min_gap_pct:
+                mitigated = any(low[k] <= high[i - 2] for k in range(i + 1, n))
+                if not mitigated:
+                    fvgs.append({
+                        "type": "BULLISH",
+                        "bottom": float(high[i - 2]),
+                        "top": float(low[i]),
+                        "gap_pct": float(gap_pct),
+                        "bar_index": i,
+                    })
+        elif high[i] < low[i - 2]:
+            gap_size = low[i - 2] - high[i]
+            gap_pct = gap_size / cur_c * 100.0
+            if gap_pct >= min_gap_pct:
+                mitigated = any(high[k] >= low[i - 2] for k in range(i + 1, n))
+                if not mitigated:
+                    fvgs.append({
+                        "type": "BEARISH",
+                        "bottom": float(high[i]),
+                        "top": float(low[i - 2]),
+                        "gap_pct": float(gap_pct),
+                        "bar_index": i,
+                    })
+    return fvgs
+
+
+def compute_micro_vwap(df: pd.DataFrame, num_bars: int = 50) -> Dict[str, float]:
+    """Tính Micro-VWAP và các dải độ lệch chuẩn (Standard Deviation Bands) trên khung 1m/5m."""
+    if df is None or len(df) < 10:
+        return {}
+    sub = df.tail(num_bars)
+    high = sub["high"]
+    low = sub["low"]
+    close = sub["close"]
+    vol = sub["volume"].replace(0, np.nan).fillna(1.0)
+    tp = (high + low + close) / 3.0
+    cum_vol = vol.sum()
+    if cum_vol <= 0:
+        return {}
+    vwap = float((tp * vol).sum() / cum_vol)
+    variance = float((vol * ((tp - vwap) ** 2)).sum() / cum_vol)
+    stdev = math.sqrt(max(0.0, variance))
+    cur_price = float(close.iloc[-1])
+    z_score = (cur_price - vwap) / stdev if stdev > 0 else 0.0
+    return {
+        "vwap": vwap,
+        "stdev": stdev,
+        "upper_band": vwap + 1.5 * stdev,
+        "lower_band": vwap - 1.5 * stdev,
+        "z_score": float(z_score),
+    }
+
+
+def compute_micro_ema(close: pd.Series, fast: int = 9, slow: int = 21) -> Dict[str, float]:
+    """Tính EMA 9 và EMA 21 cho micro-trend alignment."""
+    if close is None or len(close) < slow:
+        return {}
+    ema_fast = float(close.ewm(span=fast, adjust=False).mean().iloc[-1])
+    ema_slow = float(close.ewm(span=slow, adjust=False).mean().iloc[-1])
+    return {
+        "ema_fast": ema_fast,
+        "ema_slow": ema_slow,
+        "aligned_bullish": ema_fast > ema_slow,
+        "aligned_bearish": ema_fast < ema_slow,
+    }
+
+
+def evaluate_dca_eligibility(
+    trade: Dict[str, Any],
+    live_price: float,
+    *,
+    df_5m: Optional[pd.DataFrame] = None,
+    max_dca_steps: int = 2,
+) -> Dict[str, Any]:
+    """Đánh giá điều kiện DCA thông minh (Scale-In / Trend Pyramiding).
+    Quy tắc an toàn:
+      1. dca_count < max_dca_steps (mặc định tối đa 2 lần).
+      2. Status phải là OPEN hoặc PARTIAL_OPEN.
+      3. Bounded Pullback DCA:
+         - LONG: giá hồi về vùng pullback an toàn nhưng CHƯA thủng active_stop.
+         - SHORT: giá hồi lên vùng pullback an toàn nhưng CHƯA vượt active_stop.
+      4. Trend Pyramiding:
+         - LONG: giá đang chạy lãi >= +0.5R, nhồi thêm với trailing stop.
+         - SHORT: giá đang chạy lãi >= +0.5R, nhồi thêm với trailing stop.
+    """
+    dca_count = int(trade.get("dca_count") or 0)
+    if dca_count >= max_dca_steps:
+        return {"eligible": False, "reason": "MAX_DCA_EXCEEDED"}
+
+    status = str(trade.get("status") or "")
+    if status not in ("OPEN", "PARTIAL_OPEN"):
+        return {"eligible": False, "reason": "POSITION_NOT_OPEN"}
+
+    entry = float(
+        trade.get("actual_entry_price")
+        or trade.get("planned_entry")
+        or trade.get("entry_price")
+        or trade.get("dca_avg_entry_price")
+        or 0.0
+    )
+    stop_loss = float(trade.get("active_stop") or trade.get("stop_loss") or 0.0)
+    risk = abs(entry - stop_loss)
+    if risk <= 0 or entry <= 0:
+        return {"eligible": False, "reason": "INVALID_GEOMETRY"}
+
+    side = str(trade.get("side") or "").upper()
+    direction = 1.0 if side == "LONG" else -1.0
+    cur_r = (live_price - entry) / risk * direction
+
+    # Không được DCA khi đã thủng Stop Loss (ngăn chặn bắt dao rơi)
+    if side == "LONG" and live_price <= stop_loss:
+        return {"eligible": False, "reason": "STOP_LOSS_BREACHED"}
+    if side == "SHORT" and live_price >= stop_loss:
+        return {"eligible": False, "reason": "STOP_LOSS_BREACHED"}
+
+    eligible = False
+    mode = ""
+    # Case A: Bounded Pullback DCA (giá hồi về vùng -0.2R đến -0.6R, trên SL)
+    if -0.6 <= cur_r <= -0.2:
+        eligible = True
+        mode = "BOUNDED_PULLBACK"
+
+    # Case B: Trend Pyramiding (giá đang chạy lãi >= 0.5R, trend đang rất mạnh)
+    elif cur_r >= 0.5:
+        eligible = True
+        mode = "TREND_PYRAMIDING"
+
+    if not eligible:
+        return {"eligible": False, "reason": "PRICE_NOT_IN_DCA_ZONE", "cur_r": cur_r}
+
+    # Tính toán Entry trung bình mới sau khi scale-in thêm 50% khối lượng
+    vol_ratio = 0.5
+    new_avg_entry = (entry * 1.0 + live_price * vol_ratio) / (1.0 + vol_ratio)
+
+    # Dời stop loss bảo vệ:
+    # Nếu là Pyramiding: dời stop lên điểm hòa vốn hoặc trailing
+    # Nếu là Pullback: giữ stop_loss ban đầu hoặc điều chỉnh siết nhẹ
+    new_stop = stop_loss
+    if mode == "TREND_PYRAMIDING":
+        new_stop = max(stop_loss, entry) if side == "LONG" else min(stop_loss, entry)
+
+    return {
+        "eligible": True,
+        "mode": mode,
+        "reason": mode,
+        "cur_r": cur_r,
+        "live_price": live_price,
+        "new_avg_entry": round(new_avg_entry, 6),
+        "new_stop_loss": round(new_stop, 6),
+        "volume_multiplier": vol_ratio,
+        "next_dca_step": dca_count + 1,
+    }
+
+
+def _build_scalp_trade_plan(
+    side: str, entry: float, df_5m: Optional[pd.DataFrame], fvgs: Optional[List[Dict[str, Any]]] = None
+) -> Optional[ScalpTradePlan]:
+    """
+    SL/TP siết chặt cho scalp — kết hợp Fair Value Gap (FVG), Volume Profile micro
+    và ATR(5m). Tạo vùng Retest Zone [entry_low, entry_high] và vùng DCA Zone an toàn.
     """
     if df_5m is None or len(df_5m) < 20:
         return None
@@ -198,27 +383,44 @@ def _build_scalp_trade_plan(side: str, entry: float, df_5m: Optional[pd.DataFram
         tp_atr = entry - risk_amount * SCALP.tp_rr
 
     sl, tp, basis = sl_atr, tp_atr, "atr"
-    vp = compute_volume_profile(df_5m, num_bins=20)
-    if vp is not None:
-        buffer = atr_5m * 0.1
-        if side == "LONG":
-            support = nearest_level(vp.hvn_levels, entry, direction="below")
-            if support is not None:
-                candidate_sl = support - buffer
-                dist = entry - candidate_sl
-                if 0.4 * atr_5m <= dist <= 2.5 * atr_5m:
-                    sl, basis = candidate_sl, "volume_profile"
-        else:
-            resistance = nearest_level(vp.hvn_levels, entry, direction="above")
-            if resistance is not None:
-                candidate_sl = resistance + buffer
-                dist = candidate_sl - entry
-                if 0.4 * atr_5m <= dist <= 2.5 * atr_5m:
-                    sl, basis = candidate_sl, "volume_profile"
 
-        # TP theo R:R cố định dựa trên risk THỰC TẾ đã chọn ở trên (dù VP hay ATR)
-        risk_final = abs(entry - sl)
-        tp = entry + risk_final * SCALP.tp_rr if side == "LONG" else entry - risk_final * SCALP.tp_rr
+    # 1. Kiểm tra Fair Value Gap (FVG)
+    if fvgs:
+        matching_fvg = next((f for f in fvgs if f["type"] == ("BULLISH" if side == "LONG" else "BEARISH")), None)
+        if matching_fvg:
+            if side == "LONG" and matching_fvg["bottom"] < entry:
+                cand_sl = matching_fvg["bottom"] - 0.1 * atr_5m
+                if 0.4 * atr_5m <= abs(entry - cand_sl) <= 2.5 * atr_5m:
+                    sl, basis = cand_sl, "fvg"
+            elif side == "SHORT" and matching_fvg["top"] > entry:
+                cand_sl = matching_fvg["top"] + 0.1 * atr_5m
+                if 0.4 * atr_5m <= abs(cand_sl - entry) <= 2.5 * atr_5m:
+                    sl, basis = cand_sl, "fvg"
+
+    # 2. Kiểm tra Volume Profile nếu chưa có FVG
+    if basis == "atr":
+        vp = compute_volume_profile(df_5m, num_bins=20)
+        if vp is not None:
+            buffer = atr_5m * 0.1
+            if side == "LONG":
+                support = nearest_level(vp.hvn_levels, entry, direction="below")
+                if support is not None:
+                    candidate_sl = support - buffer
+                    dist = entry - candidate_sl
+                    if 0.4 * atr_5m <= dist <= 2.5 * atr_5m:
+                        sl, basis = candidate_sl, "volume_profile"
+            else:
+                resistance = nearest_level(vp.hvn_levels, entry, direction="above")
+                if resistance is not None:
+                    candidate_sl = resistance + buffer
+                    dist = candidate_sl - entry
+                    if 0.4 * atr_5m <= dist <= 2.5 * atr_5m:
+                        sl, basis = candidate_sl, "volume_profile"
+
+    # Tính TP và TP2 theo R:R thực tế
+    risk_final = abs(entry - sl)
+    tp = entry + risk_final * SCALP.tp_rr if side == "LONG" else entry - risk_final * SCALP.tp_rr
+    tp2 = entry + risk_final * (SCALP.tp_rr * 1.6) if side == "LONG" else entry - risk_final * (SCALP.tp_rr * 1.6)
 
     # Safety net thứ tự
     if side == "LONG" and not (sl < entry < tp):
@@ -226,16 +428,39 @@ def _build_scalp_trade_plan(side: str, entry: float, df_5m: Optional[pd.DataFram
     if side == "SHORT" and not (sl > entry > tp):
         sl, tp, basis = sl_atr, tp_atr, "atr"
 
-    return ScalpTradePlan(side=side, entry=entry, stop_loss=sl, take_profit=tp, risk_reward=SCALP.tp_rr, basis=basis)
+    # Tạo vùng Entry Retest Zone [entry_low, entry_high]
+    if side == "LONG":
+        entry_low = round(entry - 0.25 * atr_5m, 6)
+        entry_high = round(entry + 0.1 * atr_5m, 6)
+        dca_zone = (round(sl + 0.3 * (entry - sl), 6), round(entry - 0.3 * (entry - sl), 6))
+    else:
+        entry_low = round(entry - 0.1 * atr_5m, 6)
+        entry_high = round(entry + 0.25 * atr_5m, 6)
+        dca_zone = (round(entry + 0.3 * (sl - entry), 6), round(sl - 0.3 * (sl - entry), 6))
+
+    return ScalpTradePlan(
+        side=side,
+        entry=entry,
+        stop_loss=round(sl, 6),
+        take_profit=round(tp, 6),
+        risk_reward=SCALP.tp_rr,
+        basis=basis,
+        entry_low=entry_low,
+        entry_high=entry_high,
+        take_profit_2=round(tp2, 6),
+        dca_zone=dca_zone,
+    )
 
 
 def evaluate_scalp_signal(
     symbol: str, ta_result: TAResult, ohlcv_by_tf: Dict[str, pd.DataFrame]
 ) -> Optional[ScalpSignal]:
     """
-    Áp dụng đầy đủ 3 màn hình Triple Screen, trả về ScalpSignal nếu có cơ
-    hội "hứng đợt chỉnh giá" hợp lệ, None nếu không đủ điều kiện ở bất kỳ
-    màn hình nào.
+    Áp dụng hệ thống Scalping chuyên gia:
+      1. Màn hình 1: TIDE (1h) xác định hướng chủ đạo.
+      2. Màn hình 2: WAVE (15m/5m RSI) xác nhận pullback.
+      3. Màn hình 3: RIPPLE (1m RSI-2 Larry Connors) kích hoạt điểm vào cực ngắn.
+      4. MỚI: Tích hợp Fair Value Gap (FVG), Micro-VWAP StDev bands, và Micro-EMA.
     """
     # ---- Màn hình 1: TIDE ----
     tide = determine_tide(ta_result)
@@ -258,14 +483,47 @@ def evaluate_scalp_signal(
         "1m" in rsi.oversold_timeframes() if tide == "BULLISH" else "1m" in rsi.overbought_timeframes()
     )
 
-    entry = ta_result.last_close
+    confluence_factors = [f"TIDE_{tide}", f"WAVE_{'_'.join(wave_screens)}"]
+    if ripple_confirmed:
+        confluence_factors.append("RIPPLE_1M_RSI2")
+
     df_5m = ohlcv_by_tf.get("5m")
+    df_1m = ohlcv_by_tf.get("1m")
+
+    # ---- Màn hình 4 (Chuyên gia): FVG & Micro-VWAP ----
+    fvgs = compute_fair_value_gaps(df_5m, min_gap_pct=SCALP.fvg_min_gap_pct)
+    fvg_zone = None
+    if fvgs:
+        match_fvg = next((f for f in fvgs if f["type"] == ("BULLISH" if tide == "BULLISH" else "BEARISH")), None)
+        if match_fvg:
+            fvg_zone = (match_fvg["bottom"], match_fvg["top"])
+            confluence_factors.append(f"FVG_{match_fvg['type']}")
+
+    vwap_res = compute_micro_vwap(df_5m)
+    vwap_deviation = vwap_res.get("z_score")
+    if vwap_deviation is not None:
+        if tide == "BULLISH" and vwap_deviation <= -SCALP.vwap_deviation_threshold:
+            confluence_factors.append("VWAP_OVERSOLD_BOUNCE")
+        elif tide == "BEARISH" and vwap_deviation >= SCALP.vwap_deviation_threshold:
+            confluence_factors.append("VWAP_OVERBOUGHT_REJECT")
+
+    # Micro-EMA alignment
+    if df_5m is not None and "close" in df_5m:
+        ema_res = compute_micro_ema(df_5m["close"], fast=SCALP.micro_ema_fast, slow=SCALP.micro_ema_slow)
+        if tide == "BULLISH" and ema_res.get("aligned_bullish"):
+            confluence_factors.append("MICRO_EMA_ALIGNED")
+        elif tide == "BEARISH" and ema_res.get("aligned_bearish"):
+            confluence_factors.append("MICRO_EMA_ALIGNED")
+
+    entry = ta_result.last_close
     side = "LONG" if tide == "BULLISH" else "SHORT"
-    trade_plan = _build_scalp_trade_plan(side, entry, df_5m) if entry > 0 else None
+    trade_plan = _build_scalp_trade_plan(side, entry, df_5m, fvgs=fvgs) if entry > 0 else None
 
     note = (
-        f"Con nước {tide.lower()} (1h), sóng chỉnh xác nhận trên {', '.join(wave_screens)}"
-        + (", gợn sóng 1m (RSI-2) đã xác nhận" if ripple_confirmed else ", đang chờ xác nhận 1m")
+        f"Scalp {tide.lower()} (1h) | Sóng: {', '.join(wave_screens)}"
+        + (", RSI-2 (1m) kích hoạt" if ripple_confirmed else ", chờ 1m")
+        + (f" | FVG: [{fvg_zone[0]:g}-{fvg_zone[1]:g}]" if fvg_zone else "")
+        + (f" | VWAP z={vwap_deviation:.2f}" if vwap_deviation is not None else "")
     )
 
     return ScalpSignal(
@@ -275,5 +533,10 @@ def evaluate_scalp_signal(
         wave_screens_confirmed=wave_screens,
         ripple_confirmed=ripple_confirmed,
         trade_plan=trade_plan,
+        fvg_zone=fvg_zone,
+        vwap_deviation=vwap_deviation,
+        confluence_factors=confluence_factors,
+        dca_eligible=SCALP.dca_enabled,
         note=note,
     )
+

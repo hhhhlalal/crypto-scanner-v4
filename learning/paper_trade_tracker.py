@@ -515,6 +515,135 @@ class PaperTradeTracker:
             "new_setups": new_setups,
         }
 
+    def register_scalp_setups(
+        self,
+        *,
+        exchange: str,
+        scalp_signals: Iterable[Any],
+        ta_by_symbol: Optional[Dict[str, Any]] = None,
+        strategy_version: Optional[str] = None,
+        now_ms: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh."""
+        counters = Counter()
+        new_setups: List[Dict[str, Any]] = []
+        if not bool(self.config.enabled):
+            return {"disabled": 1, "registered": 0, "new_setups": []}
+
+        strategy_ver = str(strategy_version or getattr(self.config, "strategy_version", "v4-scalp"))
+        now = int(now_ms if now_ms is not None else _now_ms())
+        active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+        ta_map = ta_by_symbol or {}
+
+        for sig in scalp_signals:
+            plan = getattr(sig, "trade_plan", None)
+            symbol = str(getattr(sig, "symbol", "")).upper()
+            ta_result = ta_map.get(symbol)
+            if plan is None or not symbol:
+                counters["invalid"] += 1
+                continue
+
+            side = str(getattr(plan, "side", "")).upper()
+            signal_time_ms = int(_number(getattr(ta_result, "as_of_ms", None), now))
+            planned_entry = float(getattr(plan, "entry", 0.0))
+            stop = float(getattr(plan, "stop_loss", 0.0))
+            target_1 = float(getattr(plan, "take_profit", 0.0))
+            target_2 = float(getattr(plan, "take_profit_2", 0.0)) if getattr(plan, "take_profit_2", None) else None
+            entry_low = float(getattr(plan, "entry_low", planned_entry * 0.999) or planned_entry * 0.999)
+            entry_high = float(getattr(plan, "entry_high", planned_entry * 1.001) or planned_entry * 1.001)
+            if entry_low > entry_high:
+                entry_low, entry_high = entry_high, entry_low
+
+            if not self._valid_geometry(side, planned_entry, stop, target_1):
+                counters["invalid"] += 1
+                continue
+
+            trade_id = f"scalp_{exchange}_{symbol.replace('/', '_')}_{signal_time_ms}_{side}"
+            with self.store._connect() as conn:
+                existing = conn.execute(
+                    "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
+                ).fetchone()
+                if existing:
+                    counters["duplicate"] += 1
+                    continue
+
+                active_count = conn.execute(
+                    f"""
+                    SELECT COUNT(*) AS n FROM paper_trades
+                    WHERE exchange=? AND symbol=? AND status IN ({active_placeholders})
+                    """,
+                    (exchange, symbol, *sorted(ACTIVE_STATUSES)),
+                ).fetchone()["n"]
+                if int(active_count) >= int(self.config.max_active_per_symbol):
+                    counters["blocked_active"] += 1
+                    continue
+
+                payload = {
+                    "paper_trade_id": trade_id,
+                    "exchange": exchange,
+                    "symbol": symbol,
+                    "timeframe": "5m",
+                    "signal_time_ms": signal_time_ms,
+                    "strategy_version": strategy_ver,
+                    "policy_version": str(self.policy.policy_version),
+                    "tracking_horizon_bars": 48,
+                    "require_retest_confirmation": 0,
+                    "entry_expiry_bars": 12,
+                    "confirmation_max_bars": 4,
+                    "partial_tp_r": 1.0,
+                    "partial_tp_fraction": float(self.policy.partial_tp_fraction or 0.5),
+                    "break_even_trigger_r": 1.0,
+                    "time_stop_bars": 24,
+                    "time_stop_min_mfe_r": 0.2,
+                    "side": side,
+                    "entry_low": entry_low,
+                    "entry_high": entry_high,
+                    "planned_entry": planned_entry,
+                    "stop_loss": stop,
+                    "take_profit_1": target_1,
+                    "take_profit_2": target_2,
+                    "current_price_at_signal": planned_entry,
+                    "atr_at_signal": abs(planned_entry - stop),
+                    "setup_score": 85.0 if getattr(sig, "ripple_confirmed", False) else 75.0,
+                    "setup_grade": "A" if getattr(sig, "ripple_confirmed", False) else "B",
+                    "total_score": 85.0,
+                    "verdict": "ENTER_SCALP",
+                    "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", [])}),
+                    "status": "WAIT_ENTRY",
+                    "active_stop": stop,
+                    "strategy_type": "SCALP",
+                    "dca_count": 0,
+                    "created_at_ms": now,
+                    "updated_at_ms": now,
+                }
+                cols = ", ".join(payload.keys())
+                vals = ", ".join(f":{k}" for k in payload.keys())
+                conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
+                self._insert_event(
+                    conn,
+                    trade_id,
+                    "SCALP_REGISTERED",
+                    signal_time_ms,
+                    price=planned_entry,
+                    metadata={"side": side, "basis": getattr(plan, "basis", "atr")},
+                )
+                counters["registered"] += 1
+                new_setups.append({
+                    "paper_trade_id": trade_id,
+                    "symbol": symbol,
+                    "side": side,
+                    "entry": planned_entry,
+                    "strategy_type": "SCALP",
+                })
+
+        return {
+            "registered": int(counters["registered"]),
+            "duplicate": int(counters["duplicate"]),
+            "blocked_active": int(counters["blocked_active"]),
+            "invalid": int(counters["invalid"]),
+            "new_setups": new_setups,
+        }
+
     def _load_future_bars(self, trade: Any, now_ms: Optional[int] = None) -> List[Any]:
         interval = timeframe_to_milliseconds(str(trade["timeframe"]))
         cutoff = int(now_ms if now_ms is not None else _now_ms()) - DATA_QUALITY.candle_close_grace_ms
@@ -1099,7 +1228,7 @@ class PaperTradeTracker:
         nhận được từ Binance WebSocket hoặc REST fallback.
         """
         if not bool(self.config.enabled) or not quotes:
-            return {"evaluated": 0, "filled": 0, "exited": 0, "transitions": []}
+            return {"evaluated": 0, "filled": 0, "exited": 0, "dca_count": 0, "dca_scale_ins": 0, "transitions": []}
 
         try:
             from live_prices import contract_id
@@ -1111,6 +1240,7 @@ class PaperTradeTracker:
         transitions: List[Dict[str, Any]] = []
         filled_count = 0
         exited_count = 0
+        dca_count = 0
 
         with self.store._connect() as conn:
             trades = conn.execute(
@@ -1266,6 +1396,73 @@ class PaperTradeTracker:
                         if trade["take_profit_2"] is not None
                         else None
                     )
+
+                    # Kiểm tra và tự động kích hoạt DCA nếu sóng ổn (Scale-In / Pyramiding)
+                    try:
+                        from config import SCALP
+                        from scalp_engine import evaluate_dca_eligibility
+                        strat = str(trade["strategy_type"] or "WAVE").upper() if "strategy_type" in trade.keys() else "WAVE"
+                        if getattr(SCALP, "dca_enabled", True) and strat == "SCALP":
+                            dca_eval = evaluate_dca_eligibility(
+                                dict(trade), price, max_dca_steps=int(getattr(SCALP, "dca_max_steps", 2))
+                            )
+                            if dca_eval.get("eligible"):
+                                next_step = int(dca_eval["next_dca_step"])
+                                new_avg = float(dca_eval["new_avg_entry"])
+                                new_stop = float(dca_eval["new_stop_loss"])
+                                vol_mult = float(dca_eval.get("volume_multiplier", 0.5))
+
+                                conn.execute(
+                                    """
+                                    UPDATE paper_trades
+                                    SET dca_count=?, dca_last_time_ms=?, dca_last_price=?,
+                                        dca_avg_entry_price=?, actual_entry_price=?, active_stop=?,
+                                        dca_total_risk_multiplier=COALESCE(dca_total_risk_multiplier, 1.0) + ?,
+                                        updated_at_ms=?
+                                    WHERE paper_trade_id=?
+                                    """,
+                                    (
+                                        next_step,
+                                        quote_time_ms,
+                                        price,
+                                        new_avg,
+                                        new_avg,
+                                        new_stop,
+                                        vol_mult,
+                                        now,
+                                        trade_id,
+                                    ),
+                                )
+                                self._insert_event(
+                                    conn,
+                                    trade_id,
+                                    "DCA_SCALE_IN",
+                                    quote_time_ms,
+                                    price=price,
+                                    metadata={
+                                        "dca_step": next_step,
+                                        "reason": dca_eval.get("reason"),
+                                        "new_avg_entry": new_avg,
+                                        "new_stop": new_stop,
+                                        "source": source,
+                                    },
+                                )
+                                transitions.append({
+                                    "paper_trade_id": trade_id,
+                                    "symbol": trade["symbol"],
+                                    "event_type": "DCA_SCALE_IN",
+                                    "event_time_ms": quote_time_ms,
+                                    "price": price,
+                                    "dca_step": next_step,
+                                    "new_avg_entry": new_avg,
+                                    "reason": dca_eval.get("reason"),
+                                })
+                                dca_count += 1
+                                entry = new_avg
+                                active_stop = new_stop
+                                risk = abs(entry - active_stop)
+                    except Exception:
+                        pass
 
                     # Cập nhật MFE / MAE theo giá live
                     cur_pnl_pct = (price - entry) / entry * 100.0 * direction
@@ -1442,6 +1639,8 @@ class PaperTradeTracker:
             "evaluated": len(trades),
             "filled": filled_count,
             "exited": exited_count,
+            "dca_count": dca_count,
+            "dca_scale_ins": dca_count,
             "transitions": transitions,
             "portfolio": portfolio_update,
         }

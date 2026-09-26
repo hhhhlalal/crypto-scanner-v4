@@ -51,6 +51,37 @@
       </div>
     </section>
 
+    <!-- Auto Scalp & DCA Autonomous Strip -->
+    <section class="auto-scalp-strip">
+      <div class="auto-scalp-left">
+        <div class="auto-scalp-badge">
+          <span class="scalp-icon">⚡</span>
+          <span class="scalp-title">AUTO-SCALP & DCA ENGINE</span>
+        </div>
+        <div class="auto-scalp-desc">
+          Bắt sóng ngắn M5/M1 tự động · Fair Value Gap (FVG) · Micro-VWAP &plusmn;1.5&sigma; · DCA Scale-in chuẩn Quỹ (Tối đa 2 lệnh, Rủi ro &le; 2.0%)
+        </div>
+      </div>
+      <div class="auto-scalp-right">
+        <div class="auto-scalp-stat" id="scalpCyclesText">Chu kỳ: 0 vòng</div>
+        <div class="auto-scalp-stat" id="scalpLastRunText">Lần quét: Chưa chạy</div>
+        <div class="scalp-switch-group">
+          <label class="switch-label">TỰ ĐỘNG HÓA:</label>
+          <label class="switch">
+            <input type="checkbox" id="autoScalpToggle" onchange="toggleAutoScalp()">
+            <span class="slider round"></span>
+          </label>
+          <span id="autoScalpStateLabel" class="switch-status-text inactive">OFF</span>
+        </div>
+        <button id="btnQuickScalp" class="btn btn-scalp" onclick="triggerScanScalp(false)">
+          <span>⚡</span> Quét Scalp 5m
+        </button>
+        <button id="btnTradeScalp" class="btn btn-scalp-trade" onclick="triggerScanScalp(true)">
+          <span>🎯</span> Vào Lệnh Scalp
+        </button>
+      </div>
+    </section>
+
     <!-- Control Hub -->
     <section class="control-hub">
       <div class="control-grid">
@@ -138,14 +169,50 @@
 
     <!-- Navigation Tabs -->
     <nav class="tabs-nav">
-      <button class="tab-btn active" onclick="switchTab('tabSetups')">🌊 Sóng & Thiết Lập Lệnh</button>
+      <button class="tab-btn active" onclick="switchTab('tabScalp')">⚡ Scalp Sóng Ngắn & DCA</button>
+      <button class="tab-btn" onclick="switchTab('tabSetups')">🌊 Sóng Đa Khung (Wave)</button>
       <button class="tab-btn" onclick="switchTab('tabPositions')">💼 Vị Thế Mở & Lệnh Chờ</button>
       <button class="tab-btn" onclick="switchTab('tabErrors')">🔍 Nhận Xét & Phân Tích Lỗi</button>
       <button class="tab-btn" onclick="switchTab('tabLearn')">🧠 Báo Cáo Học Tập & Cải Thiện</button>
     </nav>
 
+    <!-- TAB 0: SCALP & DCA -->
+    <div id="tabScalp" class="tab-pane active">
+      <div class="scalp-header-box">
+        <h3>⚡ THIẾT LẬP SÓNG NGẮN SCALP & DCA THỜI GIAN THỰC</h3>
+        <p>Phân tích mô hình sóng hồi ngắn theo Fair Value Gap (ICT Imbalance), Micro-VWAP Z-Score &plusmn;1.5&sigma;, Elder Impulse 3 khung và kiểm soát DCA theo chuẩn Quỹ.</p>
+      </div>
+      <div id="scalpSetupsContainer" class="setup-cards-grid">
+        <div class="empty-box">
+          Bật <strong>"TỰ ĐỘNG HÓA: ON"</strong> hoặc bấm <strong>"Quét Scalp 5m"</strong> để tự động bắt sóng ngắn cho các đồng coin theo dõi.
+        </div>
+      </div>
+
+      <h3 style="margin-bottom: 14px; font-size: 16px; margin-top: 28px;">🎯 VỊ THẾ SCALP ĐANG QUẢN LÝ & BẬC DCA</h3>
+      <div class="table-container">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Coin</th>
+              <th>Chiến Lược</th>
+              <th>Hướng</th>
+              <th>Bậc DCA</th>
+              <th>Giá Vào TB (Avg Entry)</th>
+              <th>Giá Live</th>
+              <th>PnL (%)</th>
+              <th>Cắt Lỗ Đã Dời (SL)</th>
+              <th>Chốt Lời (TP1 / TP2)</th>
+            </tr>
+          </thead>
+          <tbody id="scalpPositionsTbody">
+            <tr><td colspan="9" class="empty-box">Chưa có vị thế Scalp nào.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- TAB 1: WAVE SETUPS -->
-    <div id="tabSetups" class="tab-pane active">
+    <div id="tabSetups" class="tab-pane">
       <div id="setupsContainer" class="setup-cards-grid">
         <div class="empty-box">
           Bấm <strong>"Quét Sóng & Lấy Điểm Vào"</strong> hoặc <strong>"Tự Động Vào Lệnh Paper"</strong> để phân tích danh sách coin của bạn.

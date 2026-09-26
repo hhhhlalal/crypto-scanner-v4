@@ -399,6 +399,24 @@ class ScalpConfig:
 
     top_signals_count: int = 5
 
+    # Phương pháp chuyên gia: Fair Value Gap (ICT/SMC), Micro-VWAP & EMA Cloud
+    fvg_enabled: bool = True
+    fvg_min_gap_pct: float = 0.05
+    vwap_enabled: bool = True
+    vwap_deviation_threshold: float = 1.5
+    micro_ema_fast: int = 9
+    micro_ema_slow: int = 21
+
+    # Quản trị rủi ro & DCA thông minh (Scale-in / Trend Pyramiding)
+    dca_enabled: bool = True
+    dca_max_steps: int = 2               # Tối đa 2 tầng DCA để kiểm soát rủi ro
+    dca_pullback_r: float = -0.4         # Pullback sâu nhưng chưa thủng cấu trúc
+    dca_pyramid_r: float = 0.5           # Pyramiding khi vị thế đang có lãi
+    dca_volume_ratio: float = 0.5        # Tầng sau vào 50% khối lượng tầng gốc
+    dca_require_trend_intact: bool = True
+    auto_scalp_interval_seconds: int = 15 # Chu kỳ tự động quét & cập nhật tick
+
+
 
 
 @dataclass(frozen=True)
