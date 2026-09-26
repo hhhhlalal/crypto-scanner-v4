@@ -1,0 +1,537 @@
+"""SQLite schema definitions, migrations, and index initialization for LearningStore."""
+
+from __future__ import annotations
+
+from typing import Any
+from learning._store_helpers import _now_ms
+
+
+def initialize_schema(store: Any) -> None:
+    schema = """
+    CREATE TABLE IF NOT EXISTS bars (
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        event_time_ms INTEGER NOT NULL,
+        open REAL NOT NULL,
+        high REAL NOT NULL,
+        low REAL NOT NULL,
+        close REAL NOT NULL,
+        volume REAL NOT NULL,
+        ingested_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (exchange, symbol, timeframe, event_time_ms)
+    );
+
+    CREATE TABLE IF NOT EXISTS signal_samples (
+        sample_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        event_time_ms INTEGER NOT NULL,
+        strategy_version TEXT NOT NULL,
+        sample_source TEXT NOT NULL DEFAULT 'live_scanner',
+        research_only INTEGER NOT NULL DEFAULT 0,
+        plan_policy_version TEXT NOT NULL DEFAULT 'legacy-touch-v1',
+        feature_json TEXT NOT NULL,
+        regime_version TEXT,
+        market_regime TEXT,
+        trend_regime TEXT,
+        volatility_regime TEXT,
+        regime_quality TEXT,
+        total_score REAL,
+        verdict TEXT,
+        current_price REAL NOT NULL,
+        atr REAL NOT NULL,
+        side TEXT,
+        entry_low REAL,
+        entry_high REAL,
+        entry_price REAL,
+        stop_loss REAL,
+        take_profit_1 REAL,
+        setup_score REAL,
+        actionable INTEGER NOT NULL DEFAULT 0,
+        funding_rate REAL,
+        funding_rate_mean REAL,
+        funding_interval_hours REAL,
+        next_funding_time_ms INTEGER,
+        mark_index_basis_pct REAL,
+        funding_cost_pct REAL,
+        funding_adjusted_rr1 REAL,
+        label INTEGER,
+        label_quality TEXT,
+        label_status TEXT NOT NULL DEFAULT 'PENDING',
+        label_resolved_at_ms INTEGER,
+        sample_weight REAL NOT NULL DEFAULT 1.0,
+        future_return_pct REAL,
+        realized_return_pct REAL,
+        mfe_pct REAL,
+        mae_pct REAL,
+        plan_status TEXT NOT NULL DEFAULT 'PENDING',
+        plan_r_multiple REAL,
+        fill_time_ms INTEGER,
+        actual_entry_price REAL,
+        entry_touch_time_ms INTEGER,
+        confirmation_time_ms INTEGER,
+        partial_time_ms INTEGER,
+        wait_bars INTEGER,
+        holding_bars INTEGER,
+        mfe_r REAL,
+        mae_r REAL,
+        outcome_time_ms INTEGER,
+        plan_outcome_time_ms INTEGER,
+        created_at_ms INTEGER NOT NULL,
+        UNIQUE(exchange, symbol, timeframe, event_time_ms, strategy_version)
+    );
+
+    CREATE TABLE IF NOT EXISTS funding_rates (
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        funding_time_ms INTEGER NOT NULL,
+        funding_rate REAL NOT NULL,
+        mark_price REAL,
+        ingested_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (exchange, symbol, funding_time_ms)
+    );
+
+    CREATE TABLE IF NOT EXISTS plan_evaluations (
+        sample_id INTEGER NOT NULL,
+        policy_version TEXT NOT NULL,
+        plan_status TEXT NOT NULL,
+        plan_r_multiple REAL,
+        fill_time_ms INTEGER,
+        actual_entry_price REAL,
+        entry_touch_time_ms INTEGER,
+        confirmation_time_ms INTEGER,
+        partial_time_ms INTEGER,
+        wait_bars INTEGER,
+        holding_bars INTEGER,
+        mfe_pct REAL,
+        mae_pct REAL,
+        mfe_r REAL,
+        mae_r REAL,
+        outcome_time_ms INTEGER,
+        evaluated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (sample_id, policy_version),
+        FOREIGN KEY (sample_id) REFERENCES signal_samples(sample_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS paper_trades (
+        paper_trade_id TEXT PRIMARY KEY,
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        signal_time_ms INTEGER NOT NULL,
+        strategy_version TEXT NOT NULL,
+        policy_version TEXT NOT NULL,
+        tracking_horizon_bars INTEGER NOT NULL,
+        require_retest_confirmation INTEGER NOT NULL,
+        entry_expiry_bars INTEGER NOT NULL,
+        confirmation_max_bars INTEGER NOT NULL,
+        partial_tp_r REAL NOT NULL,
+        partial_tp_fraction REAL NOT NULL,
+        break_even_trigger_r REAL NOT NULL,
+        time_stop_bars INTEGER NOT NULL,
+        time_stop_min_mfe_r REAL NOT NULL,
+        side TEXT NOT NULL CHECK(side IN ('LONG', 'SHORT')),
+        entry_low REAL NOT NULL,
+        entry_high REAL NOT NULL,
+        planned_entry REAL NOT NULL,
+        stop_loss REAL NOT NULL,
+        take_profit_1 REAL NOT NULL,
+        take_profit_2 REAL,
+        current_price_at_signal REAL,
+        atr_at_signal REAL,
+        setup_score REAL,
+        setup_grade TEXT,
+        total_score REAL,
+        verdict TEXT,
+        feature_json TEXT NOT NULL DEFAULT '{}',
+        regime_version TEXT,
+        market_regime TEXT,
+        trend_regime TEXT,
+        volatility_regime TEXT,
+        regime_quality TEXT,
+        funding_rate REAL,
+        funding_rate_mean REAL,
+        funding_interval_hours REAL,
+        next_funding_time_ms INTEGER,
+        mark_index_basis_pct REAL,
+        funding_cost_pct REAL,
+        funding_adjusted_rr1 REAL,
+        best_bid_at_signal REAL,
+        best_ask_at_signal REAL,
+        spread_bps_at_signal REAL,
+        order_book_observed_at_ms INTEGER,
+        bid_depth_notional_at_signal REAL,
+        ask_depth_notional_at_signal REAL,
+        order_book_imbalance_at_signal REAL,
+        liquidity_persistence_json TEXT NOT NULL DEFAULT '{}',
+        exchange_rules_json TEXT NOT NULL DEFAULT '{}',
+        economic_target_version TEXT,
+        economic_model_run_id TEXT,
+        economic_fill_probability REAL,
+        economic_profit_probability REAL,
+        economic_expected_net_r REAL,
+        economic_prediction_mode TEXT,
+        status TEXT NOT NULL DEFAULT 'WAIT_ENTRY',
+        entry_touch_time_ms INTEGER,
+        confirmation_time_ms INTEGER,
+        fill_time_ms INTEGER,
+        actual_entry_price REAL,
+        partial_time_ms INTEGER,
+        exit_time_ms INTEGER,
+        exit_price REAL,
+        wait_bars INTEGER,
+        holding_bars INTEGER,
+        mfe_pct REAL,
+        mae_pct REAL,
+        mfe_r REAL,
+        mae_r REAL,
+        gross_r REAL,
+        cost_r REAL,
+        net_r REAL,
+        realized_funding_rate_sum_long REAL,
+        last_mark_price REAL,
+        live_mark_price REAL,
+        live_mark_time_ms INTEGER,
+        live_mark_source TEXT,
+        max_leverage_at_signal REAL,
+        active_stop REAL,
+        break_even_armed INTEGER NOT NULL DEFAULT 0,
+        data_gap_expected_ms INTEGER,
+        data_gap_detected_at_ms INTEGER,
+        data_gap_repair_attempts INTEGER NOT NULL DEFAULT 0,
+        data_gap_recovered_at_ms INTEGER,
+        fill_audit_status TEXT,
+        fill_audit_observed_at_ms INTEGER,
+        fill_audit_latency_ms INTEGER,
+        fill_audit_best_bid REAL,
+        fill_audit_best_ask REAL,
+        fill_audit_spread_bps REAL,
+        fill_audit_bid_depth_notional REAL,
+        fill_audit_ask_depth_notional REAL,
+        fill_audit_imbalance REAL,
+        fill_audit_execution_json TEXT NOT NULL DEFAULT '{}',
+        fill_audit_attempts INTEGER NOT NULL DEFAULT 0,
+        fill_audit_last_attempt_ms INTEGER,
+        strategy_type TEXT NOT NULL DEFAULT 'WAVE',
+        dca_count INTEGER NOT NULL DEFAULT 0,
+        dca_last_time_ms INTEGER,
+        dca_last_price REAL,
+        dca_avg_entry_price REAL,
+        dca_total_risk_multiplier REAL NOT NULL DEFAULT 1.0,
+        last_evaluated_ms INTEGER,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        UNIQUE(
+            exchange, symbol, timeframe, signal_time_ms,
+            strategy_version, policy_version, side
+        )
+    );
+
+    CREATE TABLE IF NOT EXISTS paper_trade_events (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        paper_trade_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        event_time_ms INTEGER NOT NULL,
+        price REAL,
+        r_multiple REAL,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at_ms INTEGER NOT NULL,
+        UNIQUE(paper_trade_id, event_type, event_time_ms),
+        FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS paper_intrabar_alerts (
+        alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        paper_trade_id TEXT NOT NULL,
+        alert_type TEXT NOT NULL CHECK(
+            alert_type IN ('TP1_TOUCH', 'STOP_TOUCH', 'BOTH_TOUCH')
+        ),
+        candle_open_ms INTEGER NOT NULL,
+        observed_at_ms INTEGER NOT NULL,
+        high REAL NOT NULL,
+        low REAL NOT NULL,
+        mark_price REAL,
+        state TEXT NOT NULL DEFAULT 'PROVISIONAL' CHECK(
+            state IN ('PROVISIONAL', 'CONFIRMED', 'INVALIDATED')
+        ),
+        resolved_at_ms INTEGER,
+        resolution_event_type TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        UNIQUE(paper_trade_id, alert_type, candle_open_ms),
+        FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS liquidity_snapshots (
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        observed_at_ms INTEGER NOT NULL,
+        mid_price REAL NOT NULL,
+        best_bid REAL NOT NULL,
+        best_ask REAL NOT NULL,
+        spread_bps REAL NOT NULL,
+        bid_notional REAL NOT NULL,
+        ask_notional REAL NOT NULL,
+        imbalance REAL NOT NULL,
+        bid_wall_price REAL,
+        bid_wall_notional REAL,
+        ask_wall_price REAL,
+        ask_wall_notional REAL,
+        ingested_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (exchange, symbol, observed_at_ms)
+    );
+
+    CREATE TABLE IF NOT EXISTS model_runs (
+        run_id TEXT PRIMARY KEY,
+        created_at_ms INTEGER NOT NULL,
+        strategy_version TEXT NOT NULL,
+        sample_count INTEGER NOT NULL,
+        train_end_ms INTEGER,
+        test_start_ms INTEGER,
+        test_end_ms INTEGER,
+        feature_json TEXT NOT NULL,
+        metrics_json TEXT NOT NULL,
+        model_path TEXT,
+        promoted INTEGER NOT NULL DEFAULT 0,
+        decision_reason TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS learning_metadata (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS training_jobs (
+        job_id TEXT PRIMARY KEY,
+        job_type TEXT NOT NULL,
+        scheduled_for_ms INTEGER NOT NULL,
+        trigger_source TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(
+            status IN ('RUNNING', 'SUCCEEDED', 'SKIPPED', 'FAILED')
+        ),
+        attempt_count INTEGER NOT NULL DEFAULT 1,
+        started_at_ms INTEGER NOT NULL,
+        finished_at_ms INTEGER,
+        result_json TEXT NOT NULL DEFAULT '{}',
+        error_message TEXT,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        UNIQUE(job_type, scheduled_for_ms)
+    );
+
+    CREATE TABLE IF NOT EXISTS outcome_factory_cursors (
+        factory_version TEXT NOT NULL,
+        strategy_version TEXT NOT NULL,
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        label_timeframe TEXT NOT NULL,
+        last_event_time_ms INTEGER,
+        examined_events INTEGER NOT NULL DEFAULT 0,
+        samples_upserted INTEGER NOT NULL DEFAULT 0,
+        plans_created INTEGER NOT NULL DEFAULT 0,
+        last_status TEXT NOT NULL DEFAULT 'NEW',
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY(
+            factory_version, strategy_version, exchange, symbol,
+            label_timeframe
+        )
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_bars_lookup
+        ON bars(symbol, timeframe, event_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_samples_pending
+        ON signal_samples(label_status, event_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_samples_labeled
+        ON signal_samples(label, event_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_funding_lookup
+        ON funding_rates(exchange, symbol, funding_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_plan_evaluations_policy
+        ON plan_evaluations(policy_version, plan_status);
+    CREATE INDEX IF NOT EXISTS idx_paper_trades_active
+        ON paper_trades(status, signal_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_paper_trades_symbol
+        ON paper_trades(exchange, symbol, signal_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_paper_trade_events_trade
+        ON paper_trade_events(paper_trade_id, event_time_ms);
+    CREATE INDEX IF NOT EXISTS idx_paper_trade_events_recent
+        ON paper_trade_events(event_time_ms DESC, event_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_paper_intrabar_alerts_recent
+        ON paper_intrabar_alerts(observed_at_ms DESC, alert_id DESC);
+    CREATE INDEX IF NOT EXISTS idx_paper_intrabar_alerts_trade
+        ON paper_intrabar_alerts(paper_trade_id, candle_open_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_liquidity_snapshots_recent
+        ON liquidity_snapshots(exchange, symbol, observed_at_ms DESC);
+    CREATE INDEX IF NOT EXISTS idx_training_jobs_recent
+        ON training_jobs(scheduled_for_ms DESC);
+    """
+    with store._connect() as conn:
+        conn.executescript(schema)
+        # Migration idempotent cho DB được tạo bởi bản adaptive-learning
+        # đầu tiên: outcome_time_ms giữ nghĩa label outcome; plan có cột
+        # riêng để funding/holding time của hai bài toán không lẫn nhau.
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(signal_samples)")
+        }
+        if "plan_outcome_time_ms" not in columns:
+            conn.execute(
+                "ALTER TABLE signal_samples ADD COLUMN plan_outcome_time_ms INTEGER"
+            )
+        migrations = {
+            "sample_source": "TEXT NOT NULL DEFAULT 'live_scanner'",
+            "research_only": "INTEGER NOT NULL DEFAULT 0",
+            "plan_policy_version": "TEXT NOT NULL DEFAULT 'legacy-touch-v1'",
+            "regime_version": "TEXT",
+            "market_regime": "TEXT",
+            "trend_regime": "TEXT",
+            "volatility_regime": "TEXT",
+            "regime_quality": "TEXT",
+            "funding_rate": "REAL",
+            "funding_rate_mean": "REAL",
+            "funding_interval_hours": "REAL",
+            "next_funding_time_ms": "INTEGER",
+            "mark_index_basis_pct": "REAL",
+            "funding_cost_pct": "REAL",
+            "funding_adjusted_rr1": "REAL",
+            "actual_entry_price": "REAL",
+            "entry_touch_time_ms": "INTEGER",
+            "confirmation_time_ms": "INTEGER",
+            "partial_time_ms": "INTEGER",
+            "wait_bars": "INTEGER",
+            "holding_bars": "INTEGER",
+            "mfe_r": "REAL",
+            "mae_r": "REAL",
+        }
+        for name, column_type in migrations.items():
+            if name not in columns:
+                conn.execute(
+                    f"ALTER TABLE signal_samples ADD COLUMN {name} {column_type}"
+                )
+        # Các sample do lệnh bootstrap cũ tạo ra không phải quan sát live.
+        # Migration provenance giúp model/report không gọi nhầm chúng là
+        # forward paper evidence sau khi nâng cấp alpha.9.
+        conn.execute(
+            """
+            UPDATE signal_samples
+            SET sample_source='historical_feature_bootstrap', research_only=1
+            WHERE verdict='HISTORICAL_BOOTSTRAP'
+              AND sample_source='live_scanner'
+            """
+        )
+        # Index này phải tạo SAU migration vì DB cũ chưa có sample_source
+        # tại thời điểm executescript phía trên chạy.
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_samples_source_pending
+            ON signal_samples(sample_source, label_status, event_time_ms)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_factory_cursors_updated
+            ON outcome_factory_cursors(
+                factory_version, strategy_version, updated_at_ms
+            )
+            """
+        )
+
+        # v3.5: giá quan sát live được lưu riêng, tuyệt đối không ghi đè
+        # last_mark_price từ nến đóng đang dùng để đánh giá causal TP/SL.
+        paper_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")
+        }
+        paper_migrations = {
+            "live_mark_price": "REAL",
+            "live_mark_time_ms": "INTEGER",
+            "live_mark_source": "TEXT",
+            "max_leverage_at_signal": "REAL",
+            "data_gap_expected_ms": "INTEGER",
+            "data_gap_detected_at_ms": "INTEGER",
+            "data_gap_repair_attempts": "INTEGER NOT NULL DEFAULT 0",
+            "data_gap_recovered_at_ms": "INTEGER",
+            "best_bid_at_signal": "REAL",
+            "best_ask_at_signal": "REAL",
+            "spread_bps_at_signal": "REAL",
+            "order_book_observed_at_ms": "INTEGER",
+            "bid_depth_notional_at_signal": "REAL",
+            "ask_depth_notional_at_signal": "REAL",
+            "order_book_imbalance_at_signal": "REAL",
+            "liquidity_persistence_json": "TEXT NOT NULL DEFAULT '{}'",
+            "exchange_rules_json": "TEXT NOT NULL DEFAULT '{}'",
+            "economic_target_version": "TEXT",
+            "economic_model_run_id": "TEXT",
+            "economic_fill_probability": "REAL",
+            "economic_profit_probability": "REAL",
+            "economic_expected_net_r": "REAL",
+            "economic_prediction_mode": "TEXT",
+            "regime_version": "TEXT",
+            "market_regime": "TEXT",
+            "trend_regime": "TEXT",
+            "volatility_regime": "TEXT",
+            "regime_quality": "TEXT",
+            "fill_audit_status": "TEXT",
+            "fill_audit_observed_at_ms": "INTEGER",
+            "fill_audit_latency_ms": "INTEGER",
+            "fill_audit_best_bid": "REAL",
+            "fill_audit_best_ask": "REAL",
+            "fill_audit_spread_bps": "REAL",
+            "fill_audit_bid_depth_notional": "REAL",
+            "fill_audit_ask_depth_notional": "REAL",
+            "fill_audit_imbalance": "REAL",
+            "fill_audit_execution_json": "TEXT NOT NULL DEFAULT '{}'",
+            "fill_audit_attempts": "INTEGER NOT NULL DEFAULT 0",
+            "fill_audit_last_attempt_ms": "INTEGER",
+            "strategy_type": "TEXT NOT NULL DEFAULT 'WAVE'",
+            "dca_count": "INTEGER NOT NULL DEFAULT 0",
+            "dca_last_time_ms": "INTEGER",
+            "dca_last_price": "REAL",
+            "dca_avg_entry_price": "REAL",
+            "dca_total_risk_multiplier": "REAL NOT NULL DEFAULT 1.0",
+        }
+        for name, column_type in paper_migrations.items():
+            if name not in paper_columns:
+                conn.execute(
+                    f"ALTER TABLE paper_trades ADD COLUMN {name} {column_type}"
+                )
+        # Tạo sau migration để DB alpha.5 cũ không lỗi vì cột audit chưa có
+        # tại thời điểm executescript chạy.
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_paper_fill_audit_pending
+            ON paper_trades(fill_audit_status, fill_time_ms)
+            """
+        )
+        # Alpha.10: backfill nhỏ, tăng dần; index tạo sau migration để
+        # database từ các alpha cũ vẫn nâng cấp idempotent.
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_samples_regime_backfill
+            ON signal_samples(regime_version, event_time_ms)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_paper_regime_backfill
+            ON paper_trades(regime_version, signal_time_ms)
+            """
+        )
+        # v4 alpha.5: DATA_GAP từng bị ghi như outcome terminal, khiến trade
+        # biến mất khỏi tracker và không bao giờ được thử lại sau backfill.
+        # Chuyển bản ghi cũ sang trạng thái repair có thể retry; exit giả do
+        # lỗi dữ liệu được xóa nhưng event DATA_GAP cũ vẫn giữ làm audit.
+        conn.execute(
+            """
+            UPDATE paper_trades
+            SET data_gap_expected_ms=COALESCE(data_gap_expected_ms, exit_time_ms),
+                data_gap_detected_at_ms=COALESCE(data_gap_detected_at_ms, updated_at_ms),
+                data_gap_repair_attempts=MAX(COALESCE(data_gap_repair_attempts, 0), 1),
+                status='DATA_REPAIR_PENDING', exit_time_ms=NULL,
+                exit_price=NULL, updated_at_ms=?
+            WHERE status='DATA_GAP'
+            """,
+            (_now_ms(),),
+        )
+        conn.execute("PRAGMA optimize")
