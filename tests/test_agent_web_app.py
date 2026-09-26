@@ -137,3 +137,66 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
     async def test_cross_origin_capital_update_is_rejected(self):
         resp = await self.client.post("/api/capital", json={"capital": 500}, headers={"Origin": "https://other.example"})
         self.assertEqual(resp.status, 403)
+
+    async def test_api_focus_symbols_and_xau_mapping(self):
+        # 1. GET default focus symbols
+        resp = await self.client.get("/api/focus_symbols")
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["status"], "success")
+        self.assertIn("symbols", data)
+
+        # 2. POST update focus symbols with XAU (should map to PAXG/USDT)
+        resp_post = await self.client.post(
+            "/api/focus_symbols",
+            json={"symbols": "BTC, ETH, XAU, SOL"},
+        )
+        self.assertEqual(resp_post.status, 200)
+        data_post = await resp_post.json()
+        self.assertEqual(data_post["status"], "success")
+        self.assertEqual(
+            data_post["symbols"],
+            ["BTC/USDT", "ETH/USDT", "PAXG/USDT", "SOL/USDT"],
+        )
+
+        # 3. GET verify persistence
+        resp_get2 = await self.client.get("/api/focus_symbols")
+        self.assertEqual(resp_get2.status, 200)
+        data_get2 = await resp_get2.json()
+        self.assertEqual(
+            data_get2["symbols"],
+            ["BTC/USDT", "ETH/USDT", "PAXG/USDT", "SOL/USDT"],
+        )
+
+    async def test_api_live_prices(self):
+        from live_prices import PriceStore
+        prices = PriceStore(self.agent.store)
+        prices.write(
+            "binance",
+            [
+                {
+                    "contract": "BTCUSDT",
+                    "price": 68500.5,
+                    "event_ms": 1700000000000,
+                    "received_ms": 1700000000100,
+                    "source": "mark_ws",
+                },
+                {
+                    "contract": "PAXGUSDT",
+                    "price": 2680.0,
+                    "event_ms": 1700000000000,
+                    "received_ms": 1700000000100,
+                    "source": "mark_ws",
+                },
+            ],
+            {"mode": "streaming"},
+        )
+        resp = await self.client.get("/api/live_prices")
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["status"], "success")
+        self.assertIn("prices", data)
+        self.assertIn("BTC/USDT", data["prices"])
+        self.assertEqual(data["prices"]["BTC/USDT"]["price"], 68500.5)
+        self.assertIn("XAU/USDT", data["prices"])
+        self.assertEqual(data["prices"]["XAU/USDT"]["price"], 2680.0)

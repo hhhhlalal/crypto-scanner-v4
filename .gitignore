@@ -31,3 +31,10 @@ build/
 .cursor/
 .DS_Store
 .venv-clean/
+.pytest_cache/
+
+# Dumps, diffs, và file tạm
+*.diff
+*.patch
+*-audit.json
+*_audit.json

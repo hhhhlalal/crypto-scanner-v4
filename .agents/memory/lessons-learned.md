@@ -93,4 +93,38 @@ This document records technical defects, their verified root causes, and proven 
     `exit_disp = f"{exit_p:g}" if exit_p is not None else "N/A"`.
 *   **Verification Status**: PASSED (Verified across 10 closed and expired trade records).
 
+---
+
+### [LL-008] Paper Portfolio Trusted Exit Statuses & Live-Price Settlement
+*   **Version / Context**: Crypto Scanner v4 — `learning/paper_trade_tracker.py`, `learning/paper_portfolio.py`, `learning/feedback.py`.
+*   **Trigger**: Real-time tick matching exiting positions via custom status strings (e.g. `TAKE_PROFIT_2`, `STOP_LOSS`).
+*   **Root Cause**: `PaperPortfolio._settle()` checks whether `trade["status"] in TRUSTED_EXIT_STATUSES`. The canonical set in `paper_portfolio.py` strictly recognizes:
+    `frozenset({"TP1", "SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL", "BREAKEVEN", "BREAKEVEN_AFTER_PARTIAL", "TIME_STOP", "TIME_STOP_AFTER_PARTIAL", "OPEN_EXPIRED", "OPEN_EXPIRED_PARTIAL"})`.
+    Any non-conforming status causes `allocation_status = 'VOID_UNTRUSTED_OUTCOME'`, preventing PnL credit to `paper_accounts.realized_balance_usdt` and preventing `FeedbackEngine` from resolving trade outcomes for self-learning.
+*   **Verified Solution**: Standardize all live-price exit transitions to the trusted nomenclature:
+    - Take Profit (partial or full): `TP1` (or `PARTIAL_TP` event with `PARTIAL_OPEN` state).
+    - Stop Loss: `SL` (or `SL_AFTER_PARTIAL` if partial TP was taken).
+    - Break-Even: `BREAKEVEN` (or `BREAKEVEN_AFTER_PARTIAL` if partial TP was taken).
+### [LL-009] Safe Dollar-Cost Averaging (DCA) vs Blind Martingale in Autonomous Execution
+*   **Version / Context**: Crypto Scanner v4 — `scalp_engine.py`, `learning/paper_trade_tracker.py`.
+*   **Trigger**: Automated position scale-in during drawdowns.
+*   **Root Cause**: Naive retail Martingale (unbounded double-down averaging into free-falling assets) inevitably causes catastrophic liquidation when high-momentum impulse waves breach key structural supports.
+*   **Verified Solution**: Enforce institutional Prop Firm risk governance:
+    1. **Bounded Pullback Scale-In**: Only allowed within `[-0.2R, -0.6R]` while price strictly stays above the initial `active_stop`. If the initial stop is breached, DCA is strictly prohibited.
+    2. **Trend Pyramiding**: Only permitted when running in profit (`cur_r >= +0.5R`) with the stop loss automatically trailed to breakeven (`new_stop = max(stop_loss, entry)` for LONG).
+    3. **Hard Bounds**: Volume multiplier fixed at `0.5x`, `dca_max_steps = 2`, and total risk multiplier <= 2.0% equity.
+    4. **Scope Isolation**: Limit DCA execution strictly to `strategy_type == 'SCALP'`, preventing unintended scale-ins on swing/wave positions.
+*   **Verification Status**: PASSED (Verified across bounded pullback, breach rejection, trend pyramiding, and unit tests in `tests/test_auto_scalp_dca.py`).
+
+---
+
+### [LL-010] Fast Telemetry & Control Endpoints in Mutex-Protected Async Servers
+*   **Version / Context**: `agent_web/server.py` — `operation_guard` middleware.
+*   **Trigger**: Background auto-scalp polling or user clicking toggle switch while a multi-symbol scan cycle holds the execution lock.
+*   **Root Cause**: When long-running scan or TA jobs acquire the global `operation_lock`, fast polling endpoints (`/api/scalp_status`, `/api/live_prices`) and user control endpoints (`/api/auto_scalp/toggle`) get blocked or return `409 busy`, causing unresponsive UI components.
+*   **Verified Solution**: Explicitly exempt read-only status and in-memory state toggle endpoints from the mutex lock in `operation_guard`, allowing the frontend to poll status and users to halt/start automation instantaneously without waiting for scanner locks.
+*   **Verification Status**: PASSED (Verified in `tests/test_agent_web_app.py` and `tests/test_auto_scalp_dca.py`).
+
+
+
 

@@ -30,6 +30,8 @@ function switchTab(tabId) {
     loadErrors();
   } else if (tabId === "tabPositions") {
     loadPnl();
+  } else if (tabId === "tabScalp") {
+    loadScalpStatus();
   }
 }
 
@@ -445,8 +447,341 @@ async function triggerLearn() {
   }
 }
 
+/* ==========================================================================
+   LIVE REAL-TIME PRICE STREAMING & MATCHING
+   ========================================================================== */
+let lastLiveQuotes = {};
+
+async function loadLivePrices() {
+  try {
+    const res = await fetch("/api/live_prices");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.status !== "success" || !data.prices) return;
+
+    const prices = data.prices;
+    const container = document.getElementById("liveTickerGrid");
+    const statusInfo = document.getElementById("liveStreamStatus");
+    if (statusInfo) {
+      statusInfo.textContent = `🟢 Luồng Giá Live: Kết nối OK (${new Date().toLocaleTimeString()})`;
+    }
+
+    const focusList = data.focus_symbols || ["BTC/USDT", "ETH/USDT", "SOL/USDT", "PAXG/USDT"];
+
+    let html = "";
+    for (const sym of focusList) {
+      const canonical = sym.toUpperCase();
+      const base = canonical.split("/")[0];
+      const quote = (
+        prices[canonical] ||
+        prices[`${base}USDT`] ||
+        prices[base] ||
+        (base === "XAU" ? (prices["PAXG/USDT"] || prices["PAXGUSDT"]) : null) ||
+        (base === "PAXG" ? (prices["PAXG/USDT"] || prices["PAXGUSDT"]) : null)
+      );
+
+      const currentPrice = quote ? quote.price : null;
+      const lastQuote = lastLiveQuotes[canonical];
+      const prevPrice = lastQuote ? lastQuote.price : null;
+
+      let tickClass = "";
+      if (currentPrice !== null && prevPrice !== null) {
+        if (currentPrice > prevPrice) tickClass = "tick-up";
+        else if (currentPrice < prevPrice) tickClass = "tick-down";
+      }
+
+      const displayPrice = currentPrice !== null
+        ? currentPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+        : "---";
+      const source = quote ? (quote.source || "live") : "connecting...";
+      const timeStr = quote ? new Date(quote.event_ms || quote.time_ms).toLocaleTimeString() : "--:--:--";
+      const goldBadge = (base === "PAXG" || base === "XAU") ? "🥇 VÀNG" : "";
+
+      html += `
+        <div class="live-ticker-card" id="card-${base}">
+          <div class="live-ticker-top">
+            <span class="live-ticker-sym">${canonical} ${goldBadge ? `<span style="font-size:11px;color:var(--accent-amber)">${goldBadge}</span>` : ""}</span>
+            <span class="live-ticker-source">${source}</span>
+          </div>
+          <div class="live-ticker-price ${tickClass}" id="price-${base}">$${displayPrice}</div>
+          <div class="live-ticker-time">Thời điểm tick: ${timeStr}</div>
+        </div>
+      `;
+
+      if (quote) {
+        lastLiveQuotes[canonical] = quote;
+      }
+    }
+
+    if (container && html) {
+      container.innerHTML = html;
+    }
+
+    // Nếu có khớp lệnh theo giá live (Entry fill hoặc TP/SL exit), tự động cập nhật PnL
+    if (data.matching && (data.matching.filled > 0 || data.matching.exited > 0)) {
+      console.log("⚡ Khớp lệnh Live thời gian thực:", data.matching);
+      loadPnl();
+    }
+  } catch (err) {
+    console.debug("Lỗi cập nhật giá live:", err);
+  }
+}
+
+async function saveFocusSymbols() {
+  const input = document.getElementById("symbolsInput");
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) {
+    alert("Vui lòng nhập ít nhất một đồng coin.");
+    return;
+  }
+  try {
+    const res = await fetch("/api/focus_symbols", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: raw }),
+    });
+    const data = await res.json();
+    if (data.status === "success") {
+      alert(`✅ Đã lưu danh sách coin trọng tâm: ${data.symbols.join(", ")}`);
+      loadLivePrices();
+    } else {
+      alert("Lỗi: " + (data.message || "Không lưu được"));
+    }
+  } catch (err) {
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+async function loadFocusSymbols() {
+  try {
+    const res = await fetch("/api/focus_symbols");
+    const data = await res.json();
+    if (data.status === "success" && data.symbols && data.symbols.length > 0) {
+      const input = document.getElementById("symbolsInput");
+      if (input && !input.value) {
+        input.value = data.symbols.join(", ");
+      }
+    }
+  } catch (err) {
+    console.debug("Lỗi tải focus symbols:", err);
+  }
+}
+
+/* ==========================================================================
+   AUTO SCALP & DCA CLIENT FUNCTIONS
+   ========================================================================== */
+
+async function toggleAutoScalp() {
+  const checkbox = document.getElementById("autoScalpToggle");
+  const isEnabled = checkbox.checked;
+  try {
+    const res = await fetch("/api/auto_scalp/toggle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: isEnabled }),
+    });
+    const data = await res.json();
+    if (data.status === "success") {
+      updateAutoScalpUI(data.running);
+    } else {
+      checkbox.checked = !isEnabled;
+      alert("Lỗi bật/tắt Auto-Scalp: " + (data.message || "Unknown error"));
+    }
+  } catch (err) {
+    checkbox.checked = !isEnabled;
+    console.error("Lỗi toggle auto scalp:", err);
+  }
+}
+
+function updateAutoScalpUI(running) {
+  const checkbox = document.getElementById("autoScalpToggle");
+  const label = document.getElementById("autoScalpStateLabel");
+  if (checkbox) checkbox.checked = !!running;
+  if (label) {
+    label.textContent = running ? "RUNNING" : "OFF";
+    label.className = "switch-status-text " + (running ? "active" : "inactive");
+  }
+}
+
+async function loadScalpStatus() {
+  try {
+    const res = await fetch("/api/scalp_status");
+    const data = await res.json();
+    if (data.status === "success") {
+      const state = data.auto_scalp || {};
+      updateAutoScalpUI(state.running);
+
+      const cyclesEl = document.getElementById("scalpCyclesText");
+      if (cyclesEl) {
+        cyclesEl.textContent = `Chu kỳ: ${state.cycles_completed || 0} vòng`;
+      }
+      const lastRunEl = document.getElementById("scalpLastRunText");
+      if (lastRunEl) {
+        const lastRunTime = state.last_run ? new Date(state.last_run).toLocaleTimeString() : "Chưa chạy";
+        lastRunEl.textContent = `Lần quét: ${lastRunTime}`;
+      }
+
+      renderScalpPositions(data.scalp_open_positions || []);
+    }
+  } catch (err) {
+    console.debug("Lỗi tải scalp status:", err);
+  }
+}
+
+async function triggerScanScalp(execute) {
+  const symbolsInput = document.getElementById("symbolsInput").value;
+  showLoading(execute ? "⚡ Đang quét & Tự động vào lệnh Scalp 5m/1m..." : "⚡ Đang phân tích sóng ngắn Scalp, FVG & VWAP...");
+  try {
+    const res = await fetch("/api/scan_scalp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbols: symbolsInput, execute: execute }),
+    });
+    const data = await res.json();
+    hideLoading();
+
+    if (data.status === "success") {
+      renderScalpSetups(data.scalp_results || []);
+      if (execute) {
+        if (data.portfolio) updateKpis(data.portfolio);
+        if (data.board) renderBoard(data.board);
+        loadScalpStatus();
+      }
+      switchTab("tabScalp");
+    } else {
+      alert("Lỗi phân tích Scalp: " + (data.message || "Unknown error"));
+    }
+  } catch (err) {
+    hideLoading();
+    alert("Lỗi kết nối máy chủ: " + err);
+  }
+}
+
+function renderScalpSetups(results) {
+  const container = document.getElementById("scalpSetupsContainer");
+  if (!container) return;
+
+  if (!results || results.length === 0) {
+    container.innerHTML = `<div class="empty-box">Không phát hiện tín hiệu Scalp nào đủ tiêu chuẩn phân bổ (FVG, VWAP deviation hoặc Elder screen không thỏa mãn).</div>`;
+    return;
+  }
+
+  container.innerHTML = results.map(r => {
+    const sym = r.symbol;
+    const side = r.side;
+    const isLong = side === "LONG";
+    const price = r.current_price || 0;
+    const score = (r.confidence * 100).toFixed(1);
+    const grade = r.grade || "B";
+    const plan = r.trade_plan || {};
+    const entry = plan.entry || price;
+    const entryLow = plan.entry_low || entry;
+    const entryHigh = plan.entry_high || entry;
+    const sl = plan.stop_loss || 0;
+    const tp1 = plan.take_profit_1 || 0;
+    const tp2 = plan.take_profit_2 || 0;
+    const rr1 = plan.risk_reward_1 || 0;
+    const rr2 = plan.risk_reward_2 || 0;
+    const fvg = r.fvg_zone;
+    const vwapDev = r.vwap_deviation != null ? r.vwap_deviation.toFixed(2) : "0.00";
+    const dcaEligible = r.dca_eligible;
+    const confFactors = (r.confluence_factors || []).map(f => `<span class="badge" style="background:rgba(255,255,255,0.06); color:var(--text-muted); font-size:10px;">${f}</span>`).join(" ");
+
+    const slDist = entry ? (Math.abs(entry - sl) / entry * 100).toFixed(2) : "0.00";
+    const tp1Dist = entry ? (Math.abs(tp1 - entry) / entry * 100).toFixed(2) : "0.00";
+
+    return `
+      <div class="setup-card ${isLong ? "long" : "short"}">
+        <div class="card-header-row">
+          <div>
+            <div class="coin-title">${sym} <span class="badge" style="font-size:10px; background:rgba(0,242,254,0.15); color:var(--accent-cyan);">M5 SCALP</span></div>
+            <div class="coin-price">${price.toLocaleString()} USDT</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <span class="badge badge-grade">HẠNG ${grade} · ${score}đ</span>
+            <span class="badge ${isLong ? "badge-long" : "badge-short"}">${isLong ? "🟢 LONG" : "🔴 SHORT"}</span>
+          </div>
+        </div>
+
+        <div style="margin: 8px 0; display:flex; gap:6px; flex-wrap:wrap;">
+          ${fvg ? `<span class="badge-fvg">📦 FVG: ${fvg.bottom} - ${fvg.top}</span>` : ""}
+          <span class="badge-vwap">📈 VWAP Dev: ${vwapDev}σ</span>
+          <span class="badge-dca ${dcaEligible ? "step-active" : ""}">🛡️ DCA: ${dcaEligible ? "SẴN SÀNG" : "GIỮ NGUYÊN"}</span>
+        </div>
+
+        <div style="margin-bottom:8px; display:flex; gap:4px; flex-wrap:wrap;">
+          ${confFactors}
+        </div>
+
+        <div class="levels-grid">
+          <div class="level-item" style="grid-column: span 2;">
+            <div class="label">📍 VÙNG RETEST M5 (SCALP ENTRY)</div>
+            <div class="value" style="color: var(--accent-cyan);">${entryLow} — ${entryHigh} (Chuẩn: ${entry})</div>
+          </div>
+          <div class="level-item">
+            <div class="label">🛑 SL SCALP -${slDist}%</div>
+            <div class="value val-red">${sl}</div>
+          </div>
+          <div class="level-item">
+            <div class="label">🎯 TP1 SCALP +${tp1Dist}%</div>
+            <div class="value val-green">${tp1} <small style="font-size:10px;">[1:${rr1}]</small></div>
+          </div>
+          ${tp2 ? `
+          <div class="level-item" style="grid-column: span 2;">
+            <div class="label">🎯 TP2 RUNNER</div>
+            <div class="value val-green">${tp2} <small style="font-size:10px;">[1:${rr2}]</small></div>
+          </div>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderScalpPositions(positions) {
+  const tbody = document.getElementById("scalpPositionsTbody");
+  if (!tbody) return;
+
+  if (!positions || positions.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-box">Chưa có vị thế Scalp nào đang mở.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = positions.map(p => {
+    const isLong = p.side === "LONG";
+    const pnlVal = p.unrealized_pnl || 0;
+    const pnlPct = p.pnl_pct || 0;
+    const pnlClass = pnlVal >= 0 ? "val-green" : "val-red";
+    const pnlSign = pnlVal >= 0 ? "+" : "";
+    const avgEntry = p.dca_avg_entry_price || p.entry_price;
+    const dcaCount = p.dca_count || 0;
+
+    return `
+      <tr>
+        <td style="font-weight:700;">${p.symbol}</td>
+        <td><span class="badge" style="font-size:10px; background:rgba(0,242,254,0.15); color:var(--accent-cyan);">SCALP M5</span></td>
+        <td><span class="badge ${isLong ? "badge-long" : "badge-short"}">${isLong ? "🟢 LONG" : "🔴 SHORT"}</span></td>
+        <td><span class="badge-dca ${dcaCount > 0 ? "step-active" : ""}">BẬC ${dcaCount}/2</span></td>
+        <td style="font-family:var(--font-mono);">${avgEntry.toLocaleString()}</td>
+        <td style="font-family:var(--font-mono); font-weight:600;">${(p.mark_price || avgEntry).toLocaleString()}</td>
+        <td class="${pnlClass}" style="font-family:var(--font-mono); font-weight:700;">${pnlSign}${pnlPct.toFixed(2)}%</td>
+        <td class="val-red" style="font-family:var(--font-mono);">${p.stop_loss}</td>
+        <td class="val-green" style="font-family:var(--font-mono);">${p.take_profit_1} ${p.take_profit_2 ? `/ ${p.take_profit_2}` : ""}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
 // Khởi chạy khi load trang
 document.addEventListener("DOMContentLoaded", () => {
   loadStatus();
+  loadFocusSymbols();
   loadPnl();
+  loadScalpStatus();
+  loadLivePrices();
+  // Polling giá live mỗi 1.5 giây để theo dõi realtime
+  setInterval(loadLivePrices, 1500);
+  // Polling trạng thái auto scalp mỗi 3 giây
+  setInterval(loadScalpStatus, 3000);
 });
+

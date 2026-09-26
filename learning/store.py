@@ -276,6 +276,12 @@ class LearningStore:
             fill_audit_execution_json TEXT NOT NULL DEFAULT '{}',
             fill_audit_attempts INTEGER NOT NULL DEFAULT 0,
             fill_audit_last_attempt_ms INTEGER,
+            strategy_type TEXT NOT NULL DEFAULT 'WAVE',
+            dca_count INTEGER NOT NULL DEFAULT 0,
+            dca_last_time_ms INTEGER,
+            dca_last_price REAL,
+            dca_avg_entry_price REAL,
+            dca_total_risk_multiplier REAL NOT NULL DEFAULT 1.0,
             last_evaluated_ms INTEGER,
             created_at_ms INTEGER NOT NULL,
             updated_at_ms INTEGER NOT NULL,
@@ -540,6 +546,12 @@ class LearningStore:
                 "fill_audit_execution_json": "TEXT NOT NULL DEFAULT '{}'",
                 "fill_audit_attempts": "INTEGER NOT NULL DEFAULT 0",
                 "fill_audit_last_attempt_ms": "INTEGER",
+                "strategy_type": "TEXT NOT NULL DEFAULT 'WAVE'",
+                "dca_count": "INTEGER NOT NULL DEFAULT 0",
+                "dca_last_time_ms": "INTEGER",
+                "dca_last_price": "REAL",
+                "dca_avg_entry_price": "REAL",
+                "dca_total_risk_multiplier": "REAL NOT NULL DEFAULT 1.0",
             }
             for name, column_type in paper_migrations.items():
                 if name not in paper_columns:
