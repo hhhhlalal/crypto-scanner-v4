@@ -569,7 +569,11 @@ class PaperPortfolio:
         if float(equity_state["risk_equity_usdt"]) <= 0:
             hard_reasons.append("NO_RISK_EQUITY")
 
-        current_db_state = str(account.get("circuit_breaker_state", "ACTIVE") if account and "circuit_breaker_state" in account.keys() else "ACTIVE")
+        current_db_state = (
+            str(account["circuit_breaker_state"])
+            if account and "circuit_breaker_state" in account.keys() and account["circuit_breaker_state"] is not None
+            else "ACTIVE"
+        )
         new_state = "ACTIVE"
         reasons = list(hard_reasons)
         budget_multiplier = 1.0
@@ -641,6 +645,8 @@ class PaperPortfolio:
             "risk_equity_usdt": _round(equity_state["risk_equity_usdt"]),
             "missing_marks": int(equity_state["missing_marks"]),
         }
+
+    def _portfolio_risk_gate(
         self,
         conn: Any,
         *,

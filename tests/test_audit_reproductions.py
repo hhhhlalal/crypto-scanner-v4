@@ -78,15 +78,22 @@ class AuditReproductionsTest(unittest.TestCase):
                     (self.portfolio.account_id, trade_id, t_ms, t_ms + 1800_000, t_ms, t_ms),
                 )
         
-        # Check circuit breaker status
+        # Check circuit breaker status immediately after last loss (within cooldown)
         with self.store._connect() as conn:
-            equity_state = self.portfolio._equity_state(conn, now_ms + 10 * 3600_000)
-            cb = self.portfolio._circuit_breaker_gate(conn, now_ms + 10 * 3600_000, equity_state)
-            
-            # Here we prove it blocks:
+            last_loss_ms = now_ms + 2 * 3600_000 + 1800_000
+            # 1 hour after last loss: within 4h cooldown
+            equity_state = self.portfolio._equity_state(conn, last_loss_ms + 3600_000)
+            cb = self.portfolio._circuit_breaker_gate(conn, last_loss_ms + 3600_000, equity_state)
             self.assertFalse(cb["allowed"])
+            self.assertEqual(cb["state"], "COOLDOWN")
             self.assertIn("CONSECUTIVE_LOSS_LIMIT", cb["reasons"])
             self.assertEqual(cb["consecutive_losses"], 3)
+
+            # 5 hours after last loss: cooldown passed -> LIMITED_RETRY state unlocked
+            cb_after = self.portfolio._circuit_breaker_gate(conn, last_loss_ms + 5 * 3600_000, equity_state)
+            self.assertTrue(cb_after["allowed"])
+            self.assertEqual(cb_after["state"], "LIMITED_RETRY")
+            self.assertEqual(cb_after["budget_multiplier"], 0.5)
 
     def test_reproduce_drawdown_ignores_equity_peak(self):
         """Reproduce: Peak is only tracked from closed balance_after_usdt, ignoring open equity peak."""
