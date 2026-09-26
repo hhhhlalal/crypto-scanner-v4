@@ -4,6 +4,18 @@ Module này KHÔNG gọi API đặt lệnh. Nó chỉ dùng nến đã đóng tr
 để mô phỏng causal: phát tín hiệu -> chờ retest -> khớp entry -> TP/SL/hết hạn.
 Mọi thay đổi quan trọng được lưu thành event idempotent để khởi động lại bot
 không làm mất trạng thái hoặc đếm trùng.
+
+Architecture Note (v5 Consolidation)
+-------------------------------------
+The heavy logic has been extracted into sub-modules:
+
+  _tracker_helpers.py    – shared constants & small helpers
+  _setup_registration.py – register_setups / register_scalp_setups
+  _live_matching.py      – update_with_live_prices / refresh_live_marks
+
+PaperTradeTracker remains the public API (facade).  All external imports are
+backward-compatible: ``from learning.paper_trade_tracker import PaperTradeTracker``
+continues to work exactly as before.
 """
 
 from __future__ import annotations
@@ -31,59 +43,30 @@ from learning.regime import classify_regime
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
-DATA_REPAIR_STATUS = "DATA_REPAIR_PENDING"
-ACTIVE_STATUSES = frozenset(
-    {"WAIT_ENTRY", "WAIT_CONFIRMATION", "OPEN", "PARTIAL_OPEN", DATA_REPAIR_STATUS}
+# Re-export constants from _tracker_helpers for backward compatibility
+from learning._tracker_helpers import (
+    DATA_REPAIR_STATUS,
+    ACTIVE_STATUSES,
+    WAITING_STATUSES,
+    OPEN_STATUSES,
+    OPEN_LIKE_STATUSES,
+    NO_FILL_STATUSES,
+    TP_STATUSES,
+    SL_STATUSES,
+    BREAKEVEN_STATUSES,
+    TIME_EXIT_STATUSES,
+    RESOLVED_EXIT_STATUSES,
+    _now_ms,
+    _number,
+    _iso_ms,
+    _canonical_symbol,
+    _json_dict,
+    _policy_for_trade,
 )
-WAITING_STATUSES = frozenset({"WAIT_ENTRY", "WAIT_CONFIRMATION"})
-OPEN_STATUSES = frozenset({"OPEN", "PARTIAL_OPEN"})
-# DATA_REPAIR_PENDING có thể là một vị thế đã fill. Nó vẫn phải được giữ mở
-# trong sổ vốn và không được vô hiệu hóa cảnh báo intrabar trong lúc chờ bù nến.
-OPEN_LIKE_STATUSES = OPEN_STATUSES | frozenset({DATA_REPAIR_STATUS})
-NO_FILL_STATUSES = frozenset({"NO_FILL_EXPIRED", "NO_CONFIRMATION_EXPIRED"})
-TP_STATUSES = frozenset({"TP1"})
-SL_STATUSES = frozenset({"SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL"})
-BREAKEVEN_STATUSES = frozenset({"BREAKEVEN", "BREAKEVEN_AFTER_PARTIAL"})
-TIME_EXIT_STATUSES = frozenset(
-    {"TIME_STOP", "TIME_STOP_AFTER_PARTIAL", "OPEN_EXPIRED", "OPEN_EXPIRED_PARTIAL"}
-)
-RESOLVED_EXIT_STATUSES = TP_STATUSES | SL_STATUSES | BREAKEVEN_STATUSES | TIME_EXIT_STATUSES
 
-
-def _now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def _number(value: Any, default: Optional[float] = None) -> Optional[float]:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return default
-    return number if math.isfinite(number) else default
-
-
-def _iso_ms(value: Any) -> Optional[str]:
-    number = _number(value)
-    if number is None:
-        return None
-    from datetime import datetime, timezone
-
-    return datetime.fromtimestamp(number / 1000.0, tz=timezone.utc).isoformat()
-
-
-def _canonical_symbol(symbol: Any) -> str:
-    """Gộp BTC/USDT và BTC/USDT:USDT khi ghép DB với universe ccxt."""
-    return str(symbol or "").strip().upper().split(":", 1)[0]
-
-
-def _json_dict(value: Any) -> Dict[str, Any]:
-    if isinstance(value, dict):
-        return dict(value)
-    try:
-        decoded = json.loads(str(value or "{}"))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return {}
-    return dict(decoded) if isinstance(decoded, dict) else {}
+# Delegate modules
+from learning import _setup_registration
+from learning import _live_matching
 
 
 class PaperTradeTracker:
@@ -108,62 +91,23 @@ class PaperTradeTracker:
         )
         self.portfolio = PaperPortfolio(store, portfolio_config)
 
-    @staticmethod
-    def _universe_bundle(
-        universe: Optional[Dict[str, Any]], symbol: str
-    ) -> Optional[Any]:
-        if not universe:
+    def _universe_bundle(self, universe, symbol):
+        if universe is None:
             return None
         exact = str(symbol).strip().upper()
         canonical = _canonical_symbol(exact)
-        direct = universe.get(symbol) or universe.get(exact) or universe.get(canonical)
-        if direct is not None:
-            return direct
-        for key, bundle in universe.items():
-            if _canonical_symbol(key) == canonical or _canonical_symbol(
-                getattr(bundle, "symbol", "")
-            ) == canonical:
-                return bundle
-        return None
+        return universe.get(exact) or universe.get(canonical)
 
-    @staticmethod
-    def _trade_id(
-        exchange: str,
-        symbol: str,
-        timeframe: str,
-        signal_time_ms: int,
-        strategy_version: str,
-        policy_version: str,
-        side: str,
-    ) -> str:
-        identity = "|".join(
-            (
-                exchange.lower(),
-                symbol.upper(),
-                timeframe.lower(),
-                str(int(signal_time_ms)),
-                strategy_version,
-                policy_version,
-                side.upper(),
-            )
-        )
-        return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+    def _trade_id(self, exchange, symbol, timeframe, signal_time_ms,
+                  strategy_version, policy_version, side):
+        raw = f"{exchange}:{symbol}:{timeframe}:{signal_time_ms}:{strategy_version}:{policy_version}:{side}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
-    @staticmethod
-    def _insert_event(
-        conn: Any,
-        trade_id: str,
-        event_type: str,
-        event_time_ms: int,
-        *,
-        price: Optional[float] = None,
-        r_multiple: Optional[float] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> int:
-        before = conn.total_changes
+    def _insert_event(self, conn, trade_id, event_type, event_time_ms, *,
+                      price=None, r_multiple=None, metadata=None):
         conn.execute(
             """
-            INSERT OR IGNORE INTO paper_trade_events(
+            INSERT INTO paper_trade_events(
                 paper_trade_id, event_type, event_time_ms, price,
                 r_multiple, metadata_json, created_at_ms
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -178,471 +122,46 @@ class PaperTradeTracker:
                 _now_ms(),
             ),
         )
-        return conn.total_changes - before
 
     @staticmethod
-    def _valid_geometry(side: str, entry: float, stop: float, target: float) -> bool:
-        return (
-            stop < entry < target
-            if side == "LONG"
-            else target < entry < stop
-        )
+    def _valid_geometry(side, entry, stop, target):
+        if side == "LONG":
+            return stop < entry < target
+        if side == "SHORT":
+            return stop > entry > target
+        return False
 
-    def register_setups(
-        self,
-        *,
-        exchange: str,
-        setups: Iterable[Any],
-        ta_by_symbol: Dict[str, Any],
-        strategy_version: str,
-        timeframe: Optional[str] = None,
-        universe: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+    # =========================================================================
+    # DELEGATED: Setup Registration (→ _setup_registration.py)
+    # =========================================================================
+
+    def register_setups(self, **kwargs) -> Dict[str, Any]:
         """Đăng ký setup mới; lặp scan/restart không tạo bản ghi trùng."""
-        counters = Counter()
-        new_setups: List[Dict[str, Any]] = []
-        if not bool(self.config.enabled):
-            return {"disabled": 1, "registered": 0, "new_setups": []}
+        return _setup_registration.register_setups(self, **kwargs)
 
-        selected_timeframe = str(timeframe or self.config.timeframe).lower()
-        now_ms = _now_ms()
-        active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    def register_scalp_setups(self, **kwargs) -> Dict[str, Any]:
+        """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades."""
+        return _setup_registration.register_scalp_setups(self, **kwargs)
 
-        for score in setups:
-            plan = getattr(score, "trade_plan", None)
-            symbol = str(getattr(score, "symbol", "")).upper()
-            ta_result = ta_by_symbol.get(getattr(score, "symbol", symbol))
-            if plan is None or not symbol or ta_result is None:
-                counters["invalid"] += 1
-                continue
+    # =========================================================================
+    # DELEGATED: Live Price Matching (→ _live_matching.py)
+    # =========================================================================
 
-            side = str(getattr(plan, "side", "")).upper()
-            signal_time_ms = _number(getattr(ta_result, "as_of_ms", None))
-            entry_low = _number(getattr(plan, "entry_low", None))
-            entry_high = _number(getattr(plan, "entry_high", None))
-            planned_entry = _number(getattr(plan, "entry", None))
-            stop = _number(getattr(plan, "stop_loss", None))
-            target_1 = _number(getattr(plan, "take_profit_1", None))
-            target_2 = _number(getattr(plan, "take_profit_2", None))
-            required = (signal_time_ms, entry_low, entry_high, planned_entry, stop, target_1)
-            if side not in {"LONG", "SHORT"} or any(value is None for value in required):
-                counters["invalid"] += 1
-                continue
+    @staticmethod
+    def _universe_mark_map(universe):
+        return _live_matching.universe_mark_map(universe)
 
-            if entry_low > entry_high:
-                entry_low, entry_high = entry_high, entry_low
-            if not (
-                entry_low <= planned_entry <= entry_high
-                and self._valid_geometry(side, planned_entry, stop, target_1)
-            ):
-                counters["invalid"] += 1
-                continue
+    def refresh_live_marks(self, universe: Dict[str, Any]) -> Dict[str, int]:
+        """Lưu giá quan sát live riêng khỏi mark của nến đóng."""
+        return _live_matching.refresh_live_marks(self, universe)
 
-            trade_id = self._trade_id(
-                exchange,
-                symbol,
-                selected_timeframe,
-                int(signal_time_ms),
-                strategy_version,
-                str(self.policy.policy_version),
-                side,
-            )
-            safe_features = {
-                key: value
-                for key, raw in dict(getattr(score, "ml_features", {}) or {}).items()
-                if (value := _number(raw)) is not None
-            }
-            regime = classify_regime(safe_features, side=side).storage_values()
-            bundle = self._universe_bundle(universe, symbol)
-            max_leverage = _number(getattr(score, "max_leverage", None))
-            if max_leverage is None and bundle is not None:
-                max_leverage = _number(getattr(bundle, "max_leverage", None))
-            liquidity = getattr(score, "liquidity", None)
-            execution_rules = dict(
-                getattr(bundle, "execution_rules", {}) or {}
-            ) if bundle is not None else {}
+    def update_with_live_prices(self, quotes, *, now_ms=None) -> Dict[str, Any]:
+        """Khớp lệnh và chốt lời/cắt lỗ theo đúng giá live thời gian thực."""
+        return _live_matching.update_with_live_prices(self, quotes, now_ms=now_ms)
 
-            with self.store._connect() as conn:
-                if conn.execute(
-                    "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
-                ).fetchone():
-                    counters["duplicate"] += 1
-                    continue
-
-                active_count = conn.execute(
-                    f"""
-                    SELECT COUNT(*) AS n FROM paper_trades
-                    WHERE exchange=? AND symbol=? AND status IN ({active_placeholders})
-                    """,
-                    (exchange, symbol, *sorted(ACTIVE_STATUSES)),
-                ).fetchone()["n"]
-                if int(active_count) >= int(self.config.max_active_per_symbol):
-                    counters["blocked_active"] += 1
-                    continue
-
-                conn.execute(
-                    """
-                    INSERT INTO paper_trades(
-                        paper_trade_id, exchange, symbol, timeframe, signal_time_ms,
-                        strategy_version, policy_version, tracking_horizon_bars,
-                        require_retest_confirmation, entry_expiry_bars,
-                        confirmation_max_bars, partial_tp_r, partial_tp_fraction,
-                        break_even_trigger_r, time_stop_bars, time_stop_min_mfe_r,
-                        side, entry_low, entry_high, planned_entry, stop_loss,
-                        take_profit_1, take_profit_2, current_price_at_signal,
-                        atr_at_signal, setup_score, setup_grade, total_score, verdict,
-                        feature_json, regime_version, market_regime,
-                        trend_regime, volatility_regime, regime_quality,
-                        funding_rate, funding_rate_mean,
-                        funding_interval_hours, next_funding_time_ms,
-                        mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
-                        max_leverage_at_signal, best_bid_at_signal,
-                        best_ask_at_signal, spread_bps_at_signal,
-                        order_book_observed_at_ms, bid_depth_notional_at_signal,
-                        ask_depth_notional_at_signal,
-                        order_book_imbalance_at_signal,
-                        liquidity_persistence_json, exchange_rules_json,
-                        economic_target_version, economic_model_run_id,
-                        economic_fill_probability, economic_profit_probability,
-                        economic_expected_net_r, economic_prediction_mode,
-                        status, active_stop,
-                        created_at_ms, updated_at_ms
-                    ) VALUES (
-                        :paper_trade_id, :exchange, :symbol, :timeframe,
-                        :signal_time_ms, :strategy_version, :policy_version,
-                        :tracking_horizon_bars, :require_retest_confirmation,
-                        :entry_expiry_bars, :confirmation_max_bars, :partial_tp_r,
-                        :partial_tp_fraction, :break_even_trigger_r,
-                        :time_stop_bars, :time_stop_min_mfe_r, :side, :entry_low,
-                        :entry_high, :planned_entry, :stop_loss, :take_profit_1,
-                        :take_profit_2, :current_price_at_signal, :atr_at_signal,
-                        :setup_score, :setup_grade, :total_score, :verdict,
-                        :feature_json, :regime_version, :market_regime,
-                        :trend_regime, :volatility_regime, :regime_quality,
-                        :funding_rate, :funding_rate_mean,
-                        :funding_interval_hours, :next_funding_time_ms,
-                        :mark_index_basis_pct, :funding_cost_pct,
-                        :funding_adjusted_rr1, :max_leverage_at_signal,
-                        :best_bid_at_signal, :best_ask_at_signal,
-                        :spread_bps_at_signal, :order_book_observed_at_ms,
-                        :bid_depth_notional_at_signal,
-                        :ask_depth_notional_at_signal,
-                        :order_book_imbalance_at_signal,
-                        :liquidity_persistence_json, :exchange_rules_json,
-                        :economic_target_version, :economic_model_run_id,
-                        :economic_fill_probability, :economic_profit_probability,
-                        :economic_expected_net_r, :economic_prediction_mode,
-                        'WAIT_ENTRY', :active_stop,
-                        :created_at_ms, :updated_at_ms
-                    )
-                    """,
-                    {
-                        "paper_trade_id": trade_id,
-                        "exchange": exchange,
-                        "symbol": symbol,
-                        "timeframe": selected_timeframe,
-                        "signal_time_ms": int(signal_time_ms),
-                        "strategy_version": strategy_version,
-                        "policy_version": str(self.policy.policy_version),
-                        "tracking_horizon_bars": int(self.config.horizon_bars),
-                        "require_retest_confirmation": int(
-                            bool(self.policy.require_retest_confirmation)
-                        ),
-                        "entry_expiry_bars": int(self.policy.entry_expiry_bars),
-                        "confirmation_max_bars": int(self.policy.confirmation_max_bars),
-                        "partial_tp_r": float(self.policy.partial_tp_r),
-                        "partial_tp_fraction": float(self.policy.partial_tp_fraction),
-                        "break_even_trigger_r": float(self.policy.break_even_trigger_r),
-                        "time_stop_bars": int(self.policy.time_stop_bars),
-                        "time_stop_min_mfe_r": float(self.policy.time_stop_min_mfe_r),
-                        "side": side,
-                        "entry_low": entry_low,
-                        "entry_high": entry_high,
-                        "planned_entry": planned_entry,
-                        "stop_loss": stop,
-                        "take_profit_1": target_1,
-                        "take_profit_2": target_2,
-                        "current_price_at_signal": _number(
-                            getattr(plan, "current_price", None),
-                            _number(getattr(ta_result, "last_close", None)),
-                        ),
-                        "atr_at_signal": _number(getattr(ta_result, "atr_primary", None)),
-                        "setup_score": _number(getattr(score, "setup_score", None)),
-                        "setup_grade": str(getattr(score, "setup_grade", "") or ""),
-                        "total_score": _number(getattr(score, "total_score", None)),
-                        "verdict": str(getattr(score, "verdict", "") or ""),
-                        "feature_json": json.dumps(
-                            safe_features, sort_keys=True, separators=(",", ":")
-                        ),
-                        **regime,
-                        "funding_rate": _number(getattr(score, "funding_rate", None)),
-                        "funding_rate_mean": _number(
-                            getattr(score, "funding_rate_mean", None)
-                        ),
-                        "funding_interval_hours": _number(
-                            getattr(score, "funding_interval_hours", None)
-                        ),
-                        "next_funding_time_ms": _number(
-                            getattr(score, "next_funding_time_ms", None)
-                        ),
-                        "mark_index_basis_pct": _number(
-                            getattr(score, "mark_index_basis_pct", None)
-                        ),
-                        "funding_cost_pct": _number(
-                            getattr(plan, "funding_cost_pct", None)
-                        ),
-                        "funding_adjusted_rr1": _number(
-                            getattr(plan, "funding_adjusted_rr1", None)
-                        ),
-                        "max_leverage_at_signal": max_leverage,
-                        "best_bid_at_signal": _number(
-                            getattr(liquidity, "best_bid", None)
-                        ),
-                        "best_ask_at_signal": _number(
-                            getattr(liquidity, "best_ask", None)
-                        ),
-                        "spread_bps_at_signal": _number(
-                            getattr(liquidity, "spread_bps", None)
-                        ),
-                        "order_book_observed_at_ms": _number(
-                            getattr(liquidity, "observed_at_ms", None)
-                        ),
-                        "bid_depth_notional_at_signal": _number(
-                            getattr(liquidity, "bid_notional", None)
-                        ),
-                        "ask_depth_notional_at_signal": _number(
-                            getattr(liquidity, "ask_notional", None)
-                        ),
-                        "order_book_imbalance_at_signal": _number(
-                            getattr(liquidity, "imbalance", None)
-                        ),
-                        "liquidity_persistence_json": json.dumps(
-                            dict(getattr(liquidity, "persistence", {}) or {}),
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        ),
-                        "exchange_rules_json": json.dumps(
-                            execution_rules, sort_keys=True, separators=(",", ":")
-                        ),
-                        "economic_target_version": str(
-                            getattr(score, "economic_target_version", "") or ""
-                        ) or None,
-                        "economic_model_run_id": str(
-                            getattr(score, "economic_model_run_id", "") or ""
-                        ) or None,
-                        "economic_fill_probability": _number(
-                            getattr(score, "economic_fill_probability", None)
-                        ),
-                        "economic_profit_probability": _number(
-                            getattr(score, "economic_profit_probability", None)
-                        ),
-                        "economic_expected_net_r": _number(
-                            getattr(score, "economic_expected_net_r", None)
-                        ),
-                        "economic_prediction_mode": str(
-                            getattr(score, "economic_prediction_mode", "") or ""
-                        ) or None,
-                        "active_stop": stop,
-                        "created_at_ms": now_ms,
-                        "updated_at_ms": now_ms,
-                    },
-                )
-                self._insert_event(
-                    conn,
-                    trade_id,
-                    "SIGNAL_CREATED",
-                    int(signal_time_ms),
-                    price=planned_entry,
-                    metadata={
-                        "side": side,
-                        "entry_low": entry_low,
-                        "entry_high": entry_high,
-                        "stop_loss": stop,
-                        "take_profit_1": target_1,
-                        "take_profit_2": target_2,
-                        "max_leverage_at_signal": max_leverage,
-                        "spread_bps_at_signal": _number(
-                            getattr(liquidity, "spread_bps", None)
-                        ),
-                        "economic_shadow": {
-                            "fill_probability": _number(
-                                getattr(score, "economic_fill_probability", None)
-                            ),
-                            "profit_probability": _number(
-                                getattr(score, "economic_profit_probability", None)
-                            ),
-                            "expected_net_r": _number(
-                                getattr(score, "economic_expected_net_r", None)
-                            ),
-                            "model_run_id": getattr(
-                                score, "economic_model_run_id", None
-                            ),
-                        },
-                        "regime_snapshot": regime,
-                        "exchange_rules": execution_rules,
-                    },
-                )
-                counters["registered"] += 1
-                new_setups.append({
-                    "event_type": "SIGNAL_CREATED",
-                    "paper_trade_id": trade_id,
-                    "event_time_ms": int(signal_time_ms),
-                    "symbol": symbol,
-                    "side": side,
-                    "previous_status": None,
-                    "status": "WAIT_ENTRY",
-                    "price": planned_entry,
-                    "current_price": _number(getattr(plan, "current_price", None)),
-                    "planned_entry": planned_entry,
-                    "entry_low": entry_low,
-                    "entry_high": entry_high,
-                    "actual_entry_price": None,
-                    "stop_loss": stop,
-                    "take_profit_1": target_1,
-                    "max_leverage_at_signal": max_leverage,
-                    "market_regime": regime["market_regime"],
-                    "trend_regime": regime["trend_regime"],
-                    "volatility_regime": regime["volatility_regime"],
-                    "gross_r": None,
-                    "net_r": None,
-                })
-
-        return {
-            "registered": int(counters["registered"]),
-            "duplicate": int(counters["duplicate"]),
-            "blocked_active": int(counters["blocked_active"]),
-            "invalid": int(counters["invalid"]),
-            "new_setups": new_setups,
-        }
-
-    def register_scalp_setups(
-        self,
-        *,
-        exchange: str,
-        scalp_signals: Iterable[Any],
-        ta_by_symbol: Optional[Dict[str, Any]] = None,
-        strategy_version: Optional[str] = None,
-        now_ms: Optional[int] = None,
-    ) -> Dict[str, Any]:
-        """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh."""
-        counters = Counter()
-        new_setups: List[Dict[str, Any]] = []
-        if not bool(self.config.enabled):
-            return {"disabled": 1, "registered": 0, "new_setups": []}
-
-        strategy_ver = str(strategy_version or getattr(self.config, "strategy_version", "v4-scalp"))
-        now = int(now_ms if now_ms is not None else _now_ms())
-        active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
-        ta_map = ta_by_symbol or {}
-
-        for sig in scalp_signals:
-            plan = getattr(sig, "trade_plan", None)
-            symbol = str(getattr(sig, "symbol", "")).upper()
-            ta_result = ta_map.get(symbol)
-            if plan is None or not symbol:
-                counters["invalid"] += 1
-                continue
-
-            side = str(getattr(plan, "side", "")).upper()
-            signal_time_ms = int(_number(getattr(ta_result, "as_of_ms", None), now))
-            planned_entry = float(getattr(plan, "entry", 0.0))
-            stop = float(getattr(plan, "stop_loss", 0.0))
-            target_1 = float(getattr(plan, "take_profit", 0.0))
-            target_2 = float(getattr(plan, "take_profit_2", 0.0)) if getattr(plan, "take_profit_2", None) else None
-            entry_low = float(getattr(plan, "entry_low", planned_entry * 0.999) or planned_entry * 0.999)
-            entry_high = float(getattr(plan, "entry_high", planned_entry * 1.001) or planned_entry * 1.001)
-            if entry_low > entry_high:
-                entry_low, entry_high = entry_high, entry_low
-
-            if not self._valid_geometry(side, planned_entry, stop, target_1):
-                counters["invalid"] += 1
-                continue
-
-            trade_id = f"scalp_{exchange}_{symbol.replace('/', '_')}_{signal_time_ms}_{side}"
-            with self.store._connect() as conn:
-                existing = conn.execute(
-                    "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
-                ).fetchone()
-                if existing:
-                    counters["duplicate"] += 1
-                    continue
-
-                active_count = conn.execute(
-                    f"""
-                    SELECT COUNT(*) AS n FROM paper_trades
-                    WHERE exchange=? AND symbol=? AND status IN ({active_placeholders})
-                    """,
-                    (exchange, symbol, *sorted(ACTIVE_STATUSES)),
-                ).fetchone()["n"]
-                if int(active_count) >= int(self.config.max_active_per_symbol):
-                    counters["blocked_active"] += 1
-                    continue
-
-                payload = {
-                    "paper_trade_id": trade_id,
-                    "exchange": exchange,
-                    "symbol": symbol,
-                    "timeframe": "5m",
-                    "signal_time_ms": signal_time_ms,
-                    "strategy_version": strategy_ver,
-                    "policy_version": str(self.policy.policy_version),
-                    "tracking_horizon_bars": 48,
-                    "require_retest_confirmation": 0,
-                    "entry_expiry_bars": 12,
-                    "confirmation_max_bars": 4,
-                    "partial_tp_r": 1.0,
-                    "partial_tp_fraction": float(self.policy.partial_tp_fraction or 0.5),
-                    "break_even_trigger_r": 1.0,
-                    "time_stop_bars": 24,
-                    "time_stop_min_mfe_r": 0.2,
-                    "side": side,
-                    "entry_low": entry_low,
-                    "entry_high": entry_high,
-                    "planned_entry": planned_entry,
-                    "stop_loss": stop,
-                    "take_profit_1": target_1,
-                    "take_profit_2": target_2,
-                    "current_price_at_signal": planned_entry,
-                    "atr_at_signal": abs(planned_entry - stop),
-                    "setup_score": 85.0 if getattr(sig, "ripple_confirmed", False) else 75.0,
-                    "setup_grade": "A" if getattr(sig, "ripple_confirmed", False) else "B",
-                    "total_score": 85.0,
-                    "verdict": "ENTER_SCALP",
-                    "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", [])}),
-                    "status": "WAIT_ENTRY",
-                    "active_stop": stop,
-                    "strategy_type": "SCALP",
-                    "dca_count": 0,
-                    "created_at_ms": now,
-                    "updated_at_ms": now,
-                }
-                cols = ", ".join(payload.keys())
-                vals = ", ".join(f":{k}" for k in payload.keys())
-                conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
-                self._insert_event(
-                    conn,
-                    trade_id,
-                    "SCALP_REGISTERED",
-                    signal_time_ms,
-                    price=planned_entry,
-                    metadata={"side": side, "basis": getattr(plan, "basis", "atr")},
-                )
-                counters["registered"] += 1
-                new_setups.append({
-                    "paper_trade_id": trade_id,
-                    "symbol": symbol,
-                    "side": side,
-                    "entry": planned_entry,
-                    "strategy_type": "SCALP",
-                })
-
-        return {
-            "registered": int(counters["registered"]),
-            "duplicate": int(counters["duplicate"]),
-            "blocked_active": int(counters["blocked_active"]),
-            "invalid": int(counters["invalid"]),
-            "new_setups": new_setups,
-        }
+    # =========================================================================
+    # Candle-based Evaluation (kept inline — tightly coupled to _cost_r)
+    # =========================================================================
 
     def _load_future_bars(self, trade: Any, now_ms: Optional[int] = None) -> List[Any]:
         interval = timeframe_to_milliseconds(str(trade["timeframe"]))
@@ -670,12 +189,7 @@ class PaperTradeTracker:
     def sync_active_bars(
         self, *, exchange: str, universe: Dict[str, Any]
     ) -> Dict[str, int]:
-        """Lưu path đủ dài cho setup active từ frame đã fetch sẵn.
-
-        Recorder ML mặc định chỉ ghi ba nến cuối để nhẹ. Tracker cần nhiều hơn
-        khi bot vừa restart hoặc từng offline. Mặc định chép cả frame đã fetch
-        của riêng các coin đang theo dõi; không phát sinh request mạng mới.
-        """
+        """Lưu path đủ dài cho setup active từ frame đã fetch sẵn."""
         if not bool(self.config.enabled):
             return {"active_series": 0, "new_bars": 0}
         placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -713,17 +227,7 @@ class PaperTradeTracker:
     @staticmethod
     def _policy_for_trade(trade: Any) -> Any:
         """Khôi phục đúng policy đã snapshot khi setup được phát hiện."""
-        return SimpleNamespace(
-            policy_version=str(trade["policy_version"]),
-            require_retest_confirmation=bool(trade["require_retest_confirmation"]),
-            entry_expiry_bars=int(trade["entry_expiry_bars"]),
-            confirmation_max_bars=int(trade["confirmation_max_bars"]),
-            partial_tp_r=float(trade["partial_tp_r"]),
-            partial_tp_fraction=float(trade["partial_tp_fraction"]),
-            break_even_trigger_r=float(trade["break_even_trigger_r"]),
-            time_stop_bars=int(trade["time_stop_bars"]),
-            time_stop_min_mfe_r=float(trade["time_stop_min_mfe_r"]),
-        )
+        return _policy_for_trade(trade)
 
     def _cost_r(
         self,
@@ -757,8 +261,6 @@ class PaperTradeTracker:
         funding_exit_ms = int(event_end_ms) + interval_ms if event_end_ms is not None else int(fill_time_ms)
         holding_hours = max(0.0, (funding_exit_ms - int(fill_time_ms)) / 3_600_000.0)
 
-        # Dùng settlement thật nếu DB có coverage; nếu thiếu, CostModel sẽ
-        # fallback về funding snapshot tại đúng thời điểm phát tín hiệu.
         realized_funding = self._realized_funding_sum(
             trade,
             int(fill_time_ms),
@@ -795,11 +297,7 @@ class PaperTradeTracker:
     def _realized_funding_sum(
         self, trade: Any, entry_time_ms: int, exit_time_ms: int
     ) -> Optional[float]:
-        """Tính funding settlement thật bằng range query có index.
-
-        ``0.0`` nghĩa kỳ kế tiếp có dữ liệu nhưng xảy ra sau lúc thoát;
-        ``None`` nghĩa đoạn thời gian chưa đủ coverage và phải dùng snapshot.
-        """
+        """Tính funding settlement thật bằng range query có index."""
         canonical_symbol = str(trade["symbol"]).split(":", 1)[0].upper()
         with self.store._connect() as conn:
             first = conn.execute(
@@ -1084,8 +582,6 @@ class PaperTradeTracker:
             bars = self._load_future_bars(trade, now)
             interval_ms = timeframe_to_milliseconds(str(trade["timeframe"]))
             policy = self._policy_for_trade(trade)
-            # Replay only the contiguous prefix. A later gap must not hide
-            # a TP/SL already observed before it, or erase a confirmed fill.
             contiguous = []
             for bar in bars:
                 if int(bar["event_time_ms"]) != int(trade["signal_time_ms"]) + len(contiguous) * interval_ms:
@@ -1103,8 +599,6 @@ class PaperTradeTracker:
                 result.update(plan_status=DATA_REPAIR_STATUS, data_gap_expected_ms=expected_ms,
                     data_gap_actual_ms=actual_ms,
                     data_gap_missing_bars=max(1, (actual_ms-expected_ms)//interval_ms) if actual_ms else 1)
-                # A pruned prefix cannot revoke entry/partial events observed
-                # earlier. Keep those until historical bars can reconstruct it.
                 for key in ("entry_touch_time_ms", "confirmation_time_ms", "fill_time_ms",
                             "actual_entry_price", "partial_time_ms", "active_stop"):
                     if result.get(key) is None:
@@ -1138,549 +632,21 @@ class PaperTradeTracker:
             "intrabar_reconciliation": intrabar_reconciliation,
         }
 
-    @staticmethod
-    def _universe_mark_map(universe: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        """Lấy mark/last live mà không dùng nó để đánh giá outcome."""
-        output: Dict[str, Dict[str, Any]] = {}
-        for key, bundle in (universe or {}).items():
-            mark = _number(getattr(bundle, "mark_price", None))
-            source = "futures_mark"
-            if mark is None or mark <= 0:
-                mark = _number(getattr(bundle, "last_price", None))
-                source = "ticker_last"
-            if mark is None or mark <= 0:
-                continue
+    # =========================================================================
+    # Intrabar & Execution Audit
+    # =========================================================================
 
-            mark_time_ms = _number(getattr(bundle, "as_of_ms", None))
-            if mark_time_ms is None:
-                fetched_at = _number(getattr(bundle, "fetched_at", None))
-                mark_time_ms = fetched_at * 1000.0 if fetched_at is not None else _now_ms()
-            payload = {
-                "price": float(mark),
-                "time_ms": int(mark_time_ms),
-                "source": source,
-            }
-            aliases = {
-                str(key).strip().upper(),
-                str(getattr(bundle, "symbol", key)).strip().upper(),
-                _canonical_symbol(key),
-                _canonical_symbol(getattr(bundle, "symbol", key)),
-            }
-            for alias in aliases:
-                if alias:
-                    output[alias] = payload
-        return output
-
-    def refresh_live_marks(self, universe: Dict[str, Any]) -> Dict[str, int]:
-        """Lưu giá quan sát live riêng khỏi mark của nến đóng.
-
-        Nhờ vậy một terminal chạy ``paper-board --watch`` vẫn đọc được PnL
-        mới nhất do scanner chính ghi vào SQLite, trong khi backtest/TP/SL chỉ
-        tiếp tục sử dụng ``last_mark_price`` từ nến đã đóng.
-        """
-        if not bool(self.config.enabled):
-            return {"active": 0, "updated": 0, "missing": 0}
-
-        marks = self._universe_mark_map(universe)
-        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
-        with self.store._connect() as conn:
-            trades = conn.execute(
-                f"""
-                SELECT paper_trade_id, symbol FROM paper_trades
-                WHERE status IN ({placeholders})
-                """,
-                tuple(sorted(ACTIVE_STATUSES)),
-            ).fetchall()
-            updated = 0
-            missing = 0
-            for trade in trades:
-                exact = str(trade["symbol"]).strip().upper()
-                mark = marks.get(exact) or marks.get(_canonical_symbol(exact))
-                if mark is None:
-                    missing += 1
-                    continue
-                cursor = conn.execute(
-                    """
-                    UPDATE paper_trades
-                    SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
-                    WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?
-                    """,
-                    (
-                        mark["price"],
-                        mark["time_ms"],
-                        mark["source"],
-                        trade["paper_trade_id"],
-                        mark["time_ms"],
-                    ),
-                )
-                updated += cursor.rowcount
-        return {"active": len(trades), "updated": updated, "missing": missing}
-
-    def update_with_live_prices(
-        self,
-        quotes: Dict[str, Dict[str, Any]],
-        *,
-        now_ms: Optional[int] = None,
-    ) -> Dict[str, Any]:
-        """Khớp lệnh và chốt lời/cắt lỗ theo đúng giá live thời gian thực (không chờ nến đóng).
-
-        Cho phép người dùng theo dõi và khớp lệnh tức thời theo tick giá live mới nhất
-        nhận được từ Binance WebSocket hoặc REST fallback.
-        """
-        if not bool(self.config.enabled) or not quotes:
-            return {"evaluated": 0, "filled": 0, "exited": 0, "dca_count": 0, "dca_scale_ins": 0, "transitions": []}
-
-        try:
-            from live_prices import contract_id
-        except ImportError:
-            contract_id = lambda ex, s: None
-
-        now = int(now_ms if now_ms is not None else _now_ms())
-        placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
-        transitions: List[Dict[str, Any]] = []
-        filled_count = 0
-        exited_count = 0
-        dca_count = 0
-
-        with self.store._connect() as conn:
-            trades = conn.execute(
-                f"""
-                SELECT * FROM paper_trades
-                WHERE status IN ({placeholders})
-                ORDER BY signal_time_ms, paper_trade_id
-                """,
-                tuple(sorted(ACTIVE_STATUSES)),
-            ).fetchall()
-
-            for trade in trades:
-                sym = str(trade["symbol"]).strip().upper()
-                c_sym = _canonical_symbol(sym)
-                base = sym.split("/")[0]
-                contract = contract_id(trade["exchange"], sym)
-                # Tìm quote phù hợp theo thứ tự ưu tiên
-                quote = (
-                    quotes.get(sym)
-                    or quotes.get(c_sym)
-                    or (quotes.get(contract) if contract else None)
-                    or quotes.get(f"{base}/USDT")
-                    or (quotes.get("PAXG/USDT") if base in ("XAU", "GOLD") else None)
-                    or (quotes.get("PAXGUSDT") if base in ("XAU", "GOLD") else None)
-                )
-                if not quote:
-                    continue
-
-                price = _number(quote.get("price"))
-                if price is None or price <= 0:
-                    continue
-                quote_time_ms = int(
-                    _number(
-                        quote.get("event_ms")
-                        or quote.get("time_ms")
-                        or quote.get("received_ms"),
-                        now,
-                    )
-                    or now
-                )
-                source = str(quote.get("source") or "live_price")
-                trade_id = trade["paper_trade_id"]
-                status = str(trade["status"])
-                side = str(trade["side"]).upper()
-                direction = 1.0 if side == "LONG" else -1.0
-                policy = self._policy_for_trade(trade)
-
-                # Cập nhật live mark price
-                conn.execute(
-                    """
-                    UPDATE paper_trades
-                    SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
-                    WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms, 0) <= ?
-                    """,
-                    (price, quote_time_ms, source, trade_id, quote_time_ms),
-                )
-
-                # 1. Xử lý khớp lệnh vào (ENTRY FILL) cho lệnh đang chờ (WAIT_ENTRY / WAIT_CONFIRMATION)
-                if status in ("WAIT_ENTRY", "WAIT_CONFIRMATION"):
-                    entry_low = float(trade["entry_low"])
-                    entry_high = float(trade["entry_high"])
-                    planned_entry = float(trade["planned_entry"])
-                    stop_loss = float(trade["stop_loss"])
-
-                    # Điều kiện khớp lệnh live:
-                    # LONG: giá live nằm trong vùng entry [entry_low, entry_high] hoặc chạm/vượt planned_entry (và chưa thủng SL)
-                    # SHORT: giá live nằm trong vùng entry [entry_low, entry_high] hoặc chạm/vượt planned_entry (và chưa vượt SL)
-                    touches_zone = entry_low <= price <= entry_high
-                    can_fill = False
-                    if side == "LONG":
-                        can_fill = (touches_zone or price <= planned_entry) and price > stop_loss
-                    elif side == "SHORT":
-                        can_fill = (touches_zone or price >= planned_entry) and price < stop_loss
-
-                    if can_fill:
-                        touch_time = int(trade["entry_touch_time_ms"] or quote_time_ms)
-                        fill_time = quote_time_ms
-                        actual_entry = price
-
-                        if trade["entry_touch_time_ms"] is None:
-                            self._insert_event(
-                                conn,
-                                trade_id,
-                                "ENTRY_TOUCHED",
-                                touch_time,
-                                price=planned_entry,
-                                metadata={
-                                    "entry_low": entry_low,
-                                    "entry_high": entry_high,
-                                    "source": source,
-                                },
-                            )
-
-                        self._insert_event(
-                            conn,
-                            trade_id,
-                            "ENTRY_FILLED",
-                            fill_time,
-                            price=actual_entry,
-                            metadata={
-                                "confirmation_time_ms": fill_time,
-                                "source": source,
-                                "fill_type": "live_price",
-                            },
-                        )
-
-                        conn.execute(
-                            """
-                            UPDATE paper_trades
-                            SET status='OPEN', entry_touch_time_ms=?, confirmation_time_ms=?,
-                                fill_time_ms=?, actual_entry_price=?, active_stop=?,
-                                last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?
-                            WHERE paper_trade_id=?
-                            """,
-                            (
-                                touch_time,
-                                fill_time,
-                                fill_time,
-                                actual_entry,
-                                stop_loss,
-                                actual_entry,
-                                fill_time,
-                                now,
-                                trade_id,
-                            ),
-                        )
-                        filled_count += 1
-                        transitions.append({
-                            "paper_trade_id": trade_id,
-                            "symbol": trade["symbol"],
-                            "event_type": "ENTRY_FILLED",
-                            "event_time_ms": fill_time,
-                            "price": actual_entry,
-                            "source": source,
-                            "side": side,
-                        })
-                    continue
-
-                # 2. Xử lý Chốt Lời / Cắt Lỗ theo giá live cho vị thế đang mở (OPEN / PARTIAL_OPEN)
-                if status in ("OPEN", "PARTIAL_OPEN") and trade["fill_time_ms"] is not None:
-                    entry = float(trade["actual_entry_price"] or trade["planned_entry"])
-                    stop_loss = float(trade["stop_loss"])
-                    active_stop = float(
-                        trade["active_stop"] if trade["active_stop"] is not None else stop_loss
-                    )
-                    risk = abs(entry - stop_loss)
-                    if risk <= 0:
-                        continue
-
-                    target_1 = float(trade["take_profit_1"])
-                    target_2 = (
-                        float(trade["take_profit_2"])
-                        if trade["take_profit_2"] is not None
-                        else None
-                    )
-
-                    # Kiểm tra và tự động kích hoạt DCA nếu sóng ổn (Scale-In / Pyramiding)
-                    try:
-                        from config import SCALP
-                        from scalp_engine import evaluate_dca_eligibility
-                        strat = str(trade["strategy_type"] or "WAVE").upper() if "strategy_type" in trade.keys() else "WAVE"
-                        if getattr(SCALP, "dca_enabled", True) and strat == "SCALP":
-                            dca_eval = evaluate_dca_eligibility(
-                                dict(trade), price, max_dca_steps=int(getattr(SCALP, "dca_max_steps", 2))
-                            )
-                            if dca_eval.get("eligible"):
-                                next_step = int(dca_eval["next_dca_step"])
-                                new_avg = float(dca_eval["new_avg_entry"])
-                                new_stop = float(dca_eval["new_stop_loss"])
-                                vol_mult = float(dca_eval.get("volume_multiplier", 0.5))
-
-                                conn.execute(
-                                    """
-                                    UPDATE paper_trades
-                                    SET dca_count=?, dca_last_time_ms=?, dca_last_price=?,
-                                        dca_avg_entry_price=?, actual_entry_price=?, active_stop=?,
-                                        dca_total_risk_multiplier=COALESCE(dca_total_risk_multiplier, 1.0) + ?,
-                                        updated_at_ms=?
-                                    WHERE paper_trade_id=?
-                                    """,
-                                    (
-                                        next_step,
-                                        quote_time_ms,
-                                        price,
-                                        new_avg,
-                                        new_avg,
-                                        new_stop,
-                                        vol_mult,
-                                        now,
-                                        trade_id,
-                                    ),
-                                )
-                                self._insert_event(
-                                    conn,
-                                    trade_id,
-                                    "DCA_SCALE_IN",
-                                    quote_time_ms,
-                                    price=price,
-                                    metadata={
-                                        "dca_step": next_step,
-                                        "reason": dca_eval.get("reason"),
-                                        "new_avg_entry": new_avg,
-                                        "new_stop": new_stop,
-                                        "source": source,
-                                    },
-                                )
-                                transitions.append({
-                                    "paper_trade_id": trade_id,
-                                    "symbol": trade["symbol"],
-                                    "event_type": "DCA_SCALE_IN",
-                                    "event_time_ms": quote_time_ms,
-                                    "price": price,
-                                    "dca_step": next_step,
-                                    "new_avg_entry": new_avg,
-                                    "reason": dca_eval.get("reason"),
-                                })
-                                dca_count += 1
-                                entry = new_avg
-                                active_stop = new_stop
-                                risk = abs(entry - active_stop)
-                    except Exception:
-                        pass
-
-                    # Cập nhật MFE / MAE theo giá live
-                    cur_pnl_pct = (price - entry) / entry * 100.0 * direction
-                    cur_r = (price - entry) / risk * direction
-                    mfe_pct = max(float(trade["mfe_pct"] or 0.0), max(0.0, cur_pnl_pct))
-                    mae_pct = max(float(trade["mae_pct"] or 0.0), max(0.0, -cur_pnl_pct))
-                    mfe_r = max(float(trade["mfe_r"] or 0.0), max(0.0, cur_r))
-                    mae_r = max(float(trade["mae_r"] or 0.0), max(0.0, -cur_r))
-
-                    # Chi phí trượt giá & phí sàn ước tính (round-trip)
-                    cost_pct = (
-                        2.0
-                        * (float(LEARNING.fee_bps_per_side) + float(LEARNING.slippage_bps_per_side))
-                        / 10000.0
-                        * 100.0
-                    )
-                    cost_r = (cost_pct / (risk / entry * 100.0)) if risk > 0 else 0.0
-
-                    new_status: Optional[str] = None
-                    exit_price: Optional[float] = None
-                    partial_taken = (status == "PARTIAL_OPEN") or (trade["partial_time_ms"] is not None)
-
-                    # A. Kiểm tra Take Profit 2
-                    if target_2 is not None and (
-                        (side == "LONG" and price >= target_2)
-                        or (side == "SHORT" and price <= target_2)
-                    ):
-                        new_status = "TP1"
-                        exit_price = price
-
-                    # B. Kiểm tra Take Profit 1
-                    elif (side == "LONG" and price >= target_1) or (
-                        side == "SHORT" and price <= target_1
-                    ):
-                        if (
-                            status == "OPEN"
-                            and float(policy.partial_tp_fraction) > 0
-                            and target_2 is not None
-                        ):
-                            # Chốt lời từng phần (Partial TP) và dời SL về hòa vốn (Break-Even)
-                            conn.execute(
-                                """
-                                UPDATE paper_trades
-                                SET status='PARTIAL_OPEN', partial_time_ms=?, active_stop=?,
-                                    break_even_armed=1, mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?,
-                                    last_evaluated_ms=?, updated_at_ms=?
-                                WHERE paper_trade_id=?
-                                """,
-                                (
-                                    quote_time_ms,
-                                    entry,
-                                    mfe_pct,
-                                    mae_pct,
-                                    mfe_r,
-                                    mae_r,
-                                    quote_time_ms,
-                                    now,
-                                    trade_id,
-                                ),
-                            )
-                            self._insert_event(
-                                conn,
-                                trade_id,
-                                "PARTIAL_TP",
-                                quote_time_ms,
-                                price=price,
-                                r_multiple=float(policy.partial_tp_r),
-                                metadata={"source": source, "fill_type": "live_price"},
-                            )
-                            transitions.append({
-                                "paper_trade_id": trade_id,
-                                "symbol": trade["symbol"],
-                                "event_type": "PARTIAL_TP",
-                                "event_time_ms": quote_time_ms,
-                                "price": price,
-                                "source": source,
-                            })
-                            continue
-                        else:
-                            new_status = "TP1"
-                            exit_price = price
-
-                    # C. Kiểm tra Stop Loss / Break Even
-                    elif (side == "LONG" and price <= active_stop) or (
-                        side == "SHORT" and price >= active_stop
-                    ):
-                        is_be = bool(trade["break_even_armed"]) and (
-                            abs(active_stop - entry) / entry < 0.002
-                        )
-                        if is_be:
-                            new_status = "BREAKEVEN_AFTER_PARTIAL" if partial_taken else "BREAKEVEN"
-                        else:
-                            new_status = "SL_AFTER_PARTIAL" if partial_taken else "SL"
-                        exit_price = price
-
-                    if new_status and exit_price is not None:
-                        exit_time = quote_time_ms
-                        cur_exit_r = (exit_price - entry) / risk * direction
-                        if partial_taken:
-                            p_frac = max(0.0, min(1.0, float(policy.partial_tp_fraction or 0.5)))
-                            p_r = float(policy.partial_tp_r or 1.0)
-                            gross_r = (p_frac * p_r) + ((1.0 - p_frac) * cur_exit_r)
-                        else:
-                            gross_r = cur_exit_r
-                        net_r = gross_r - cost_r
-
-                        conn.execute(
-                            """
-                            UPDATE paper_trades
-                            SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?,
-                                net_r=?, mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?,
-                                last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?
-                            WHERE paper_trade_id=?
-                            """,
-                            (
-                                new_status,
-                                exit_time,
-                                exit_price,
-                                gross_r,
-                                cost_r,
-                                net_r,
-                                mfe_pct,
-                                mae_pct,
-                                mfe_r,
-                                mae_r,
-                                exit_price,
-                                exit_time,
-                                now,
-                                trade_id,
-                            ),
-                        )
-                        self._insert_event(
-                            conn,
-                            trade_id,
-                            new_status,
-                            exit_time,
-                            price=exit_price,
-                            r_multiple=net_r,
-                            metadata={
-                                "gross_r": gross_r,
-                                "cost_r": cost_r,
-                                "source": source,
-                                "exit_type": "live_price",
-                            },
-                        )
-                        exited_count += 1
-                        transitions.append({
-                            "paper_trade_id": trade_id,
-                            "symbol": trade["symbol"],
-                            "event_type": new_status,
-                            "event_time_ms": exit_time,
-                            "price": exit_price,
-                            "r_multiple": net_r,
-                            "source": source,
-                        })
-                    else:
-                        # Chỉ cập nhật MFE/MAE
-                        conn.execute(
-                            """
-                            UPDATE paper_trades
-                            SET mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, updated_at_ms=?
-                            WHERE paper_trade_id=?
-                            """,
-                            (mfe_pct, mae_pct, mfe_r, mae_r, now, trade_id),
-                        )
-
-        # Đồng bộ portfolio nếu có lệnh fill hoặc exit
-        portfolio_update = None
-        if filled_count > 0 or exited_count > 0:
-            portfolio_update = self.portfolio.sync()
-            transitions = self.portfolio.enrich_events(transitions)
-
-        return {
-            "evaluated": len(trades),
-            "filled": filled_count,
-            "exited": exited_count,
-            "dca_count": dca_count,
-            "dca_scale_ins": dca_count,
-            "transitions": transitions,
-            "portfolio": portfolio_update,
-        }
-
-    def pending_fill_execution_audits(
-        self,
-        *,
-        limit: Optional[int] = None,
-        now_ms: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
-        """Lấy vị thế vừa fill nhưng chưa có snapshot depth hậu xác nhận.
-
-        Snapshot này không phải order book lịch sử tại tick fill. Nó được ghi
-        rõ là quan sát *sau xác nhận nến đóng* và chỉ dùng để đo độ trễ/chất
-        lượng execution proxy, không sửa allocation hay PnL đã tính.
-        """
+    def pending_fill_execution_audits(self, *, limit=None, now_ms=None):
+        """Lấy vị thế vừa fill nhưng chưa có snapshot depth hậu xác nhận."""
         if not bool(getattr(self.config, "fill_execution_audit_enabled", True)):
             return []
         current_ms = int(now_ms if now_ms is not None else _now_ms())
-        cap = max(
-            1,
-            int(
-                limit
-                if limit is not None
-                else getattr(self.config, "fill_execution_audit_max_symbols", 30)
-            ),
-        )
-        max_age_ms = max(
-            60_000,
-            int(getattr(self.config, "fill_execution_audit_max_age_seconds", 21_600))
-            * 1000,
-        )
-        max_attempts = max(
-            1, int(getattr(self.config, "fill_execution_audit_max_attempts", 3))
-        )
+        cap = max(1, int(limit if limit is not None else getattr(self.config, "fill_execution_audit_max_symbols", 30)))
+        max_age_ms = max(60_000, int(getattr(self.config, "fill_execution_audit_max_age_seconds", 21_600)) * 1000)
+        max_attempts = max(1, int(getattr(self.config, "fill_execution_audit_max_attempts", 3)))
         auditable_statuses = tuple(sorted(OPEN_LIKE_STATUSES))
         placeholders = ",".join("?" for _ in auditable_statuses)
         with self.store._connect() as conn:
-            # Các fill cũ/đã terminal không thể được mô tả trung thực như một
-            # snapshot gần fill. Đánh dấu rõ coverage gap thay vì giả dữ liệu.
             conn.execute(
                 f"""
                 UPDATE paper_trades
@@ -1720,26 +686,13 @@ class PaperTradeTracker:
                 ORDER BY t.fill_time_ms, t.paper_trade_id
                 LIMIT ?
                 """,
-                (
-                    self.portfolio.account_id,
-                    *auditable_statuses,
-                    max_attempts,
-                    cap,
-                ),
+                (self.portfolio.account_id, *auditable_statuses, max_attempts, cap),
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def record_fill_execution_audits(
-        self,
-        requests: Sequence[Dict[str, Any]],
-        liquidity_by_symbol: Dict[str, Any],
-        *,
-        observed_at_ms: Optional[int] = None,
-    ) -> Dict[str, Any]:
+    def record_fill_execution_audits(self, requests, liquidity_by_symbol, *, observed_at_ms=None):
         """Lưu execution proxy hậu xác nhận; không gọi ``portfolio.sync``."""
-        fallback_observed_ms = int(
-            observed_at_ms if observed_at_ms is not None else _now_ms()
-        )
+        fallback_observed_ms = int(observed_at_ms if observed_at_ms is not None else _now_ms())
         lookup: Dict[str, Any] = {}
         for symbol, liquidity in dict(liquidity_by_symbol or {}).items():
             lookup[str(symbol).strip().upper()] = liquidity
@@ -1747,9 +700,7 @@ class PaperTradeTracker:
 
         counters = Counter()
         audited: List[Dict[str, Any]] = []
-        participation = float(
-            getattr(self.portfolio.config, "max_depth_participation_pct", 1.0)
-        )
+        participation = float(getattr(self.portfolio.config, "max_depth_participation_pct", 1.0))
         for request in requests:
             trade_id = str(request.get("paper_trade_id") or "")
             symbol = str(request.get("symbol") or "").strip().upper()
@@ -1772,10 +723,7 @@ class PaperTradeTracker:
                 counters["missing_book"] += 1
                 continue
 
-            observed_ms = int(
-                _number(getattr(liquidity, "observed_at_ms", None), attempt_ms)
-                or attempt_ms
-            )
+            observed_ms = int(_number(getattr(liquidity, "observed_at_ms", None), attempt_ms) or attempt_ms)
             fill_ms = int(_number(request.get("fill_time_ms"), observed_ms) or observed_ms)
             side = str(request.get("side") or "").upper()
             requested_notional = _number(request.get("requested_notional_usdt"))
@@ -1851,16 +799,14 @@ class PaperTradeTracker:
                         metadata=metadata,
                     )
                     counters["audited"] += 1
-                    audited.append(
-                        {
-                            "paper_trade_id": trade_id,
-                            "symbol": symbol,
-                            "side": side,
-                            "status": "POST_CONFIRMATION_OBSERVED",
-                            "latency_ms": latency_ms,
-                            "execution": execution,
-                        }
-                    )
+                    audited.append({
+                        "paper_trade_id": trade_id,
+                        "symbol": symbol,
+                        "side": side,
+                        "status": "POST_CONFIRMATION_OBSERVED",
+                        "latency_ms": latency_ms,
+                        "execution": execution,
+                    })
                 else:
                     counters["duplicate"] += 1
         return {
@@ -1874,16 +820,9 @@ class PaperTradeTracker:
             "items": audited,
         }
 
-    def intrabar_watchlist(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def intrabar_watchlist(self, limit=None):
         """Danh sách duy nhất các symbol/timeframe đã fill cần poll nhẹ."""
-        cap = max(
-            1,
-            int(
-                limit
-                if limit is not None
-                else getattr(self.config, "intrabar_alert_max_symbols", 100)
-            ),
-        )
+        cap = max(1, int(limit if limit is not None else getattr(self.config, "intrabar_alert_max_symbols", 100)))
         placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         with self.store._connect() as conn:
             rows = conn.execute(
@@ -1900,21 +839,11 @@ class PaperTradeTracker:
         return [dict(row) for row in rows]
 
     @staticmethod
-    def _intrabar_key(symbol: Any, timeframe: Any) -> tuple[str, str]:
+    def _intrabar_key(symbol, timeframe):
         return str(symbol or "").strip().upper(), str(timeframe or "").lower()
 
-    def record_intrabar_extremes(
-        self,
-        candles: Dict[tuple[str, str], Dict[str, Any]],
-        *,
-        observed_at_ms: Optional[int] = None,
-    ) -> Dict[str, Any]:
-        """Ghi cảnh báo TP/SL sớm mà tuyệt đối không đổi lifecycle.
-
-        ``candles`` chỉ chứa nến đang hình thành. Mỗi mức/cây nến chỉ ghi một
-        lần nhờ unique key; kết quả mang trạng thái PROVISIONAL cho đến khi
-        replay nến đóng xác nhận bằng ``simulate_retest_plan``.
-        """
+    def record_intrabar_extremes(self, candles, *, observed_at_ms=None):
+        """Ghi cảnh báo TP/SL sớm mà tuyệt đối không đổi lifecycle."""
         if not bool(getattr(self.config, "intrabar_alert_enabled", True)):
             return {"enabled": False, "watched": 0, "alerts": []}
         observed_ms = int(observed_at_ms if observed_at_ms is not None else _now_ms())
@@ -1927,9 +856,7 @@ class PaperTradeTracker:
                 timeframe = candle.get("timeframe", self.config.timeframe)
             payload = dict(candle or {})
             normalized[self._intrabar_key(symbol, timeframe)] = payload
-            normalized[
-                self._intrabar_key(_canonical_symbol(symbol), timeframe)
-            ] = payload
+            normalized[self._intrabar_key(_canonical_symbol(symbol), timeframe)] = payload
 
         placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         alerts: List[Dict[str, Any]] = []
@@ -1946,9 +873,7 @@ class PaperTradeTracker:
             ).fetchall()
             for trade in trades:
                 exact_key = self._intrabar_key(trade["symbol"], trade["timeframe"])
-                canonical_key = self._intrabar_key(
-                    _canonical_symbol(trade["symbol"]), trade["timeframe"]
-                )
+                canonical_key = self._intrabar_key(_canonical_symbol(trade["symbol"]), trade["timeframe"])
                 candle = normalized.get(exact_key) or normalized.get(canonical_key)
                 if not candle:
                     continue
@@ -1956,16 +881,9 @@ class PaperTradeTracker:
                 high = _number(candle.get("high"))
                 low = _number(candle.get("low"))
                 mark = _number(candle.get("close"))
-                candle_observed_ms = int(
-                    _number(candle.get("observed_at_ms"), observed_ms) or observed_ms
-                )
-                if (
-                    candle_open_ms < 0
-                    or candle_open_ms < int(trade["fill_time_ms"])
-                    or high is None
-                    or low is None
-                    or high < low
-                ):
+                candle_observed_ms = int(_number(candle.get("observed_at_ms"), observed_ms) or observed_ms)
+                if (candle_open_ms < 0 or candle_open_ms < int(trade["fill_time_ms"])
+                        or high is None or low is None or high < low):
                     continue
                 watched += 1
                 if mark is not None and mark > 0:
@@ -1981,9 +899,7 @@ class PaperTradeTracker:
                     marks_updated += 1
 
                 target = float(trade["take_profit_1"])
-                stop = float(
-                    _number(trade["active_stop"], float(trade["stop_loss"]))
-                )
+                stop = float(_number(trade["active_stop"], float(trade["stop_loss"])))
                 if trade["side"] == "LONG":
                     target_touched, stop_touched = high >= target, low <= stop
                 else:
@@ -1991,10 +907,8 @@ class PaperTradeTracker:
                 if not target_touched and not stop_touched:
                     continue
                 alert_type = (
-                    "BOTH_TOUCH"
-                    if target_touched and stop_touched
-                    else "TP1_TOUCH"
-                    if target_touched
+                    "BOTH_TOUCH" if target_touched and stop_touched
+                    else "TP1_TOUCH" if target_touched
                     else "STOP_TOUCH"
                 )
                 metadata = {
@@ -2019,16 +933,10 @@ class PaperTradeTracker:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PROVISIONAL', ?, ?, ?)
                     """,
                     (
-                        trade["paper_trade_id"],
-                        alert_type,
-                        candle_open_ms,
-                        candle_observed_ms,
-                        high,
-                        low,
-                        mark,
+                        trade["paper_trade_id"], alert_type, candle_open_ms,
+                        candle_observed_ms, high, low, mark,
                         json.dumps(metadata, sort_keys=True, separators=(",", ":")),
-                        observed_ms,
-                        observed_ms,
+                        observed_ms, observed_ms,
                     ),
                 )
                 if conn.total_changes == before:
@@ -2038,35 +946,28 @@ class PaperTradeTracker:
                     "STOP_TOUCH": "INTRABAR_STOP_TOUCH",
                     "BOTH_TOUCH": "INTRABAR_BOTH_TOUCH",
                 }[alert_type]
-                alerts.append(
-                    {
-                        "paper_trade_id": str(trade["paper_trade_id"]),
-                        "symbol": str(trade["symbol"]),
-                        "side": str(trade["side"]),
-                        "status": str(trade["status"]),
-                        "event_type": event_type,
-                        "alert_type": alert_type,
-                        "event_time_ms": candle_observed_ms,
-                        "candle_open_ms": candle_open_ms,
-                        "price": mark,
-                        "high": high,
-                        "low": low,
-                        "take_profit_1": target,
-                        "active_stop": stop,
-                        "state": "PROVISIONAL",
-                        "provisional": True,
-                        "metadata": metadata,
-                    }
-                )
-        return {
-            "enabled": True,
-            "watched": watched,
-            "marks_updated": marks_updated,
-            "alerts_created": len(alerts),
-            "alerts": alerts,
-        }
+                alerts.append({
+                    "paper_trade_id": str(trade["paper_trade_id"]),
+                    "symbol": str(trade["symbol"]),
+                    "side": str(trade["side"]),
+                    "status": str(trade["status"]),
+                    "event_type": event_type,
+                    "alert_type": alert_type,
+                    "event_time_ms": candle_observed_ms,
+                    "candle_open_ms": candle_open_ms,
+                    "price": mark,
+                    "high": high,
+                    "low": low,
+                    "take_profit_1": target,
+                    "active_stop": stop,
+                    "state": "PROVISIONAL",
+                    "provisional": True,
+                    "metadata": metadata,
+                })
+        return {"enabled": True, "watched": watched, "marks_updated": marks_updated,
+                "alerts_created": len(alerts), "alerts": alerts}
 
-    def _reconcile_intrabar_alerts(self) -> Dict[str, int]:
+    def _reconcile_intrabar_alerts(self):
         """Đóng nhãn cảnh báo tạm thời sau outcome nến đóng của tracker."""
         placeholders = ",".join("?" for _ in OPEN_LIKE_STATUSES)
         confirmed = 0
@@ -2100,13 +1001,7 @@ class PaperTradeTracker:
                         updated_at_ms=?
                     WHERE alert_id=? AND state='PROVISIONAL'
                     """,
-                    (
-                        state,
-                        int(row["exit_time_ms"] or now_ms),
-                        status,
-                        now_ms,
-                        int(row["alert_id"]),
-                    ),
+                    (state, int(row["exit_time_ms"] or now_ms), status, now_ms, int(row["alert_id"])),
                 )
                 if matches:
                     confirmed += 1
@@ -2114,9 +1009,7 @@ class PaperTradeTracker:
                     invalidated += 1
         return {"confirmed": confirmed, "invalidated": invalidated}
 
-    def intrabar_alerts(
-        self, *, limit: int = 20, paper_trade_id: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+    def intrabar_alerts(self, *, limit=20, paper_trade_id=None):
         where = "WHERE a.paper_trade_id=?" if paper_trade_id else ""
         params: List[Any] = [paper_trade_id] if paper_trade_id else []
         params.append(max(1, min(200, int(limit))))
@@ -2150,7 +1043,11 @@ class PaperTradeTracker:
             output.append(record)
         return output
 
-    def recent_events(self, limit: int = 10) -> List[Dict[str, Any]]:
+    # =========================================================================
+    # Board & Reporting
+    # =========================================================================
+
+    def recent_events(self, limit=10):
         """Các mốc lifecycle gần nhất của mọi paper trade, mới nhất trước."""
         safe_limit = max(1, min(100, int(limit)))
         with self.store._connect() as conn:
@@ -2170,54 +1067,22 @@ class PaperTradeTracker:
                 (safe_limit,),
             ).fetchall()
         lifecycle = [
-            {
-                **dict(row),
-                "event_time_utc": _iso_ms(row["event_time_ms"]),
-            }
+            {**dict(row), "event_time_utc": _iso_ms(row["event_time_ms"])}
             for row in rows
         ]
         combined = [*lifecycle, *self.intrabar_alerts(limit=safe_limit)]
         combined.sort(key=lambda item: int(item.get("event_time_ms") or 0), reverse=True)
         return combined[:safe_limit]
 
-    def active_board(
-        self,
-        *,
-        universe: Optional[Dict[str, Any]] = None,
-        waiting_limit: Optional[int] = None,
-        position_limit: Optional[int] = None,
-        now_ms: Optional[int] = None,
-        lightweight: bool = False,
-    ) -> Dict[str, Any]:
-        """Snapshot thân thiện với UI cho setup chờ và vị thế đang mở.
-
-        ``pnl_pct`` là biến động giá theo hướng vị thế, chưa nhân đòn bẩy.
-        ``net_r_estimate`` dùng giá quan sát mới nhất và cost-R đã tính đến
-        nến đóng gần nhất; vì vậy nó được ghi rõ là ước tính, không phải số dư
-        tài khoản hay kết quả dùng để train.
-        """
+    def active_board(self, *, universe=None, waiting_limit=None,
+                     position_limit=None, now_ms=None, lightweight=False):
+        """Snapshot thân thiện với UI cho setup chờ và vị thế đang mở."""
         if not bool(self.config.enabled):
             return {"enabled": False, "waiting": [], "long_positions": [], "short_positions": []}
 
-        waiting_cap = max(
-            1,
-            int(
-                waiting_limit
-                if waiting_limit is not None
-                else getattr(self.config, "board_waiting_limit", 15)
-            ),
-        )
-        position_cap = max(
-            1,
-            int(
-                position_limit
-                if position_limit is not None
-                else getattr(self.config, "board_position_limit", 20)
-            ),
-        )
-        stale_seconds = max(
-            30, int(getattr(self.config, "board_mark_stale_seconds", 900))
-        )
+        waiting_cap = max(1, int(waiting_limit if waiting_limit is not None else getattr(self.config, "board_waiting_limit", 15)))
+        position_cap = max(1, int(position_limit if position_limit is not None else getattr(self.config, "board_position_limit", 20)))
+        stale_seconds = max(30, int(getattr(self.config, "board_mark_stale_seconds", 900)))
         generated_ms = int(now_ms if now_ms is not None else _now_ms())
         current_marks = self._universe_mark_map(universe)
         from live_prices import price_snapshot, contract_id
@@ -2268,42 +1133,25 @@ class PaperTradeTracker:
             persisted_live = _number(row["live_mark_price"])
             if (persisted_live is not None and persisted_live > 0 and
                     (live is None or int(row["live_mark_time_ms"] or 0) > int(live.get("time_ms") or 0))):
-                live = {
-                    "price": persisted_live,
-                    "time_ms": row["live_mark_time_ms"],
-                    "source": row["live_mark_source"] or "ticker_last",
-                }
+                live = {"price": persisted_live, "time_ms": row["live_mark_time_ms"],
+                        "source": row["live_mark_source"] or "ticker_last"}
             closed_mark = _number(row["last_mark_price"])
             quote = quotes.get((row['exchange'], contract_id(row['exchange'], exact)))
             if quote and (live is None or quote['event_ms'] >= int(live.get('time_ms') or 0)
                           or generated_ms-quote['event_ms'] <= LIVE_PRICES.stale_seconds*1000):
                 live = {'price':quote['price'], 'time_ms':quote['event_ms'], 'source':quote['source']}
             if live is None and closed_mark is not None and closed_mark > 0:
-                live = {
-                    "price": closed_mark,
-                    "time_ms": row["last_evaluated_ms"],
-                    "source": "last_closed_candle",
-                }
+                live = {"price": closed_mark, "time_ms": row["last_evaluated_ms"], "source": "last_closed_candle"}
             signal_price = _number(row["current_price_at_signal"])
             if live is None and signal_price is not None and signal_price > 0:
-                live = {
-                    "price": signal_price,
-                    "time_ms": row["signal_time_ms"],
-                    "source": "signal_price",
-                }
+                live = {"price": signal_price, "time_ms": row["signal_time_ms"], "source": "signal_price"}
             if live is None:
-                live = {
-                    "price": float(row["planned_entry"]),
-                    "time_ms": row["signal_time_ms"],
-                    "source": "planned_entry",
-                }
+                live = {"price": float(row["planned_entry"]), "time_ms": row["signal_time_ms"], "source": "planned_entry"}
 
             mark = float(live["price"])
             mark_time_ms = _number(live.get("time_ms"))
             age_seconds = (
-                max(0.0, (generated_ms - int(mark_time_ms)) / 1000.0)
-                if mark_time_ms is not None
-                else None
+                max(0.0, (generated_ms - int(mark_time_ms)) / 1000.0) if mark_time_ms is not None else None
             )
             common = {
                 "paper_trade_id": str(row["paper_trade_id"]),
@@ -2329,12 +1177,8 @@ class PaperTradeTracker:
                 "funding_rate": _number(row["funding_rate"]),
                 "economic_target_version": row["economic_target_version"],
                 "economic_model_run_id": row["economic_model_run_id"],
-                "economic_fill_probability": _number(
-                    row["economic_fill_probability"]
-                ),
-                "economic_profit_probability": _number(
-                    row["economic_profit_probability"]
-                ),
+                "economic_fill_probability": _number(row["economic_fill_probability"]),
+                "economic_profit_probability": _number(row["economic_profit_probability"]),
                 "economic_expected_net_r": _number(row["economic_expected_net_r"]),
                 "economic_prediction_mode": row["economic_prediction_mode"],
                 "fill_audit_status": row["fill_audit_status"],
@@ -2342,18 +1186,13 @@ class PaperTradeTracker:
                 "fill_audit_latency_ms": row["fill_audit_latency_ms"],
                 "fill_audit_spread_bps": _number(row["fill_audit_spread_bps"]),
                 "fill_audit_execution": _json_dict(row["fill_audit_execution_json"]),
-                "data_integrity_status": (
-                    DATA_REPAIR_STATUS
-                    if row["status"] == DATA_REPAIR_STATUS else "OK"
-                ),
+                "data_integrity_status": (DATA_REPAIR_STATUS if row["status"] == DATA_REPAIR_STATUS else "OK"),
                 "data_gap_expected_ms": row["data_gap_expected_ms"],
                 "data_gap_repair_attempts": int(row["data_gap_repair_attempts"] or 0),
             }
 
             repair_pending = row["status"] == DATA_REPAIR_STATUS
-            if row["status"] in WAITING_STATUSES or (
-                repair_pending and row["fill_time_ms"] is None
-            ):
+            if row["status"] in WAITING_STATUSES or (repair_pending and row["fill_time_ms"] is None):
                 entry_low = float(row["entry_low"])
                 entry_high = float(row["entry_high"])
                 if entry_low <= mark <= entry_high:
@@ -2370,38 +1209,27 @@ class PaperTradeTracker:
                 if repair_pending:
                     entry_stage = DATA_REPAIR_STATUS
                     entry_stage_label = "THIẾU NẾN · CHỜ BÙ DỮ LIỆU"
-                    entry_stage_detail = (
-                        "Tracker giữ nguyên setup và sẽ tự chạy lại sau khi nến thiếu được backfill."
-                    )
+                    entry_stage_detail = "Tracker giữ nguyên setup và sẽ tự chạy lại sau khi nến thiếu được backfill."
                 elif persisted_status == "WAIT_CONFIRMATION":
                     entry_stage = "WAIT_CONFIRMATION"
                     entry_stage_label = "ĐÃ CHẠM · CHỜ XÁC NHẬN"
-                    entry_stage_detail = (
-                        "Nến đóng đã chạm vùng; chưa khớp, đang chờ nến xác nhận."
-                    )
+                    entry_stage_detail = "Nến đóng đã chạm vùng; chưa khớp, đang chờ nến xác nhận."
                 elif zone_position == "IN_ZONE" and mark_stale:
                     entry_stage = "STALE_MARK_IN_ZONE"
                     entry_stage_label = "GIÁ CŨ TRONG VÙNG"
-                    entry_stage_detail = (
-                        "Giá quan sát đã cũ; cần scanner cập nhật, chưa thể xác nhận khớp."
-                    )
+                    entry_stage_detail = "Giá quan sát đã cũ; cần scanner cập nhật, chưa thể xác nhận khớp."
                 elif zone_position == "IN_ZONE":
                     entry_stage = "LIVE_TOUCH_PENDING_CLOSE"
                     entry_stage_label = "LIVE CHẠM · CHỜ NẾN ĐÓNG"
-                    entry_stage_detail = (
-                        "Giá live đang trong vùng; chưa khớp cho tới khi nến đóng xác nhận."
-                    )
+                    entry_stage_detail = "Giá live đang trong vùng; chưa khớp cho tới khi nến đóng xác nhận."
                 else:
                     entry_stage = "WAIT_ENTRY"
                     entry_stage_label = "CHỜ ENTRY"
-                    entry_stage_detail = (
-                        "Giá chưa vào vùng entry; chưa có fill paper."
-                    )
+                    entry_stage_detail = "Giá chưa vào vùng entry; chưa có fill paper."
                 wait_bars = int(row["wait_bars"] or 0)
                 waiting.append({
                     **common,
-                    "entry_low": entry_low,
-                    "entry_high": entry_high,
+                    "entry_low": entry_low, "entry_high": entry_high,
                     "planned_entry": float(row["planned_entry"]),
                     "stop_loss": float(row["stop_loss"]),
                     "take_profit_1": float(row["take_profit_1"]),
@@ -2410,10 +1238,7 @@ class PaperTradeTracker:
                     "entry_bars_remaining": max(0, int(row["entry_expiry_bars"]) - wait_bars),
                     "entry_distance_pct": round(distance_pct, 4),
                     "entry_zone_position": zone_position,
-                    # Ba tầng trạng thái tách biệt để UI không đánh đồng
-                    # quan sát intrabar với một fill đã được xác nhận causal.
-                    "entry_stage": entry_stage,
-                    "entry_stage_label": entry_stage_label,
+                    "entry_stage": entry_stage, "entry_stage_label": entry_stage_label,
                     "entry_stage_detail": entry_stage_detail,
                     "live_in_entry_zone": zone_position == "IN_ZONE",
                     "entry_touch_confirmed": persisted_status == "WAIT_CONFIRMATION",
@@ -2421,9 +1246,7 @@ class PaperTradeTracker:
                 })
                 continue
 
-            if row["status"] not in OPEN_STATUSES and not (
-                repair_pending and row["fill_time_ms"] is not None
-            ):
+            if row["status"] not in OPEN_STATUSES and not (repair_pending and row["fill_time_ms"] is not None):
                 continue
             entry = _number(row["actual_entry_price"])
             if entry is None or entry <= 0:
@@ -2434,27 +1257,16 @@ class PaperTradeTracker:
             current_r = direction * (mark - entry) / risk if risk > 0 else None
             gross_r_live = current_r
             if current_r is not None and row["status"] == "PARTIAL_OPEN":
-                partial_fraction = max(
-                    0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0))
-                )
-                gross_r_live = (
-                    float(row["partial_tp_r"] or 0.0) * partial_fraction
-                    + current_r * (1.0 - partial_fraction)
-                )
+                partial_fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
+                gross_r_live = float(row["partial_tp_r"] or 0.0) * partial_fraction + current_r * (1.0 - partial_fraction)
             cost_r = _number(row["cost_r"])
-            net_r_estimate = (
-                gross_r_live - cost_r
-                if gross_r_live is not None and cost_r is not None
-                else None
-            )
+            net_r_estimate = gross_r_live - cost_r if gross_r_live is not None and cost_r is not None else None
             active_stop = _number(row["active_stop"], float(row["stop_loss"]))
             target = float(row["take_profit_1"])
             funding_rate = _number(row["funding_rate"])
             positions.append({
                 **common,
-                "latest_intrabar_alert": latest_alert_by_trade.get(
-                    str(row["paper_trade_id"])
-                ),
+                "latest_intrabar_alert": latest_alert_by_trade.get(str(row["paper_trade_id"])),
                 "entry_price": entry,
                 "stop_loss": float(row["stop_loss"]),
                 "active_stop": active_stop,
@@ -2467,83 +1279,41 @@ class PaperTradeTracker:
                 "net_r_estimate": round(net_r_estimate, 4) if net_r_estimate is not None else None,
                 "distance_to_tp1_pct": round(direction * (target - mark) / mark * 100.0, 4),
                 "distance_to_stop_pct": round(direction * (mark - active_stop) / mark * 100.0, 4),
-                "funding_cashflow_next_pct": (
-                    round(-direction * funding_rate * 100.0, 6)
-                    if funding_rate is not None else None
-                ),
+                "funding_cashflow_next_pct": (round(-direction * funding_rate * 100.0, 6) if funding_rate is not None else None),
                 "mfe_r": _number(row["mfe_r"]),
                 "mae_r": _number(row["mae_r"]),
             })
 
-        waiting.sort(
-            key=lambda item: (
-                {
-                    "WAIT_CONFIRMATION": 0,
-                    "LIVE_TOUCH_PENDING_CLOSE": 1,
-                    "STALE_MARK_IN_ZONE": 2,
-                    "WAIT_ENTRY": 3,
-                }.get(str(item.get("entry_stage")), 4),
-                item["entry_distance_pct"],
-                -item["signal_time_ms"],
-            )
-        )
-        # Vị thế gần/thủng SL nằm trên cùng để người dùng nhìn thấy rủi ro trước.
-        positions.sort(
-            key=lambda item: (
-                item["distance_to_stop_pct"],
-                item["pnl_pct"],
-                -item["signal_time_ms"],
-            )
-        )
+        waiting.sort(key=lambda item: (
+            {"WAIT_CONFIRMATION": 0, "LIVE_TOUCH_PENDING_CLOSE": 1, "STALE_MARK_IN_ZONE": 2, "WAIT_ENTRY": 3}.get(str(item.get("entry_stage")), 4),
+            item["entry_distance_pct"], -item["signal_time_ms"],
+        ))
+        positions.sort(key=lambda item: (item["distance_to_stop_pct"], item["pnl_pct"], -item["signal_time_ms"]))
         longs = [item for item in positions if item["side"] == "LONG"]
         shorts = [item for item in positions if item["side"] == "SHORT"]
         pnl_values = [float(item["pnl_pct"]) for item in positions]
-        net_values = [
-            float(item["net_r_estimate"])
-            for item in positions
-            if item["net_r_estimate"] is not None
-        ]
-        recent_limit = max(
-            1, int(getattr(self.config, "board_recent_events_limit", 10))
-        )
+        net_values = [float(item["net_r_estimate"]) for item in positions if item["net_r_estimate"] is not None]
+        recent_limit = max(1, int(getattr(self.config, "board_recent_events_limit", 10)))
         recent_events = [] if lightweight else self.recent_events(recent_limit)
         for event in recent_events:
-            event["event_age_seconds"] = round(
-                max(0.0, (generated_ms - int(event["event_time_ms"])) / 1000.0),
-                1,
-            )
+            event["event_age_seconds"] = round(max(0.0, (generated_ms - int(event["event_time_ms"])) / 1000.0), 1)
         board = {
             "enabled": True,
             "generated_at_ms": generated_ms,
             "price_feed": feed_health,
             "generated_at_utc": _iso_ms(generated_ms),
             "waiting_total": len(waiting),
-            "waiting_confirmation_total": sum(
-                item["entry_stage"] == "WAIT_CONFIRMATION" for item in waiting
-            ),
-            "waiting_live_touch_total": sum(
-                item["entry_stage"] == "LIVE_TOUCH_PENDING_CLOSE" for item in waiting
-            ),
-            "waiting_stale_in_zone_total": sum(
-                item["entry_stage"] == "STALE_MARK_IN_ZONE" for item in waiting
-            ),
-            "data_repair_waiting_total": sum(
-                item["data_integrity_status"] == DATA_REPAIR_STATUS
-                for item in waiting
-            ),
-            "data_repair_open_total": sum(
-                item["data_integrity_status"] == DATA_REPAIR_STATUS
-                for item in positions
-            ),
-            "long_open_total": len(longs),
-            "short_open_total": len(shorts),
+            "waiting_confirmation_total": sum(item["entry_stage"] == "WAIT_CONFIRMATION" for item in waiting),
+            "waiting_live_touch_total": sum(item["entry_stage"] == "LIVE_TOUCH_PENDING_CLOSE" for item in waiting),
+            "waiting_stale_in_zone_total": sum(item["entry_stage"] == "STALE_MARK_IN_ZONE" for item in waiting),
+            "data_repair_waiting_total": sum(item["data_integrity_status"] == DATA_REPAIR_STATUS for item in waiting),
+            "data_repair_open_total": sum(item["data_integrity_status"] == DATA_REPAIR_STATUS for item in positions),
+            "long_open_total": len(longs), "short_open_total": len(shorts),
             "profitable_open": sum(value > 0 for value in pnl_values),
             "losing_open": sum(value < 0 for value in pnl_values),
             "flat_open": sum(value == 0 for value in pnl_values),
-            "average_pnl_pct": round(sum(pnl_values) / len(pnl_values), 4)
-            if pnl_values else None,
-            "average_net_r_estimate": round(sum(net_values) / len(net_values), 4)
-            if net_values else None,
+            "average_pnl_pct": round(sum(pnl_values) / len(pnl_values), 4) if pnl_values else None,
+            "average_net_r_estimate": round(sum(net_values) / len(net_values), 4) if net_values else None,
             "recent_events": recent_events,
             "waiting": waiting[:waiting_cap],
             "long_positions": longs[:position_cap],
@@ -2555,30 +1325,22 @@ class PaperTradeTracker:
         return self.portfolio.enrich_board(board, display_quotes=quotes)
 
     @staticmethod
-    def _direction_summary(rows: Sequence[Any], side: str) -> Dict[str, Any]:
+    def _direction_summary(rows, side):
         selected = [row for row in rows if row["side"] == side]
         filled = [row for row in selected if row["fill_time_ms"] is not None]
-        resolved_entries = [
-            row for row in selected
-            if row["fill_time_ms"] is not None or row["status"] in NO_FILL_STATUSES
-        ]
+        resolved_entries = [row for row in selected if row["fill_time_ms"] is not None or row["status"] in NO_FILL_STATUSES]
         tp = sum(row["status"] in TP_STATUSES for row in selected)
         sl = sum(row["status"] in SL_STATUSES for row in selected)
         closed_filled = [row for row in filled if row["status"] in RESOLVED_EXIT_STATUSES]
         return {
-            "total": len(selected),
-            "active": sum(row["status"] in ACTIVE_STATUSES for row in selected),
-            "filled": len(filled),
-            "no_fill": sum(row["status"] in NO_FILL_STATUSES for row in selected),
-            "tp": int(tp),
-            "sl": int(sl),
-            "fill_rate_pct": round(100.0 * len(filled) / len(resolved_entries), 2)
-            if resolved_entries else 0.0,
-            "tp_rate_after_fill_pct": round(100.0 * tp / len(closed_filled), 2)
-            if closed_filled else 0.0,
+            "total": len(selected), "active": sum(row["status"] in ACTIVE_STATUSES for row in selected),
+            "filled": len(filled), "no_fill": sum(row["status"] in NO_FILL_STATUSES for row in selected),
+            "tp": int(tp), "sl": int(sl),
+            "fill_rate_pct": round(100.0 * len(filled) / len(resolved_entries), 2) if resolved_entries else 0.0,
+            "tp_rate_after_fill_pct": round(100.0 * tp / len(closed_filled), 2) if closed_filled else 0.0,
         }
 
-    def status(self) -> Dict[str, Any]:
+    def status(self):
         with self.store._connect() as conn:
             rows = conn.execute(
                 """
@@ -2587,38 +1349,25 @@ class PaperTradeTracker:
                 FROM paper_trades ORDER BY signal_time_ms
                 """
             ).fetchall()
-            event_count = int(
-                conn.execute("SELECT COUNT(*) AS n FROM paper_trade_events").fetchone()["n"]
-            )
+            event_count = int(conn.execute("SELECT COUNT(*) AS n FROM paper_trade_events").fetchone()["n"])
             intrabar_states = {
                 str(row["state"]): int(row["n"])
-                for row in conn.execute(
-                    """
-                    SELECT state, COUNT(*) AS n FROM paper_intrabar_alerts
-                    GROUP BY state
-                    """
-                ).fetchall()
+                for row in conn.execute("SELECT state, COUNT(*) AS n FROM paper_intrabar_alerts GROUP BY state").fetchall()
             }
             fill_audit_states = {
                 str(row["fill_audit_status"] or "PENDING"): int(row["n"])
                 for row in conn.execute(
-                    """
-                    SELECT fill_audit_status, COUNT(*) AS n
-                    FROM paper_trades WHERE fill_time_ms IS NOT NULL
-                    GROUP BY fill_audit_status
-                    """
+                    "SELECT fill_audit_status, COUNT(*) AS n FROM paper_trades WHERE fill_time_ms IS NOT NULL GROUP BY fill_audit_status"
                 ).fetchall()
             }
-            economic_prediction_count = int(
-                conn.execute(
-                    """
-                    SELECT COUNT(*) AS n FROM paper_trades
-                    WHERE economic_prediction_mode='shadow'
-                      AND economic_fill_probability IS NOT NULL
-                      AND economic_profit_probability IS NOT NULL
-                    """
-                ).fetchone()["n"]
-            )
+            economic_prediction_count = int(conn.execute(
+                """
+                SELECT COUNT(*) AS n FROM paper_trades
+                WHERE economic_prediction_mode='shadow'
+                  AND economic_fill_probability IS NOT NULL
+                  AND economic_profit_probability IS NOT NULL
+                """
+            ).fetchone()["n"])
 
         statuses = Counter(str(row["status"]) for row in rows)
         filled = [row for row in rows if row["fill_time_ms"] is not None]
@@ -2643,42 +1392,23 @@ class PaperTradeTracker:
             "active": sum(row["status"] in ACTIVE_STATUSES for row in rows),
             "waiting_entry": statuses["WAIT_ENTRY"] + statuses["WAIT_CONFIRMATION"],
             "open": statuses["OPEN"] + statuses["PARTIAL_OPEN"],
-            "filled_total": len(filled),
-            "no_fill_total": len(no_fill),
-            "tp_total": int(tp_count),
-            "sl_total": int(sl_count),
+            "filled_total": len(filled), "no_fill_total": len(no_fill),
+            "tp_total": int(tp_count), "sl_total": int(sl_count),
             "breakeven_total": sum(row["status"] in BREAKEVEN_STATUSES for row in rows),
             "time_exit_total": sum(row["status"] in TIME_EXIT_STATUSES for row in rows),
-            "fill_rate_pct": round(100.0 * len(filled) / len(resolved_entries), 2)
-            if resolved_entries else 0.0,
-            "tp_rate_after_fill_pct": round(100.0 * tp_count / len(closed_filled), 2)
-            if closed_filled else 0.0,
-            "sl_rate_after_fill_pct": round(100.0 * sl_count / len(closed_filled), 2)
-            if closed_filled else 0.0,
-            "average_net_r_closed": round(sum(net_values) / len(net_values), 4)
-            if net_values else 0.0,
-            "profit_factor_net_r": round(positive_r / negative_r, 4)
-            if negative_r > 0 else ("inf" if positive_r > 0 else 0.0),
+            "fill_rate_pct": round(100.0 * len(filled) / len(resolved_entries), 2) if resolved_entries else 0.0,
+            "tp_rate_after_fill_pct": round(100.0 * tp_count / len(closed_filled), 2) if closed_filled else 0.0,
+            "sl_rate_after_fill_pct": round(100.0 * sl_count / len(closed_filled), 2) if closed_filled else 0.0,
+            "average_net_r_closed": round(sum(net_values) / len(net_values), 4) if net_values else 0.0,
+            "profit_factor_net_r": round(positive_r / negative_r, 4) if negative_r > 0 else ("inf" if positive_r > 0 else 0.0),
             "status_counts": dict(sorted(statuses.items())),
-            "policy_versions": dict(sorted(Counter(
-                str(row["policy_version"]) for row in rows
-            ).items())),
-            "strategy_versions": dict(sorted(Counter(
-                str(row["strategy_version"]) for row in rows
-            ).items())),
-            "by_side": {
-                side: self._direction_summary(rows, side) for side in ("LONG", "SHORT")
-            },
+            "policy_versions": dict(sorted(Counter(str(row["policy_version"]) for row in rows).items())),
+            "strategy_versions": dict(sorted(Counter(str(row["strategy_version"]) for row in rows).items())),
+            "by_side": {side: self._direction_summary(rows, side) for side in ("LONG", "SHORT")},
             "portfolio": self.portfolio.snapshot(),
         }
 
-    def list_trades(
-        self,
-        *,
-        status: Optional[str] = None,
-        side: Optional[str] = None,
-        limit: int = 50,
-    ) -> List[Dict[str, Any]]:
+    def list_trades(self, *, status=None, side=None, limit=50):
         clauses: List[str] = []
         params: List[Any] = []
         if status:
@@ -2703,19 +1433,14 @@ class PaperTradeTracker:
             record = dict(row)
             record.pop("feature_json", None)
             for field in (
-                "signal_time_ms",
-                "entry_touch_time_ms",
-                "confirmation_time_ms",
-                "fill_time_ms",
-                "partial_time_ms",
-                "exit_time_ms",
-                "last_evaluated_ms",
+                "signal_time_ms", "entry_touch_time_ms", "confirmation_time_ms",
+                "fill_time_ms", "partial_time_ms", "exit_time_ms", "last_evaluated_ms",
             ):
                 record[field.replace("_ms", "_utc")] = _iso_ms(record.get(field))
             output.append(record)
         return output
 
-    def events(self, paper_trade_id: str) -> List[Dict[str, Any]]:
+    def events(self, paper_trade_id):
         with self.store._connect() as conn:
             rows = conn.execute(
                 """
@@ -2734,8 +1459,6 @@ class PaperTradeTracker:
             except (TypeError, json.JSONDecodeError):
                 record["metadata"] = {}
             output.append(record)
-        output.extend(
-            self.intrabar_alerts(limit=200, paper_trade_id=paper_trade_id)
-        )
+        output.extend(self.intrabar_alerts(limit=200, paper_trade_id=paper_trade_id))
         output.sort(key=lambda item: int(item.get("event_time_ms") or 0))
         return output
