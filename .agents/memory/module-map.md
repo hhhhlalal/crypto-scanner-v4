@@ -13,7 +13,7 @@ This document defines the structural boundaries, ownership, and dependency graph
 
 | Module Layer | Primary Files | Responsibility & Boundaries | Upstream / Downstream |
 |---|---|---|---|
-| **Data Ingestion** | `data_collector.py`, `market_data.py`, `live_prices.py` | Async market data collection via CCXT and REST endpoints; low-latency WebSocket live streaming (`LivePriceService`); user-selected focus watchlist filtering. | Downstream: TA Engine, Predictor Model, Paper Tracker |
+| **Data Ingestion** | `data_collector.py` (Facade: `_collector_models.py`, `_collector_metadata.py`, `_collector_universe.py`, `_collector_candles.py`, `_collector_derivatives.py`, `_collector_bundle.py`), `market_data.py`, `live_prices.py` | Async market data collection via CCXT and REST endpoints; low-latency WebSocket live streaming (`LivePriceService`); user-selected focus watchlist filtering. | Downstream: TA Engine, Predictor Model, Paper Tracker |
 | **Technical Analysis** | `ta_engine.py`, `volume_profile.py`, `price_projection.py` | CPU-bound indicator calculation; 11-vote consensus across 4 families; POC / Value Area / HVN liquidity levels. | Upstream: Data Ingestion. Downstream: Scanner Core, Predictor Model |
 | **Liquidity & Derivatives** | `liquidity_engine.py`, `macro_correlation.py`, `market_correlation.py` | Order book depth clustering (bid/ask clusters, imbalance); taker volume ratio; macro asset tracking (shadow mode). | Upstream: Data Ingestion. Downstream: Predictor Model |
 | **News & Sentiment** | `sentiment_analyzer.py`, `news_monitor.py` | RSS catalyst parsing (free, keyless); Fear & Greed index; fast breaking news alerts. | Downstream: Scanner Core, Notifier |
