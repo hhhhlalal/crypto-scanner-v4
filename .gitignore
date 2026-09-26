@@ -30,3 +30,4 @@ build/
 # Công cụ và hệ điều hành
 .cursor/
 .DS_Store
+.venv-clean/
