@@ -254,6 +254,19 @@ class AutoScalpAndDcaTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(closed["net_r"], 0)
             self.assertIn(closed["dca_count"], (1, 2))
 
+    async def test_scan_scalp_method_calls_compute_ta_pool(self):
+        # Verify scan_scalp calls real _compute_ta_pool and _run_scalp_pass on scanner
+        self.agent.scanner.collector.fetch_universe = AsyncMock(return_value={})
+        self.agent.scanner._compute_ta_pool = AsyncMock(return_value={})
+        self.agent.scanner._run_scalp_pass = AsyncMock(return_value=[])
+
+        signals, results = await self.agent.scan_scalp(["BTC/USDT"])
+        self.assertEqual(signals, [])
+        self.assertEqual(results, [])
+        self.agent.scanner.collector.fetch_universe.assert_called_once_with(["BTC/USDT"], include_derivatives=False)
+        self.agent.scanner._compute_ta_pool.assert_called_once()
+        self.agent.scanner._run_scalp_pass.assert_called_once()
+
     async def test_run_auto_scalp_cycle(self):
         # Mock scan_scalp so test doesn't depend on network
         self.agent.scan_scalp = AsyncMock(return_value=([], []))

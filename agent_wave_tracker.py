@@ -243,7 +243,9 @@ class WaveTrackerAgent:
             raise ValueError("Provide between 1 and 50 symbols")
 
         universe = await self.scanner.collector.fetch_universe(symbols, include_derivatives=False)
-        ta_by_symbol = await self.scanner._run_ta_pass(universe)
+        ta_by_symbol = await self.scanner._compute_ta_pool(universe)
+        self.scanner.last_universe = universe
+        self.scanner.last_ta_by_symbol = ta_by_symbol
         signals = await self.scanner._run_scalp_pass(ta_by_symbol, universe)
 
         registration = None
