@@ -28,12 +28,20 @@ from ai.safety_validator import (
     StopLossSanityRule,
 )
 
+from ai.autonomous_loop import AutonomousTradingLoop
+from ai.self_improving_loop import SelfImprovingLoop
+from ai.smart_alerts import AlertPriority, IntelligentAlertSystem
+
 __all__ = [
     "AIBrain",
     "ContextBuilder",
     "AIDecisionEngine",
     "SafetyValidator",
     "TradeMemory",
+    "AutonomousTradingLoop",
+    "SelfImprovingLoop",
+    "IntelligentAlertSystem",
+    "AlertPriority",
     "TradeAction",
     "DCAStrategy",
     "TradeContext",

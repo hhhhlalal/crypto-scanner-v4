@@ -186,3 +186,5 @@ TRAINING_APP.validate()
 MACRO_CORRELATION.validate()
 SESSION_BREAKOUT_LAB.validate()
 SCANNER_HEALTH.validate()
+
+from .system_config import SystemConfig
