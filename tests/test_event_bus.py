@@ -25,12 +25,22 @@ from core.event_bus import Event, EventBus, get_event_bus, reset_event_bus
 class EventBusTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        try:
+            self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        except TypeError:
+            self.tmp = tempfile.TemporaryDirectory()
         self.db_path = str(Path(self.tmp.name) / "test_events.db")
         self.bus = EventBus(history_size=10, database_path=self.db_path)
 
     async def asyncTearDown(self):
-        self.tmp.cleanup()
+        await asyncio.sleep(0.02)
+        self.bus.close()
+        import gc
+        gc.collect()
+        try:
+            self.tmp.cleanup()
+        except (PermissionError, OSError):
+            pass
 
     async def test_event_envelope(self):
         evt = Event(type="price.tick", payload={"symbol": "BTC/USDT", "price": 65000.0}, source="binance")

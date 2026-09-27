@@ -70,27 +70,34 @@ class TradeMemory:
         if not self.db_path:
             return
 
-        with sqlite3.connect(self.db_path, timeout=60.0) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA busy_timeout=60000")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS trade_memory (
-                    trade_id TEXT PRIMARY KEY,
-                    symbol TEXT,
-                    direction TEXT,
-                    regime TEXT,
-                    entry_price REAL,
-                    exit_price REAL,
-                    pnl_r REAL,
-                    outcome TEXT,
-                    duration_bars INTEGER,
-                    feature_vector TEXT,
-                    created_at REAL
+        conn = None
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=60.0)
+            with conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA busy_timeout=60000")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS trade_memory (
+                        trade_id TEXT PRIMARY KEY,
+                        symbol TEXT,
+                        direction TEXT,
+                        regime TEXT,
+                        entry_price REAL,
+                        exit_price REAL,
+                        pnl_r REAL,
+                        outcome TEXT,
+                        duration_bars INTEGER,
+                        feature_vector TEXT,
+                        created_at REAL
+                    )
+                    """
                 )
-                """
-            )
-            conn.commit()
+        except Exception as exc:
+            logger.warning("Failed to initialize trade memory DB: %s", exc)
+        finally:
+            if conn is not None:
+                conn.close()
 
         # Load existing trades into memory
         self._load_from_db()
@@ -100,30 +107,34 @@ class TradeMemory:
         if not self.db_path:
             return
 
+        conn = None
         try:
-            with sqlite3.connect(self.db_path, timeout=60.0) as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT trade_id, symbol, direction, regime, entry_price, exit_price, pnl_r, outcome, duration_bars, feature_vector, created_at FROM trade_memory"
-                )
-                rows = cursor.fetchall()
-                for row in rows:
-                    vec = np.array(json.loads(row[9]), dtype=np.float32)
-                    self._trades.append({
-                        "trade_id": row[0],
-                        "symbol": row[1],
-                        "direction": row[2],
-                        "regime": row[3],
-                        "entry_price": row[4],
-                        "exit_price": row[5],
-                        "pnl_r": row[6],
-                        "outcome": row[7],
-                        "duration_bars": row[8],
-                        "created_at": row[10],
-                    })
-                    self._vectors.append(vec)
+            conn = sqlite3.connect(self.db_path, timeout=60.0)
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT trade_id, symbol, direction, regime, entry_price, exit_price, pnl_r, outcome, duration_bars, feature_vector, created_at FROM trade_memory"
+            )
+            rows = cursor.fetchall()
+            for row in rows:
+                vec = np.array(json.loads(row[9]), dtype=np.float32)
+                self._trades.append({
+                    "trade_id": row[0],
+                    "symbol": row[1],
+                    "direction": row[2],
+                    "regime": row[3],
+                    "entry_price": row[4],
+                    "exit_price": row[5],
+                    "pnl_r": row[6],
+                    "outcome": row[7],
+                    "duration_bars": row[8],
+                    "created_at": row[10],
+                })
+                self._vectors.append(vec)
         except Exception as exc:
             logger.warning("Failed to load trade memory from DB: %s", exc)
+        finally:
+            if conn is not None:
+                conn.close()
 
     def store(
         self,
@@ -168,8 +179,10 @@ class TradeMemory:
         self._vectors.append(vec)
 
         if self.db_path:
+            conn = None
             try:
-                with sqlite3.connect(self.db_path, timeout=60.0) as conn:
+                conn = sqlite3.connect(self.db_path, timeout=60.0)
+                with conn:
                     conn.execute(
                         """
                         INSERT OR REPLACE INTO trade_memory
@@ -190,9 +203,11 @@ class TradeMemory:
                             trade_record["created_at"],
                         ),
                     )
-                    conn.commit()
             except Exception as exc:
                 logger.error("Failed to persist trade to memory db: %s", exc)
+            finally:
+                if conn is not None:
+                    conn.close()
 
     def recall(
         self,

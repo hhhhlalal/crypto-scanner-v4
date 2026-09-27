@@ -109,8 +109,10 @@ class EventBus:
     def _ensure_audit_schema(self) -> None:
         if not self._db_path:
             return
+        conn = None
         try:
-            with sqlite3.connect(self._db_path, timeout=10) as conn:
+            conn = sqlite3.connect(self._db_path, timeout=10)
+            with conn:
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS system_events (
@@ -127,9 +129,11 @@ class EventBus:
                 conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_events_type_ts ON system_events(event_type, timestamp_ms);"
                 )
-                conn.commit()
         except Exception as exc:
             log.warning(f"Không thể khởi tạo bảng system_events: {exc}")
+        finally:
+            if conn is not None:
+                conn.close()
 
     def subscribe(self, pattern: str, handler: EventHandler) -> Subscription:
         """Đăng ký subscriber lắng nghe theo pattern (hỗ trợ wildcard vd: 'price.*', '*')."""
@@ -218,9 +222,13 @@ class EventBus:
             return
 
         def _write():
+            if not self._db_path:
+                return
+            conn = None
             try:
                 payload_str = json.dumps(event.payload, ensure_ascii=False, default=str)
-                with sqlite3.connect(self._db_path, timeout=5) as conn:
+                conn = sqlite3.connect(self._db_path, timeout=5)
+                with conn:
                     conn.execute(
                         """
                         INSERT INTO system_events (event_type, source, correlation_id, payload_json, timestamp_ms)
@@ -228,10 +236,12 @@ class EventBus:
                         """,
                         (event.type, event.source, event.correlation_id, payload_str, event.timestamp_ms),
                     )
-                    conn.commit()
                 self._metrics["persisted"] += 1
             except Exception as exc:
                 log.warning(f"Lỗi lưu audit log event vào SQLite: {exc}")
+            finally:
+                if conn is not None:
+                    conn.close()
 
         if inline:
             _write()
@@ -253,38 +263,42 @@ class EventBus:
         """Truy vấn lịch sử sự kiện từ SQLite bảng system_events."""
         if not self._db_path or not Path(self._db_path).exists():
             return []
+        conn = None
         try:
-            with sqlite3.connect(self._db_path, timeout=10) as conn:
-                conn.row_factory = sqlite3.Row
-                if event_type:
-                    rows = conn.execute(
-                        """
-                        SELECT id, event_type, source, correlation_id, payload_json, timestamp_ms, created_at
-                        FROM system_events WHERE event_type LIKE ?
-                        ORDER BY id DESC LIMIT ?
-                        """,
-                        (event_type.replace("*", "%"), limit),
-                    ).fetchall()
-                else:
-                    rows = conn.execute(
-                        """
-                        SELECT id, event_type, source, correlation_id, payload_json, timestamp_ms, created_at
-                        FROM system_events ORDER BY id DESC LIMIT ?
-                        """,
-                        (limit,),
-                    ).fetchall()
-                result = []
-                for r in rows:
-                    item = dict(r)
-                    try:
-                        item["payload"] = json.loads(item.pop("payload_json"))
-                    except Exception:
-                        item["payload"] = {}
-                    result.append(item)
-                return result
+            conn = sqlite3.connect(self._db_path, timeout=10)
+            conn.row_factory = sqlite3.Row
+            if event_type:
+                rows = conn.execute(
+                    """
+                    SELECT id, event_type, source, correlation_id, payload_json, timestamp_ms, created_at
+                    FROM system_events WHERE event_type LIKE ?
+                    ORDER BY id DESC LIMIT ?
+                    """,
+                    (event_type.replace("*", "%"), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, event_type, source, correlation_id, payload_json, timestamp_ms, created_at
+                    FROM system_events ORDER BY id DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+            result = []
+            for r in rows:
+                item = dict(r)
+                try:
+                    item["payload"] = json.loads(item.pop("payload_json"))
+                except Exception:
+                    item["payload"] = {}
+                result.append(item)
+            return result
         except Exception as exc:
             log.warning(f"Lỗi đọc system_events: {exc}")
             return []
+        finally:
+            if conn is not None:
+                conn.close()
 
     def metrics(self) -> Dict[str, Any]:
         """Báo cáo chỉ số hoạt động của EventBus."""
@@ -299,6 +313,11 @@ class EventBus:
         self._subscribers.clear()
         self._history.clear()
         self._metrics = {k: 0 for k in self._metrics}
+
+    def close(self) -> None:
+        """Dọn dẹp tài nguyên và ngắt kết nối persistence."""
+        self.clear()
+        self._db_path = None
 
 
 # Global singleton instance
