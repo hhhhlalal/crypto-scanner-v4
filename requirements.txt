@@ -13,11 +13,13 @@ numpy==2.2.6
 pandas==2.2.3
 pandas-ta-classic==0.3.54
 
-# --- Machine Learning ---
+# --- Machine Learning & AI ---
 lightgbm>=4.3.0
 scikit-learn>=1.4.0
+pydantic>=2.0.0
 
 # --- Cấu hình & Logging ---
 python-dotenv>=1.0.0
 loguru>=0.7.2
 packaging>=24.0
+

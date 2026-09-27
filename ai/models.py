@@ -6,7 +6,27 @@ Structured schemas and domain models for AI decision-making, context, and safety
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+
+try:
+    from pydantic import BaseModel, Field
+    HAS_PYDANTIC = True
+except ImportError:
+    HAS_PYDANTIC = False
+
+    class BaseModel:  # type: ignore[no-redef]
+        """Lightweight fallback when Pydantic is not installed."""
+        def __init__(self, **kwargs):
+            for k, v in kwargs.items():
+                setattr(self, k, v)
+
+        def model_dump(self) -> Dict[str, Any]:
+            return {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
+
+        dict = model_dump
+
+    def Field(default=None, **kwargs):  # type: ignore[no-redef]
+        """Lightweight Field fallback."""
+        return default
 
 
 class TradeAction(str, Enum):
