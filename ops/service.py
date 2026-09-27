@@ -88,9 +88,38 @@ def sample_process(pid, seconds):
     return {"cpu_percent_one_core": round(cpu, 1), "rss_bytes": rss}
 
 
+def launch_web():
+    from agent_web_app import main as web_main
+    return web_main()
+
+
+def launch_board():
+    from paper_board import main as board_main
+    sys.argv = [sys.argv[0], "--watch", "--interval-seconds", "5"]
+    return board_main()
+
+
+def launch_account():
+    from paper_account import main as account_main
+    sys.argv = [sys.argv[0], "--watch", "--interval-seconds", "5"]
+    return account_main()
+
+
+def launch_scanner():
+    import asyncio
+    from main import run_forever
+    return asyncio.run(run_forever())
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preflight", "run", "status"))
+    parser.add_argument(
+        "action",
+        nargs="?",
+        default="menu",
+        choices=("preflight", "run", "status", "web", "board", "account", "scanner", "menu"),
+        help="Hành động dịch vụ: web, board, account, scanner, status, run, preflight, menu",
+    )
     parser.add_argument("--env-file", default="/etc/crypto-scanner/scanner.env")
     parser.add_argument("--state-dir", default="/var/lib/crypto-scanner")
     parser.add_argument("--runtime-dir", default="/run/crypto-scanner")
@@ -98,21 +127,64 @@ def main(argv=None):
     parser.add_argument("--startup-seconds", type=float, default=900)
     parser.add_argument("--sample-seconds", type=int, choices=range(1, 11))
     args = parser.parse_args(argv)
+
+    if args.action == "menu":
+        print("=" * 64)
+        print(f"🚀 Crypto Scanner Cross-Platform Service Manager v{APP_VERSION}")
+        print("=" * 64)
+        print("1) web     - Unified Web Application (Port 8766)")
+        print("2) board   - Paper Position Board (Live Watcher)")
+        print("3) account - Paper Account (Live Watcher)")
+        print("4) scanner - Main Scanner Engine Loop")
+        print("5) status  - Check System & Database Status")
+        print("=" * 64)
+        try:
+            choice = input("Chọn dịch vụ cần chạy [1-5 / action] (mặc định: web): ").strip().lower()
+            if not choice:
+                choice = "web"
+            mapping = {"1": "web", "2": "board", "3": "account", "4": "scanner", "5": "status"}
+            args.action = mapping.get(choice, choice)
+        except (EOFError, KeyboardInterrupt):
+            return 0
+
+    if args.action == "web":
+        return launch_web()
+    if args.action == "board":
+        return launch_board()
+    if args.action == "account":
+        return launch_account()
+    if args.action == "scanner":
+        return launch_scanner()
+
     try:
         if args.action == "status":
-            # Does not import config/dependencies, touch the DB, or need secrets.
-            result, code = inspect_status(args.runtime_dir, args.stale_seconds, args.startup_seconds)
-            if args.sample_seconds and "pid" in result:
-                try:
-                    result.update(sample_process(result["pid"], args.sample_seconds))
-                    # Re-evaluate after sampling so a stopped process cannot report healthy.
-                    latest, code = inspect_status(args.runtime_dir, args.stale_seconds, args.startup_seconds)
-                    result.update(latest)
-                except (OSError, ValueError, IndexError):
-                    result.update(status="unknown", reason="process_changed_during_sample")
-                    code = 2
-            print(json.dumps(result))
-            return code
+            if Path(args.runtime_dir).exists():
+                result, code = inspect_status(args.runtime_dir, args.stale_seconds, args.startup_seconds)
+                if args.sample_seconds and "pid" in result:
+                    try:
+                        result.update(sample_process(result["pid"], args.sample_seconds))
+                        # Re-evaluate after sampling so a stopped process cannot report healthy.
+                        latest, code = inspect_status(args.runtime_dir, args.stale_seconds, args.startup_seconds)
+                        result.update(latest)
+                    except (OSError, ValueError, IndexError):
+                        result.update(status="unknown", reason="process_changed_during_sample")
+                        code = 2
+                print(json.dumps(result))
+                return code
+
+            # Local fallback for non-systemd environments (Windows/macOS/Local)
+            from config import LEARNING
+            db_path = Path(LEARNING.database_path)
+            local_res = {
+                "status": "local_ready",
+                "version": APP_VERSION,
+                "platform": sys.platform,
+                "database": str(db_path),
+                "database_exists": db_path.exists(),
+            }
+            print(json.dumps(local_res))
+            return 0
+
         prepare_environment(args.env_file, args.state_dir)
         if args.action == "preflight":
             print(json.dumps(preflight()))

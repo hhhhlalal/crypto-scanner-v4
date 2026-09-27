@@ -104,11 +104,9 @@ crypto_scanner/
 ├── scanner_core.py
 ├── learning_cli.py        # Collect/bootstrap/label/backtest/train/status
 ├── paper_board.py         # Dashboard paper độc lập, dễ gọi trong terminal 2
-├── start_paper_board.bat  # Mở dashboard bằng double-click trên Windows
 ├── paper_account.py       # Balance/equity/PnL USDT của tài khoản giả định
-├── start_paper_account.bat# Mở màn hình tài sản riêng trên Windows
-├── training_app.py        # Dashboard v4 chạy local trong trình duyệt
-├── start_training_app.bat # Double-click để mở Training App trên Windows
+├── training_app.py        # Launcher mở ML Console trên Unified Web App (port 8766 /ml)
+├── ops/service.py         # Trình quản trị dịch vụ đa nền tảng (web, board, account, scanner)
 ├── app_dashboard/
 │   ├── service.py         # Hợp đồng snapshot; tái dùng tracker/portfolio
 │   ├── web.py             # API aiohttp + security headers
@@ -226,10 +224,11 @@ Giữ `python main.py` chạy ở terminal thứ nhất. Ở terminal thứ hai:
 
 ```powershell
 python training_app.py
+# hoặc chạy qua cross-platform service manager:
+python ops/service.py web
 ```
 
-Trình duyệt sẽ tự mở `http://127.0.0.1:8765`. Có thể double-click
-`start_training_app.bat` thay cho câu lệnh trên. Bảng giá/PnL cập nhật mỗi 1
+Trình duyệt sẽ tự mở `http://127.0.0.1:8766/ml`. Bảng giá/PnL cập nhật mỗi 1
 giây sau phản hồi; các báo cáo còn lại mỗi 5 giây. Dashboard hiển thị:
 
 - equity, balance, PnL đã chốt/chưa chốt và drawdown;
@@ -896,10 +895,11 @@ Muốn bảng không bị các log quét đẩy lên trên, mở **terminal th�
 
 ```powershell
 python paper_board.py --watch --interval-seconds 5
+# hoặc chạy qua cross-platform service manager:
+python ops/service.py board
 ```
 
-Có thể double-click `start_paper_board.bat`. Lệnh cũ
-`python learning_cli.py paper-board --watch --interval-seconds 5` vẫn được hỗ
+Lệnh cũ `python learning_cli.py paper-board --watch --interval-seconds 5` vẫn được hỗ
 trợ. Board luôn có phần **SỰ KIỆN PAPER GẦN NHẤT**, nên sau khi một lệnh đóng
 TP/SL hoặc setup hết hạn, nó vẫn còn hiển thị thay vì biến mất ngay.
 

@@ -61,11 +61,20 @@ async def _security_headers(request: web.Request, handler: Any) -> web.StreamRes
     return response
 
 
-def create_web_app(service: DashboardService) -> web.Application:
-    app = web.Application(middlewares=[_security_headers, _error_middleware])
+def register_dashboard_routes(
+    app: web.Application,
+    service: DashboardService,
+    *,
+    include_root_index: bool = True,
+    include_ml_index: bool = True,
+) -> None:
+    """Đăng ký các route của ML Training Dashboard vào aiohttp Application."""
     app[DASHBOARD_SERVICE_KEY] = service
 
     async def index(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC_DIR / "index.html")
+
+    async def ml_index(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC_DIR / "index.html")
 
     async def health(request: web.Request) -> web.Response:
@@ -91,7 +100,7 @@ def create_web_app(service: DashboardService) -> web.Application:
 
     async def market_chart(request: web.Request) -> web.Response:
         return web.json_response(await asyncio.to_thread(
-            request.app[DASHBOARD_SERVICE_KEY].market_chart,request.query.get('trade_id','')))
+            request.app[DASHBOARD_SERVICE_KEY].market_chart, request.query.get("trade_id", "")))
 
     async def market_benchmark(request: web.Request) -> web.Response:
         return web.json_response(await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].market_benchmark))
@@ -118,7 +127,13 @@ def create_web_app(service: DashboardService) -> web.Application:
         )
         return web.json_response(payload)
 
-    app.router.add_get("/", index)
+    if include_root_index:
+        app.router.add_get("/", index)
+    if include_ml_index:
+        app.router.add_get("/ml", ml_index)
+        app.router.add_get("/ml/", ml_index)
+
+    # Core API v1 routes
     app.router.add_get("/api/v1/health", health)
     app.router.add_get("/api/v1/dashboard", dashboard)
     app.router.add_get("/api/v1/live-board", live_board)
@@ -127,5 +142,23 @@ def create_web_app(service: DashboardService) -> web.Application:
     app.router.add_get("/api/v1/account/history", account_history)
     app.router.add_get("/api/v1/training/jobs", training_jobs)
     app.router.add_get("/api/v1/trades/{paper_trade_id}/events", trade_events)
+
+    # Aliases under /api/ml/*
+    app.router.add_get("/api/ml/health", health)
+    app.router.add_get("/api/ml/dashboard", dashboard)
+    app.router.add_get("/api/ml/live-board", live_board)
+    app.router.add_get("/api/ml/market-chart", market_chart)
+    app.router.add_get("/api/ml/market-benchmark", market_benchmark)
+    app.router.add_get("/api/ml/account/history", account_history)
+    app.router.add_get("/api/ml/training/jobs", training_jobs)
+    app.router.add_get("/api/ml/trades/{paper_trade_id}/events", trade_events)
+
+    # Static assets
     app.router.add_static("/assets/", STATIC_DIR, show_index=False, append_version=True)
+
+
+def create_web_app(service: DashboardService) -> web.Application:
+    app = web.Application(middlewares=[_security_headers, _error_middleware])
+    register_dashboard_routes(app, service, include_root_index=True, include_ml_index=True)
     return app
+

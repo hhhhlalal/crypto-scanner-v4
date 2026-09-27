@@ -8,8 +8,10 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_wave_tracker import WaveTrackerAgent, normalize_symbol, parse_symbols_input
+from app_dashboard.service import DashboardService
+from app_dashboard.web import register_dashboard_routes
 from app_version import APP_VERSION
-from config import SCALP
+from config import SCALP, TRAINING_APP
 from live_prices import LivePriceService, get_latest_live_prices
 from utils.logger import get_logger
 
@@ -30,8 +32,11 @@ def response(payload, status=200):
 async def operation_guard(request, handler):
     if not request.path.startswith("/api/"):
         return await handler(request)
-    # Các endpoint đọc giá live / cấu hình / trạng thái scalp không bị chặn bởi mutation lock
-    if request.path in ("/api/live_prices", "/api/focus_symbols", "/api/scalp_status") and request.method == "GET":
+    # Các endpoint đọc giá live / cấu hình / trạng thái scalp / ML dashboard không bị chặn bởi mutation lock
+    if request.method == "GET" and (
+        request.path in ("/api/live_prices", "/api/focus_symbols", "/api/scalp_status")
+        or request.path.startswith(("/api/v1/", "/api/ml/"))
+    ):
         return await handler(request)
     if request.method == "POST":
         origin = request.headers.get("Origin")
@@ -79,7 +84,13 @@ def symbols_from(data, default_symbols=None):
     return symbols
 
 
-def create_agent_app(agent, *, start_live_prices: bool = True, start_auto_scalp: bool = True):
+def create_agent_app(
+    agent,
+    *,
+    dashboard_service: DashboardService | None = None,
+    start_live_prices: bool = True,
+    start_auto_scalp: bool = True,
+):
     app = web.Application(middlewares=[operation_guard], client_max_size=65536)
     app[AGENT_KEY] = agent
     app[LOCK_KEY] = asyncio.Lock()
@@ -111,6 +122,21 @@ def create_agent_app(agent, *, start_live_prices: bool = True, start_auto_scalp:
     ):
         app.router.add_route(method, path, handler)
     app.router.add_static("/static/", STATIC_DIR)
+
+    # Gộp ML Training Dashboard routes (/ml, /api/v1/*, /api/ml/*, /assets/*)
+    if dashboard_service is None:
+        dashboard_service = DashboardService(
+            agent.db_path,
+            cache_seconds=TRAINING_APP.cache_seconds,
+            refresh_seconds=TRAINING_APP.refresh_seconds,
+        )
+    register_dashboard_routes(
+        app,
+        dashboard_service,
+        include_root_index=False,
+        include_ml_index=True,
+    )
+
 
     async def start_background(app):
         if start_live_prices:

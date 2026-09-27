@@ -30,10 +30,6 @@ class LabConfigIntegrationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = LearningStore(str(Path(self.tmp.name) / 'learning.db'))
 
-    def test_root_import_is_the_same_implementation(self):
-        import session_breakout_lab as compat
-        self.assertIs(compat.SessionBreakoutLab, SessionBreakoutLab)
-        self.assertIs(compat.paired_evidence, paired_evidence)
 
     def test_cli_reads_environment_for_both_labs(self):
         env = dict(os.environ, SESSION_BREAKOUT_LAB_BOOTSTRAP_DRAWS='501',

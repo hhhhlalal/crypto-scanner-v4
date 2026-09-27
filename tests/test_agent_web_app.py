@@ -200,3 +200,53 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["prices"]["BTC/USDT"]["price"], 68500.5)
         self.assertIn("XAU/USDT", data["prices"])
         self.assertEqual(data["prices"]["XAU/USDT"]["price"], 2680.0)
+
+    async def test_unified_ml_dashboard_routes(self):
+        # 1. UI static HTML routes
+        for path in ("/ml", "/ml/"):
+            resp = await self.client.get(path)
+            self.assertEqual(resp.status, 200)
+            text = await resp.text()
+            self.assertIn("Crypto Scanner", text)
+            self.assertIn("Training Console", text)
+
+        # 2. Static assets
+        for asset in ("/assets/app.css", "/assets/app.js", "/assets/market_charts.js"):
+            resp = await self.client.get(asset)
+            self.assertEqual(resp.status, 200)
+
+        # 3. Core ML API endpoints
+        resp_v1 = await self.client.get("/api/v1/dashboard")
+        self.assertEqual(resp_v1.status, 200)
+        data_v1 = await resp_v1.json()
+        self.assertTrue(data_v1["read_only"])
+        self.assertIn("account", data_v1)
+
+        # 4. Aliases under /api/ml/*
+        resp_ml = await self.client.get("/api/ml/dashboard")
+        self.assertEqual(resp_ml.status, 200)
+        data_ml = await resp_ml.json()
+        self.assertTrue(data_ml["read_only"])
+        self.assertEqual(data_v1["account"], data_ml["account"])
+
+        # 5. Health & Live-board
+        for prefix in ("/api/v1", "/api/ml"):
+            resp_health = await self.client.get(f"{prefix}/health")
+            self.assertEqual(resp_health.status, 200)
+            resp_live = await self.client.get(f"{prefix}/live-board")
+            self.assertEqual(resp_live.status, 200)
+
+    async def test_unified_ml_routes_bypass_mutation_lock(self):
+        from agent_web.server import LOCK_KEY
+        lock = self.client.app[LOCK_KEY]
+        # Simulate active mutation lock during scanning/trading
+        await lock.acquire()
+        try:
+            # ML queries should NOT be blocked by the mutation lock
+            resp = await self.client.get("/api/v1/dashboard")
+            self.assertEqual(resp.status, 200)
+            resp_ml = await self.client.get("/api/ml/live-board")
+            self.assertEqual(resp_ml.status, 200)
+        finally:
+            lock.release()
+

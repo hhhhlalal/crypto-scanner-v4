@@ -38,3 +38,5 @@ build/
 *.patch
 *-audit.json
 *_audit.json
+
+.venv-clean/

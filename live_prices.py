@@ -15,6 +15,7 @@ import time
 import aiohttp
 
 from config import EXCHANGE, LIVE_PRICES
+from core.event_bus import Event, EventBus, get_event_bus
 from utils.logger import get_logger
 
 log = get_logger('live_prices')
@@ -137,11 +138,20 @@ def get_latest_live_prices(store, exchange='binance') -> dict[str, dict]:
 
 
 class LivePriceService:
-    def __init__(self, store, collector, config=LIVE_PRICES, exchange=EXCHANGE, focus_symbols=None):
+    def __init__(
+        self,
+        store,
+        collector,
+        config=LIVE_PRICES,
+        exchange=EXCHANGE,
+        focus_symbols=None,
+        event_bus: Optional[EventBus] = None,
+    ):
         config.validate()
         self.prices, self.collector, self.config = PriceStore(store), collector, config
         self.exchange, self.testnet = exchange.exchange_id, exchange.testnet
         self.focus_symbols = list(focus_symbols) if focus_symbols else []
+        self.event_bus = event_bus if event_bus is not None else get_event_bus()
         self.watched, self.pending = set(), {}
         self.last_ws_ms = 0
         self.ws = None
@@ -158,6 +168,27 @@ class LivePriceService:
         previous = self.pending.get(quote['contract'])
         if previous is None or quote['event_ms'] > previous['event_ms']:
             self.pending[quote['contract']] = quote
+            if self.event_bus:
+                contract = quote['contract']
+                base_sym = f"{contract[:-4]}/USDT" if contract.endswith("USDT") else contract
+                evt = Event(
+                    type="price.tick",
+                    payload={
+                        "exchange": self.exchange,
+                        "contract": contract,
+                        "symbol": base_sym,
+                        "price": quote["price"],
+                        "event_ms": quote["event_ms"],
+                        "received_ms": quote["received_ms"],
+                        "source": quote["source"],
+                    },
+                    source=f"live_prices:{self.exchange}",
+                    timestamp_ms=quote["received_ms"],
+                )
+                try:
+                    asyncio.create_task(self.event_bus.publish(evt, inline=False))
+                except RuntimeError:
+                    pass
 
     async def _wait(self, stop, seconds):
         try:
@@ -200,6 +231,16 @@ class LivePriceService:
                 self.mode = 'reconnecting'
                 self.reconnects += 1
                 log.warning('Price stream reconnect: {}', type(exc).__name__)
+                if self.event_bus:
+                    evt = Event(
+                        type="price.reconnect",
+                        payload={"exchange": self.exchange, "reconnects": self.reconnects, "mode": self.mode},
+                        source=f"live_prices:{self.exchange}",
+                    )
+                    try:
+                        asyncio.create_task(self.event_bus.publish(evt, inline=False))
+                    except RuntimeError:
+                        pass
             finally:
                 self.ws = None
             delay = 1 if time.monotonic()-connected > 30 else min(30, delay*2)
