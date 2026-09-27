@@ -176,3 +176,33 @@ class LivePriceAsyncTests(unittest.IsolatedAsyncioTestCase):
             await service.run(asyncio.Event())
             collector.fetch_live_mark_prices.assert_not_called()
             self.assertEqual(price_snapshot(store)[1][0]['mode'],'unsupported_market')
+
+    async def test_live_price_service_publishes_event_to_bus(self):
+        import time
+        from core.event_bus import EventBus
+        bus = EventBus()
+        events_received = []
+        bus.subscribe("price.tick", lambda e: events_received.append(e))
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = LearningStore(folder + "/prices.db")
+            service = LivePriceService(
+                store,
+                SimpleNamespace(),
+                exchange=SimpleNamespace(exchange_id="binance", testnet=False),
+                event_bus=bus,
+            )
+            service.watched = {"BTCUSDT"}
+            now = int(time.time() * 1000)
+            service.accept(
+                {"e": "markPriceUpdate", "s": "BTCUSDT", "E": now, "p": "68500.5", "st": 1},
+                "mark_ws",
+            )
+            await asyncio.sleep(0.02)
+
+            self.assertEqual(len(events_received), 1)
+            evt = events_received[0]
+            self.assertEqual(evt.type, "price.tick")
+            self.assertEqual(evt.payload["contract"], "BTCUSDT")
+            self.assertEqual(evt.payload["symbol"], "BTC/USDT")
+            self.assertEqual(evt.payload["price"], 68500.5)

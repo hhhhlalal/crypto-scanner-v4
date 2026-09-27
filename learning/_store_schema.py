@@ -242,6 +242,16 @@ def initialize_schema(store: Any) -> None:
         FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
     );
 
+    CREATE TABLE IF NOT EXISTS system_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL,
+        source TEXT NOT NULL,
+        correlation_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        timestamp_ms INTEGER NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS paper_intrabar_alerts (
         alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
         paper_trade_id TEXT NOT NULL,
@@ -502,6 +512,12 @@ def initialize_schema(store: Any) -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_paper_fill_audit_pending
             ON paper_trades(fill_audit_status, fill_time_ms)
+            """
+        )
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_system_events_type_ts
+            ON system_events(event_type, timestamp_ms)
             """
         )
         # Alpha.10: backfill nhỏ, tăng dần; index tạo sau migration để
