@@ -5,7 +5,7 @@ Structured schemas and domain models for AI decision-making, context, and safety
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Literal
 
 try:
     from pydantic import BaseModel, Field
@@ -41,8 +41,6 @@ class TradeAction(str, Enum):
 class DCAStrategy(str, Enum):
     """DCA execution strategy."""
     NONE = "NONE"
-    BOUNDED_PULLBACK = "BOUNDED_PULLBACK"
-    TREND_PYRAMID = "TREND_PYRAMID"
 
 
 class TradeDecisionSchema(BaseModel):
@@ -83,15 +81,15 @@ class TradeDecisionSchema(BaseModel):
         le=5.0,
         description="Position risk size as percentage of equity (default 1.0%)"
     )
-    dca_strategy: str = Field(
+    dca_strategy: Literal['NONE'] = Field(
         "NONE",
-        description="DCA strategy: NONE, BOUNDED_PULLBACK, or TREND_PYRAMID"
+        description="Legacy field; scale-ins are disabled"
     )
     max_dca_steps: int = Field(
         0,
         ge=0,
-        le=2,
-        description="Maximum DCA scale-ins allowed (0 to 2)"
+        le=0,
+        description="Legacy field; always zero"
     )
     key_risks: List[str] = Field(
         default_factory=list,

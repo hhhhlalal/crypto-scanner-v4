@@ -169,7 +169,8 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_api_live_prices(self):
-        from live_prices import PriceStore
+        from live_prices import PriceStore, now_ms
+        stamp = now_ms()
         prices = PriceStore(self.agent.store)
         prices.write(
             "binance",
@@ -177,15 +178,15 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
                 {
                     "contract": "BTCUSDT",
                     "price": 68500.5,
-                    "event_ms": 1700000000000,
-                    "received_ms": 1700000000100,
+                    "event_ms": stamp,
+                    "received_ms": stamp,
                     "source": "mark_ws",
                 },
                 {
                     "contract": "PAXGUSDT",
                     "price": 2680.0,
-                    "event_ms": 1700000000000,
-                    "received_ms": 1700000000100,
+                    "event_ms": stamp,
+                    "received_ms": stamp,
                     "source": "mark_ws",
                 },
             ],
@@ -249,4 +250,3 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp_ml.status, 200)
         finally:
             lock.release()
-

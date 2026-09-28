@@ -13,6 +13,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence
 
 from config import DATA_QUALITY
+from config.execution import EXECUTION
 from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import effective_slippage_bps
@@ -222,6 +223,12 @@ def write_evaluation(
     )
 
     with tracker.store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT execution_model, strategy_type, fill_time_ms FROM paper_trades WHERE paper_trade_id=?", (trade_id,)).fetchone()
+        if current and current["execution_model"] == "bid-ask-single-entry-v1":
+            return False
+        if current and current["fill_time_ms"] is None and not EXECUTION.allows_entry(current["strategy_type"]):
+            return False
         if status == DATA_REPAIR_STATUS:
             expected_ms = result.get("data_gap_expected_ms")
             conn.execute(
@@ -445,6 +452,10 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
     transitions: List[Dict[str, Any]] = []
     now = int(now_ms if now_ms is not None else _now_ms())
     for trade in trades:
+        if trade["execution_model"] == "bid-ask-single-entry-v1":
+            continue
+        if trade["fill_time_ms"] is None and not EXECUTION.allows_entry(trade["strategy_type"]):
+            continue
         bars = load_future_bars(tracker, trade, now)
         interval_ms = timeframe_to_milliseconds(str(trade["timeframe"]))
         policy = tracker._policy_for_trade(trade)

@@ -362,12 +362,15 @@ def register_scalp_setups(
     if not bool(tracker.config.enabled):
         return {"disabled": 1, "registered": 0, "new_setups": []}
 
-    strategy_ver = str(strategy_version or getattr(tracker.config, "strategy_version", "v4-scalp"))
+    strategy_ver = str(strategy_version or "scalp-single-entry-v1")
     now = int(now_ms if now_ms is not None else _now_ms())
     active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     ta_map = ta_by_symbol or {}
 
     for sig in scalp_signals:
+        if not getattr(sig, "ripple_confirmed", False):
+            counters["invalid"] += 1
+            continue
         plan = getattr(sig, "trade_plan", None)
         symbol = str(getattr(sig, "symbol", "")).upper()
         ta_result = ta_map.get(symbol)
@@ -392,6 +395,7 @@ def register_scalp_setups(
 
         trade_id = f"scalp_{exchange}_{symbol.replace('/', '_')}_{signal_time_ms}_{side}"
         with tracker.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
             ).fetchone()
@@ -444,7 +448,7 @@ def register_scalp_setups(
                 "status": "WAIT_ENTRY",
                 "active_stop": stop,
                 "strategy_type": "SCALP",
-                "dca_count": 0,
+                "execution_model": "bid-ask-single-entry-v1",
                 "created_at_ms": now,
                 "updated_at_ms": now,
             }

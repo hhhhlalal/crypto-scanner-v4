@@ -569,7 +569,7 @@ async function loadFocusSymbols() {
 }
 
 /* ==========================================================================
-   AUTO SCALP & DCA CLIENT FUNCTIONS
+   AUTO SCALP CLIENT FUNCTIONS
    ========================================================================== */
 
 async function toggleAutoScalp() {
@@ -685,7 +685,6 @@ function renderScalpSetups(results) {
     const rr2 = plan.risk_reward_2 || 0;
     const fvg = r.fvg_zone;
     const vwapDev = r.vwap_deviation != null ? r.vwap_deviation.toFixed(2) : "0.00";
-    const dcaEligible = r.dca_eligible;
     const confFactors = (r.confluence_factors || []).map(f => `<span class="badge" style="background:rgba(255,255,255,0.06); color:var(--text-muted); font-size:10px;">${f}</span>`).join(" ");
 
     const slDist = entry ? (Math.abs(entry - sl) / entry * 100).toFixed(2) : "0.00";
@@ -707,7 +706,7 @@ function renderScalpSetups(results) {
         <div style="margin: 8px 0; display:flex; gap:6px; flex-wrap:wrap;">
           ${fvg ? `<span class="badge-fvg">📦 FVG: ${fvg.bottom} - ${fvg.top}</span>` : ""}
           <span class="badge-vwap">📈 VWAP Dev: ${vwapDev}σ</span>
-          <span class="badge-dca ${dcaEligible ? "step-active" : ""}">🛡️ DCA: ${dcaEligible ? "SẴN SÀNG" : "GIỮ NGUYÊN"}</span>
+
         </div>
 
         <div style="margin-bottom:8px; display:flex; gap:4px; flex-wrap:wrap;">
@@ -743,7 +742,7 @@ function renderScalpPositions(positions) {
   if (!tbody) return;
 
   if (!positions || positions.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-box">Chưa có vị thế Scalp nào đang mở.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-box">Chưa có vị thế Scalp nào đang mở.</td></tr>`;
     return;
   }
 
@@ -753,15 +752,14 @@ function renderScalpPositions(positions) {
     const pnlPct = p.pnl_pct || 0;
     const pnlClass = pnlVal >= 0 ? "val-green" : "val-red";
     const pnlSign = pnlVal >= 0 ? "+" : "";
-    const avgEntry = p.dca_avg_entry_price || p.entry_price;
-    const dcaCount = p.dca_count || 0;
+    const avgEntry = p.entry_price;
 
     return `
       <tr>
         <td style="font-weight:700;">${p.symbol}</td>
         <td><span class="badge" style="font-size:10px; background:rgba(0,242,254,0.15); color:var(--accent-cyan);">SCALP M5</span></td>
         <td><span class="badge ${isLong ? "badge-long" : "badge-short"}">${isLong ? "🟢 LONG" : "🔴 SHORT"}</span></td>
-        <td><span class="badge-dca ${dcaCount > 0 ? "step-active" : ""}">BẬC ${dcaCount}/2</span></td>
+
         <td style="font-family:var(--font-mono);">${avgEntry.toLocaleString()}</td>
         <td style="font-family:var(--font-mono); font-weight:600;">${(p.mark_price || avgEntry).toLocaleString()}</td>
         <td class="${pnlClass}" style="font-family:var(--font-mono); font-weight:700;">${pnlSign}${pnlPct.toFixed(2)}%</td>
@@ -784,4 +782,3 @@ document.addEventListener("DOMContentLoaded", () => {
   // Polling trạng thái auto scalp mỗi 3 giây
   setInterval(loadScalpStatus, 3000);
 });
-

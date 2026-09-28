@@ -221,23 +221,23 @@ class StopLossSanityRule(SafetyRule):
 
 
 class MaxDCAStepsRule(SafetyRule):
-    """Enforces maximum DCA scale-ins cannot exceed 2 steps."""
+    """Retired DCA fields are normalized to disabled for legacy callers."""
 
-    def __init__(self, max_steps: int = 2):
-        self.max_steps = max_steps
+    def __init__(self, max_steps: int = 0):
+        self.max_steps = 0
 
     @property
     def name(self) -> str:
         return "MaxDCASteps"
 
     def evaluate(self, decision: TradeDecision, context: TradeContext) -> SafetyCheckResult:
-        if decision.max_dca_steps > self.max_steps:
+        if decision.max_dca_steps != 0 or decision.dca_strategy != "NONE":
             return SafetyCheckResult(
                 violated=True,
                 rule_name=self.name,
                 reason=f"DCA steps ({decision.max_dca_steps}) exceeds max allowed ({self.max_steps}). Clamped.",
                 action="MODIFY",
-                adjusted_fields={"max_dca_steps": self.max_steps},
+                adjusted_fields={"max_dca_steps": 0, "dca_strategy": "NONE"},
             )
         return SafetyCheckResult(violated=False, rule_name=self.name, reason="DCA steps within limit")
 
@@ -259,7 +259,7 @@ class SafetyValidator:
                 MinConfidenceRule(min_confidence=0.60),
                 MaxRiskPerTradeRule(max_risk_pct=1.0, extreme_risk_threshold=3.0),
                 StopLossSanityRule(),
-                MaxDCAStepsRule(max_steps=2),
+                MaxDCAStepsRule(max_steps=0),
             ]
 
     def validate(self, decision: TradeDecision, context: TradeContext) -> TradeDecision:

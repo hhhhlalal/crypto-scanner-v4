@@ -237,8 +237,11 @@ class WaveTrackerAgent:
     async def scan_scalp(
         self, symbols: List[str], *, execute: bool = False
     ) -> Tuple[List[Any], List[Dict[str, Any]]]:
-        """Bắt sóng ngắn để đánh Scalp (Triple Screen, FVG, Micro-VWAP, DCA Zone)."""
-        symbols = list(dict.fromkeys(normalize_symbol(s) for s in symbols))
+        """Bắt sóng ngắn để đánh Scalp (Triple Screen, FVG, Micro-VWAP)."""
+        from config.execution import EXECUTION
+        if EXECUTION.trading_mode == "SWING_ONLY":
+            return [], []
+        symbols = list(dict.fromkeys(normalize_symbol(s) for s in symbols))[:EXECUTION.max_scalp_symbols]
         if not 1 <= len(symbols) <= 50:
             raise ValueError("Provide between 1 and 50 symbols")
 
@@ -269,7 +272,6 @@ class WaveTrackerAgent:
                 "fvg_zone": sig.fvg_zone,
                 "vwap_deviation": sig.vwap_deviation,
                 "confluence": sig.confluence_factors,
-                "dca_eligible": sig.dca_eligible,
                 "note": sig.note,
                 "plan": None,
                 "sizing": None,
@@ -285,7 +287,6 @@ class WaveTrackerAgent:
                     "take_profit_2": plan.take_profit_2,
                     "risk_reward": plan.risk_reward,
                     "basis": plan.basis,
-                    "dca_zone": plan.dca_zone,
                 }
                 data["sizing"] = self.calculate_position_sizing(
                     plan.entry, plan.stop_loss, snapshot=snapshot
@@ -297,7 +298,7 @@ class WaveTrackerAgent:
     def print_scalp_analysis(self, scalp_results: List[Dict[str, Any]]) -> None:
         """In báo cáo phân tích sóng ngắn Scalping chi tiết."""
         print("\n" + "=" * 95)
-        print(f"⚡ BÁO CÁO BẮT SÓNG NGẮN SCALP & DCA (VỐN KIỂM THỬ: {self.capital:g} USDT)")
+        print(f"⚡ BÁO CÁO BẮT SÓNG NGẮN SCALP (VỐN KIỂM THỬ: {self.capital:g} USDT)")
         print("=" * 95)
 
         if not scalp_results:
@@ -320,21 +321,15 @@ class WaveTrackerAgent:
                 print(f"      🛑 Cắt Lỗ (SL): {plan['stop_loss']:g} | TP1: {plan['take_profit_1']:g} (R:R = 1:{plan['risk_reward']:.2f})")
                 if plan.get("take_profit_2"):
                     print(f"      🎯 Chốt Lời 2 (TP2): {plan['take_profit_2']:g}")
-                if plan.get("dca_zone"):
-                    print(f"      🛡️ Vùng DCA an toàn nếu pullback: [{plan['dca_zone'][0]:g} — {plan['dca_zone'][1]:g}]")
         print("\n" + "=" * 95)
 
     async def run_auto_scalp_cycle(
         self, symbols: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Thực hiện một chu kỳ tự động hóa Scalp: quét sóng ngắn -> khớp live ticks -> tự động DCA -> kiểm tra TP/SL."""
+        """Thực hiện một chu kỳ tự động hóa Scalp: quét sóng ngắn -> khớp live ticks -> kiểm tra TP/SL."""
         syms = symbols or self.get_focus_symbols()
         scalp_signals, scalp_results = await self.scan_scalp(syms, execute=True)
-        from live_prices import get_latest_live_prices
-        live_quotes = await asyncio.to_thread(get_latest_live_prices, self.store, "binance")
-        live_update = {}
-        if live_quotes:
-            live_update = await asyncio.to_thread(self.tracker.update_with_live_prices, live_quotes)
+        live_update = {"mode": "independent_book_stream"}
         return {
             "status": "success",
             "timestamp": int(time.time() * 1000),
@@ -551,8 +546,8 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
         print("5. Nhận xét & Phân tích lỗi các lệnh đã đóng (Error Analysis)")
         print("6. Kích hoạt Học tập & Cải thiện mô hình (Feedback Learning)")
         print("7. Chạy TOÀN TRÌNH TỰ ĐỘNG (Quét -> Vào lệnh -> Báo cáo -> Phân tích -> Học tập)")
-        print("8. ⚡ Bắt sóng ngắn SCALP chuyên gia & DCA (Triple Screen / FVG / Micro-VWAP)")
-        print("9. 🤖 Chạy 1 chu kỳ AUTO-SCALP (Quét sóng ngắn -> Khớp live tick -> Tự động DCA)")
+        print("8. ⚡ Bắt sóng ngắn SCALP chuyên gia (Triple Screen / FVG / Micro-VWAP)")
+        print("9. 🤖 Chạy 1 chu kỳ AUTO-SCALP (Quét sóng ngắn -> Khớp live tick)")
         print("0. Thoát")
         print("#" * 80)
 
@@ -615,7 +610,7 @@ async def main() -> None:
     parser.add_argument("--capital", type=float, default=None, help="Số vốn cố định USDT để làm dữ liệu phân tích và test")
     parser.add_argument("--scan", action="store_true", help="Chỉ quét sóng và hiển thị điểm vào lệnh, SL, TP")
     parser.add_argument("--scalp", action="store_true", help="Bắt sóng ngắn Scalping chuyên gia (Triple Screen, FVG, Micro-VWAP)")
-    parser.add_argument("--auto-scalp", action="store_true", help="Tự động hóa hoàn toàn Scalping: quét sóng ngắn, khớp live tick, tự động DCA")
+    parser.add_argument("--auto-scalp", action="store_true", help="Tự động hóa hoàn toàn Scalping: quét sóng ngắn, khớp live tick")
     parser.add_argument("--auto-trade", action="store_true", help="Quét và tự động kiểm tra vào lệnh paper")
     parser.add_argument("--report-pnl", action="store_true", help="In báo cáo PnL và danh sách vị thế")
     parser.add_argument("--analyze-errors", action="store_true", help="Nhận xét và phân tích lỗi các lệnh đã đóng")

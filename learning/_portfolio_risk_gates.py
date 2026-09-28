@@ -171,15 +171,7 @@ def circuit_breaker_gate(
             (new_state, int(event_time_ms), portfolio.account_id),
         )
 
-    status = (
-        "PASSED"
-        if allowed and not reasons
-        else (
-            "LIMITED_RETRY"
-            if new_state == "LIMITED_RETRY"
-            else "BLOCKED_" + "+".join(reasons)
-        )
-    )
+    status = "LIMITED_RETRY" if new_state == "LIMITED_RETRY" else ("PASSED" if allowed else "BLOCKED_" + "+".join(reasons))
     return {
         **base,
         "allowed": allowed,

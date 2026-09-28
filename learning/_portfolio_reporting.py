@@ -34,6 +34,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
     settlements: List[Dict[str, Any]] = []
     ignored = 0
     with portfolio.store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         account = get_account(portfolio, conn)
         if account is None:
             return {"enabled": False, "error": "paper_account_missing"}
@@ -279,6 +280,8 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
                 "notional_usdt": float(row["notional_usdt"]),
                 "risk_budget_usdt": float(row["risk_budget_usdt"]),
                 "actual_risk_usdt": float(row["actual_risk_usdt"]),
+                "total_risk_at_stop_usdt": float(row["total_risk_at_stop_usdt"] or row["actual_risk_usdt"]),
+                "estimated_costs_usdt": float(row["estimated_costs_usdt"] or 0),
                 "portfolio_risk_status": str(
                     row["portfolio_risk_status"] or "UNKNOWN"
                 ),
@@ -297,14 +300,14 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
     realized_pnl = balance - initial
     total_pnl = equity - initial
     reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
-    open_risk = sum(float(item["actual_risk_usdt"]) for item in open_positions)
+    open_risk = sum(float(item["total_risk_at_stop_usdt"]) for item in open_positions)
     long_open_risk = sum(
-        float(item["actual_risk_usdt"])
+        float(item["total_risk_at_stop_usdt"])
         for item in open_positions
         if item["side"] == "LONG"
     )
     short_open_risk = sum(
-        float(item["actual_risk_usdt"])
+        float(item["total_risk_at_stop_usdt"])
         for item in open_positions
         if item["side"] == "SHORT"
     )

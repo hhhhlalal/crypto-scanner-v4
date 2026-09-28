@@ -782,7 +782,7 @@ body {
 }
 
 /* ==========================================================================
-   AUTO SCALP & DCA STYLING
+   AUTO SCALP STYLING
    ========================================================================== */
 .auto-scalp-strip {
   background: linear-gradient(135deg, rgba(13, 21, 39, 0.95), rgba(26, 16, 50, 0.85));
@@ -986,23 +986,9 @@ input:checked + .slider:before {
   color: var(--text-muted);
 }
 
-.badge-dca {
-  display: inline-block;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 12px;
-  background: rgba(139, 92, 246, 0.2);
-  color: #c084fc;
-  border: 1px solid rgba(139, 92, 246, 0.4);
-}
 
-.badge-dca.step-active {
-  background: rgba(16, 185, 129, 0.25);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.5);
-}
+
+
 
 .badge-fvg {
   display: inline-block;
@@ -1025,4 +1011,3 @@ input:checked + .slider:before {
   color: #38bdf8;
   border: 1px solid rgba(0, 242, 254, 0.35);
 }
-

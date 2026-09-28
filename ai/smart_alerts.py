@@ -36,7 +36,6 @@ TOPIC_PRIORITY_MAP: Dict[str, AlertPriority] = {
     "ai.regime_shift": AlertPriority.HIGH,
     "trade.tp_hit": AlertPriority.MEDIUM,
     "trade.be_hit": AlertPriority.MEDIUM,
-    "trade.dca_triggered": AlertPriority.MEDIUM,
     "signal.scalp_entry": AlertPriority.MEDIUM,
     "signal.detected": AlertPriority.LOW,
     "price.tick": AlertPriority.LOW,

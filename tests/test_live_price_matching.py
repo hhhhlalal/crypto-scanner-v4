@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest.mock import patch
+from dataclasses import replace
 from types import SimpleNamespace
 
 from agent_wave_tracker import WaveTrackerAgent, normalize_symbol, parse_symbols_input
@@ -24,10 +26,13 @@ from live_prices import PriceStore, contract_id
 
 class LivePriceMatchingTests(unittest.TestCase):
     def setUp(self):
+        clock = patch('learning._setup_registration._now_ms', return_value=1700000000000)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = f"{self.tmp.name}/test_live.db"
         self.store = LearningStore(self.db_path)
-        self.tracker = PaperTradeTracker(self.store, PAPER_TRACKER)
+        self.tracker = PaperTradeTracker(self.store, PAPER_TRACKER, replace(TRADE_LIFECYCLE, require_retest_confirmation=False))
         self.tracker.portfolio.initialize()
         self.agent = WaveTrackerAgent(capital=100.0, database_path=self.db_path)
 
@@ -113,7 +118,7 @@ class LivePriceMatchingTests(unittest.TestCase):
         # 2. Live tick tới vùng entry: 68050.0 (nằm trong [67900, 68100])
         live_tick_entry = {
             "BTC/USDT": {
-                "price": 68050.0,
+                "price": 68050.0, "bid": 68050.0, "ask": 68050.0,
                 "event_ms": now_ms + 5000,
                 "source": "mark_ws",
             }
@@ -138,7 +143,7 @@ class LivePriceMatchingTests(unittest.TestCase):
         # 3. Live tick chạm Take Profit 1: 69100.0 (>= 69000.0) -> Chốt lời từng phần (PARTIAL_TP)
         live_tick_tp1 = {
             "BTC/USDT": {
-                "price": 69100.0,
+                "price": 69100.0, "bid": 69100.0, "ask": 69100.0,
                 "event_ms": now_ms + 60000,
                 "source": "mark_ws",
             }
@@ -155,7 +160,7 @@ class LivePriceMatchingTests(unittest.TestCase):
         # 4. Live tick chạm Take Profit 2: 70100.0 (>= 70000.0) -> Chốt lời toàn bộ (TP1)
         live_tick_tp2 = {
             "BTC/USDT": {
-                "price": 70100.0,
+                "price": 70100.0, "bid": 70100.0, "ask": 70100.0,
                 "event_ms": now_ms + 120000,
                 "source": "mark_ws",
             }
@@ -221,12 +226,12 @@ class LivePriceMatchingTests(unittest.TestCase):
 
         # 1. Khớp entry tại 3000.0
         self.tracker.update_with_live_prices(
-            {"ETH/USDT": {"price": 3000.0, "event_ms": now_ms + 1000, "source": "mark_ws"}},
+            {"ETH/USDT": {"price": 3000.0, "bid": 3000.0, "ask": 3000.0, "event_ms": now_ms + 1000, "source": "mark_ws"}},
             now_ms=now_ms + 1000,
         )
         # 2. Giá sập thủng SL: 2890.0 (<= 2900.0)
         res_sl = self.tracker.update_with_live_prices(
-            {"ETH/USDT": {"price": 2890.0, "event_ms": now_ms + 50000, "source": "mark_ws"}},
+            {"ETH/USDT": {"price": 2890.0, "bid": 2890.0, "ask": 2890.0, "event_ms": now_ms + 50000, "source": "mark_ws"}},
             now_ms=now_ms + 50000,
         )
         self.assertEqual(res_sl["exited"], 1)
@@ -238,7 +243,7 @@ class LivePriceMatchingTests(unittest.TestCase):
             self.assertEqual(trade["exit_price"], 2890.0)
             self.assertLess(trade["net_r"], 0.0)
 
-    def test_feedback_engine_learning_from_live_trades(self):
+    def test_tick_execution_is_excluded_from_candle_feedback(self):
         engine = FeedbackEngine(self.store)
         now_ms = 1700000000000
         score = SimpleNamespace(
@@ -293,17 +298,17 @@ class LivePriceMatchingTests(unittest.TestCase):
         )
         # Match entry with live price
         self.tracker.update_with_live_prices(
-            {"BTC/USDT": {"price": 68000.0, "event_ms": now_ms + 1000, "source": "mark_ws"}},
+            {"BTC/USDT": {"price": 68000.0, "bid": 68000.0, "ask": 68000.0, "event_ms": now_ms + 1000, "source": "mark_ws"}},
             now_ms=now_ms + 1000,
         )
         # Match TP1 (partial TP) with live price: 69500
         self.tracker.update_with_live_prices(
-            {"BTC/USDT": {"price": 69500.0, "event_ms": now_ms + 60000, "source": "mark_ws"}},
+            {"BTC/USDT": {"price": 69500.0, "bid": 69500.0, "ask": 69500.0, "event_ms": now_ms + 60000, "source": "mark_ws"}},
             now_ms=now_ms + 60000,
         )
         # Match TP2 (full exit) with live price: 70500
         self.tracker.update_with_live_prices(
-            {"BTC/USDT": {"price": 70500.0, "event_ms": now_ms + 120000, "source": "mark_ws"}},
+            {"BTC/USDT": {"price": 70500.0, "bid": 70500.0, "ask": 70500.0, "event_ms": now_ms + 120000, "source": "mark_ws"}},
             now_ms=now_ms + 120000,
         )
         # Verify paper trade is settled with TP1
@@ -315,10 +320,9 @@ class LivePriceMatchingTests(unittest.TestCase):
         # Resolve outcomes in feedback engine (after interval)
         resolve_time_ms = now_ms + 120000 + 15 * 60 * 1000 + 1000
         report = engine.resolve(now_ms=resolve_time_ms)
-        self.assertGreaterEqual(report.get("inspected", 0), 1)
-        self.assertEqual(report.get("complete", 0), 1)
+        self.assertEqual(report.get("inspected", 0), 0)
+        self.assertEqual(report.get("complete", 0), 0)
 
 
 if __name__ == "__main__":
     unittest.main()
-

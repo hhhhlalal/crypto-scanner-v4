@@ -18,9 +18,7 @@ MANDATORY RULES:
 3. Logical Pricing Geometry:
    - For LONG: Stop Loss MUST be strictly below entry price. Take Profit 1 must be strictly above entry price.
    - For SHORT: Stop Loss MUST be strictly above entry price. Take Profit 1 must be strictly below entry price.
-4. DCA Strategy:
-   - If market is strongly trending or high volatility, choose "NONE" or max 1 step.
-   - For mean-reversion setups, "BOUNDED_PULLBACK" may be used with max 2 steps.
+4. One entry per position. Never average down, chase price, or propose scale-ins.
 5. You MUST return ONLY valid JSON matching the required schema without conversational fluff.
 """
 
@@ -44,8 +42,8 @@ def build_trade_analysis_prompt(context: TradeContext) -> str:
   "take_profit_1": float (primary R:R target),
   "take_profit_2": float (extended runner target),
   "position_size_pct": float (strictly <= 1.0),
-  "dca_strategy": "NONE" | "BOUNDED_PULLBACK" | "TREND_PYRAMID",
-  "max_dca_steps": 0 | 1 | 2,
+  "dca_strategy": "NONE",
+  "max_dca_steps": 0,
   "key_risks": ["Risk 1", "Risk 2"]
 }}
 

@@ -1,0 +1,5 @@
+{"kind":"setup","symbol":"BTC/USDT","received_ms":1900000000000,"confirmed":true,"plan":{"side":"LONG","entry":100,"entry_low":99.9,"entry_high":100.1,"stop_loss":99,"take_profit":101.5,"take_profit_2":103,"risk_reward":1.5,"basis":"synthetic-replay"}}
+{"kind":"quote","symbol":"BTC/USDT","event_ms":1900000000001,"received_ms":1900000000001,"update_id":1,"bid":100,"ask":100.01}
+{"kind":"quote","symbol":"BTC/USDT","event_ms":1900000000002,"received_ms":1900000000002,"update_id":2,"bid":101.6,"ask":101.61}
+{"kind":"quote","symbol":"BTC/USDT","event_ms":1900000000003,"received_ms":1900000000003,"update_id":3,"bid":101.7,"ask":101.71}
+{"kind":"quote","symbol":"BTC/USDT","event_ms":1900000000004,"received_ms":1900000000004,"update_id":4,"bid":103.1,"ask":103.11}

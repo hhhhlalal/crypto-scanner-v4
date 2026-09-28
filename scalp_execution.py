@@ -1,0 +1,138 @@
+"""Ordered bid/ask paper matching independent of scans, ML and display writes.
+
+Uses Binance's public bookTicker route. Quotes are complete top-of-book
+snapshots, not diff-depth updates; update IDs need not be contiguous.
+"""
+import asyncio
+from collections import deque
+import json
+import time
+
+import aiohttp
+
+from config.execution import EXECUTION
+from learning.execution_quotes import executable_quote
+from live_prices import LivePriceService, now_ms
+from utils.logger import get_logger
+
+log = get_logger("scalp_execution")
+
+
+def percentiles(values):
+    values = sorted(values)
+    if not values:
+        return {"count": 0, "p50": None, "p95": None, "p99": None}
+    return {"count": len(values), **{f"p{p}": round(values[min(len(values)-1, int((len(values)-1)*p/100))], 3) for p in (50, 95, 99)}}
+
+
+class ScalpExecutionService(LivePriceService):
+    stream_url = "wss://fstream.binance.com/public/stream"
+    stream_suffix = "@bookTicker"
+
+    def __init__(self, *args, tracker, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.tracker = tracker
+        self.queue = asyncio.Queue(maxsize=EXECUTION.queue_capacity)
+        self.latest = {}
+        self.timings = {key: deque(maxlen=2048) for key in ("receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms")}
+        self.processed = self.rejected = self.backpressure = 0
+        self.last_error = None
+
+    async def accept(self, payload, source=None):
+        row = payload.get("data", payload) if isinstance(payload, dict) else {}
+        if not isinstance(row, dict) or row.get("e") != "bookTicker" or row.get("s") not in self.watched:
+            return
+        received = now_ms()
+        quote = executable_quote({"bid": row.get("b"), "ask": row.get("a"),
+                                  "event_ms": row.get("E"), "update_id": row.get("u"),
+                                  "received_ms": received, "contract": row.get("s"),
+                                  "bid_qty": row.get("B"), "ask_qty": row.get("A"),
+                                  "source": "book_ws", "exchange": self.exchange}, received)
+        if quote is None:
+            self.rejected += 1
+            return
+        key = quote["contract"]
+        previous = self.latest.get(key)
+        if previous and (quote["event_ms"] < previous["event_ms"] or
+                         quote["update_id"] <= previous["update_id"]):
+            self.rejected += 1
+            return
+        self.latest[key] = quote
+        self.last_ws_ms = received
+        if self.queue.full():
+            self.backpressure += 1
+        # Await capacity instead of coalescing prices and losing TP/SL touches.
+        await self.queue.put((quote, time.perf_counter()))
+
+    def _match_batch(self, batch):
+        samples = []
+        for quote, enqueued in batch:
+            start = time.perf_counter()
+            result = self.tracker.update_with_live_prices({quote["contract"]: quote})
+            samples.append((quote["received_ms"] - quote["event_ms"],
+                            (start-enqueued)*1000, (time.perf_counter()-start)*1000,
+                            now_ms()-quote["event_ms"], result["rejected_quotes"]))
+        return samples
+
+    async def consume(self, stop):
+        while not stop.is_set() or not self.queue.empty():
+            try:
+                first = await asyncio.wait_for(self.queue.get(), timeout=0.25)
+            except asyncio.TimeoutError:
+                continue
+            batch = [first]
+            while len(batch) < EXECUTION.batch_size and not self.queue.empty():
+                batch.append(self.queue.get_nowait())
+            try:
+                for age, queued, matching, total, rejected in await asyncio.to_thread(self._match_batch, batch):
+                    for key, value in zip(self.timings, (age, queued, matching, total)):
+                        self.timings[key].append(value)
+                    self.processed += 1
+                    self.rejected += rejected
+                self.last_error = None
+            except Exception as exc:
+                self.last_error = type(exc).__name__
+                log.exception("Paper execution batch failed")
+                # Entry must stop on a processing failure. Persisted trade state
+                # is idempotent; the next restart/replay can reconcile it.
+                stop.set()
+                raise
+            finally:
+                for _ in batch:
+                    self.queue.task_done()
+
+    def metrics(self):
+        return {"source": "book_ws", "processed": self.processed, "rejected": self.rejected,
+                "queue_size": self.queue.qsize(), "backpressure": self.backpressure,
+                "last_error": self.last_error, "last_quote_ms": self.last_ws_ms,
+                "timings": {key: percentiles(values) for key, values in self.timings.items()}}
+
+    def _save_metrics(self, metrics):
+        with self.tracker.store._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)",
+                         ("scalp_execution_metrics", json.dumps(metrics), now_ms()))
+
+    async def run(self, stop):
+        if not self.config.enabled or self.exchange not in ("binance", "binanceusdm") or self.testnet:
+            return
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            consumer = asyncio.create_task(self.consume(stop))
+            stream = asyncio.create_task(self._stream(stop, session))
+            try:
+                while not stop.is_set():
+                    self.watched = await asyncio.to_thread(self.prices.watchlist, self.exchange, self.config.max_symbols, self.focus_symbols)
+                    if consumer.done():
+                        await consumer
+                    if stream.done():
+                        await stream
+                    await asyncio.to_thread(self._save_metrics, self.metrics())
+                    await self._wait(stop, 1)
+            finally:
+                stop.set()
+                stream.cancel()
+                await asyncio.gather(stream, return_exceptions=True)
+                try:
+                    await asyncio.wait_for(asyncio.shield(consumer), timeout=5)
+                except asyncio.TimeoutError:
+                    consumer.cancel()
+                await asyncio.gather(consumer, return_exceptions=True)

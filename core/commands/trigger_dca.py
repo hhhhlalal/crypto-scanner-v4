@@ -1,7 +1,7 @@
 """
 core/commands/trigger_dca.py
 ============================
-CQRS Command and Handler for triggering DCA Scale-in steps on active positions.
+Compatibility tombstone for retired DCA commands. Always rejects without mutation.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ class TriggerDCACommand:
 
 
 class TriggerDCAHandler:
-    """Executes TriggerDCACommand and publishes trade.dca_triggered event."""
+    """Reject legacy scale-in requests without publishing trading events."""
 
     def __init__(
         self,
@@ -48,27 +48,4 @@ class TriggerDCAHandler:
         self.event_bus = event_bus if event_bus is not None else get_event_bus()
 
     async def handle(self, cmd: TriggerDCACommand) -> Dict[str, Any]:
-        log.info(f"Handling TriggerDCACommand: Trade {cmd.paper_trade_id} ({cmd.symbol}) Step {cmd.step} @ {cmd.current_price}")
-
-        event = Event(
-            type="trade.dca_triggered",
-            payload={
-                "paper_trade_id": cmd.paper_trade_id,
-                "symbol": cmd.symbol,
-                "step": cmd.step,
-                "current_price": cmd.current_price,
-                "added_risk_usd": cmd.added_risk_usd,
-                "reason": cmd.reason,
-                "exchange": cmd.exchange,
-            },
-            source="commands.trigger_dca",
-        )
-        if self.event_bus:
-            await self.event_bus.publish(event, inline=True)
-
-        return {
-            "status": "success",
-            "paper_trade_id": cmd.paper_trade_id,
-            "step": cmd.step,
-            "correlation_id": event.correlation_id,
-        }
+        return {"status": "rejected", "reason": "DCA_REMOVED", "paper_trade_id": cmd.paper_trade_id}

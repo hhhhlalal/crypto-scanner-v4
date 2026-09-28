@@ -231,7 +231,8 @@ def allocate(
         float(getattr(portfolio.config, "max_margin_per_trade_pct", 1.0)) / 100.0
     )
     max_leverage, leverage_source = resolve_max_leverage(portfolio, trade)
-    requested_risk_budget = max(0.0, balance * risk_fraction)
+    risk_fraction = min(0.01, max(0.0, risk_fraction))
+    requested_risk_budget = max(0.0, balance * risk_fraction * float(cb_gate.get("budget_multiplier", 1.0)))
     port_gate = portfolio_risk_gate(
         portfolio,
         conn,
@@ -262,7 +263,15 @@ def allocate(
     free_margin = max(0.0, balance - get_reserved_margin(portfolio, conn))
     margin_budget = min(max(0.0, balance * margin_fraction), free_margin)
     stop_fraction = abs(entry - stop) / entry
-    notional_by_risk = risk_budget / stop_fraction
+    from config import LEARNING
+    from learning.data_quality import timeframe_to_milliseconds
+    costs = getattr(portfolio, "learning_config", LEARNING)
+    horizon_hours = int(trade["tracking_horizon_bars"]) * timeframe_to_milliseconds(trade["timeframe"]) / 3600000
+    cost_fraction = ((1 + stop / entry) * (float(costs.fee_bps_per_side) + float(costs.slippage_bps_per_side))
+                     + max(0, float(costs.funding_bps_per_8h)) * horizon_hours / 8) / 10000
+    if trade["execution_model"] != "bid-ask-single-entry-v1":
+        cost_fraction += max(0.0, float(trade["spread_bps_at_signal"] or 0)) / 10000
+    notional_by_risk = risk_budget / (stop_fraction + cost_fraction)
     notional_by_margin = margin_budget * max_leverage
     requested_notional = min(notional_by_risk, notional_by_margin)
 
@@ -313,6 +322,7 @@ def allocate(
     margin = notional / max_leverage
     quantity = float(decision.base_quantity)
     actual_risk = quantity * abs(entry - stop)
+    estimated_costs = notional * cost_fraction
     now_ms = _now_ms()
     conn.execute(
         """
@@ -368,6 +378,10 @@ def allocate(
                 port_gate, sort_keys=True, separators=(",", ":")
             ),
         ),
+    )
+    conn.execute(
+        "UPDATE paper_portfolio_positions SET estimated_costs_usdt=?, total_risk_at_stop_usdt=? WHERE account_id=? AND paper_trade_id=?",
+        (estimated_costs, actual_risk + estimated_costs, portfolio.account_id, trade_id),
     )
     insert_event(
         portfolio,
