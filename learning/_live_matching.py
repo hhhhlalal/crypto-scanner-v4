@@ -96,13 +96,14 @@ def refresh_live_marks(tracker: Any, universe: Dict[str, Any]) -> Dict[str, int]
 
 def update_with_live_prices(
     tracker: Any, quotes: Dict[str, Dict[str, Any]], *,
-    now_ms: Optional[int] = None, allow_entries: bool = True,
+    now_ms: Optional[int] = None, allow_entries: bool = True, execution_config=None,
 ) -> Dict[str, Any]:
     """Apply fresh executable quotes in order; marks never trigger fills."""
     from config.execution import EXECUTION
     from learning.execution_quotes import executable_quote
     from learning.data_quality import timeframe_to_milliseconds
     from live_prices import contract_id
+    EXECUTION = execution_config or EXECUTION
 
     now = int(now_ms if now_ms is not None else _now_ms())
     result = {"evaluated": 0, "filled": 0, "exited": 0, "rejected_quotes": 0,
@@ -118,6 +119,9 @@ def update_with_live_prices(
             f"SELECT * FROM paper_trades WHERE status IN ({placeholders}) ORDER BY signal_time_ms, paper_trade_id",
             tuple(sorted(ACTIVE_STATUSES)),
         ).fetchall()
+        audit = getattr(tracker, 'execution_audit', None)
+        if audit is not None:
+            allow_entries = audit.before_match(conn, trades, quotes, now, allow_entries)
         for trade in trades:
             sym = _canonical_symbol(trade["symbol"])
             raw = quotes.get(str(trade["symbol"])) or quotes.get(sym) or quotes.get(contract_id(trade["exchange"], sym))
@@ -129,7 +133,7 @@ def update_with_live_prices(
             if raw.get("exchange") and venue(raw["exchange"]) != venue(trade["exchange"]):
                 result["rejected_quotes"] += 1
                 continue
-            quote = executable_quote(raw, now)
+            quote = executable_quote(raw, now, EXECUTION)
             if quote is None:
                 result["rejected_quotes"] += 1
                 continue
@@ -284,4 +288,6 @@ def update_with_live_prices(
     if result["filled"] or result["exited"]:
         result["portfolio"] = tracker.portfolio.sync()
         result["transitions"] = tracker.portfolio.enrich_events(transitions)
+    if audit is not None:
+        audit.after_match(result)
     return result
