@@ -604,6 +604,49 @@ function updateAutoScalpUI(running) {
   }
 }
 
+function marketText(value) {
+  return String(value ?? "—").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+function renderMarketObservations(data) {
+  const rows = data.rows || [];
+  const body = document.getElementById("marketObservationRows");
+  if (body) body.innerHTML = rows.length ? rows.map(row => {
+    const q = row.data_quality || {}, t = row.trend_strength || {}, c = row.crowding || {};
+    const age = q.data_freshness_seconds == null ? "không rõ tuổi" : `${q.data_freshness_seconds}s`;
+    return `<tr><td>${marketText(row.symbol)} / ${marketText(row.timeframe)}</td>` +
+      `<td>${marketText(t.trend_direction)} · ${marketText(row.market_regime_hypothesis)}</td>` +
+      `<td>${marketText(c.crowding_state)} · ${marketText(t.distance_from_ema20_atr)} ATR</td>` +
+      `<td>${q.is_stale ? "CŨ / KHÔNG DÙNG" : "Nến đã đóng"} · ${marketText(age)}<br>Thiếu: ${marketText((q.missing_fields || []).join(", ") || "không")}</td></tr>`;
+  }).join("") : '<tr><td colspan="4">Chưa có quan sát hợp lệ. Hãy quét Scalp.</td></tr>';
+  const summary = document.getElementById("marketObservationSummary");
+  if (summary) summary.textContent = `${rows.length} coin · dữ liệu giá/volume; funding, OI và taker chưa có mốc thời gian nguồn để xác nhận. Chưa lưu lịch sử huấn luyện.`;
+}
+
+function renderExecutionMetrics(metrics) {
+  const recording = metrics.recording || {};
+  const el = document.getElementById("executionRecordingState");
+  const old = !metrics.recorded_at_ms || Date.now() - metrics.recorded_at_ms > 10000;
+  if (el) el.textContent = (old ? "Trạng thái cũ / chưa có heartbeat · " : "") + `Ghi replay: ${recording.state || "chưa có worker"} · ${recording.steps || 0} bước` +
+    (recording.session ? ` · phiên ${recording.session}` : "") +
+    (recording.error ? ` · ${recording.error} · đang chặn lệnh mới` : "");
+  const timing = (metrics.timings || {}).event_to_commit_ms || {};
+  const latency = document.getElementById("executionLatencyState");
+  if (latency) latency.textContent = timing.count ?
+    `Event → commit: p50 ${timing.p50} ms · p95 ${timing.p95} ms · p99 ${timing.p99} ms (${timing.count} mẫu). Lần quote: ${new Date(metrics.last_quote_ms).toLocaleString()}` : "Độ trễ: chưa có mẫu đo.";
+}
+
+async function loadMarketObservations() {
+  try {
+    const res = await fetch("/api/market_observations");
+    if (!res.ok) throw new Error("Observation unavailable");
+    renderMarketObservations(await res.json());
+  } catch (_) {
+    const el = document.getElementById("marketObservationSummary");
+    if (el) el.textContent = "Không tải được quan sát; bảng trước đó có thể đã cũ.";
+  }
+}
+
 async function loadScalpStatus() {
   try {
     const res = await fetch("/api/scalp_status");
@@ -623,6 +666,8 @@ async function loadScalpStatus() {
       }
 
       renderScalpPositions(data.scalp_open_positions || []);
+      renderExecutionMetrics(data.execution_metrics || {});
+      await loadMarketObservations();
     }
   } catch (err) {
     console.debug("Lỗi tải scalp status:", err);

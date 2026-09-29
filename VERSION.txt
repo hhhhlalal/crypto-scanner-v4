@@ -1,1 +1,1 @@
-4.0.0-alpha.22.1-linux-service
+4.0.0-alpha.23-market-memory

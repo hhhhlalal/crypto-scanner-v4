@@ -507,6 +507,8 @@ class ScannerCore:
             result.scalp_signals = await self._run_scalp_pass(ta, universe, as_of_ms=result.as_of_ms)
             result.symbols_scanned = len(ta)
             if record_learning and self.learning is not None:
+                from learning.market_observations import capture_observations_safely
+                await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
                     exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta)
                 result.learning_summary = {"scalp_registration": registration}
@@ -667,6 +669,8 @@ class ScannerCore:
         # thread riêng để SQLite không block event loop/network scanner.
         if record_learning and self.learning is not None:
             try:
+                from learning.market_observations import capture_observations_safely
+                await asyncio.to_thread(capture_observations_safely, self.learning.store, ta_by_symbol)
                 recovery = getattr(self.learning, "paper_recovery", None)
                 repair_result = {}
                 if recovery is not None:
