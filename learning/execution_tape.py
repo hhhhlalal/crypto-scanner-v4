@@ -5,6 +5,7 @@ feed. Replay detects unrecorded external portfolio/context changes as divergence
 It never silently overwrites evolved state to force an expected outcome.
 """
 import argparse
+from contextlib import closing
 from dataclasses import asdict, replace
 import hashlib
 import json
@@ -68,9 +69,11 @@ class ExecutionTape:
         self.path = Path(root) / (time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()) + '-' + uuid.uuid4().hex[:12])
         self.path.mkdir(parents=True, exist_ok=False)
         self.seed = self.path / 'seed.db'
-        with tracker.store._connect() as src, sqlite3.connect(self.seed) as dst:
+        # A Connection's context manager commits/rolls back but does NOT close
+        # the handle. Explicitly close before hashing or moving the checkpoint.
+        with tracker.store._connect() as src, closing(sqlite3.connect(self.seed)) as dst:
             src.backup(dst)
-        with sqlite3.connect(self.seed) as conn:
+        with closing(sqlite3.connect(self.seed)) as conn:
             self.known = {r[0] for r in conn.execute('SELECT paper_trade_id FROM paper_trades')}
             foreign = conn.execute("SELECT COUNT(*) FROM paper_trades WHERE strategy_type!='SCALP' AND status IN ('OPEN','PARTIAL_OPEN','WAIT_ENTRY','WAIT_CONFIRMATION','DATA_REPAIR_PENDING')").fetchone()[0]
         if foreign:
@@ -186,7 +189,7 @@ def replay_tape(session, database):
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open('xb'):
         pass
-    with sqlite3.connect(session/'seed.db') as src, sqlite3.connect(target) as dst:
+    with closing(sqlite3.connect(session/'seed.db')) as src, closing(sqlite3.connect(target)) as dst:
         src.backup(dst)
     tracker = PaperTradeTracker(LearningStore(str(target)),
         replace(PAPER_TRACKER, **cfg['tracker']), replace(TRADE_LIFECYCLE, **cfg['policy']),

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
@@ -87,6 +88,34 @@ class ExecutionTapeTests(unittest.TestCase):
         self.tape.close()
         with self.assertRaisesRegex(ValueError, 'must not exist'):
             replay_tape(self.tape.path, self.root/'live.db')
+
+    def test_sqlite_handles_close_without_relying_on_garbage_collection(self):
+        # Keep strong references so GC cannot mask a leaked handle on Linux.
+        opened = []
+        connect = sqlite3.connect
+
+        def tracked_connect(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            opened.append(conn)
+            return conn
+
+        try:
+            with patch('learning.execution_tape.sqlite3.connect', side_effect=tracked_connect):
+                tape = ExecutionTape(self.tracker, self.root/'handle-test',
+                    execution=ExecutionConfig(trading_mode='SCALP_ONLY'))
+                tape.close()
+                self.assertTrue(replay_tape(tape.path, self.root/'handles.db')['verified'])
+                # Constructor rejection after opening a checkpoint must close too.
+                with self.assertRaisesRegex(ValueError, 'size budget'):
+                    ExecutionTape(self.tracker, self.root/'small', max_bytes=1,
+                        execution=ExecutionConfig(trading_mode='SCALP_ONLY'))
+            self.assertGreater(len(opened), 3)
+            for conn in opened:
+                with self.assertRaisesRegex(sqlite3.ProgrammingError, 'closed database'):
+                    conn.execute('SELECT 1')
+        finally:
+            for conn in opened:
+                conn.close()
 
     def test_replay_uses_recorded_quote_ttl_instead_of_process_default(self):
         from learning._live_matching import update_with_live_prices
