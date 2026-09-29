@@ -10,6 +10,7 @@ import aiohttp
 
 from config import EXCHANGE, FUNDING, LIQUIDITY, SCANNER
 from utils.logger import get_logger
+from derivative_observer import normalize_oi_history
 from _collector_models import (
     BINANCE_FUTURES_FUNDING_HISTORY_URL,
     BINANCE_FUTURES_FUNDING_INFO_URL,
@@ -236,6 +237,10 @@ def funding_context(
     basis = ((mark - index) / index * 100.0) if mark is not None and index else None
     return {
         "funding_rate": rate,
+        "funding_rate_source_ms": _optional_int(_first_present(
+            snapshot.get("time"), raw.get("time"), snapshot.get("timestamp"))),
+        "funding_interval_source": "exchange" if info.get("fundingIntervalHours") is not None else (
+            "history" if inferred_interval else "default"),
         "funding_rate_previous": rates[-1] if rates else None,
         "funding_rate_mean": sum(rates) / len(rates) if rates else None,
         "funding_interval_hours": interval,
@@ -249,9 +254,9 @@ def funding_context(
     }
 
 
-async def fetch_open_interest(collector: Any, symbol: str) -> Dict[str, Optional[float]]:
-    """Trả về {"oi": <giá trị OI mới nhất>, "oi_change_pct": <% thay đổi>}."""
-    result: Dict[str, Optional[float]] = {"oi": None, "oi_change_pct": None}
+async def fetch_open_interest(collector: Any, symbol: str) -> Dict[str, Any]:
+    """OI with source timestamps, consistent units and actual 5m-sample window."""
+    result: Dict[str, Any] = {"oi": None, "oi_change_pct": None}
     try:
         if collector.exchange.has.get("fetchOpenInterestHistory"):
             async with collector._limiter:
@@ -261,18 +266,11 @@ async def fetch_open_interest(collector: Any, symbol: str) -> Dict[str, Optional
                     timeframe="5m",
                     limit=6,
                 )
-            vals = [
-                h.get("openInterestAmount") or h.get("openInterestValue")
-                for h in (hist or [])
-                if h.get("openInterestAmount") or h.get("openInterestValue")
-            ]
-            if len(vals) >= 2 and vals[0]:
-                result["oi"] = vals[-1]
-                result["oi_change_pct"] = ((vals[-1] - vals[0]) / vals[0]) * 100.0
+            result = normalize_oi_history(hist, now_ms=int(time.time()*1000))
         elif collector.exchange.has.get("fetchOpenInterest"):
             async with collector._limiter:
                 oi = await collector._exchange_call(collector.exchange.fetch_open_interest, symbol)
-            result["oi"] = oi.get("openInterestAmount") or oi.get("openInterestValue")
+            result = normalize_oi_history([oi], now_ms=int(time.time()*1000))
     except Exception as e:
         log.debug(f"[{symbol}] Lỗi fetch open interest: {e}")
     return result
@@ -381,6 +379,7 @@ async def fetch_derivatives(
             **context,
             "open_interest": oi_result.get("oi"),
             "open_interest_change_pct": oi_result.get("oi_change_pct"),
+            "oi_observation": dict(oi_result),
             "long_short_ratio": long_short,
         }
 

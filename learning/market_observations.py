@@ -68,4 +68,6 @@ def read_observations(store, *, now_ms=None):
             row['market_regime_hypothesis'] = 'DATA_UNAVAILABLE'
             row['evidence_strength'] = 0.0
     payload['as_of_ms'] = now
+    from derivative_observer import read_derivatives
+    payload['derivatives'] = read_derivatives(store, now_ms=now)
     return payload

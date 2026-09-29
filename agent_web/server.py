@@ -22,6 +22,7 @@ AGENT_KEY = web.AppKey("agent", WaveTrackerAgent)
 LOCK_KEY = web.AppKey("operation_lock", asyncio.Lock)
 LIVE_TASK_KEY = web.AppKey("live_service_task", asyncio.Task)
 EXECUTION_TASK_KEY = web.AppKey("execution_task", asyncio.Task)
+DERIVATIVE_TASK_KEY = web.AppKey("derivative_task", asyncio.Task)
 AUTO_SCALP_TASK_KEY = web.AppKey("auto_scalp_task", asyncio.Task)
 AUTO_SCALP_STATE_KEY = web.AppKey("auto_scalp_state", dict)
 
@@ -143,6 +144,9 @@ def create_agent_app(
 
     async def start_background(app):
         if start_live_prices:
+            from derivative_observer import DerivativeObserver
+            app[DERIVATIVE_TASK_KEY] = asyncio.create_task(DerivativeObserver(
+                agent.store, agent.scanner.collector, agent.get_focus_symbols).run(stop_event))
             app[LIVE_TASK_KEY] = asyncio.create_task(live_service.run(stop_event))
             app[EXECUTION_TASK_KEY] = asyncio.create_task(ScalpExecutionService(
                 agent.store, agent.scanner.collector, tracker=agent.tracker,
@@ -152,7 +156,7 @@ def create_agent_app(
 
     async def cleanup(app):
         stop_event.set()
-        for key in (LIVE_TASK_KEY, AUTO_SCALP_TASK_KEY, EXECUTION_TASK_KEY):
+        for key in (DERIVATIVE_TASK_KEY, LIVE_TASK_KEY, AUTO_SCALP_TASK_KEY, EXECUTION_TASK_KEY):
             task = app.get(key)
             if task:
                 task.cancel()

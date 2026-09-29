@@ -42,3 +42,17 @@ test('execution metrics mark stale heartbeat and never invent zero latency', () 
   assert.match(elements.executionRecordingState.textContent, /Trạng thái cũ/);
   assert.match(elements.executionLatencyState.textContent, /chưa có mẫu/);
 });
+
+test('derivatives retain actual window and do not display stale change as usable', () => {
+  const {context, elements} = app();
+  context.renderDerivativeObservations({state: 'observing', rows: [{symbol: '<b>BTC</b>',
+    funding: {rate: 0, interval_hours: 8, interval_source: 'exchange', data_quality: {status: 'fresh', age_seconds: 0}},
+    open_interest: {oi: 100, oi_change_pct: 5, unit: 'amount', window_ms: 1500000,
+      quality: 'valid', change_usable: false, data_quality: {status: 'stale', age_seconds: 700}}}]});
+  const html = elements.derivativeObservationRows.innerHTML;
+  assert.ok(!html.includes('<b>'));
+  assert.match(html, /25.00 phút/);
+  assert.match(html, /0.0000%/);
+  assert.match(html, /không dùng/);
+  assert.match(html, /stale/);
+});

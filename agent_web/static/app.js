@@ -620,7 +620,28 @@ function renderMarketObservations(data) {
       `<td>${q.is_stale ? "CŨ / KHÔNG DÙNG" : "Nến đã đóng"} · ${marketText(age)}<br>Thiếu: ${marketText((q.missing_fields || []).join(", ") || "không")}</td></tr>`;
   }).join("") : '<tr><td colspan="4">Chưa có quan sát hợp lệ. Hãy quét Scalp.</td></tr>';
   const summary = document.getElementById("marketObservationSummary");
-  if (summary) summary.textContent = `${rows.length} coin · dữ liệu giá/volume; funding, OI và taker chưa có mốc thời gian nguồn để xác nhận. Chưa lưu lịch sử huấn luyện.`;
+  if (summary) summary.textContent = `${rows.length} coin · giả thuyết từ giá/volume. Funding/OI được quan sát riêng bên dưới; chưa điều chỉnh lệnh hoặc dùng để huấn luyện.`;
+  renderDerivativeObservations(data.derivatives || {});
+}
+
+function renderDerivativeObservations(data) {
+  const el = document.getElementById("derivativeObserverState");
+  if (el) el.textContent = (data.configured_enabled === false ? "OFF · snapshot lưu trước đó · " : "") + `Observer: ${data.state || "chưa bật"}` +
+    (data.heartbeat_stale ? " · heartbeat cũ / chưa có" : "") +
+    (data.error ? ` · lỗi ${data.error}` : "");
+  const body = document.getElementById("derivativeObservationRows");
+  if (!body) return;
+  const fmt = (v, digits=2) => typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—";
+  const qualityText = q => `${q?.status || "missing"} · ${q?.age_seconds == null ? "không rõ tuổi" : q.age_seconds + "s"}`;
+  body.innerHTML = (data.rows || []).map(row => {
+    const f = row.funding || {}, oi = row.open_interest || {};
+    const window = oi.window_ms == null ? "—" : `${fmt(oi.window_ms/60000)} phút`;
+    return `<tr><td>${marketText(row.symbol)}</td>` +
+      `<td>${f.rate == null ? "—" : fmt(f.rate*100, 4) + "%"} / ${fmt(f.interval_hours)}h (${marketText(f.interval_source)})</td>` +
+      `<td>${fmt(oi.oi)} ${marketText(oi.unit)}</td>` +
+      `<td>${oi.change_usable ? fmt(oi.oi_change_pct) + "%" : "không dùng"} / ${marketText(window)}</td>` +
+      `<td>Funding: ${marketText(qualityText(f.data_quality))}<br>OI: ${marketText(qualityText(oi.data_quality))} · ${marketText(oi.quality)}</td></tr>`;
+  }).join("") || '<tr><td colspan="5">Chưa có dữ liệu phái sinh. Observer mặc định tắt.</td></tr>';
 }
 
 function renderExecutionMetrics(metrics) {
