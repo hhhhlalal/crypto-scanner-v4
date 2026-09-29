@@ -1266,22 +1266,20 @@ class PaperPortfolioTests(unittest.TestCase):
         position = snapshot["positions"][0]
         # Balance $100: risk cap $1, margin cap $1, coin metadata 50x.
         self.assertAlmostEqual(position["risk_budget_usdt"], 1.0)
-        self.assertAlmostEqual(position["actual_risk_usdt"], 1.0)
-        self.assertAlmostEqual(position["margin_usdt"], 1.0)
-        self.assertAlmostEqual(position["notional_usdt"], 50.0)
-        self.assertAlmostEqual(position["quantity"], 0.5)
-        # +2% trên $50 notional = $1 gross; trừ 0.1R = còn $0.90.
-        self.assertAlmostEqual(position["unrealized_pnl_usdt"], 0.9)
-        self.assertAlmostEqual(snapshot["equity_usdt"], 100.9)
+        stop_risk = position["actual_risk_usdt"]
+        self.assertLess(stop_risk, 1.0)
+        self.assertAlmostEqual(stop_risk + position["estimated_costs_usdt"], 1.0)
+        self.assertLessEqual(position["margin_usdt"], 1.0)
+        self.assertAlmostEqual(position["quantity"] * 100, position["notional_usdt"])
+        expected_unrealized = stop_risk * .9
+        self.assertAlmostEqual(position["unrealized_pnl_usdt"], expected_unrealized, places=6)
+        self.assertAlmostEqual(snapshot["equity_usdt"], 100 + expected_unrealized, places=6)
 
         board = self.tracker.active_board(now_ms=self.start_ms + 1_000)
-        self.assertAlmostEqual(
-            board["long_positions"][0]["account_unrealized_pnl_usdt"], 0.9
-        )
+        self.assertAlmostEqual(board["long_positions"][0]["account_unrealized_pnl_usdt"], expected_unrealized, places=6)
         rendered = "\n".join(format_paper_board_lines(board))
         self.assertIn("[TÀI KHOẢN GIẢ ĐỊNH", rendered)
-        self.assertIn("notional 50.00 USDT", rendered)
-        self.assertIn("PnL~ +0.90 USDT", rendered)
+        self.assertIn(f'notional {position["notional_usdt"]:.2f} USDT', rendered)
 
         with self.store._connect() as conn:
             conn.execute(
@@ -1302,24 +1300,24 @@ class PaperPortfolioTests(unittest.TestCase):
             )
         closed = self.tracker.portfolio.sync()
         self.assertEqual(closed["closed"], 1)
-        self.assertAlmostEqual(closed["settlements"][0]["net_pnl_usdt"], 1.9)
-        self.assertAlmostEqual(self.tracker.portfolio.snapshot()["equity_usdt"], 101.9)
+        self.assertAlmostEqual(closed["settlements"][0]["net_pnl_usdt"], stop_risk * 1.9, places=6)
+        self.assertAlmostEqual(self.tracker.portfolio.snapshot()["equity_usdt"], 100 + stop_risk * 1.9, places=6)
         closed_board = self.tracker.active_board(now_ms=self.start_ms + 3_600_001)
         tp_event = next(
             event
             for event in closed_board["recent_events"]
             if event["event_type"] == "TP1"
         )
-        self.assertAlmostEqual(tp_event["account_net_pnl_usdt"], 1.9)
+        self.assertAlmostEqual(tp_event["account_net_pnl_usdt"], stop_risk * 1.9, places=6)
         self.assertIn(
-            "PnL tài khoản +1.90 USDT",
+            f"PnL tài khoản +{stop_risk * 1.9:.2f} USDT",
             "\n".join(format_paper_board_lines(closed_board)),
         )
 
         # Sync/restart không được cộng $1.90 lần thứ hai.
         self.assertEqual(self.tracker.portfolio.sync()["closed"], 0)
         restarted = PaperPortfolio(self.store, self.account_config)
-        self.assertAlmostEqual(restarted.snapshot()["realized_balance_usdt"], 101.9)
+        self.assertAlmostEqual(restarted.snapshot()["realized_balance_usdt"], 100 + stop_risk * 1.9, places=6)
         self.assertEqual(len(restarted.history()), 1)
 
     def test_short_uses_coin_leverage_without_double_multiplying_pnl(self):
@@ -1425,8 +1423,11 @@ class PaperPortfolioTests(unittest.TestCase):
                 """,
                 (second_id,),
             ).fetchone()
-        self.assertAlmostEqual(position["equity_at_open_usdt"], 99.5, places=6)
-        self.assertAlmostEqual(position["risk_budget_usdt"], 0.995, places=6)
+        with self.store._connect() as conn:
+            first_qty = conn.execute("SELECT quantity FROM paper_portfolio_positions WHERE paper_trade_id=?", (first_id,)).fetchone()[0]
+        expected_equity = 100 - first_qty
+        self.assertAlmostEqual(position["equity_at_open_usdt"], expected_equity, places=6)
+        self.assertAlmostEqual(position["risk_budget_usdt"], expected_equity * .01, places=6)
 
     def test_daily_loss_circuit_breaker_blocks_funding_but_keeps_tracking(self):
         self.account_config.correlation_limit_enabled = False

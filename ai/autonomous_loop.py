@@ -217,24 +217,11 @@ class AutonomousTradingLoop:
             source="ai_autonomous_loop",
         )
 
-        handler = PlaceOrderHandler(event_bus=self.event_bus)
+        handler = PlaceOrderHandler(event_bus=self.event_bus,
+                                    tracker=getattr(self.portfolio_adapter, "tracker", None))
         result = await handler.handle(command)
 
-        success = result.get("status") == "success"
-        if success and self.portfolio_adapter and hasattr(self.portfolio_adapter, "open_position"):
-            try:
-                self.portfolio_adapter.open_position(
-                    symbol=symbol,
-                    direction=side,
-                    entry_price=command.entry_price,
-                    stop_loss=command.stop_loss,
-                    take_profit_1=command.take_profit_1,
-                    risk_pct=getattr(decision, "position_size_pct", 1.0),
-                )
-            except Exception as exc:
-                logger.error("Portfolio adapter error opening position for %s: %s", symbol, exc)
-
-        return success
+        return result.get("status") == "success"
 
     def _get_current_drawdown(self) -> float:
         """Fetch current portfolio drawdown percentage."""
@@ -243,7 +230,7 @@ class AutonomousTradingLoop:
                 return float(self.portfolio_adapter.get_drawdown_pct())
             except Exception:
                 pass
-        return 0.0
+        return 100.0  # Missing risk state halts new entries.
 
     async def _get_current_price(self, symbol: str) -> float:
         """Resolve current price for symbol."""
@@ -254,8 +241,7 @@ class AutonomousTradingLoop:
                     return float(p)
             except Exception:
                 pass
-        # Fallback default price for testing/offline
-        return 65000.0 if "BTC" in symbol else (3500.0 if "ETH" in symbol else 150.0)
+        return 0.0
 
     def _get_portfolio_state(self) -> Dict[str, Any]:
         """Get summary portfolio state dict."""

@@ -42,6 +42,7 @@ from scanner_core import ScannerCore
 from scanner_health import HealthDecision, ScannerHealthMonitor
 from ops.runtime import record_cycle
 from utils.logger import get_logger
+from config.execution import EXECUTION
 
 log = get_logger("main")
 
@@ -215,6 +216,7 @@ async def run_forever(
     intrabar_task = None
     learning_task = None
     price_task = None
+    execution_task = None
     chart_task = None
     governance_task = None
     health_task = None
@@ -243,10 +245,14 @@ async def run_forever(
             from live_prices import LivePriceService
             price_task = asyncio.create_task(LivePriceService(
                 scanner.learning.store, scanner.collector).run(stop_event))
+            from scalp_execution import ScalpExecutionService
+            execution_task = asyncio.create_task(ScalpExecutionService(
+                scanner.learning.store, scanner.collector, tracker=scanner.learning.paper_tracker).run(stop_event))
             from learning.market_observatory import run_market_observatory
-            chart_task = asyncio.create_task(run_market_observatory(
-                scanner.learning.store, scanner.collector, scanner.learning.paper_tracker, stop_event))
-            governance_task = asyncio.create_task(_run_model_governance_loop(scanner, stop_event))
+            if EXECUTION.trading_mode != "SCALP_ONLY":
+                chart_task = asyncio.create_task(run_market_observatory(
+                    scanner.learning.store, scanner.collector, scanner.learning.paper_tracker, stop_event))
+                governance_task = asyncio.create_task(_run_model_governance_loop(scanner, stop_event))
         # Hiển thị trạng thái đã lưu ngay lập tức; người dùng không phải chờ
         # quét xong hàng trăm coin mới biết đang có lệnh nào mở.
         _print_paper_dashboard(
@@ -284,7 +290,7 @@ async def run_forever(
                     learning_task = None
                 if learning_task is None:
                     learning_task = asyncio.create_task(scanner.run_learning_maintenance())
-                if NEWS_MONITOR.enabled and news_monitor_task is None:
+                if EXECUTION.trading_mode != "SCALP_ONLY" and NEWS_MONITOR.enabled and news_monitor_task is None:
                     news_monitor_task = asyncio.create_task(
                         _run_news_monitor_loop(news_monitor, ntfy, stop_event)
                     )
@@ -319,6 +325,8 @@ async def run_forever(
             await asyncio.gather(health_task, return_exceptions=True)
         if price_task:
             await price_task
+        if execution_task:
+            await execution_task
         if chart_task:
             await chart_task
         if governance_task:

@@ -30,7 +30,7 @@ class RiskConfig:
     max_drawdown_halt_pct: float = 5.0   # Halts all trading if DD >= 5.0%
     max_open_positions: int = 5          # Concurrency limit
     max_correlated_exposure_pct: float = 3.0  # Max exposure on correlated coins
-    max_dca_steps: int = 2               # Hard limit on scale-ins
+    max_dca_steps: int = 0               # Hard limit on scale-ins
     bounded_pullback_atr_mult: float = 1.8
     atr_multiplier_stop: float = 1.5
 
@@ -42,7 +42,7 @@ class ScalpConfig:
     min_score: float = 7.0
     min_rr_ratio: float = 1.5
     scan_interval_seconds: int = 60
-    dca_enabled: bool = True
+    dca_enabled: bool = False
 
 
 @dataclass
@@ -115,14 +115,14 @@ class SystemConfig:
             max_drawdown_halt_pct=float(os.getenv("MAX_DRAWDOWN_HALT_PCT", "5.0")),
             max_open_positions=int(os.getenv("MAX_OPEN_POSITIONS", "5")),
             max_correlated_exposure_pct=float(os.getenv("MAX_CORRELATED_EXPOSURE_PCT", "3.0")),
-            max_dca_steps=min(2, int(os.getenv("MAX_DCA_STEPS", "2"))),
+            max_dca_steps=0,
         )
 
         # Scalp
         scalp = ScalpConfig(
             min_score=float(os.getenv("MIN_SCALP_SCORE", "7.0")),
             scan_interval_seconds=int(os.getenv("SCAN_INTERVAL_SECONDS", "60")),
-            dca_enabled=os.getenv("AUTO_DCA_ENABLED", "true").lower() in ("true", "1", "yes"),
+            dca_enabled=False,
         )
 
         # AI Brain
@@ -173,8 +173,8 @@ class SystemConfig:
             errors.append("Max drawdown halt percentage must be positive.")
         if self.risk.max_open_positions < 1:
             errors.append("Max open positions must be at least 1.")
-        if self.risk.max_dca_steps > 2 or self.risk.max_dca_steps < 0:
-            errors.append("Max DCA steps must be between 0 and 2.")
+        if self.risk.max_dca_steps != 0 or self.scalp.dca_enabled:
+            errors.append("DCA steps must be zero; scale-ins have been removed.")
         if self.ai.min_confidence < 0.50 or self.ai.min_confidence > 1.0:
             errors.append("AI min confidence must be between 0.50 and 1.00.")
         if self.web.port < 1024 or self.web.port > 65535:

@@ -11,6 +11,7 @@ import json
 import math
 import re
 import time
+import inspect
 
 import aiohttp
 
@@ -117,15 +118,18 @@ def price_snapshot(store):
     return {(r['exchange'], r['contract']): dict(r) for r in rows}, [json.loads(r[0]) for r in health]
 
 
-def get_latest_live_prices(store, exchange='binance') -> dict[str, dict]:
+def get_latest_live_prices(store, exchange='binance', *, as_of_ms=None, max_age_ms=15000) -> dict[str, dict]:
     """Snapshot giá live mới nhất từ DB theo symbol hoặc contract."""
     with store._connect() as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_prices'").fetchone():
             return {}
         rows = conn.execute('SELECT * FROM live_prices WHERE exchange=?', (exchange,)).fetchall()
     result = {}
+    cutoff = now_ms() if as_of_ms is None else int(as_of_ms)
     for r in rows:
         d = dict(r)
+        if not 0 <= cutoff - d['event_ms'] <= max_age_ms:
+            continue
         contract = d['contract']
         result[contract] = d
         if contract.endswith('USDT'):
@@ -138,6 +142,8 @@ def get_latest_live_prices(store, exchange='binance') -> dict[str, dict]:
 
 
 class LivePriceService:
+    stream_url = WS_URL
+    stream_suffix = '@markPrice@1s'
     def __init__(
         self,
         store,
@@ -204,12 +210,12 @@ class LivePriceService:
                 continue
             connected = time.monotonic()
             try:
-                async with session.ws_connect(WS_URL, heartbeat=20, receive_timeout=12,
+                async with session.ws_connect(self.stream_url, heartbeat=20, receive_timeout=12,
                                               max_msg_size=1024*1024) as ws:
                     self.ws = ws
                     subscribed = set(self.watched)
                     await ws.send_json({'method':'SUBSCRIBE', 'id':'initial',
-                                        'params':[s.lower()+'@markPrice@1s' for s in sorted(subscribed)]})
+                                        'params':[s.lower()+self.stream_suffix for s in sorted(subscribed)]})
                     self.mode = 'connecting'
                     while not stop.is_set():
                         # Subscription changes are coalesced to the 5s watchlist cadence.
@@ -217,14 +223,16 @@ class LivePriceService:
                                                 ('SUBSCRIBE', self.watched-subscribed)):
                             if changed:
                                 await ws.send_json({'method':method, 'id':str(now_ms())+method,
-                                    'params':[s.lower()+'@markPrice@1s' for s in sorted(changed)]})
+                                    'params':[s.lower()+self.stream_suffix for s in sorted(changed)]})
                         subscribed = set(self.watched)
                         message = await ws.receive(timeout=10)
                         if message.type == aiohttp.WSMsgType.TEXT:
                             payload = json.loads(message.data)
                             if isinstance(payload, dict) and ('code' in payload or 'error' in payload):
                                 raise ValueError('Price subscription rejected')
-                            self.accept(payload, 'mark_ws')
+                            accepted = self.accept(payload, 'mark_ws')
+                            if inspect.isawaitable(accepted):
+                                await accepted
                         elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
                             raise ConnectionError('Price stream disconnected')
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ConnectionError, OSError) as exc:

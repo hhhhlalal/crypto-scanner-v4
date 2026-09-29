@@ -128,6 +128,9 @@ class FeedbackEngine:
                         counts["missing_paper_plan"] += 1
                         continue
                     raw = dict(row)
+                    if raw.get("execution_model") == "bid-ask-single-entry-v1" or not raw.get("require_retest_confirmation"):
+                        counts["separate_execution_model"] += 1
+                        continue
                     if (raw["strategy_version"] != self.learning.strategy_version
                             or raw["policy_version"] != self.lifecycle.policy_version
                             or raw["signal_time_ms"] != int(signal)

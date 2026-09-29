@@ -208,7 +208,7 @@ class PortfolioGuardIntrabarTests(unittest.TestCase):
         self.assertAlmostEqual(snapshot["open_risk_usdt"], 1.2, places=6)
         self.assertEqual(snapshot["portfolio_risk_scaled_positions"], 1)
         self.assertEqual(snapshot["portfolio_risk_blocked_positions"], 1)
-        risks = sorted(row["actual_risk_usdt"] for row in snapshot["positions"])
+        risks = sorted(row["total_risk_at_stop_usdt"] for row in snapshot["positions"])
         self.assertAlmostEqual(risks[0], 0.2, places=6)
         self.assertAlmostEqual(risks[1], 1.0, places=6)
 

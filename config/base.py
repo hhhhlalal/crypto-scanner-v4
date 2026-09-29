@@ -407,13 +407,7 @@ class ScalpConfig:
     micro_ema_fast: int = 9
     micro_ema_slow: int = 21
 
-    # Quản trị rủi ro & DCA thông minh (Scale-in / Trend Pyramiding)
-    dca_enabled: bool = True
-    dca_max_steps: int = 2               # Tối đa 2 tầng DCA để kiểm soát rủi ro
-    dca_pullback_r: float = -0.4         # Pullback sâu nhưng chưa thủng cấu trúc
-    dca_pyramid_r: float = 0.5           # Pyramiding khi vị thế đang có lãi
-    dca_volume_ratio: float = 0.5        # Tầng sau vào 50% khối lượng tầng gốc
-    dca_require_trend_intact: bool = True
+    # Single-entry scalping; scale-ins are not supported.
     auto_scalp_interval_seconds: int = 15 # Chu kỳ tự động quét & cập nhật tick
 
 
@@ -1264,4 +1258,3 @@ class ScannerHealthConfig:
             raise ValueError("Health polling must not exceed the shortest diagnostic window")
         if self.notification_timeout_seconds > self.failure_alert_cooldown_seconds:
             raise ValueError("Health notification timeout must not exceed alert cooldown")
-

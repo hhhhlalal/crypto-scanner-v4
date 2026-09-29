@@ -31,6 +31,7 @@ from core.queries import (
     GetPerformanceHandler,
 )
 from learning.store import LearningStore
+from learning.paper_trade_tracker import PaperTradeTracker
 
 
 class CQRSTests(unittest.IsolatedAsyncioTestCase):
@@ -58,7 +59,7 @@ class CQRSTests(unittest.IsolatedAsyncioTestCase):
             stop_loss=64000.0,
             take_profit_1=67000.0,
         )
-        handler = PlaceOrderHandler(event_bus=self.bus)
+        handler = PlaceOrderHandler(event_bus=self.bus, tracker=PaperTradeTracker(self.store))
         res = await handler.handle(cmd)
 
         self.assertEqual(res["status"], "success")
@@ -84,10 +85,9 @@ class CQRSTests(unittest.IsolatedAsyncioTestCase):
         handler = TriggerDCAHandler(event_bus=self.bus)
         res = await handler.handle(cmd)
 
-        self.assertEqual(res["status"], "success")
-        self.assertEqual(res["paper_trade_id"], "TR-101")
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].payload["current_price"], 3400.0)
+        self.assertEqual(res["status"], "rejected")
+        self.assertEqual(res["reason"], "DCA_REMOVED")
+        self.assertEqual(len(events), 0)
 
     async def test_update_stop_command_and_event(self):
         events = []

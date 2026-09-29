@@ -105,7 +105,6 @@ class ScalpTradePlan:
     entry_low: Optional[float] = None
     entry_high: Optional[float] = None
     take_profit_2: Optional[float] = None
-    dca_zone: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -119,7 +118,6 @@ class ScalpSignal:
     fvg_zone: Optional[Tuple[float, float]] = None
     vwap_deviation: Optional[float] = None
     confluence_factors: List[str] = field(default_factory=list)
-    dca_eligible: bool = False
     note: str = ""
 
 
@@ -270,99 +268,12 @@ def compute_micro_ema(close: pd.Series, fast: int = 9, slow: int = 21) -> Dict[s
     }
 
 
-def evaluate_dca_eligibility(
-    trade: Dict[str, Any],
-    live_price: float,
-    *,
-    df_5m: Optional[pd.DataFrame] = None,
-    max_dca_steps: int = 2,
-) -> Dict[str, Any]:
-    """Đánh giá điều kiện DCA thông minh (Scale-In / Trend Pyramiding).
-    Quy tắc an toàn:
-      1. dca_count < max_dca_steps (mặc định tối đa 2 lần).
-      2. Status phải là OPEN hoặc PARTIAL_OPEN.
-      3. Bounded Pullback DCA:
-         - LONG: giá hồi về vùng pullback an toàn nhưng CHƯA thủng active_stop.
-         - SHORT: giá hồi lên vùng pullback an toàn nhưng CHƯA vượt active_stop.
-      4. Trend Pyramiding:
-         - LONG: giá đang chạy lãi >= +0.5R, nhồi thêm với trailing stop.
-         - SHORT: giá đang chạy lãi >= +0.5R, nhồi thêm với trailing stop.
-    """
-    dca_count = int(trade.get("dca_count") or 0)
-    if dca_count >= max_dca_steps:
-        return {"eligible": False, "reason": "MAX_DCA_EXCEEDED"}
-
-    status = str(trade.get("status") or "")
-    if status not in ("OPEN", "PARTIAL_OPEN"):
-        return {"eligible": False, "reason": "POSITION_NOT_OPEN"}
-
-    entry = float(
-        trade.get("actual_entry_price")
-        or trade.get("planned_entry")
-        or trade.get("entry_price")
-        or trade.get("dca_avg_entry_price")
-        or 0.0
-    )
-    stop_loss = float(trade.get("active_stop") or trade.get("stop_loss") or 0.0)
-    risk = abs(entry - stop_loss)
-    if risk <= 0 or entry <= 0:
-        return {"eligible": False, "reason": "INVALID_GEOMETRY"}
-
-    side = str(trade.get("side") or "").upper()
-    direction = 1.0 if side == "LONG" else -1.0
-    cur_r = (live_price - entry) / risk * direction
-
-    # Không được DCA khi đã thủng Stop Loss (ngăn chặn bắt dao rơi)
-    if side == "LONG" and live_price <= stop_loss:
-        return {"eligible": False, "reason": "STOP_LOSS_BREACHED"}
-    if side == "SHORT" and live_price >= stop_loss:
-        return {"eligible": False, "reason": "STOP_LOSS_BREACHED"}
-
-    eligible = False
-    mode = ""
-    # Case A: Bounded Pullback DCA (giá hồi về vùng -0.2R đến -0.6R, trên SL)
-    if -0.6 <= cur_r <= -0.2:
-        eligible = True
-        mode = "BOUNDED_PULLBACK"
-
-    # Case B: Trend Pyramiding (giá đang chạy lãi >= 0.5R, trend đang rất mạnh)
-    elif cur_r >= 0.5:
-        eligible = True
-        mode = "TREND_PYRAMIDING"
-
-    if not eligible:
-        return {"eligible": False, "reason": "PRICE_NOT_IN_DCA_ZONE", "cur_r": cur_r}
-
-    # Tính toán Entry trung bình mới sau khi scale-in thêm 50% khối lượng
-    vol_ratio = 0.5
-    new_avg_entry = (entry * 1.0 + live_price * vol_ratio) / (1.0 + vol_ratio)
-
-    # Dời stop loss bảo vệ:
-    # Nếu là Pyramiding: dời stop lên điểm hòa vốn hoặc trailing
-    # Nếu là Pullback: giữ stop_loss ban đầu hoặc điều chỉnh siết nhẹ
-    new_stop = stop_loss
-    if mode == "TREND_PYRAMIDING":
-        new_stop = max(stop_loss, entry) if side == "LONG" else min(stop_loss, entry)
-
-    return {
-        "eligible": True,
-        "mode": mode,
-        "reason": mode,
-        "cur_r": cur_r,
-        "live_price": live_price,
-        "new_avg_entry": round(new_avg_entry, 6),
-        "new_stop_loss": round(new_stop, 6),
-        "volume_multiplier": vol_ratio,
-        "next_dca_step": dca_count + 1,
-    }
-
-
 def _build_scalp_trade_plan(
     side: str, entry: float, df_5m: Optional[pd.DataFrame], fvgs: Optional[List[Dict[str, Any]]] = None
 ) -> Optional[ScalpTradePlan]:
     """
     SL/TP siết chặt cho scalp — kết hợp Fair Value Gap (FVG), Volume Profile micro
-    và ATR(5m). Tạo vùng Retest Zone [entry_low, entry_high] và vùng DCA Zone an toàn.
+    và ATR(5m). Tạo vùng Retest Zone [entry_low, entry_high].
     """
     if df_5m is None or len(df_5m) < 20:
         return None
@@ -432,11 +343,9 @@ def _build_scalp_trade_plan(
     if side == "LONG":
         entry_low = round(entry - 0.25 * atr_5m, 6)
         entry_high = round(entry + 0.1 * atr_5m, 6)
-        dca_zone = (round(sl + 0.3 * (entry - sl), 6), round(entry - 0.3 * (entry - sl), 6))
     else:
         entry_low = round(entry - 0.1 * atr_5m, 6)
         entry_high = round(entry + 0.25 * atr_5m, 6)
-        dca_zone = (round(entry + 0.3 * (sl - entry), 6), round(sl - 0.3 * (sl - entry), 6))
 
     return ScalpTradePlan(
         side=side,
@@ -448,7 +357,6 @@ def _build_scalp_trade_plan(
         entry_low=entry_low,
         entry_high=entry_high,
         take_profit_2=round(tp2, 6),
-        dca_zone=dca_zone,
     )
 
 
@@ -515,7 +423,7 @@ def evaluate_scalp_signal(
         elif tide == "BEARISH" and ema_res.get("aligned_bearish"):
             confluence_factors.append("MICRO_EMA_ALIGNED")
 
-    entry = ta_result.last_close
+    entry = float(df_1m["close"].iloc[-1]) if df_1m is not None and not df_1m.empty else 0.0
     side = "LONG" if tide == "BULLISH" else "SHORT"
     trade_plan = _build_scalp_trade_plan(side, entry, df_5m, fvgs=fvgs) if entry > 0 else None
 
@@ -536,7 +444,5 @@ def evaluate_scalp_signal(
         fvg_zone=fvg_zone,
         vwap_deviation=vwap_deviation,
         confluence_factors=confluence_factors,
-        dca_eligible=SCALP.dca_enabled,
         note=note,
     )
-

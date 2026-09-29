@@ -223,7 +223,7 @@ def configure_initial_capital(portfolio: Any, capital: float) -> float:
         if has_history or account["realized_balance_usdt"] != account["initial_balance_usdt"]:
             raise ValueError("Account has trading history; use a separate database for a new experiment")
         conn.execute(
-            "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, updated_at_ms=? WHERE account_id=?",
-            (capital, capital, _now_ms(), portfolio.account_id),
+            "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, equity_high_water_mark_usdt=?, updated_at_ms=? WHERE account_id=?",
+            (capital, capital, capital, _now_ms(), portfolio.account_id),
         )
     return capital

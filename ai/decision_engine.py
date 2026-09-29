@@ -125,8 +125,8 @@ class AIDecisionEngine:
             take_profit_1=float(validated_schema.take_profit_1),
             take_profit_2=float(validated_schema.take_profit_2),
             position_size_pct=float(validated_schema.position_size_pct),
-            dca_strategy=validated_schema.dca_strategy.upper(),
-            max_dca_steps=int(validated_schema.max_dca_steps),
+            dca_strategy="NONE",
+            max_dca_steps=0,
             key_risks=list(validated_schema.key_risks),
             source="ai",
         )
@@ -173,13 +173,6 @@ class AIDecisionEngine:
                 stop = round(entry + 1.5 * atr, 4)
                 tp1 = round(entry - 2.0 * atr, 4)
 
-        dca_mode = str(setup.get("dca_mode", "NONE")).upper()
-        dca_strategy = DCAStrategy.NONE.value
-        if "PULLBACK" in dca_mode or "BOUNDED" in dca_mode:
-            dca_strategy = DCAStrategy.BOUNDED_PULLBACK.value
-        elif "PYRAMID" in dca_mode:
-            dca_strategy = DCAStrategy.TREND_PYRAMID.value
-
         return TradeDecision(
             action=action,
             confidence=confidence,
@@ -189,8 +182,8 @@ class AIDecisionEngine:
             take_profit_1=tp1,
             take_profit_2=tp2,
             position_size_pct=1.0,
-            dca_strategy=dca_strategy,
-            max_dca_steps=min(2, int(setup.get("max_dca_steps", 1))),
+            dca_strategy="NONE",
+            max_dca_steps=0,
             key_risks=["LLM offline fallback - executed via deterministic rule engine"],
             source="rule_fallback",
         )

@@ -13,6 +13,7 @@ from app_dashboard.web import register_dashboard_routes
 from app_version import APP_VERSION
 from config import SCALP, TRAINING_APP
 from live_prices import LivePriceService, get_latest_live_prices
+from scalp_execution import ScalpExecutionService
 from utils.logger import get_logger
 
 log = get_logger("agent_web.server")
@@ -20,6 +21,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 AGENT_KEY = web.AppKey("agent", WaveTrackerAgent)
 LOCK_KEY = web.AppKey("operation_lock", asyncio.Lock)
 LIVE_TASK_KEY = web.AppKey("live_service_task", asyncio.Task)
+EXECUTION_TASK_KEY = web.AppKey("execution_task", asyncio.Task)
 AUTO_SCALP_TASK_KEY = web.AppKey("auto_scalp_task", asyncio.Task)
 AUTO_SCALP_STATE_KEY = web.AppKey("auto_scalp_state", dict)
 
@@ -141,12 +143,15 @@ def create_agent_app(
     async def start_background(app):
         if start_live_prices:
             app[LIVE_TASK_KEY] = asyncio.create_task(live_service.run(stop_event))
+            app[EXECUTION_TASK_KEY] = asyncio.create_task(ScalpExecutionService(
+                agent.store, agent.scanner.collector, tracker=agent.tracker,
+                focus_symbols=agent.get_focus_symbols()).run(stop_event))
         if start_auto_scalp:
             app[AUTO_SCALP_TASK_KEY] = asyncio.create_task(auto_scalp_worker(app, stop_event))
 
     async def cleanup(app):
         stop_event.set()
-        for key in (LIVE_TASK_KEY, AUTO_SCALP_TASK_KEY):
+        for key in (LIVE_TASK_KEY, AUTO_SCALP_TASK_KEY, EXECUTION_TASK_KEY):
             task = app.get(key)
             if task:
                 task.cancel()
@@ -285,10 +290,16 @@ async def handle_scalp_status(request):
     agent = request.app[AGENT_KEY]
     state = request.app.get(AUTO_SCALP_STATE_KEY, {})
     board = await asyncio.to_thread(agent.tracker.active_board)
-    open_positions = board.get("open_positions", [])
+    open_positions = board.get("positions", [])
     scalp_trades = [t for t in open_positions if t.get("strategy_type") == "SCALP"]
+    def read_metrics():
+        with agent.store._connect() as conn:
+            row = conn.execute("SELECT value FROM learning_metadata WHERE key='scalp_execution_metrics'").fetchone()
+            return json.loads(row[0]) if row else {}
+    metrics = await asyncio.to_thread(read_metrics)
     return response({
         "status": "success",
+        "execution_metrics": metrics,
         "auto_scalp": state,
         "scalp_open_positions": scalp_trades,
         "all_open_positions_count": len(open_positions),
@@ -354,4 +365,3 @@ async def auto_scalp_worker(app: web.Application, stop_event: asyncio.Event):
         except asyncio.CancelledError:
             break
     log.info("Auto-scalp worker stopped")
-

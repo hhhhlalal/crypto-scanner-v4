@@ -45,7 +45,7 @@ def create_sample_context() -> TradeContext:
             "take_profit_1": 65600.0,
             "take_profit_2": 66200.0,
             "dca_mode": "BOUNDED_PULLBACK",
-            "max_dca_steps": 1,
+            "max_dca_steps": 0,
         },
         volume_profile={"poc": 64900.0, "vah": 65300.0, "val": 64500.0},
         liquidity={"imbalance": 0.25},
@@ -181,7 +181,7 @@ class TestAIBrainLayer(unittest.IsolatedAsyncioTestCase):
         )
 
         validated = validator.validate(decision, self.context)
-        self.assertEqual(validated.max_dca_steps, 2)
+        self.assertEqual(validated.max_dca_steps, 0)
         self.assertTrue(any("max_dca_steps" in m for m in validated.modifications))
 
     # -------------------------------------------------------------------------
@@ -303,8 +303,8 @@ class TestAIBrainLayer(unittest.IsolatedAsyncioTestCase):
             "take_profit_1": 65600.0,
             "take_profit_2": 66200.0,
             "position_size_pct": 1.0,
-            "dca_strategy": "BOUNDED_PULLBACK",
-            "max_dca_steps": 1,
+            "dca_strategy": "NONE",
+            "max_dca_steps": 0,
             "key_risks": ["BTC high volatility wick"],
         })
 
@@ -315,7 +315,7 @@ class TestAIBrainLayer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decision.action, TradeAction.ENTER_LONG.value)
         self.assertEqual(decision.confidence, 0.88)
         self.assertTrue(decision.is_approved)
-        self.assertEqual(decision.dca_strategy, "BOUNDED_PULLBACK")
+        self.assertEqual(decision.dca_strategy, "NONE")
 
     # -------------------------------------------------------------------------
     # EventBus Integration & Coordinator Tests

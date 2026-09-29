@@ -49,6 +49,7 @@ from scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
 from sentiment_analyzer import MarketNewsDigest, SentimentAnalyzer
 from ta_engine import TAResult, analyze_symbol
 from utils.logger import get_logger
+from config.execution import EXECUTION
 
 log = get_logger("scanner_core")
 
@@ -496,6 +497,24 @@ class ScannerCore:
         cycle_start = time.perf_counter()
         result = ScanCycleResult()
 
+        if EXECUTION.trading_mode == "SCALP_ONLY":
+            focused = symbols or await self.collector.get_top_n_usdt_pairs(EXECUTION.max_scalp_symbols)
+            focused = list(dict.fromkeys(focused))[:EXECUTION.max_scalp_symbols]
+            result.as_of_ms = await self.collector.get_server_time_ms()
+            universe = await self.collector.fetch_universe(focused, include_derivatives=False, as_of_ms=result.as_of_ms)
+            ta = await self._compute_ta_pool(universe)
+            self.last_universe, self.last_ta_by_symbol = universe, ta
+            result.scalp_signals = await self._run_scalp_pass(ta, universe, as_of_ms=result.as_of_ms)
+            result.symbols_scanned = len(ta)
+            if record_learning and self.learning is not None:
+                registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
+                    exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta)
+                result.learning_summary = {"scalp_registration": registration}
+                result.paper_events = registration.get("new_setups", [])
+                result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)
+            result.duration_seconds = time.perf_counter() - cycle_start
+            return result
+
         # 1. Vũ trụ coin
         if symbols is None:
             symbols = await self.collector.get_top_n_usdt_pairs(SCANNER.top_n_symbols)
@@ -633,7 +652,7 @@ class ScannerCore:
         # 7. Vòng quét scalp (Triple Screen) — CHỈ cho coin đã qua vòng lọc
         # con nước, xem docstring _run_scalp_pass.
         try:
-            result.scalp_signals = await self._run_scalp_pass(
+            result.scalp_signals = [] if EXECUTION.trading_mode == "SWING_ONLY" else await self._run_scalp_pass(
                 ta_by_symbol, universe, as_of_ms=result.as_of_ms
             )
         except Exception as e:  # noqa: BLE001
@@ -706,6 +725,8 @@ class ScannerCore:
 
     async def run_learning_maintenance(self) -> Dict[str, object]:
         """Chạy daily learning job nền sau khi thông báo đã gửi."""
+        if EXECUTION.trading_mode == "SCALP_ONLY":
+            return {"status": "separate_scalp_forward_evaluation"}
         if self.learning is None:
             return {"status": "disabled"}
         try:

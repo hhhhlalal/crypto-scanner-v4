@@ -87,6 +87,7 @@ class PaperTradeTracker:
             learning_config.funding_bps_per_8h,
         )
         self.portfolio = PaperPortfolio(store, portfolio_config)
+        self.portfolio.learning_config = learning_config
 
     def _universe_bundle(self, universe: Optional[Dict[str, Any]], symbol: str) -> Any:
         if universe is None:

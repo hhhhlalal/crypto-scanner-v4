@@ -1,10 +1,8 @@
 """
 tests/test_auto_scalp_dca.py
 ============================
-Tests for:
+Tests for (single-entry execution regressions live in test_single_entry_execution.py):
 1. Short-term wave scalping indicators (Fair Value Gaps, Micro-VWAP bands).
-2. Institutional safe DCA / scale-in eligibility logic (Bounded Pullback vs Trend Pyramiding).
-3. Live price matching with autonomous DCA execution and average price blending.
 4. Auto-scalp cycle and Web API endpoints.
 """
 
@@ -31,7 +29,6 @@ from scalp_engine import (
     compute_fair_value_gaps,
     compute_micro_ema,
     compute_micro_vwap,
-    evaluate_dca_eligibility,
 )
 
 try:
@@ -102,157 +99,6 @@ class AutoScalpAndDcaTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("lower_band", vwap_res)
         self.assertTrue(vwap_res["upper_band"] > vwap_res["vwap"])
         self.assertTrue(vwap_res["lower_band"] < vwap_res["vwap"])
-
-    def test_dca_eligibility_bounded_pullback(self):
-        # Long trade: entry 100, stop 90 (risk R = 10)
-        trade = {
-            "status": "OPEN",
-            "side": "LONG",
-            "entry_price": 100.0,
-            "dca_avg_entry_price": 100.0,
-            "stop_loss": 90.0,
-            "dca_count": 0,
-        }
-
-        # 1. Price is at 96 (pullback of -4 / 10 = -0.4R) -> Eligible for Pullback DCA
-        res = evaluate_dca_eligibility(trade, live_price=96.0)
-        self.assertTrue(res["eligible"])
-        self.assertEqual(res["mode"], "BOUNDED_PULLBACK")
-
-        # 2. Price is at 89 (breached initial SL) -> NOT eligible
-        res_sl = evaluate_dca_eligibility(trade, live_price=89.0)
-        self.assertFalse(res_sl["eligible"])
-        self.assertIn("breached", res_sl["reason"].lower())
-
-        # 3. Max DCA steps reached (already dca_count = 2)
-        trade_max = dict(trade, dca_count=2)
-        res_max = evaluate_dca_eligibility(trade_max, live_price=96.0)
-        self.assertFalse(res_max["eligible"])
-        self.assertIn("max_dca", res_max["reason"].lower())
-
-    def test_dca_eligibility_trend_pyramiding(self):
-        # Long trade: entry 100, stop 90 (risk R = 10)
-        trade = {
-            "status": "OPEN",
-            "side": "LONG",
-            "entry_price": 100.0,
-            "dca_avg_entry_price": 100.0,
-            "stop_loss": 90.0,
-            "dca_count": 0,
-        }
-        # Price moves up to 106 (+0.6R in profit) -> Eligible for Pyramiding
-        res = evaluate_dca_eligibility(trade, live_price=106.0)
-        self.assertTrue(res["eligible"])
-        self.assertEqual(res["mode"], "TREND_PYRAMIDING")
-        # In pyramiding, stop should trail up to at least entry
-        self.assertGreaterEqual(res["new_stop_loss"], 100.0)
-
-    def test_paper_trade_tracker_scalp_registration_and_dca_live_matching(self):
-        # 1. Register a scalp setup
-        plan = ScalpTradePlan(
-            side="LONG",
-            entry=100.0,
-            stop_loss=90.0,
-            take_profit=115.0,
-            risk_reward=1.5,
-            basis="fvg",
-            entry_low=99.0,
-            entry_high=101.0,
-            take_profit_2=125.0,
-        )
-        signal = ScalpSignal(
-            symbol="BTC/USDT",
-            tide="BULLISH",
-            rsi=ScalpRSISnapshot(rsi_5m=35.0),
-            trade_plan=plan,
-            confluence_factors=["BULLISH_FVG", "VWAP_OVERSOLD"],
-            dca_eligible=True,
-        )
-
-        reg_res = self.tracker.register_scalp_setups(
-            exchange="binance",
-            scalp_signals=[signal],
-        )
-        self.assertEqual(reg_res["registered"], 1)
-
-        # Verify trade is WAIT_ENTRY in DB
-        with self.store._connect() as conn:
-            trade = conn.execute("SELECT * FROM paper_trades WHERE symbol='BTC/USDT'").fetchone()
-            self.assertIsNotNone(trade)
-            self.assertEqual(trade["status"], "WAIT_ENTRY")
-            self.assertEqual(trade["strategy_type"], "SCALP")
-
-        # 2. Live price tick enters entry range (e.g. 99.5) -> Fills the entry
-        live_tick_entry = {
-            "BTC/USDT": {
-                "price": 99.5,
-                "event_ms": 1000,
-                "source": "mark_ws",
-            }
-        }
-        res1 = self.tracker.update_with_live_prices(live_tick_entry)
-        self.assertEqual(res1["filled"], 1)
-
-        # Trade is now OPEN
-        with self.store._connect() as conn:
-            trade = conn.execute("SELECT * FROM paper_trades WHERE symbol='BTC/USDT'").fetchone()
-            self.assertEqual(trade["status"], "OPEN")
-            self.assertEqual(trade["dca_count"], 0)
-
-        # 3. Price pulls back to 96.0 (-0.37R) -> DCA scale-in triggers
-        live_tick_dca = {
-            "BTC/USDT": {
-                "price": 96.0,
-                "event_ms": 2000,
-                "source": "mark_ws",
-            }
-        }
-        res2 = self.tracker.update_with_live_prices(live_tick_dca)
-        self.assertEqual(res2["dca_count"], 1)
-
-        # Verify trade average entry and dca_count updated
-        with self.store._connect() as conn:
-            trade_dca = conn.execute("SELECT * FROM paper_trades WHERE symbol='BTC/USDT'").fetchone()
-            self.assertEqual(trade_dca["dca_count"], 1)
-            # 1.0 unit @ 99.5 + 0.5 unit @ 96.0 -> (99.5 + 48.0)/1.5 = 147.5 / 1.5 = 98.3333
-            self.assertAlmostEqual(trade_dca["dca_avg_entry_price"], 98.3333, places=2)
-
-            # Verify lifecycle log has DCA_SCALE_IN event
-            events = conn.execute("SELECT * FROM paper_trade_events WHERE paper_trade_id=?", (trade["paper_trade_id"],)).fetchall()
-            event_types = [e["event_type"] for e in events]
-            self.assertIn("DCA_SCALE_IN", event_types)
-
-        # 4. Price surges to TP1 (115.5) -> Partial TP triggers and SL moves to break-even
-        live_tick_tp1 = {
-            "BTC/USDT": {
-                "price": 115.5,
-                "event_ms": 3000,
-                "source": "mark_ws",
-            }
-        }
-        res3 = self.tracker.update_with_live_prices(live_tick_tp1)
-        self.assertTrue(any(t.get("event_type") == "PARTIAL_TP" for t in res3["transitions"]))
-        with self.store._connect() as conn:
-            trade_partial = conn.execute("SELECT * FROM paper_trades WHERE symbol='BTC/USDT'").fetchone()
-            self.assertEqual(trade_partial["status"], "PARTIAL_OPEN")
-
-        # 5. Price surges to TP2 (125.5) -> Final runner exit
-        live_tick_tp2 = {
-            "BTC/USDT": {
-                "price": 125.5,
-                "event_ms": 4000,
-                "source": "mark_ws",
-            }
-        }
-        res4 = self.tracker.update_with_live_prices(live_tick_tp2)
-        self.assertEqual(res4["exited"], 1)
-
-        # Position is closed with positive realized net_r
-        with self.store._connect() as conn:
-            closed = conn.execute("SELECT * FROM paper_trades WHERE symbol='BTC/USDT' AND status='TP1'").fetchone()
-            self.assertIsNotNone(closed)
-            self.assertGreater(closed["net_r"], 0)
-            self.assertIn(closed["dca_count"], (1, 2))
 
     async def test_scan_scalp_method_calls_compute_ta_pool(self):
         # Verify scan_scalp calls real _compute_ta_pool and _run_scalp_pass on scanner

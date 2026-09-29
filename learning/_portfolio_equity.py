@@ -37,7 +37,7 @@ def get_open_risk(portfolio: Any, conn: Any, side: Optional[str] = None) -> floa
     params = (portfolio.account_id, str(side).upper()) if side else (portfolio.account_id,)
     row = conn.execute(
         f"""
-        SELECT COALESCE(SUM(actual_risk_usdt), 0.0) AS total
+        SELECT COALESCE(SUM(COALESCE(total_risk_at_stop_usdt, actual_risk_usdt)), 0.0) AS total
         FROM paper_portfolio_positions
         WHERE account_id=? AND allocation_status='OPEN'{side_clause}
         """,

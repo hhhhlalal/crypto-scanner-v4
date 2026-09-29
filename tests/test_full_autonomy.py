@@ -103,7 +103,7 @@ class TestFullAutonomyLayer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["cycle"], 1)
         self.assertIn("BTC/USDT", res["decisions"])
         self.assertIn("ETH/USDT", res["decisions"])
-        self.assertTrue(res["decisions"]["BTC/USDT"]["executed"])
+        self.assertFalse(res["decisions"]["BTC/USDT"]["executed"])  # No persisted tracker attached.
 
         # 2. Test async background start & graceful stop
         await loop.start()
@@ -130,7 +130,9 @@ class TestFullAutonomyLayer(unittest.IsolatedAsyncioTestCase):
                 return 65000.0
 
         cfg = SystemConfig(exchange=ExchangeConfig(symbols=["FAULTY/USDT", "SAFE/USDT"]))
-        loop = AutonomousTradingLoop(config=cfg, event_bus=self.bus, scanner_core=FaultyScanner())
+        from types import SimpleNamespace
+        portfolio = SimpleNamespace(get_drawdown_pct=lambda: 0.0)
+        loop = AutonomousTradingLoop(config=cfg, event_bus=self.bus, scanner_core=FaultyScanner(), portfolio_adapter=portfolio)
 
         res = await loop.run_cycle()
         # SAFE/USDT must succeed despite FAULTY/USDT raising an exception
