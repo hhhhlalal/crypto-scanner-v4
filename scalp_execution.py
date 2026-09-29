@@ -11,6 +11,7 @@ import time
 import aiohttp
 
 from config.execution import EXECUTION
+from config.observability import TAPE
 from learning.execution_quotes import executable_quote
 from live_prices import LivePriceService, now_ms
 from utils.logger import get_logger
@@ -37,6 +38,21 @@ class ScalpExecutionService(LivePriceService):
         self.timings = {key: deque(maxlen=2048) for key in ("receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms")}
         self.processed = self.rejected = self.backpressure = 0
         self.last_error = None
+        self.tape = None
+        self.tape_error = None
+
+    def _start_tape(self):
+        if not TAPE.enabled:
+            return
+        from pathlib import Path
+        from learning.execution_tape import ExecutionTape
+        try:
+            root = TAPE.directory or str(Path(self.tracker.store.database_path).parent / 'execution_tapes')
+            self.tape = ExecutionTape(self.tracker, root, max_bytes=TAPE.max_bytes)
+            self.tracker.execution_audit = self.tape
+        except (OSError, ValueError) as exc:
+            self.tape_error = str(exc)
+            log.error('Cannot start execution recording: %s', exc)
 
     async def accept(self, payload, source=None):
         row = payload.get("data", payload) if isinstance(payload, dict) else {}
@@ -68,7 +84,9 @@ class ScalpExecutionService(LivePriceService):
         samples = []
         for quote, enqueued in batch:
             start = time.perf_counter()
-            result = self.tracker.update_with_live_prices({quote["contract"]: quote})
+            from learning._live_matching import update_with_live_prices
+            result = update_with_live_prices(self.tracker, {quote["contract"]: quote},
+                                             allow_entries=self.tape_error is None)
             samples.append((quote["received_ms"] - quote["event_ms"],
                             (start-enqueued)*1000, (time.perf_counter()-start)*1000,
                             now_ms()-quote["event_ms"], result["rejected_quotes"]))
@@ -92,6 +110,8 @@ class ScalpExecutionService(LivePriceService):
                 self.last_error = None
             except Exception as exc:
                 self.last_error = type(exc).__name__
+                if self.tape is not None:
+                    self.tape.error = 'Execution batch failed: ' + self.last_error
                 log.exception("Paper execution batch failed")
                 # Entry must stop on a processing failure. Persisted trade state
                 # is idempotent; the next restart/replay can reconcile it.
@@ -105,6 +125,9 @@ class ScalpExecutionService(LivePriceService):
         return {"source": "book_ws", "processed": self.processed, "rejected": self.rejected,
                 "queue_size": self.queue.qsize(), "backpressure": self.backpressure,
                 "last_error": self.last_error, "last_quote_ms": self.last_ws_ms,
+                "recording": self.tape.status() if self.tape else {
+                    "enabled": TAPE.enabled, "state": "error" if self.tape_error else "disabled",
+                    "error": self.tape_error, "blocks_new_entries": bool(self.tape_error)},
                 "timings": {key: percentiles(values) for key, values in self.timings.items()}}
 
     def _save_metrics(self, metrics):
@@ -115,6 +138,7 @@ class ScalpExecutionService(LivePriceService):
     async def run(self, stop):
         if not self.config.enabled or self.exchange not in ("binance", "binanceusdm") or self.testnet:
             return
+        await asyncio.to_thread(self._start_tape)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             consumer = asyncio.create_task(self.consume(stop))
             stream = asyncio.create_task(self._stream(stop, session))
@@ -134,5 +158,15 @@ class ScalpExecutionService(LivePriceService):
                 try:
                     await asyncio.wait_for(asyncio.shield(consumer), timeout=5)
                 except asyncio.TimeoutError:
+                    if self.tape is not None:
+                        self.tape.error = 'Shutdown interrupted pending matching; replay incomplete'
                     consumer.cancel()
+                except Exception:
+                    # consume() has recorded the failure. Still close the tape
+                    # and persist its error state during cleanup.
+                    pass
                 await asyncio.gather(consumer, return_exceptions=True)
+                if self.tape is not None:
+                    await asyncio.to_thread(self.tape.close)
+                    self.tracker.execution_audit = None
+                await asyncio.to_thread(self._save_metrics, self.metrics())

@@ -3,7 +3,8 @@
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 
-**Hiện tại: Alpha.22.1 — bộ chạy dịch vụ Linux.**
+**Hiện tại: Alpha.23 — ghi/replay thực thi và quan sát thị trường shadow.**
+Hướng dẫn kiểm tra bản nâng cấp: [MARKET_MEMORY](docs/MARKET_MEMORY.md).
 Triển khai Ubuntu x64/ARM64: [LINUX_DEPLOYMENT](docs/LINUX_DEPLOYMENT.md).
 Bộ cài không tự bật scanner; cần chuyển dữ liệu và cấu hình trước khi start.
 Changelog: [Alpha.22](docs/changelog/CHANGELOG_V4_ALPHA22.md).

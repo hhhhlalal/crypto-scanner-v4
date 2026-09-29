@@ -22,3 +22,23 @@ test('zero equity stays zero; KPIs use portfolio schema', () => {
   assert.equal(elements.kpiWinRate.textContent, '50.0%');
   assert.equal(elements.kpiDrawdown.textContent, '-100.00%');
 });
+
+test('market observation renders escaped source text and stale/missing data', () => {
+  const {context, elements} = app();
+  context.renderMarketObservations({rows: [{symbol: '<img onerror="bad()">', timeframe: '5m',
+    data_quality: {is_stale: true, data_freshness_seconds: 600, missing_fields: ['funding_rate']},
+    trend_strength: {}, crowding: {crowding_state: 'UNKNOWN'}, market_regime_hypothesis: 'DATA_UNAVAILABLE'}]});
+  const html = elements.marketObservationRows.innerHTML;
+  assert.ok(!html.includes('<img'));
+  assert.match(html, /&lt;img/);
+  assert.match(html, /CŨ \/ KHÔNG DÙNG/);
+  assert.match(html, /UNKNOWN/);
+  assert.match(html, /funding_rate/);
+});
+
+test('execution metrics mark stale heartbeat and never invent zero latency', () => {
+  const {context, elements} = app();
+  context.renderExecutionMetrics({recording: {state: 'recording', steps: 3}, recorded_at_ms: 1});
+  assert.match(elements.executionRecordingState.textContent, /Trạng thái cũ/);
+  assert.match(elements.executionLatencyState.textContent, /chưa có mẫu/);
+});

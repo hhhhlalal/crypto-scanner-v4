@@ -54,7 +54,7 @@ class CrowdSentimentHypothesis:
 class CrowdSentimentAnalyzer:
     """Quantitative analyzer for crowd positioning and EMA structure."""
 
-    VERSION = "crowd-v1.0"
+    VERSION = "crowd-v1.1"
 
     @staticmethod
     def evaluate(
@@ -79,6 +79,7 @@ class CrowdSentimentAnalyzer:
         candle_body: Optional[float] = None,
         order_book_imbalance: Optional[float] = None,
         snapshot_time_ms: Optional[int] = None,
+        price_change_24h_pct: Optional[float] = None,
     ) -> CrowdSentimentHypothesis:
         """Evaluates crowd positioning and EMA behavior point-in-time."""
         now_ms = int(time.time() * 1000) if as_of_ms is None else int(as_of_ms)
@@ -99,7 +100,7 @@ class CrowdSentimentAnalyzer:
             missing_fields.append("relative_volume")
             
         data_freshness_seconds = (
-            max(0.0, (now_ms - snapshot_time_ms) / 1000.0)
+            (now_ms - snapshot_time_ms) / 1000.0
             if snapshot_time_ms is not None
             else None
         )
@@ -110,8 +111,9 @@ class CrowdSentimentAnalyzer:
         data_quality = {
             "completeness_ratio": round(completeness_ratio, 2),
             "missing_fields": missing_fields,
-            "data_freshness_seconds": round(data_freshness_seconds, 1) if data_freshness_seconds else None,
-            "is_stale": (data_freshness_seconds > 300.0) if data_freshness_seconds else False,
+            "data_freshness_seconds": round(data_freshness_seconds, 1) if data_freshness_seconds is not None else None,
+            "is_stale": data_freshness_seconds is None or not 0 <= data_freshness_seconds <= 300,
+            "timestamp_status": "missing" if data_freshness_seconds is None else ("future" if data_freshness_seconds < 0 else "observed"),
         }
 
         # --- Dimension A: Trend Strength & EMA Architecture ---
@@ -170,7 +172,7 @@ class CrowdSentimentAnalyzer:
         is_crowded_long = funding >= 0.0005 or (funding >= 0.0002 and taker_ratio >= 1.5)
         is_crowded_short = funding <= -0.0005 or (funding <= -0.0002 and taker_ratio <= 0.67)
         
-        crowding_state = "NEUTRAL"
+        crowding_state = "UNKNOWN" if "funding_rate" in missing_fields else "NEUTRAL"
         if is_crowded_long:
             crowding_state = "CROWDED_LONG"
         elif is_crowded_short:
@@ -178,9 +180,9 @@ class CrowdSentimentAnalyzer:
 
         crowding = {
             "crowding_state": crowding_state,
-            "funding_rate_pct": round(funding * 100.0, 4),
-            "open_interest_change_24h_pct": round(oi_change, 2),
-            "taker_buy_sell_ratio": round(taker_ratio, 3),
+            "funding_rate_pct": None if "funding_rate" in missing_fields else round(funding * 100.0, 4),
+            "open_interest_change_24h_pct": None if "oi_change" in missing_fields else round(oi_change, 2),
+            "taker_buy_sell_ratio": None if "taker_flow" in missing_fields else round(taker_ratio, 3),
             "long_short_ratio": round(float(long_short_ratio), 3) if long_short_ratio else None,
             "is_elevated_funding": abs(funding) >= 0.0003,
         }
@@ -196,8 +198,11 @@ class CrowdSentimentAnalyzer:
         
         # 3. Short covering vs aggressive buying:
         # Price rising strongly while OI drops sharply indicates short covering fuel, not aggressive new capital.
-        short_covering_suspected = (price > ema20) and (oi_change <= -4.0)
-        long_unwinding_suspected = (price < ema20) and (oi_change <= -4.0)
+        # Compare price and OI over the SAME horizon; being above an EMA does
+        # not establish a price rise during the OI measurement window.
+        matched_price = price_change_24h_pct is not None and math.isfinite(price_change_24h_pct)
+        short_covering_suspected = bool(matched_price and price_change_24h_pct > 0 and oi_change <= -4.0)
+        long_unwinding_suspected = bool(matched_price and price_change_24h_pct < 0 and oi_change <= -4.0)
 
         exhaustion_level = "LOW"
         if overextended and abs(funding) >= 0.0004:
@@ -240,12 +245,12 @@ class CrowdSentimentAnalyzer:
             evidence = 0.70
         elif short_covering_suspected:
             hypothesis = "SHORT_COVERING_RALLY"
-            supporting.append("Price rising above EMA20")
+            supporting.append("Price rising over the matched 24h OI window")
             opposing.append(f"Open interest contracting ({oi_change:.1f}%) suggests short squeeze rather than fresh accumulation")
             evidence = 0.65
         elif long_unwinding_suspected:
             hypothesis = "LONG_UNWINDING_FLUSH"
-            supporting.append("Price dropping below EMA20")
+            supporting.append("Price falling over the matched 24h OI window")
             opposing.append(f"Open interest contracting ({oi_change:.1f}%) suggests long liquidation cascade")
             evidence = 0.65
         elif absorption_suspected:
@@ -260,6 +265,11 @@ class CrowdSentimentAnalyzer:
         if completeness_ratio < 0.6:
             evidence = min(evidence, 0.50)
             opposing.append(f"Incomplete market telemetry: missing {', '.join(missing_fields)}")
+
+        if data_quality["is_stale"]:
+            hypothesis = "DATA_UNAVAILABLE"
+            evidence = 0.0
+            opposing.append("Snapshot timestamp missing, stale or in the future")
 
         return CrowdSentimentHypothesis(
             symbol=symbol,

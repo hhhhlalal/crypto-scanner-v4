@@ -6,6 +6,7 @@ class CrowdSentimentTest(unittest.TestCase):
         hypo = CrowdSentimentAnalyzer.evaluate(
             symbol="BTC/USDT",
             price=101.0,
+            as_of_ms=1000000, snapshot_time_ms=1000000,
             atr=2.0,
             ema20=100.0,
             ema50=96.0,
@@ -30,6 +31,7 @@ class CrowdSentimentTest(unittest.TestCase):
         hypo = CrowdSentimentAnalyzer.evaluate(
             symbol="BTC/USDT",
             price=112.0,
+            as_of_ms=1000000, snapshot_time_ms=1000000,
             atr=2.0,
             ema20=100.0,
             ema50=95.0,
@@ -50,6 +52,8 @@ class CrowdSentimentTest(unittest.TestCase):
         hypo = CrowdSentimentAnalyzer.evaluate(
             symbol="ETH/USDT",
             price=2050.0,
+            as_of_ms=1000000, snapshot_time_ms=1000000,
+            price_change_24h_pct=2.5,
             atr=30.0,
             ema20=2000.0,
             ema50=1950.0,
@@ -69,6 +73,7 @@ class CrowdSentimentTest(unittest.TestCase):
         hypo = CrowdSentimentAnalyzer.evaluate(
             symbol="SOL/USDT",
             price=150.0,
+            as_of_ms=1000000, snapshot_time_ms=1000000,
             atr=5.0,
             ema20=150.0,
             ema50=148.0,
@@ -88,6 +93,7 @@ class CrowdSentimentTest(unittest.TestCase):
         hypo = CrowdSentimentAnalyzer.evaluate(
             symbol="NEW/USDT",
             price=10.0,
+            as_of_ms=1000000, snapshot_time_ms=1000000,
             atr=0.5,
             ema20=9.8,
             ema50=9.5,

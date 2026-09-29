@@ -36,7 +36,7 @@ async def operation_guard(request, handler):
         return await handler(request)
     # Các endpoint đọc giá live / cấu hình / trạng thái scalp / ML dashboard không bị chặn bởi mutation lock
     if request.method == "GET" and (
-        request.path in ("/api/live_prices", "/api/focus_symbols", "/api/scalp_status")
+        request.path in ("/api/live_prices", "/api/focus_symbols", "/api/scalp_status", "/api/market_observations")
         or request.path.startswith(("/api/v1/", "/api/ml/"))
     ):
         return await handler(request)
@@ -115,6 +115,7 @@ def create_agent_app(
         ("POST", "/api/scan", handle_scan), ("POST", "/api/trade", handle_trade),
         ("POST", "/api/scan_scalp", handle_scan_scalp),
         ("GET", "/api/scalp_status", handle_scalp_status),
+        ("GET", "/api/market_observations", handle_market_observations),
         ("POST", "/api/auto_scalp/toggle", handle_auto_scalp_toggle),
         ("GET", "/api/pnl", handle_pnl), ("GET", "/api/errors", handle_errors),
         ("POST", "/api/learn", handle_learn), ("POST", "/api/capital", handle_capital),
@@ -286,6 +287,12 @@ async def handle_scan_scalp(request):
     return response(payload)
 
 
+async def handle_market_observations(request):
+    from learning.market_observations import read_observations
+    result = await asyncio.to_thread(read_observations, request.app[AGENT_KEY].store)
+    return response({'status': 'success', **result})
+
+
 async def handle_scalp_status(request):
     agent = request.app[AGENT_KEY]
     state = request.app.get(AUTO_SCALP_STATE_KEY, {})
@@ -294,8 +301,8 @@ async def handle_scalp_status(request):
     scalp_trades = [t for t in open_positions if t.get("strategy_type") == "SCALP"]
     def read_metrics():
         with agent.store._connect() as conn:
-            row = conn.execute("SELECT value FROM learning_metadata WHERE key='scalp_execution_metrics'").fetchone()
-            return json.loads(row[0]) if row else {}
+            row = conn.execute("SELECT value, updated_at_ms FROM learning_metadata WHERE key='scalp_execution_metrics'").fetchone()
+            return {**json.loads(row[0]), 'recorded_at_ms': row[1]} if row else {}
     metrics = await asyncio.to_thread(read_metrics)
     return response({
         "status": "success",
