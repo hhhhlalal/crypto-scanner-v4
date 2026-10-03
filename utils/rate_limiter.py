@@ -35,12 +35,17 @@ class AsyncRateLimiter:
         await self._semaphore.acquire()
         # Đảm bảo khoảng cách tối thiểu giữa các lần "khởi hành" request,
         # ngay cả khi nhiều coroutine cùng lúc xin acquire semaphore.
-        async with self._lock:
-            now = time.monotonic()
-            wait_for = self._last_call_ts + self._min_interval - now
-            if wait_for > 0:
-                await asyncio.sleep(wait_for)
-            self._last_call_ts = time.monotonic()
+        try:
+            async with self._lock:
+                now = time.monotonic()
+                wait_for = self._last_call_ts + self._min_interval - now
+                if wait_for > 0:
+                    await asyncio.sleep(wait_for)
+                self._last_call_ts = time.monotonic()
+        except BaseException:
+            # __aexit__ is not called if cancellation happens in __aenter__.
+            self._semaphore.release()
+            raise
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> bool:

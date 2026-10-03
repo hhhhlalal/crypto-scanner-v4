@@ -249,6 +249,8 @@ class WaveTrackerAgent:
         ta_by_symbol = await self.scanner._compute_ta_pool(universe)
         self.scanner.last_universe = universe
         self.scanner.last_ta_by_symbol = ta_by_symbol
+        from learning.market_observations import capture_observations_safely
+        await asyncio.to_thread(capture_observations_safely, self.store, ta_by_symbol)
         signals = await self.scanner._run_scalp_pass(ta_by_symbol, universe)
 
         registration = None

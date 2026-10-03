@@ -217,6 +217,7 @@ async def run_forever(
     learning_task = None
     price_task = None
     execution_task = None
+    derivative_task = None
     chart_task = None
     governance_task = None
     health_task = None
@@ -242,6 +243,10 @@ async def run_forever(
             health_task = asyncio.create_task(
                 _run_scanner_health_loop(ntfy, health_monitor, SCANNER_HEALTH, stop_event))
         if scanner.learning is not None:
+            from derivative_observer import DerivativeObserver
+            derivative_task = asyncio.create_task(DerivativeObserver(
+                scanner.learning.store, scanner.collector,
+                lambda: list(scanner.last_ta_by_symbol)).run(stop_event))
             from live_prices import LivePriceService
             price_task = asyncio.create_task(LivePriceService(
                 scanner.learning.store, scanner.collector).run(stop_event))
@@ -320,6 +325,9 @@ async def run_forever(
                 pass
     finally:
         stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
+        if derivative_task is not None:
+            derivative_task.cancel()
+            await asyncio.gather(derivative_task, return_exceptions=True)
         if health_task is not None:
             health_task.cancel()
             await asyncio.gather(health_task, return_exceptions=True)

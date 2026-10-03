@@ -182,6 +182,24 @@
 
     <!-- TAB 0: SCALP -->
     <div id="tabScalp" class="tab-pane active">
+      <section class="scalp-header-box" aria-label="Quan sát thị trường">
+        <h3>Bộ nhớ thực thi & quan sát thị trường</h3>
+        <p id="executionRecordingState">Ghi replay: đang tải trạng thái…</p>
+        <p id="executionLatencyState">Độ trễ: chưa có mẫu đo.</p>
+        <p>Shadow: chỉ quan sát, chưa điều chỉnh lệnh hoặc vốn. Điểm bằng chứng không phải xác suất thắng.</p>
+        <p id="marketObservationSummary">Bấm quét Scalp để cập nhật quan sát từ nến đã đóng.</p>
+        <div class="table-container"><table class="data-table">
+          <thead><tr><th>Coin / khung</th><th>Xu hướng / giả thuyết</th><th>Đám đông / độ giãn EMA</th><th>Chất lượng dữ liệu</th></tr></thead>
+          <tbody id="marketObservationRows"><tr><td colspan="4">Chưa có quan sát.</td></tr></tbody>
+        </table></div>
+        <h4>Funding / Open Interest — dữ liệu quan sát</h4>
+        <p id="derivativeObserverState">Observer chưa bật. Bật DERIVATIVE_OBSERVER_ENABLED trong cấu hình nếu cần.</p>
+        <p>OI đo đúng cửa sổ hiển thị. Chưa ghép biến động giá cùng cửa sổ để kết luận covering/unwinding.</p>
+        <div class="table-container"><table class="data-table">
+          <thead><tr><th>Coin</th><th>Funding / kỳ</th><th>OI / đơn vị</th><th>Thay đổi OI / cửa sổ</th><th>Chất lượng nguồn</th></tr></thead>
+          <tbody id="derivativeObservationRows"><tr><td colspan="5">Chưa có dữ liệu.</td></tr></tbody>
+        </table></div>
+      </section>
       <div class="scalp-header-box">
         <h3>⚡ THIẾT LẬP SÓNG NGẮN SCALP THỜI GIAN THỰC</h3>
         <p>Phân tích mô hình sóng hồi ngắn theo Fair Value Gap (ICT Imbalance), Micro-VWAP Z-Score &plusmn;1.5&sigma;, Elder Impulse 3 khung.</p>

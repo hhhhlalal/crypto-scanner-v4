@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED_VERSION = "4.0.0-alpha.22.1-linux-service"
+# Entry points must agree with the release manifest across version bumps.
+EXPECTED_VERSION = (ROOT / "VERSION.txt").read_text(encoding="utf-8").strip()
 
 
 def test_check_environment_script_passes():
@@ -70,4 +71,3 @@ def test_agent_web_app_version_flag():
     )
     assert result.returncode == 0, f"agent_web_app.py --version failed:\n{result.stderr}"
     assert EXPECTED_VERSION in result.stdout
-

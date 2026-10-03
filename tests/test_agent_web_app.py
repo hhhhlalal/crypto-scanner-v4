@@ -57,6 +57,13 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["capital"], 250.0)
         self.assertIn("version", data)
 
+    async def test_market_observations_endpoint_is_empty_until_scan(self):
+        resp = await self.client.get('/api/market_observations')
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertTrue(data['is_shadow_mode'])
+        self.assertEqual(data['rows'], [])
+
     async def test_api_pnl(self):
         resp = await self.client.get("/api/pnl")
         self.assertEqual(resp.status, 200)

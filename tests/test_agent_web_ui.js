@@ -22,3 +22,37 @@ test('zero equity stays zero; KPIs use portfolio schema', () => {
   assert.equal(elements.kpiWinRate.textContent, '50.0%');
   assert.equal(elements.kpiDrawdown.textContent, '-100.00%');
 });
+
+test('market observation renders escaped source text and stale/missing data', () => {
+  const {context, elements} = app();
+  context.renderMarketObservations({rows: [{symbol: '<img onerror="bad()">', timeframe: '5m',
+    data_quality: {is_stale: true, data_freshness_seconds: 600, missing_fields: ['funding_rate']},
+    trend_strength: {}, crowding: {crowding_state: 'UNKNOWN'}, market_regime_hypothesis: 'DATA_UNAVAILABLE'}]});
+  const html = elements.marketObservationRows.innerHTML;
+  assert.ok(!html.includes('<img'));
+  assert.match(html, /&lt;img/);
+  assert.match(html, /CŨ \/ KHÔNG DÙNG/);
+  assert.match(html, /UNKNOWN/);
+  assert.match(html, /funding_rate/);
+});
+
+test('execution metrics mark stale heartbeat and never invent zero latency', () => {
+  const {context, elements} = app();
+  context.renderExecutionMetrics({recording: {state: 'recording', steps: 3}, recorded_at_ms: 1});
+  assert.match(elements.executionRecordingState.textContent, /Trạng thái cũ/);
+  assert.match(elements.executionLatencyState.textContent, /chưa có mẫu/);
+});
+
+test('derivatives retain actual window and do not display stale change as usable', () => {
+  const {context, elements} = app();
+  context.renderDerivativeObservations({state: 'observing', rows: [{symbol: '<b>BTC</b>',
+    funding: {rate: 0, interval_hours: 8, interval_source: 'exchange', data_quality: {status: 'fresh', age_seconds: 0}},
+    open_interest: {oi: 100, oi_change_pct: 5, unit: 'amount', window_ms: 1500000,
+      quality: 'valid', change_usable: false, data_quality: {status: 'stale', age_seconds: 700}}}]});
+  const html = elements.derivativeObservationRows.innerHTML;
+  assert.ok(!html.includes('<b>'));
+  assert.match(html, /25.00 phút/);
+  assert.match(html, /0.0000%/);
+  assert.match(html, /không dùng/);
+  assert.match(html, /stale/);
+});
