@@ -143,6 +143,11 @@ class TradeContext:
     available_balance: float = 10000.0
     equity: float = 10000.0
 
+    # Market Microstructure (for safety rules)
+    atr_current: Optional[float] = None
+    atr_average: Optional[float] = None
+    bid_ask_spread_pct: Optional[float] = None
+
     def to_prompt_dict(self) -> Dict[str, Any]:
         """Convert context into a compact dictionary suitable for prompt generation."""
         return {

@@ -155,23 +155,47 @@ class ForwardTrial:
             raise ValueError('Invalid frozen bundle')
         if bundle['engine'] != _engine():
             raise ValueError('Trial prediction engine/runtime changed; stop and register a new model pair')
+        bytes_cache = {}
         texts = {}
         for arm in ARMS:
+            bytes_cache[arm] = {}
             texts[arm] = {}
-            for head in ('fill','profit'):
-                artifact = bundle['arms'][arm]['models'][head]
+            for key in bundle['arms'][arm]['models']:
+                artifact = bundle['arms'][arm]['models'][key]
                 raw = _model_bytes(artifact['path'])
                 if hashlib.sha256(raw).hexdigest() != artifact['sha256']:
                     raise ValueError('Frozen model changed')
-                texts[arm][head] = raw.decode('utf-8')
+                bytes_cache[arm][key] = raw
+                if not key.endswith('_xgb'):
+                    texts[arm][key] = raw.decode('utf-8')
         fingerprint = bundle['report_fingerprint']
         if self._cache and self._cache[0] == fingerprint:
             return self._cache[1]
         from learning.trainer import AdaptiveTrainer
         lgb, *_ = AdaptiveTrainer._imports()
-        models = {arm: {head:lgb.Booster(model_str=texts[arm][head]) for head in ('fill','profit')} for arm in ARMS}
+        import xgboost as xgb
+        
+        class EnsemblePredictor:
+            def __init__(self, lgb_model, xgb_model):
+                self.lgb = lgb_model
+                self.xgb = xgb_model
+            def predict(self, x, **kwargs):
+                return np.column_stack((self.lgb.predict(x, **kwargs), self.xgb.predict(xgb.DMatrix(x))))
+
+        models = {}
+        for arm in ARMS:
+            models[arm] = {}
+            for head in ('fill','profit'):
+                l_model = lgb.Booster(model_str=texts[arm][head])
+                if head+'_xgb' in bytes_cache[arm]:
+                    x_model = xgb.Booster()
+                    x_model.load_model(bytearray(bytes_cache[arm][head+'_xgb']))
+                    models[arm][head] = EnsemblePredictor(l_model, x_model)
+                else:
+                    models[arm][head] = l_model
+                    
         for heads in models.values():
-            if any(model.num_feature() != len(ECONOMIC_FEATURE_ORDER) for model in heads.values()):
+            if any(getattr(model, 'lgb', model).num_feature() != len(ECONOMIC_FEATURE_ORDER) for model in heads.values()):
                 raise ValueError('Invalid frozen feature count')
         self._cache = (fingerprint, models)
         return models
@@ -217,11 +241,14 @@ class ForwardTrial:
                         or (arm == 'control' and meta.get('control_for_run_id') != run_id)):
                     raise ValueError('Incompatible candidate/control metadata')
                 models = {}
-                for head in ('fill','profit'):
+                for head in artifacts:
+                    if head not in ('fill', 'profit', 'fill_xgb', 'profit_xgb'):
+                        continue
                     raw = _model_bytes(artifacts[head]['path'])
                     if hashlib.sha256(raw).hexdigest() != artifacts[head]['sha256']:
                         raise ValueError('Source model fingerprint mismatch')
-                    path = folder/(arm+'_'+head+'.txt')
+                    ext = '.xgb' if head.endswith('_xgb') else '.txt'
+                    path = folder/(arm+'_'+head+ext)
                     path.write_bytes(raw)
                     models[head] = {'path':str(path),'sha256':artifacts[head]['sha256']}
                 arms[arm] = {'metadata':meta,'models':models}
@@ -280,7 +307,7 @@ class ForwardTrial:
                     or meta.get('target_version') != self.scope[2] or meta.get('feature_schema_hash') != FEATURE_HASH
                     or not 0 < meta.get('trained_at_ms',0) <= now):
                 raise ValueError('Incumbent/candidate scope or timestamp mismatch')
-            arms[arm] = {'metadata':meta, 'models':{head:source['files'][head] for head in ('fill','profit')}}
+            arms[arm] = {'metadata':meta, 'models':{key:source['files'][key] for key in source['files']}}
         run_id = candidate['run_id']
         if run_id == incumbent['run_id']:
             raise ValueError('Candidate must differ from the active incumbent')
@@ -363,9 +390,17 @@ class ForwardTrial:
             meta = bundle['arms'][arm]['metadata']
             # A small batch and one thread keep this off the expensive training path.
             from learning.trainer import AdaptiveTrainer
-            values = {head:AdaptiveTrainer._apply_calibration(models[arm][head].predict(frame.to_numpy(),num_threads=1),
-                float(meta['calibration'][head].get('coef',1)),float(meta['calibration'][head].get('intercept',0)))
-                for head in ('fill','profit')}
+            
+            def _get_coef(head_meta):
+                c = head_meta.get('coef', 1)
+                return c if isinstance(c, list) else float(c)
+
+            values = {}
+            for head in ('fill', 'profit'):
+                head_meta = meta['calibration'][head]
+                model_pred = models[arm][head].predict(frame.to_numpy(), num_threads=1) if not hasattr(models[arm][head], "xgb") else models[arm][head].predict(frame.to_numpy())
+                values[head] = AdaptiveTrainer._apply_calibration(model_pred,
+                    _get_coef(head_meta), float(head_meta.get('intercept', 0)))
             values['expected_r'] = predictions(meta,frame[PAYOFF_FEATURES].to_numpy(),values['fill'],values['profit'])['expected_r']
             if any(not np.isfinite(v).all() for v in values.values()):
                 raise ValueError('Invalid forward forecast')

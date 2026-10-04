@@ -352,7 +352,7 @@ class EconomicDriftTests(unittest.TestCase):
         result = {"status": "skipped", "economic_setup_shadow": {"status": "trained_shadow"}}
         self.assertEqual(DailyTrainingScheduler._final_status(result), "SUCCEEDED")
 
-    @unittest.skipUnless(importlib.util.find_spec("lightgbm"), "lightgbm required for real drift refresh integration")
+    @unittest.skipUnless(importlib.util.find_spec("lightgbm") and importlib.util.find_spec("xgboost"), "lightgbm and xgboost required for real drift refresh integration")
     def test_real_adaptive_refresh_keeps_holdout_gate_and_writes_audit_bundle(self):
         self.confirmed()
         config = replace(self.economic, min_paper_holdout_days=365, auto_promote_shadow=True)

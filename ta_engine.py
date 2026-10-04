@@ -123,6 +123,7 @@ class TAResult:
     relative_volume: float = 1.0
     volume_delta_ratio: float = 0.0
     buy_pressure_pct: float = 50.0
+    large_trade_ratio: float = 0.0
     atr_primary: float = 0.0     # ATR của khung chính (1h), dùng để tính SL/TP
     last_close: float = 0.0
     as_of_ms: int = 0            # thời điểm mọi feature point-in-time đã sẵn sàng
@@ -137,6 +138,12 @@ class TAResult:
     # ánh xu hướng bền vững hơn trong vài ngày.
     short_term_score: float = 50.0    # trung bình trend_sub_score của 15m + 1h
     medium_term_score: float = 50.0   # trung bình trend_sub_score của 4h + 1d
+
+    # --- Multi-TF Divergence Detection ---
+    # Mức độ bất đồng giữa các timeframe. Nếu 1h bullish nhưng 4h bearish,
+    # đây là dấu hiệu pullback chứ chưa đảo chiều → model cần biết.
+    tf_divergence_score: float = 0.0      # abs(short_term - medium_term), [0, 100]
+    tf_trend_alignment: float = 1.0       # % số TF cùng hướng trend, [0, 1]
 
     # --- "Đón sóng": tín hiệu breakout Donchian mới nhất trên khung chính ---
     wave_signal: Optional[str] = None  # "BREAKOUT_BULLISH" | "BREAKOUT_BEARISH" | None
@@ -665,6 +672,15 @@ def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResul
         medium_bear = result.medium_term_score < 45
         if (short_bias and medium_bear) or (short_bear and medium_bias):
             result.notes.append("mixed_short_vs_medium_term_trend")
+            
+        result.tf_divergence_score = _clip(abs(result.short_term_score - result.medium_term_score))
+        
+    if result.per_tf:
+        bullish_count = sum(1 for tf, sig in result.per_tf.items() if sig.trend_sub_score >= 50)
+        bearish_count = sum(1 for tf, sig in result.per_tf.items() if sig.trend_sub_score < 50)
+        majority = max(bullish_count, bearish_count)
+        result.tf_trend_alignment = majority / len(result.per_tf)
+
 
     # ATR lấy 1h cho ổn định, nhưng giá tham chiếu lấy nến 15m đã đóng gần
     # nhất để entry không bị trễ gần một giờ. Indicator vẫn tuyệt đối không

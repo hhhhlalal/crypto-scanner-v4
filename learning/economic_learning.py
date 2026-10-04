@@ -701,14 +701,14 @@ class EconomicSetupTrainer:
     ) -> Tuple[Any, Dict[str, float]]:
         from learning.trainer import AdaptiveTrainer
 
-        lgb, LogisticRegression, *_ = AdaptiveTrainer._imports()
-        booster = AdaptiveTrainer._fit_booster(
-            lgb,
+        lgb, xgb, LogisticRegression, *_ = AdaptiveTrainer._imports()
+        booster = AdaptiveTrainer._fit_ensemble(
+            lgb, xgb,
             train[list(feature_order)].to_numpy(dtype=float),
             train[label].to_numpy(dtype=int),
             train[weight].to_numpy(dtype=float),
         )
-        raw = booster.predict(calibration[list(feature_order)].to_numpy(dtype=float))
+        raw = booster.predict(calibration[list(feature_order)].to_numpy(dtype=float), as_2d=True)
         coef, intercept = AdaptiveTrainer._fit_calibration(
             LogisticRegression,
             raw,
@@ -726,9 +726,14 @@ class EconomicSetupTrainer:
     ) -> np.ndarray:
         from learning.trainer import AdaptiveTrainer
 
+        coef_val = calibration.get("coef", 1.0)
+        if not isinstance(coef_val, list):
+            coef_val = float(coef_val)
+            
+        is_2d = hasattr(booster, "xgb_model")
         return AdaptiveTrainer._apply_calibration(
-            booster.predict(frame[list(feature_order)].to_numpy(dtype=float)),
-            float(calibration.get("coef", 1.0)),
+            booster.predict(frame[list(feature_order)].to_numpy(dtype=float), as_2d=is_2d) if is_2d else booster.predict(frame[list(feature_order)].to_numpy(dtype=float)),
+            coef_val,
             float(calibration.get("intercept", 0.0)),
         )
 
@@ -824,9 +829,22 @@ class EconomicSetupTrainer:
             return {"status": "unavailable_comparable_incumbent"}
         try:
             from learning.trainer import AdaptiveTrainer
+            import xgboost as xgb
 
             lgb, *_ = AdaptiveTrainer._imports()
-            fill_model, profit_model = lgb.Booster(model_file=fill_path), lgb.Booster(model_file=profit_path)
+            fill_model = lgb.Booster(model_file=fill_path)
+            profit_model = lgb.Booster(model_file=profit_path)
+            
+            fill_xgb_path = fill_path + ".xgb"
+            profit_xgb_path = profit_path + ".xgb"
+            if os.path.exists(fill_xgb_path) and os.path.exists(profit_xgb_path):
+                fill_xgb = xgb.Booster()
+                fill_xgb.load_model(fill_xgb_path)
+                profit_xgb = xgb.Booster()
+                profit_xgb.load_model(profit_xgb_path)
+                fill_model = AdaptiveTrainer.EnsembleBooster(fill_model, fill_xgb)
+                profit_model = AdaptiveTrainer.EnsembleBooster(profit_model, profit_xgb)
+                
             return {"by_source": self._evaluate_sources(fill_model, profit_model, metadata, test),
                     "model_run_id":metadata['run_id'],
                     "model_hashes":{h:hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -1087,11 +1105,16 @@ class EconomicSetupTrainer:
         artifacts = {"candidate": {"fill": fill_path, "profit": profit_path}}
         fill_booster.save_model(str(fill_path))
         profit_booster.save_model(str(profit_path))
+        if os.path.exists(str(fill_path) + ".xgb"):
+            artifacts["candidate"]["fill_xgb"] = Path(str(fill_path) + ".xgb")
+            artifacts["candidate"]["profit_xgb"] = Path(str(profit_path) + ".xgb")
         if control:
             try:
                 artifacts["control"] = {key: candidate_dir / f"economic_control_{key}_{run_id}.txt" for key in ("fill", "profit")}
-                for key, path in artifacts["control"].items():
+                for key, path in list(artifacts["control"].items()):
                     control[key].save_model(str(path))
+                    if os.path.exists(str(path) + ".xgb"):
+                        artifacts["control"][f"{key}_xgb"] = Path(str(path) + ".xgb")
             except Exception as exc:
                 efficacy.update(status="comparison_error", gate_passed=False,
                     reason="control_artifact_write_failed", error_type=type(exc).__name__)
@@ -1425,6 +1448,7 @@ class EconomicSetupPredictor:
         self.fill_model = None
         self.profit_model = None
         self.metadata = {}
+        self.mode = "shadow"
         if not self.config.enabled or self.config.mode != "shadow":
             return False
         fill_path, profit_path = active_paths(self.config)
@@ -1446,20 +1470,52 @@ class EconomicSetupPredictor:
             if feature_order != list(ECONOMIC_FEATURE_ORDER):
                 raise ValueError("feature schema economic không khớp")
             from learning.trainer import AdaptiveTrainer
+            import xgboost as xgb
+
+            class EnsemblePredictor:
+                def __init__(self, lgb_model, xgb_model):
+                    self.lgb = lgb_model
+                    self.xgb = xgb_model
+                def predict(self, x, **kwargs):
+                    p1 = self.lgb.predict(x, **kwargs)
+                    p2 = self.xgb.predict(xgb.DMatrix(x))
+                    return np.column_stack((p1, p2))
+                def num_feature(self):
+                    return self.lgb.num_feature()
 
             lgb, *_ = AdaptiveTrainer._imports()
-            fill_model = lgb.Booster(model_file=fill_path)
-            profit_model = lgb.Booster(model_file=profit_path)
+            
+            def load_ensemble(path):
+                l_model = lgb.Booster(model_file=path)
+                x_path = path + ".xgb"
+                if os.path.exists(x_path):
+                    x_model = xgb.Booster()
+                    x_model.load_model(x_path)
+                    return EnsemblePredictor(l_model, x_model)
+                return l_model
+                
+            fill_model = load_ensemble(fill_path)
+            profit_model = load_ensemble(profit_path)
             if fill_model.num_feature() != len(feature_order):
                 raise ValueError("fill head sai số lượng feature")
             if profit_model.num_feature() != len(feature_order):
                 raise ValueError("profit head sai số lượng feature")
+            # Check for graduation to advisory
+            metrics = metadata.get("metrics") or {}
+            paper = (metrics.get("by_source") or {}).get("paper_tracker") or {}
+            if paper:
+                span_days = float(paper.get("span_days", 0.0))
+                paper_metrics = paper.get("metrics") or {}
+                sharpe = float((((paper_metrics.get("economic") or {}).get("selected") or {}).get("sharpe_ratio") or 0.0))
+                if span_days >= 60.0 and sharpe > 0.5:
+                    self.mode = "advisory"
+                    
             self.feature_order = feature_order
             self.fill_model = fill_model
             self.profit_model = profit_model
             self.metadata = metadata
             log.info(
-                "Đã tải economic shadow hai tầng; model chỉ ghi dự đoán, không lọc setup"
+                f"Đã tải economic shadow hai tầng (mode: {self.mode}); model chỉ ghi dự đoán, không lọc setup"
             )
             return True
         except Exception as exc:
@@ -1473,9 +1529,14 @@ class EconomicSetupPredictor:
         from learning.trainer import AdaptiveTrainer
 
         calibration = (self.metadata.get("calibration") or {}).get(head) or {}
+        coef_val = calibration.get("coef", 1.0)
+        if not isinstance(coef_val, list):
+            coef_val = float(coef_val)
+            
+        is_2d = hasattr(model, "xgb")
         value = AdaptiveTrainer._apply_calibration(
-            model.predict(vector, num_threads=1),
-            float(calibration.get("coef", 1.0)),
+            model.predict(vector, num_threads=1) if not is_2d else model.predict(vector),
+            coef_val,
             float(calibration.get("intercept", 0.0)),
         )
         return float(value[0])
@@ -1511,7 +1572,7 @@ class EconomicSetupPredictor:
             score.economic_target_version = str(
                 self.metadata.get("target_version") or self.config.target_version
             )
-            score.economic_prediction_mode = "shadow"
+            score.economic_prediction_mode = getattr(self, "mode", "shadow")
             score.economic_prediction_time_ms = int(time.time() * 1000)
             score.economic_model_trained_at_ms = self.metadata.get("trained_at_ms")
             score.economic_feature_schema_hash = self.metadata.get("feature_schema_hash")

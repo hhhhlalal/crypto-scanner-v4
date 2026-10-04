@@ -66,11 +66,26 @@ def freeze_bundle(config, fill_path, profit_path):
     try:
         files = {}
         for head, source in (('fill',fill_path),('profit',profit_path)):
-            for key, raw_path in ((head,Path(source)),(head+'_meta',Path(str(source)+'.meta.json'))):
+            keys_paths = [
+                (head, Path(source)),
+                (head+'_meta', Path(str(source)+'.meta.json'))
+            ]
+            if Path(str(source)+'.xgb').exists():
+                keys_paths.append((head+'_xgb', Path(str(source)+'.xgb')))
+                
+            for key, raw_path in keys_paths:
                 if raw_path.stat().st_size > 16*1024*1024:
                     raise ValueError('Shadow bundle file exceeds 16 MiB')
                 raw = raw_path.read_bytes()
-                path = folder/(head+'.txt'+('.meta.json' if key.endswith('_meta') else ''))
+                
+                if key.endswith('_meta'):
+                    suffix = '.txt.meta.json'
+                elif key.endswith('_xgb'):
+                    suffix = '.txt.xgb'
+                else:
+                    suffix = '.txt'
+                    
+                path = folder/(head+suffix)
                 with path.open('wb') as output:
                     output.write(raw)
                     output.flush()

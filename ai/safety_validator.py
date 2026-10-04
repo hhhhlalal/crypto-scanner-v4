@@ -62,6 +62,53 @@ class MaxRiskPerTradeRule(SafetyRule):
         return SafetyCheckResult(violated=False, rule_name=self.name, reason="Risk within safe limit")
 
 
+class ConfidenceCalibratedSizingRule(SafetyRule):
+    """Adjusts position size based on AI confidence (Pseudo-Kelly)."""
+
+    def __init__(self, base_risk_pct: float = 1.0, kelly_multiplier: float = 0.5):
+        self.base_risk_pct = base_risk_pct
+        self.kelly_multiplier = kelly_multiplier
+
+    @property
+    def name(self) -> str:
+        return "ConfidenceCalibratedSizing"
+
+    def evaluate(self, decision: TradeDecision, context: TradeContext) -> SafetyCheckResult:
+        if decision.action not in (TradeAction.ENTER_LONG.value, TradeAction.ENTER_SHORT.value):
+            return SafetyCheckResult(violated=False, rule_name=self.name, reason="Non-entry action")
+
+        p = decision.confidence
+        if p <= 0:
+            return SafetyCheckResult(violated=False, rule_name=self.name, reason="No confidence value")
+
+        q = 1.0 - p
+        b = 1.5 # Conservative reward:risk ratio
+        
+        kelly_f = (p * b - q) / b
+        
+        if kelly_f <= 0:
+            return SafetyCheckResult(
+                violated=True,
+                rule_name=self.name,
+                reason=f"Negative Kelly Fraction ({kelly_f:.2f}). Confidence {p:.2f} too low. Forcing SKIP.",
+                action="REJECT",
+            )
+            
+        target_risk = min(self.base_risk_pct, kelly_f * self.base_risk_pct * self.kelly_multiplier)
+        target_risk = max(0.1, target_risk)
+
+        if abs(decision.position_size_pct - target_risk) > 0.01:
+            return SafetyCheckResult(
+                violated=True,
+                rule_name=self.name,
+                reason=f"Adjusted risk to {target_risk:.2f}% based on confidence {p:.2f} (Kelly)",
+                action="MODIFY",
+                adjusted_fields={"position_size_pct": target_risk},
+            )
+
+        return SafetyCheckResult(violated=False, rule_name=self.name, reason="Size aligns with Kelly fraction")
+
+
 class MinConfidenceRule(SafetyRule):
     """AI confidence must be at least min_confidence (default 0.60) to enter trades."""
 
@@ -242,25 +289,160 @@ class MaxDCAStepsRule(SafetyRule):
         return SafetyCheckResult(violated=False, rule_name=self.name, reason="DCA steps within limit")
 
 
+# ============================================================================
+# SAFE-001: Volatility Regime Rule
+# ============================================================================
+class VolatilityRegimeRule(SafetyRule):
+    """Giảm size khi ATR hiện tại vượt quá bội số ATR trung bình.
+
+    Trong điều kiện biến động cực đoan (flash crash, FOMC spike),
+    slippage và stop-hunt tăng mạnh. Rule này KHÔNG reject lệnh
+    mà MODIFY position_size_pct xuống mức an toàn hơn.
+    """
+
+    def __init__(
+        self,
+        atr_extreme_multiplier: float = 2.5,
+        size_reduction_pct: float = 0.5,
+    ):
+        self.atr_extreme_multiplier = atr_extreme_multiplier
+        self.size_reduction_pct = size_reduction_pct
+
+    @property
+    def name(self) -> str:
+        return "VolatilityRegime"
+
+    def evaluate(self, decision: TradeDecision, context: TradeContext) -> SafetyCheckResult:
+        if decision.action not in (TradeAction.ENTER_LONG.value, TradeAction.ENTER_SHORT.value):
+            return SafetyCheckResult(violated=False, rule_name=self.name, reason="Non-entry action")
+
+        # Fail-open: nếu không có dữ liệu ATR, cho qua (không block).
+        if context.atr_current is None or context.atr_average is None:
+            return SafetyCheckResult(
+                violated=False, rule_name=self.name, reason="ATR data unavailable; skipping check"
+            )
+        if context.atr_average <= 0:
+            return SafetyCheckResult(
+                violated=False, rule_name=self.name, reason="ATR average non-positive; skipping check"
+            )
+
+        atr_ratio = context.atr_current / context.atr_average
+        if atr_ratio >= self.atr_extreme_multiplier:
+            reduced_size = round(decision.position_size_pct * self.size_reduction_pct, 4)
+            return SafetyCheckResult(
+                violated=True,
+                rule_name=self.name,
+                reason=(
+                    f"Extreme volatility detected: ATR ratio {atr_ratio:.2f}x "
+                    f"(>= {self.atr_extreme_multiplier:.1f}x). "
+                    f"Size reduced from {decision.position_size_pct:.2f}% to {reduced_size:.2f}%."
+                ),
+                action="MODIFY",
+                adjusted_fields={"position_size_pct": reduced_size},
+            )
+
+        return SafetyCheckResult(violated=False, rule_name=self.name, reason="Volatility within normal range")
+
+
+# ============================================================================
+# SAFE-002: Spread Sanity Rule
+# ============================================================================
+class SpreadSanityRule(SafetyRule):
+    """Reject entry khi bid-ask spread quá rộng.
+
+    Spread rộng = thanh khoản mỏng → slippage cao → SL có thể bị
+    trượt vượt mức risk cho phép. Reject hoàn toàn thay vì modify
+    vì slippage không thể kiểm soát bằng giảm size.
+    """
+
+    def __init__(self, max_spread_pct: float = 0.5):
+        self.max_spread_pct = max_spread_pct
+
+    @property
+    def name(self) -> str:
+        return "SpreadSanity"
+
+    def evaluate(self, decision: TradeDecision, context: TradeContext) -> SafetyCheckResult:
+        if decision.action not in (TradeAction.ENTER_LONG.value, TradeAction.ENTER_SHORT.value):
+            return SafetyCheckResult(violated=False, rule_name=self.name, reason="Non-entry action")
+
+        # Fail-open: nếu không có dữ liệu spread, cho qua.
+        if context.bid_ask_spread_pct is None:
+            return SafetyCheckResult(
+                violated=False, rule_name=self.name, reason="Spread data unavailable; skipping check"
+            )
+
+        if context.bid_ask_spread_pct > self.max_spread_pct:
+            return SafetyCheckResult(
+                violated=True,
+                rule_name=self.name,
+                reason=(
+                    f"Bid-ask spread {context.bid_ask_spread_pct:.3f}% "
+                    f"exceeds max {self.max_spread_pct:.2f}%. "
+                    f"Slippage risk too high."
+                ),
+                action="REJECT",
+            )
+
+        return SafetyCheckResult(violated=False, rule_name=self.name, reason="Spread within acceptable range")
+
+
 class SafetyValidator:
     """
     Central safety validator executing hard rules with absolute veto power.
     No AI decision can bypass this layer.
     """
 
-    def __init__(self, custom_rules: Optional[List[SafetyRule]] = None):
+    def __init__(self, custom_rules: Optional[List[SafetyRule]] = None, config=None):
         if custom_rules is not None:
             self.rules = custom_rules
         else:
-            self.rules = [
-                MaxDrawdownHaltRule(max_dd_pct=5.0),
-                MaxOpenPositionsRule(max_positions=5),
-                MaxCorrelatedExposureRule(max_exposure_pct=3.0),
-                MinConfidenceRule(min_confidence=0.60),
-                MaxRiskPerTradeRule(max_risk_pct=1.0, extreme_risk_threshold=3.0),
-                StopLossSanityRule(),
-                MaxDCAStepsRule(max_steps=0),
-            ]
+            # SAFE-003: Đọc thresholds từ config thay vì hardcode.
+            if config is None:
+                try:
+                    from config import SAFETY
+                    config = SAFETY
+                except ImportError:
+                    config = None
+
+            if config is not None:
+                self.rules = [
+                    MaxDrawdownHaltRule(max_dd_pct=config.max_drawdown_pct),
+                    MaxOpenPositionsRule(max_positions=config.max_positions),
+                    MaxCorrelatedExposureRule(max_exposure_pct=config.max_correlated_exposure_pct),
+                    MinConfidenceRule(min_confidence=config.min_confidence),
+                    MaxRiskPerTradeRule(
+                        max_risk_pct=config.max_risk_pct,
+                        extreme_risk_threshold=config.extreme_risk_threshold,
+                    ),
+                    StopLossSanityRule(),
+                    MaxDCAStepsRule(max_steps=0),
+                ]
+                # SAFE-001: Volatility Regime Rule (conditional)
+                if config.volatility_rule_enabled:
+                    self.rules.append(VolatilityRegimeRule(
+                        atr_extreme_multiplier=config.atr_extreme_multiplier,
+                        size_reduction_pct=config.volatile_size_reduction_pct,
+                    ))
+                # SAFE-002: Spread Sanity Rule (conditional)
+                if config.spread_rule_enabled:
+                    self.rules.append(SpreadSanityRule(
+                        max_spread_pct=config.max_spread_pct,
+                    ))
+            else:
+                # Fallback: giữ default cũ nếu config không khả dụng.
+                self.rules = [
+                    MaxDrawdownHaltRule(max_dd_pct=5.0),
+                    MaxOpenPositionsRule(max_positions=5),
+                    MaxCorrelatedExposureRule(max_exposure_pct=3.0),
+                    MinConfidenceRule(min_confidence=0.60),
+                    ConfidenceCalibratedSizingRule(base_risk_pct=1.0, kelly_multiplier=0.5),
+                    MaxRiskPerTradeRule(max_risk_pct=1.0, extreme_risk_threshold=3.0),
+                    StopLossSanityRule(),
+                    MaxDCAStepsRule(max_steps=0),
+                    VolatilityRegimeRule(),
+                    SpreadSanityRule(),
+                ]
 
     def validate(self, decision: TradeDecision, context: TradeContext) -> TradeDecision:
         """

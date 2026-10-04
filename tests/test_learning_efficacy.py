@@ -274,7 +274,7 @@ class EfficacyGateAndLedgerTests(unittest.TestCase):
                 replace(LEARNING_EFFICACY, **changes).validate()
 
 
-@unittest.skipUnless(importlib.util.find_spec("lightgbm"), "LightGBM required for matched integration")
+@unittest.skipUnless(importlib.util.find_spec("lightgbm") and importlib.util.find_spec("xgboost"), "LightGBM and XGBoost required for matched integration")
 class EfficacyTrainingTests(unittest.TestCase):
     def setUp(self):
         self.fx = active_fixtures.ActiveTrainingTests()

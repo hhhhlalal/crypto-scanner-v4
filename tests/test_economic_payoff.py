@@ -261,7 +261,7 @@ class PayoffGateTests(unittest.TestCase):
         self.assertEqual(self.trainer._promotion_decision(self.candidate, None, True)[1], "fill_auc_below_minimum")
 
 
-@unittest.skipUnless(importlib.util.find_spec("lightgbm"), "lightgbm is needed for full training integration")
+@unittest.skipUnless(importlib.util.find_spec("lightgbm") and importlib.util.find_spec("xgboost"), "lightgbm and xgboost are needed for full training integration")
 class PayoffTrainingIntegrationTests(unittest.TestCase):
     def test_real_train_writes_one_consistent_bundle_and_preserves_active_pair(self):
         with tempfile.TemporaryDirectory() as folder:

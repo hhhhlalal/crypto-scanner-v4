@@ -52,6 +52,7 @@ from .base import (
     TrainingAppConfig,
     LivePricesConfig,
     ScannerHealthConfig,
+    SafetyConfig,
 )
 
 from .labs import (
@@ -115,6 +116,7 @@ _CONFIG_CLASSES = (
     MacroCorrelationConfig,
     SessionBreakoutLabConfig,
     ScannerHealthConfig,
+    SafetyConfig,
 )
 for _config_class in _CONFIG_CLASSES:
     _config_class.__module__ = __name__
@@ -163,6 +165,7 @@ TRAINING_APP = TrainingAppConfig()
 MACRO_CORRELATION = MacroCorrelationConfig()
 SESSION_BREAKOUT_LAB = SessionBreakoutLabConfig()
 SCANNER_HEALTH = ScannerHealthConfig()
+SAFETY = SafetyConfig()
 
 # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
 TIMEFRAMES.validate()
@@ -186,5 +189,6 @@ TRAINING_APP.validate()
 MACRO_CORRELATION.validate()
 SESSION_BREAKOUT_LAB.validate()
 SCANNER_HEALTH.validate()
+SAFETY.validate()
 
 from .system_config import SystemConfig

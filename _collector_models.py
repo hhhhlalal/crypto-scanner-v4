@@ -29,6 +29,9 @@ class TakerVolumeFlow:
     sell_volume: float
     buy_sell_ratio: float
     buy_pressure_pct: float
+    large_trade_ratio: float = 0.0
+    taker_imbalance_ratio: float = 0.0
+    cumulative_volume_delta_1h: float = 0.0
 
 
 @dataclass

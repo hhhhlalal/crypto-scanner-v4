@@ -289,3 +289,64 @@ def sanitize_closed_ohlcv(
     if not report.valid:
         return None, report
     return clean, report
+
+
+def calculate_psi(expected: np.ndarray, actual: np.ndarray, buckets: int = 10) -> float:
+    """
+    Calculate the Population Stability Index (PSI) between two distributions.
+    
+    Args:
+        expected (np.ndarray): The reference distribution (e.g., from training/old cohort).
+        actual (np.ndarray): The current distribution (e.g., from inference/new cohort).
+        buckets (int): Number of quantiles to use for bucketing.
+        
+    Returns:
+        float: The PSI value. > 0.25 indicates significant shift.
+    """
+    if len(expected) == 0 or len(actual) == 0:
+        return 0.0
+
+    # Create quantiles based on expected distribution
+    breakpoints = np.arange(0, buckets + 1) / buckets * 100
+    q = np.unique(np.percentile(expected, breakpoints))
+    
+    # Ensure min/max bounds capture all data
+    q[0] = -np.inf
+    q[-1] = np.inf
+    
+    # Count frequencies in each bin
+    expected_counts, _ = np.histogram(expected, bins=q)
+    actual_counts, _ = np.histogram(actual, bins=q)
+    
+    # Convert to percentages
+    expected_pct = expected_counts / len(expected)
+    actual_pct = actual_counts / len(actual)
+    
+    # Replace zeros with a small value to avoid division by zero
+    expected_pct = np.clip(expected_pct, 1e-4, 1.0)
+    actual_pct = np.clip(actual_pct, 1e-4, 1.0)
+    
+    # Calculate PSI
+    psi = (actual_pct - expected_pct) * np.log(actual_pct / expected_pct)
+    return float(np.sum(psi))
+
+def feature_drift_alerts(expected_df: pd.DataFrame, actual_df: pd.DataFrame, threshold: float = 0.25) -> list[str]:
+    """
+    Check PSI for all matching columns and return a list of alerts for significant drift.
+    """
+    alerts = []
+    common_cols = set(expected_df.columns).intersection(actual_df.columns)
+    
+    for col in common_cols:
+        expected_arr = expected_df[col].dropna().to_numpy()
+        actual_arr = actual_df[col].dropna().to_numpy()
+        
+        # Skip string/object columns
+        if expected_arr.dtype == object or actual_arr.dtype == object:
+            continue
+            
+        psi = calculate_psi(expected_arr, actual_arr)
+        if psi > threshold:
+            alerts.append(f"Significant drift detected in '{col}' (PSI={psi:.3f})")
+            
+    return alerts

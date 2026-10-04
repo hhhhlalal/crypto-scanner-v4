@@ -322,15 +322,15 @@ class MetaLabelTrainer:
 
         from learning.trainer import AdaptiveTrainer
 
-        lgb, LogisticRegression, *_ = AdaptiveTrainer._imports()
-        booster = AdaptiveTrainer._fit_booster(
-            lgb,
+        lgb, xgb, LogisticRegression, *_ = AdaptiveTrainer._imports()
+        booster = AdaptiveTrainer._fit_ensemble(
+            lgb, xgb,
             train[self.feature_order].to_numpy(dtype=float),
             train["meta_label"].to_numpy(dtype=int),
             train["sample_weight"].to_numpy(dtype=float),
         )
         raw_calibration = booster.predict(
-            calibration[self.feature_order].to_numpy(dtype=float)
+            calibration[self.feature_order].to_numpy(dtype=float), as_2d=True
         )
         coef, intercept = AdaptiveTrainer._fit_calibration(
             LogisticRegression,
@@ -339,7 +339,7 @@ class MetaLabelTrainer:
             calibration["sample_weight"].to_numpy(dtype=float),
         )
         probability = AdaptiveTrainer._apply_calibration(
-            booster.predict(test[self.feature_order].to_numpy(dtype=float)),
+            booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=True),
             coef,
             intercept,
         )
