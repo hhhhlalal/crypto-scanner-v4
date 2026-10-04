@@ -426,45 +426,58 @@ async def fetch_order_books(
 async def fetch_taker_volume_flow(
     collector: Any, symbol: str
 ) -> Optional[TakerVolumeFlow]:
-    cfg_exchange = get_collector_attr("EXCHANGE", EXCHANGE)
-    if cfg_exchange.exchange_id != "binance":
-        return None
     try:
-        market = collector.exchange.market(symbol)
-        raw_symbol = market.get("id") or symbol.split(":", 1)[0].replace("/", "")
         cfg_liquidity = get_collector_attr("LIQUIDITY", LIQUIDITY)
-        params = {
-            "symbol": raw_symbol,
-            "period": cfg_liquidity.taker_flow_period,
-            "limit": cfg_liquidity.taker_flow_limit,
-        }
-        session = await collector._get_session()
-        url = get_collector_attr(
-            "BINANCE_FUTURES_TAKER_VOLUME_URL", BINANCE_FUTURES_TAKER_VOLUME_URL
-        )
         async with collector._limiter:
-            async with session.get(
-                url,
-                params=params,
-                timeout=aiohttp.ClientTimeout(total=8),
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                payload = await resp.json()
-        buy_volume = sum(float(row.get("buyVol") or 0.0) for row in (payload or []))
-        sell_volume = sum(float(row.get("sellVol") or 0.0) for row in (payload or []))
+            trades = await collector._exchange_call(
+                collector.exchange.fetch_trades, symbol, limit=cfg_liquidity.taker_flow_limit
+            )
+        if not trades:
+            return None
+            
+        buy_volume = 0.0
+        sell_volume = 0.0
+        large_trade_volume = 0.0
+        
+        # Determine what's a "large" trade dynamically (e.g. > mean + 1 std)
+        amounts = [float(t.get('amount', 0.0)) for t in trades]
+        if not amounts:
+            return None
+        mean_amt = sum(amounts) / len(amounts)
+        std_amt = (sum((a - mean_amt) ** 2 for a in amounts) / len(amounts)) ** 0.5
+        large_threshold = mean_amt + std_amt
+        
+        for trade in trades:
+            amt = float(trade.get('amount', 0.0))
+            if trade.get('side') == 'buy':
+                buy_volume += amt
+            elif trade.get('side') == 'sell':
+                sell_volume += amt
+                
+            if amt > large_threshold:
+                large_trade_volume += amt
+                
         total = buy_volume + sell_volume
         if total <= 0:
             return None
+            
+        large_trade_ratio = large_trade_volume / total
+        taker_imbalance_ratio = (buy_volume - sell_volume) / total
+        cumulative_volume_delta_1h = buy_volume - sell_volume
+            
         return TakerVolumeFlow(
             symbol=symbol,
             buy_volume=buy_volume,
             sell_volume=sell_volume,
             buy_sell_ratio=(buy_volume / sell_volume) if sell_volume > 0 else float("inf"),
             buy_pressure_pct=buy_volume / total * 100.0,
+            # For ML feature schema compat
+            large_trade_ratio=large_trade_ratio,
+            taker_imbalance_ratio=taker_imbalance_ratio,
+            cumulative_volume_delta_1h=cumulative_volume_delta_1h
         )
     except Exception as e:
-        log.debug(f"[{symbol}] Lỗi fetch taker buy/sell volume: {e}")
+        log.debug(f"[{symbol}] Lỗi fetch taker raw trades: {e}")
         return None
 
 

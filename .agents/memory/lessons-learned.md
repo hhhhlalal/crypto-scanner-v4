@@ -125,6 +125,39 @@ This document records technical defects, their verified root causes, and proven 
 *   **Verified Solution**: Explicitly exempt read-only status and in-memory state toggle endpoints from the mutex lock in `operation_guard`, allowing the frontend to poll status and users to halt/start automation instantaneously without waiting for scanner locks.
 *   **Verification Status**: PASSED (Verified in `tests/test_agent_web_app.py` and `tests/test_auto_scalp_dca.py`).
 
+---
 
+### [LL-011] Funding Entry Adjustment Must Shift SL/TP Together to Preserve Risk Geometry
+*   **Version / Context**: Crypto Scanner v4 — `predictor_model.py`, `apply_funding_to_trade_plan`.
+*   **Trigger**: Funding cost dịch entry limit về mép có lợi (LONG: entry giảm, SHORT: entry tăng).
+*   **Root Cause**: Khi chỉ dịch `plan.entry` mà giữ nguyên `stop_loss` và `take_profit_*`, khoảng cách `entry - SL` thu hẹp giả tạo → `risk_reward` được tính lại trên risk nhỏ hơn thực tế cấu trúc giá, khiến R:R hiển thị lạc quan hơn thực tế.
+*   **Verified Solution**: Dịch `stop_loss`, `take_profit_1`, `take_profit_2` cùng khoảng adjustment. Thêm sanity check: nếu SL/TP bị vi phạm thứ tự sau khi dịch, rollback toàn bộ adjustment.
+*   **Verification Status**: PASSED (637/637 tests pass, 0 regression).
 
+---
+
+### [LL-012] Dead `votes` Variable in `score_derivatives` — Use Descriptive Boolean
+*   **Version / Context**: Crypto Scanner v4 — `predictor_model.py`, `score_derivatives`.
+*   **Trigger**: Code review phát hiện biến `votes` được tăng 4 lần nhưng chỉ sử dụng 1 lần tại guard `if votes == 0`.
+*   **Root Cause**: Counter pattern gây nhầm lẫn rằng giá trị `votes` tham gia weighted scoring, trong khi thực tế chỉ kiểm tra "có dữ liệu hay không". Dead code gây confusion cho maintainer.
+*   **Verified Solution**: Thay `votes` bằng `has_data: bool`, semantically chính xác với intent thực tế.
+*   **Verification Status**: PASSED (637/637 tests pass, 0 regression).
+
+---
+
+### [LL-013] Walrus Operator Side-Effects in List Comprehensions Are Fragile
+*   **Version / Context**: Crypto Scanner v4 — `core/event_bus.py`, `EventBus.unsubscribe`.
+*   **Trigger**: Code review phát hiện walrus operator `:=` bên trong list comprehension dùng side-effect để đánh dấu "đã xóa 1 phần tử".
+*   **Root Cause**: Dựa vào thứ tự đánh giá short-circuit của CPython cho side-effect bên trong comprehension. Hành vi đúng nhưng khó đọc, khó debug, và không đảm bảo across Python implementations. Vi phạm nguyên tắc "no side effects in comprehensions".
+*   **Verified Solution**: Thay bằng explicit `for/enumerate` loop + `list.pop(i)` + `return True`. Code rõ ràng hơn, chính xác hơn, dễ bảo trì.
+*   **Verification Status**: PASSED (637/637 tests pass, 0 regression).
+
+---
+
+### [LL-014] Sequential `await` in Loop for Independent Tasks Wastes Thread Pool
+*   **Version / Context**: Crypto Scanner v4 — `scanner_core.py`, `run_cycle` step 4 scoring.
+*   **Trigger**: Performance profiling cho thấy scan cycle 200+ symbols mất ~60s, phần lớn thời gian nằm ở scoring loop.
+*   **Root Cause**: `for symbol in symbols: await asyncio.to_thread(...)` — mỗi symbol được scoring tuần tự. Tuy `to_thread` chạy trong thread pool, nhưng `await` buộc symbol N+1 phải chờ N hoàn thành, khiến thread pool chỉ sử dụng 1 worker tại mọi thời điểm.
+*   **Verified Solution**: Thu thập tất cả jobs vào list, dùng `asyncio.gather(*jobs, return_exceptions=True)` để chạy song song. Error handling per-symbol qua `isinstance(outcome, Exception)` check.
+*   **Verification Status**: PASSED (637/637 tests pass, 0 regression).
 

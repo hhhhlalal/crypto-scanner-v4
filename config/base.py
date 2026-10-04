@@ -1258,3 +1258,57 @@ class ScannerHealthConfig:
             raise ValueError("Health polling must not exceed the shortest diagnostic window")
         if self.notification_timeout_seconds > self.failure_alert_cooldown_seconds:
             raise ValueError("Health notification timeout must not exceed alert cooldown")
+
+
+# =============================================================================
+# SAFETY VALIDATOR — thresholds cho SafetyValidator (ai/safety_validator.py)
+# =============================================================================
+@dataclass(frozen=True)
+class SafetyConfig:
+    """Cấu hình ngưỡng an toàn cho SafetyValidator. Tất cả giá trị đọc từ env."""
+
+    # --- Existing rules (previously hardcoded) ---
+    max_risk_pct: float = float(os.getenv("SAFETY_MAX_RISK_PCT", "1.0"))
+    extreme_risk_threshold: float = float(os.getenv("SAFETY_EXTREME_RISK_PCT", "3.0"))
+    min_confidence: float = float(os.getenv("SAFETY_MIN_CONFIDENCE", "0.60"))
+    max_drawdown_pct: float = float(os.getenv("SAFETY_MAX_DRAWDOWN_PCT", "5.0"))
+    max_positions: int = int(os.getenv("SAFETY_MAX_POSITIONS", "5"))
+    max_correlated_exposure_pct: float = float(
+        os.getenv("SAFETY_MAX_CORRELATED_EXPOSURE_PCT", "3.0")
+    )
+
+    # --- SAFE-001: Volatility Regime Rule ---
+    # Khi ATR hiện tại > atr_extreme_multiplier * ATR trung bình → giảm size
+    # xuống còn volatile_size_reduction_pct so với bình thường.
+    volatility_rule_enabled: bool = (
+        os.getenv("SAFETY_VOLATILITY_RULE_ENABLED", "true").lower() == "true"
+    )
+    atr_extreme_multiplier: float = float(
+        os.getenv("SAFETY_ATR_EXTREME_MULTIPLIER", "2.5")
+    )
+    volatile_size_reduction_pct: float = float(
+        os.getenv("SAFETY_VOLATILE_SIZE_REDUCTION_PCT", "0.5")
+    )
+
+    # --- SAFE-002: Spread Sanity Rule ---
+    # Reject entry khi bid-ask spread > max_spread_pct (tính theo % mid-price).
+    spread_rule_enabled: bool = (
+        os.getenv("SAFETY_SPREAD_RULE_ENABLED", "true").lower() == "true"
+    )
+    max_spread_pct: float = float(os.getenv("SAFETY_MAX_SPREAD_PCT", "0.5"))
+
+    def validate(self) -> None:
+        if self.max_risk_pct <= 0 or self.max_risk_pct > 5.0:
+            raise ValueError("SAFETY_MAX_RISK_PCT phải trong khoảng (0, 5.0]")
+        if self.min_confidence < 0 or self.min_confidence > 1.0:
+            raise ValueError("SAFETY_MIN_CONFIDENCE phải trong khoảng [0, 1.0]")
+        if self.max_drawdown_pct <= 0:
+            raise ValueError("SAFETY_MAX_DRAWDOWN_PCT phải > 0")
+        if self.max_positions < 1:
+            raise ValueError("SAFETY_MAX_POSITIONS phải >= 1")
+        if self.atr_extreme_multiplier < 1.0:
+            raise ValueError("SAFETY_ATR_EXTREME_MULTIPLIER phải >= 1.0")
+        if not (0.0 < self.volatile_size_reduction_pct <= 1.0):
+            raise ValueError("SAFETY_VOLATILE_SIZE_REDUCTION_PCT phải trong (0, 1.0]")
+        if self.max_spread_pct <= 0:
+            raise ValueError("SAFETY_MAX_SPREAD_PCT phải > 0")

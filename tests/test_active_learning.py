@@ -358,7 +358,7 @@ class ActiveTrainingTests(unittest.TestCase):
         self.assertEqual(result["reason"], "need_300_terminal_outcomes")
         augment.assert_not_called()
 
-    @unittest.skipUnless(importlib.util.find_spec("lightgbm"), "LightGBM required for full integration")
+    @unittest.skipUnless(importlib.util.find_spec("lightgbm") and importlib.util.find_spec("xgboost"), "LightGBM and XGBoost required for full integration")
     def test_real_training_uses_proxies_only_in_probability_fit_and_keeps_payoff_base(self):
         self.insert()
         trainer = EconomicSetupTrainer(self.store, self.learning, self.config, self.policy)

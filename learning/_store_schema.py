@@ -556,3 +556,36 @@ def initialize_schema(store: Any) -> None:
             (_now_ms(),),
         )
         conn.execute("PRAGMA optimize")
+
+def vacuum_old_data(store: Any, days_retention: int = 30) -> dict[str, int]:
+    """Auto-vacuum records older than days_retention. Keeps only aggregated statistics.
+    Returns a dictionary with the number of rows deleted per table.
+    """
+    cutoff_ms = _now_ms() - (days_retention * 86400 * 1000)
+    deleted_counts = {}
+    
+    with store._connect() as conn:
+        # Delete old bars
+        cursor = conn.execute("DELETE FROM bars WHERE event_time_ms < ?", (cutoff_ms,))
+        deleted_counts["bars"] = cursor.rowcount
+        
+        # Delete old signal samples
+        cursor = conn.execute("DELETE FROM signal_samples WHERE event_time_ms < ?", (cutoff_ms,))
+        deleted_counts["signal_samples"] = cursor.rowcount
+        
+        # Delete old funding rates
+        cursor = conn.execute("DELETE FROM funding_rates WHERE funding_time_ms < ?", (cutoff_ms,))
+        deleted_counts["funding_rates"] = cursor.rowcount
+        
+        # Delete old liquidity snapshots
+        cursor = conn.execute("DELETE FROM liquidity_snapshots WHERE snapshot_time_ms < ?", (cutoff_ms,))
+        deleted_counts["liquidity_snapshots"] = cursor.rowcount
+        
+        # Delete old paper trades
+        cursor = conn.execute("DELETE FROM paper_trades WHERE created_at_ms < ?", (cutoff_ms,))
+        deleted_counts["paper_trades"] = cursor.rowcount
+        
+        # Perform VACUUM (must run outside the transaction, but we are inside one here. We'll rely on auto_vacuum or run PRAGMA optimize)
+        conn.execute("PRAGMA optimize")
+        
+    return deleted_counts

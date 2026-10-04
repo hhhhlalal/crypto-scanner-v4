@@ -342,8 +342,8 @@ class RetestPlanTests(unittest.TestCase):
             buy_pressure_pct=82,
         )
         book = {
-            "bids": [[99.2, 100], [98.5, 10]],
-            "asks": [[102.1, 10], [104.2, 45], [106.0, 20]],
+            "bids": [[101.95, 100], [98.5, 10]],
+            "asks": [[102.05, 10], [104.2, 45], [106.0, 20]],
         }
         liquidity = analyze_order_book("TEST/USDT", book, depth_range_pct=0.08)
         finalized = finalize_setup_score(score, liquidity)

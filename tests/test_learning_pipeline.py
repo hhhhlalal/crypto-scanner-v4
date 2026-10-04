@@ -50,6 +50,11 @@ except ImportError:
     sys.modules["ccxt"] = ccxt_module
     sys.modules["ccxt.async_support"] = ccxt_async_module
 
+try:
+    import xgboost  # noqa: F401
+except ImportError:
+    sys.modules["xgboost"] = types.ModuleType("xgboost")
+
 from learning.backtest import CostModel, EventDrivenBacktester, evaluate_probability_signals
 from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
 from learning.execution_simulator import simulate_order_size

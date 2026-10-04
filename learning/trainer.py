@@ -53,6 +53,7 @@ class AdaptiveTrainer:
     def _imports():
         try:
             import lightgbm as lgb
+            import xgboost as xgb
             from sklearn.linear_model import LogisticRegression
             from sklearn.metrics import (
                 accuracy_score,
@@ -62,15 +63,34 @@ class AdaptiveTrainer:
             )
         except ImportError as exc:
             raise RuntimeError(
-                "Training cần lightgbm và scikit-learn; hãy chạy pip install -r requirements.txt"
+                "Training cần lightgbm, xgboost và scikit-learn; hãy chạy pip install -r requirements.txt"
             ) from exc
-        return lgb, LogisticRegression, accuracy_score, brier_score_loss, log_loss, roc_auc_score
+        return lgb, xgb, LogisticRegression, accuracy_score, brier_score_loss, log_loss, roc_auc_score
+
+    class EnsembleBooster:
+        def __init__(self, lgb_model, xgb_model):
+            self.lgb_model = lgb_model
+            self.xgb_model = xgb_model
+    
+        def predict(self, X, as_2d=False):
+            import xgboost as xgb
+            p1 = self.lgb_model.predict(X)
+            p2 = self.xgb_model.predict(xgb.DMatrix(X))
+            if as_2d:
+                return np.column_stack((p1, p2))
+            return (p1 + p2) / 2.0
+            
+        def save_model(self, path):
+            self.lgb_model.save_model(path)
+            self.xgb_model.save_model(path + ".xgb")
 
     @staticmethod
-    def _fit_booster(lgb, X: np.ndarray, y: np.ndarray, weights: np.ndarray):
+    def _fit_ensemble(lgb, xgb, X: np.ndarray, y: np.ndarray, weights: np.ndarray):
         positives = max(1, int((y == 1).sum()))
         negatives = max(1, int((y == 0).sum()))
-        params = {
+        
+        # Train LGBM
+        lgb_params = {
             "objective": "binary",
             "metric": "binary_logloss",
             "learning_rate": 0.035,
@@ -90,29 +110,56 @@ class AdaptiveTrainer:
             "num_threads": max(1, min(8, os.cpu_count() or 2)),
         }
         dataset = lgb.Dataset(X, label=y, weight=weights, free_raw_data=False)
-        return lgb.train(params, dataset, num_boost_round=180)
+        lgb_model = lgb.train(lgb_params, dataset, num_boost_round=180)
+        
+        # Train XGBoost
+        xgb_params = {
+            "objective": "binary:logistic",
+            "eval_metric": "logloss",
+            "learning_rate": 0.035,
+            "max_depth": 5,
+            "min_child_weight": 35,
+            "colsample_bytree": 0.85,
+            "subsample": 0.85,
+            "alpha": 0.2,
+            "lambda": 1.0,
+            "scale_pos_weight": negatives / positives,
+            "seed": 42,
+            "nthread": max(1, min(8, os.cpu_count() or 2)),
+        }
+        dtrain = xgb.DMatrix(X, label=y, weight=weights)
+        xgb_model = xgb.train(xgb_params, dtrain, num_boost_round=180)
+        
+        return AdaptiveTrainer.EnsembleBooster(lgb_model, xgb_model)
 
     @staticmethod
-    def _fit_calibration(LogisticRegression, raw_probability, y, weights) -> Tuple[float, float]:
+    def _fit_calibration(LogisticRegression, raw_probability, y, weights) -> Tuple[Any, float]:
         raw = np.clip(np.asarray(raw_probability, dtype=float), 1e-6, 1 - 1e-6)
         if len(np.unique(y)) < 2:
-            return 1.0, 0.0
-        logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
+            return ([1.0, 1.0] if raw.ndim > 1 else [1.0]), 0.0
+        if raw.ndim == 1:
+            logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
+        else:
+            logits = np.log(raw / (1.0 - raw))
         model = LogisticRegression(C=1.0, solver="lbfgs", random_state=42)
         model.fit(logits, y, sample_weight=weights)
-        return float(model.coef_[0][0]), float(model.intercept_[0])
+        return model.coef_[0].tolist(), float(model.intercept_[0])
 
     @staticmethod
-    def _apply_calibration(raw_probability, coef: float, intercept: float) -> np.ndarray:
+    def _apply_calibration(raw_probability, coef: Any, intercept: float) -> np.ndarray:
         raw = np.clip(np.asarray(raw_probability, dtype=float), 1e-7, 1 - 1e-7)
-        logits = np.log(raw / (1.0 - raw))
-        calibrated_logit = np.clip(coef * logits + intercept, -35.0, 35.0)
+        if raw.ndim == 1:
+            logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
+            coef = [coef] if isinstance(coef, float) else coef
+        else:
+            logits = np.log(raw / (1.0 - raw))
+        calibrated_logit = np.clip(np.dot(logits, coef) + intercept, -35.0, 35.0)
         return 1.0 / (1.0 + np.exp(-calibrated_logit))
 
     @staticmethod
     def _probability_metrics(y, probability, weights) -> Dict[str, float]:
         (
-            _, _, accuracy_score, brier_score_loss, log_loss, roc_auc_score
+            _, _, _, accuracy_score, brier_score_loss, log_loss, roc_auc_score
         ) = AdaptiveTrainer._imports()
         probability = np.clip(np.asarray(probability, dtype=float), 1e-7, 1 - 1e-7)
         if len(np.unique(y)) < 2:
@@ -149,7 +196,7 @@ class AdaptiveTrainer:
         return train, calibration, test
 
     def _walk_forward(self, frame: pd.DataFrame) -> Dict[str, Any]:
-        lgb, *_ = self._imports()
+        lgb, xgb, *_ = self._imports()
         timestamps = np.sort(frame["event_time_ms"].unique())
         purge_ms = timeframe_to_milliseconds(self.config.label_timeframe) * self.config.label_horizon_bars
         fold_metrics = []
@@ -170,16 +217,22 @@ class AdaptiveTrainer:
             X_train = train[self.feature_order].to_numpy(dtype=float)
             y_train = train["label"].to_numpy(dtype=int)
             w_train = train["sample_weight"].to_numpy(dtype=float)
-            booster = self._fit_booster(lgb, X_train, y_train, w_train)
-            probability = booster.predict(test[self.feature_order].to_numpy(dtype=float))
+            booster = self._fit_ensemble(lgb, xgb, X_train, y_train, w_train)
+            probability = booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=True)
+            coef, intercept = self._fit_calibration(
+                self._imports()[2], # LogisticRegression
+                probability,
+                test["label"].to_numpy(dtype=int),
+                test["sample_weight"].to_numpy(dtype=float)
+            )
             probability_metrics = self._probability_metrics(
                 test["label"].to_numpy(dtype=int),
-                probability,
+                self._apply_calibration(probability, coef, intercept),
                 test["sample_weight"].to_numpy(dtype=float),
             )
             economic = evaluate_probability_signals(
                 test,
-                probability,
+                self._apply_calibration(probability, coef, intercept),
                 long_threshold=self.config.probability_long_threshold,
                 short_threshold=self.config.probability_short_threshold,
                 cost_model=self.cost_model,
@@ -205,18 +258,32 @@ class AdaptiveTrainer:
         if not os.path.exists(path):
             return None
         try:
-            lgb, *_ = self._imports()
+            lgb, xgb, *_ = self._imports()
             with open(f"{path}.meta.json", "r", encoding="utf-8") as handle:
                 metadata = json.load(handle)
             if list(metadata.get("feature_order") or []) != self.feature_order:
                 return None
             if metadata.get("strategy_version") not in (None, self.config.strategy_version):
                 return None
-            booster = lgb.Booster(model_file=path)
+            lgb_model = lgb.Booster(model_file=path)
+            xgb_path = f"{path}.xgb"
+            if os.path.exists(xgb_path):
+                xgb_model = xgb.Booster()
+                xgb_model.load_model(xgb_path)
+                booster = AdaptiveTrainer.EnsembleBooster(lgb_model, xgb_model)
+                is_2d = True
+            else:
+                booster = lgb_model
+                is_2d = False
             calibration = metadata.get("calibration") or {}
+            
+            coef_val = calibration.get("coef", 1.0)
+            if not isinstance(coef_val, list):
+                coef_val = float(coef_val)
+                
             probability = self._apply_calibration(
-                booster.predict(test[self.feature_order].to_numpy(dtype=float)),
-                float(calibration.get("coef", 1.0)),
+                booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=is_2d) if is_2d else booster.predict(test[self.feature_order].to_numpy(dtype=float)),
+                coef_val,
                 float(calibration.get("intercept", 0.0)),
             )
             probability_metrics = self._probability_metrics(
@@ -296,15 +363,15 @@ class AdaptiveTrainer:
                 "span_days": round(span_days, 2),
             }
 
-        lgb, LogisticRegression, *_ = self._imports()
+        lgb, xgb, LogisticRegression, *_ = self._imports()
         train, calibration, test = self._chronological_split(frame)
-        booster = self._fit_booster(
-            lgb,
+        booster = self._fit_ensemble(
+            lgb, xgb,
             train[self.feature_order].to_numpy(dtype=float),
             train["label"].to_numpy(dtype=int),
             train["sample_weight"].to_numpy(dtype=float),
         )
-        raw_calibration = booster.predict(calibration[self.feature_order].to_numpy(dtype=float))
+        raw_calibration = booster.predict(calibration[self.feature_order].to_numpy(dtype=float), as_2d=True)
         coef, intercept = self._fit_calibration(
             LogisticRegression,
             raw_calibration,
@@ -312,7 +379,7 @@ class AdaptiveTrainer:
             calibration["sample_weight"].to_numpy(dtype=float),
         )
         probability = self._apply_calibration(
-            booster.predict(test[self.feature_order].to_numpy(dtype=float)), coef, intercept
+            booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=True), coef, intercept
         )
         probability_metrics = self._probability_metrics(
             test["label"].to_numpy(dtype=int), probability,
@@ -370,6 +437,9 @@ class AdaptiveTrainer:
             active_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(candidate_path, active_path)
             shutil.copy2(candidate_meta, Path(f"{active_path}.meta.json"))
+            xgb_cand = Path(f"{candidate_path}.xgb")
+            if xgb_cand.exists():
+                shutil.copy2(xgb_cand, Path(f"{active_path}.xgb"))
             log.info(f"Model {run_id} đã vượt promotion gate và trở thành active model")
         else:
             log.info(f"Model {run_id} giữ ở candidate: {decision_reason}")

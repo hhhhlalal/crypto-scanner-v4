@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -44,8 +45,11 @@ class GovernanceTests(unittest.TestCase):
         self.learning = replace(self.fx.learning,database_path=self.store.database_path,candidate_dir=self.tmp.name+'/candidates')
         self.config = replace(self.fx.config,active_fill_model_path=self.tmp.name+'/fill.txt',active_profit_model_path=self.tmp.name+'/profit.txt')
         for head,path in (('fill',self.config.active_fill_model_path),('profit',self.config.active_profit_model_path)):
-            for suffix in ('','.meta.json'):
-                shutil.copy2(self.incumbent[head]['path']+suffix,path+suffix)
+            for suffix in ('','.meta.json','.xgb'):
+                src = self.incumbent[head]['path']+suffix
+                dst = path+suffix
+                if os.path.exists(src):
+                    shutil.copy2(src, dst)
         with self.store._connect() as conn:
             names = ','.join(self.source_row)
             conn.execute(f"INSERT INTO model_runs ({names}) VALUES ({','.join('?' for _ in self.source_row)})",tuple(self.source_row.values()))

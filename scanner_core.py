@@ -126,6 +126,15 @@ class ScannerCore:
         self.last_ta_by_symbol: Dict[str, TAResult] = {}
         self._ta_cache: Dict[str, tuple] = {}
 
+        # SAFE-004: Tích hợp AIBrain (lazy init, fail-open)
+        self.ai_brain = None
+        if os.getenv("AI_BRAIN_ENABLED", "true").lower() == "true":
+            try:
+                from ai.brain import AIBrain
+                self.ai_brain = AIBrain(auto_subscribe=False)
+            except Exception as e:
+                log.warning(f"Không khởi tạo được AIBrain: {e}")
+
     async def close(self) -> None:
         await self.collector.close()
         await self.sentiment.close()
@@ -430,6 +439,62 @@ class ScannerCore:
         for score in finalized:
             if score.symbol not in selected_symbols:
                 score.setup_rejection_reasons = ["top_setups_cap"]
+        
+        # =========================================================================
+        # SAFE-004: TÍCH HỢP AI BRAIN & SAFETY VALIDATOR 
+        # Chạy AI evaluation (LLM + Hard Rules) trên các setup lọt vào top
+        # =========================================================================
+        if getattr(self, "ai_brain", None) is not None and selected:
+            portfolio_state = {}
+            if self.learning:
+                try:
+                    board = self.paper_board()
+                    portfolio_state = {
+                        "open_positions": board.get("active_trades", 0),
+                        "total_exposure_pct": board.get("total_exposure_pct", 0.0),
+                        "drawdown_pct": board.get("current_drawdown_pct", 0.0),
+                        "available_balance": board.get("available_balance", 10000.0),
+                        "equity": board.get("equity", 10000.0),
+                    }
+                except Exception:
+                    pass
+
+            async def _eval_with_ai(score: ScoreResult) -> None:
+                try:
+                    decision = await self.ai_brain.evaluate_symbol(
+                        symbol=score.symbol,
+                        current_price=score.current_price or 0.0,
+                        timeframe="5m",
+                        market_regime="trending" if score.trend_strength > 60 else "ranging",
+                        portfolio_state=portfolio_state,
+                    )
+                    
+                    if not decision.is_approved:
+                        score.actionable = False
+                        if not hasattr(score, "setup_rejection_reasons") or score.setup_rejection_reasons is None:
+                            score.setup_rejection_reasons = []
+                        score.setup_rejection_reasons.extend(decision.veto_reasons)
+                    else:
+                        # Ghi đè bằng quyết định của AI nếu AI đưa ra giá trị
+                        if score.trade_plan and decision.entry_price > 0:
+                            score.trade_plan.entry = decision.entry_price
+                        if score.trade_plan and decision.stop_loss > 0:
+                            score.trade_plan.stop_loss = decision.stop_loss
+                        if score.trade_plan and decision.take_profit_1 > 0:
+                            score.trade_plan.take_profit_1 = decision.take_profit_1
+                        
+                        if decision.modifications:
+                            if not hasattr(score, "setup_rejection_reasons") or score.setup_rejection_reasons is None:
+                                score.setup_rejection_reasons = []
+                            score.setup_rejection_reasons.extend(decision.modifications)
+                except Exception as e:
+                    log.warning(f"AI Brain error for {score.symbol}: {e}")
+
+            # Chạy song song AI evaluate, không làm chậm pipeline
+            await asyncio.gather(*[_eval_with_ai(s) for s in selected])
+            # Bỏ đi những setup bị SafetyValidator hoặc AI từ chối
+            selected = [s for s in selected if s.actionable]
+
         grade_b = sum(score.setup_grade == "B" for score in selected)
         selected_long = sum(score.trade_plan.side == "LONG" for score in selected)
         selected_short = sum(score.trade_plan.side == "SHORT" for score in selected)
@@ -575,18 +640,26 @@ class ScannerCore:
             )
 
         # 4. Chấm sơ bộ với derivatives trung lập để tìm đúng nhóm đáng enrich.
+        scoring_jobs = []
+        scoring_symbols: List[str] = []
         for symbol in symbols:
             bundle = universe.get(symbol)
             ta_result = ta_by_symbol.get(symbol)
             if bundle is None or ta_result is None or not ta_result.per_tf:
                 result.symbols_failed += 1
                 continue
-            try:
-                result.scores[symbol] = await asyncio.to_thread(_score_one, symbol)
-                result.symbols_scanned += 1
-            except Exception as e:  # noqa: BLE001
-                log.error(f"[{symbol}] Lỗi khi chấm điểm: {e}")
-                result.symbols_failed += 1
+            scoring_jobs.append(asyncio.to_thread(_score_one, symbol))
+            scoring_symbols.append(symbol)
+
+        if scoring_jobs:
+            scored = await asyncio.gather(*scoring_jobs, return_exceptions=True)
+            for symbol, outcome in zip(scoring_symbols, scored):
+                if isinstance(outcome, Exception):
+                    log.error(f"[{symbol}] Lỗi khi chấm điểm: {outcome}")
+                    result.symbols_failed += 1
+                else:
+                    result.scores[symbol] = outcome
+                    result.symbols_scanned += 1
 
         # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
         # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
@@ -612,7 +685,17 @@ class ScannerCore:
                     bundle.open_interest = payload.get("open_interest")
                     bundle.open_interest_change_pct = payload.get("open_interest_change_pct")
                     bundle.long_short_ratio = payload.get("long_short_ratio")
-                    result.scores[symbol] = await asyncio.to_thread(_score_one, symbol)
+                
+                # Re-score concurrently
+                rescore_jobs = [asyncio.to_thread(_score_one, symbol) for symbol in derivative_data.keys() if universe.get(symbol) is not None]
+                if rescore_jobs:
+                    rescored_results = await asyncio.gather(*rescore_jobs, return_exceptions=True)
+                    for symbol, outcome in zip([sym for sym in derivative_data.keys() if universe.get(sym) is not None], rescored_results):
+                        if not isinstance(outcome, Exception):
+                            result.scores[symbol] = outcome
+                        else:
+                            log.error(f"[{symbol}] Lỗi khi re-score sau derivatives: {outcome}")
+
                 log.info(
                     f"Derivatives shortlist: enrich {len(derivative_data)}/"
                     f"{len(derivative_symbols)} coin tiềm năng"

@@ -28,6 +28,8 @@ import sqlite3
 import time
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Union
 import uuid
+import threading
+import queue
 
 from utils.logger import get_logger
 
@@ -81,8 +83,8 @@ class EventBus:
         self._lock = asyncio.Lock()
         self._db_path = database_path
         self._store: Any = None
-        self._db_queue: Optional[asyncio.Queue[Event]] = None
-        self._db_worker_task: Optional[asyncio.Task] = None
+        self._db_queue: Optional[queue.Queue] = None
+        self._db_worker_thread: Optional[threading.Thread] = None
 
         # Telemetry metrics
         self._metrics = {
@@ -109,6 +111,12 @@ class EventBus:
     def _ensure_audit_schema(self) -> None:
         if not self._db_path:
             return
+        
+        # Bắt đầu background thread
+        if self._db_queue is None:
+            self._db_queue = queue.Queue()
+            self._db_worker_thread = threading.Thread(target=self._db_worker_loop, daemon=True, name="EventBus-DB-Worker")
+            self._db_worker_thread.start()
         conn = None
         try:
             conn = sqlite3.connect(self._db_path, timeout=10)
@@ -150,12 +158,11 @@ class EventBus:
                 return True
             return False
 
-        removed = False
-        self._subscribers = [
-            s for s in self._subscribers
-            if not (s.pattern == pattern_or_sub and (handler is None or s.handler == handler) and not removed and (removed := True))
-        ]
-        return removed
+        for i, s in enumerate(self._subscribers):
+            if s.pattern == pattern_or_sub and (handler is None or s.handler == handler):
+                self._subscribers.pop(i)
+                return True
+        return False
 
     async def publish(self, event: Event, *, inline: bool = False) -> List[Any]:
         """
@@ -216,19 +223,65 @@ class EventBus:
             self._metrics["errors"] += 1
             log.error(f"[{sub.pattern}] Lỗi thực thi handler async background: {exc}", exc_info=True)
 
-    def _persist_event_sync_or_bg(self, event: Event, inline: bool = False) -> None:
-        """Ghi audit event vào SQLite."""
+    def _db_worker_loop(self):
+        """Background thread xử lý ghi batch vào SQLite bằng 1 connection."""
         if not self._db_path:
             return
+            
+        conn = None
+        try:
+            conn = sqlite3.connect(self._db_path, timeout=60)
+            while True:
+                events_to_write = []
+                try:
+                    # Lấy event đầu tiên (blocking)
+                    ev = self._db_queue.get(timeout=1.0)
+                    if ev is None:  # Sentinel để dừng
+                        break
+                    events_to_write.append(ev)
+                    
+                    # Cố gắng lấy thêm các event khác (non-blocking) để batch
+                    while True:
+                        try:
+                            ev_next = self._db_queue.get_nowait()
+                            if ev_next is None:
+                                break
+                            events_to_write.append(ev_next)
+                        except queue.Empty:
+                            break
+                            
+                    # Batch Insert
+                    with conn:
+                        conn.executemany(
+                            """
+                            INSERT INTO system_events (event_type, source, correlation_id, payload_json, timestamp_ms)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            [(e.type, e.source, e.correlation_id, json.dumps(e.payload, ensure_ascii=False, default=str), e.timestamp_ms) for e in events_to_write]
+                        )
+                    self._metrics["persisted"] += len(events_to_write)
+                    
+                except queue.Empty:
+                    continue
+                except Exception as exc:
+                    log.warning(f"Lỗi batch insert system_events: {exc}")
+                    
+        except Exception as exc:
+            log.warning(f"Lỗi khởi tạo DB worker cho EventBus: {exc}")
+        finally:
+            if conn is not None:
+                conn.close()
 
-        def _write():
-            if not self._db_path:
-                return
-            conn = None
+    def _persist_event_sync_or_bg(self, event: Event, inline: bool = False) -> None:
+        """Gửi audit event vào Queue để background thread xử lý."""
+        if not self._db_path or self._db_queue is None:
+            return
+            
+        if inline:
+            # Inline thực sự muốn ghi ngay. Dùng connection tạm.
             try:
                 payload_str = json.dumps(event.payload, ensure_ascii=False, default=str)
-                conn = sqlite3.connect(self._db_path, timeout=5)
-                with conn:
+                with sqlite3.connect(self._db_path, timeout=10) as conn:
                     conn.execute(
                         """
                         INSERT INTO system_events (event_type, source, correlation_id, payload_json, timestamp_ms)
@@ -238,19 +291,12 @@ class EventBus:
                     )
                 self._metrics["persisted"] += 1
             except Exception as exc:
-                log.warning(f"Lỗi lưu audit log event vào SQLite: {exc}")
-            finally:
-                if conn is not None:
-                    conn.close()
-
-        if inline:
-            _write()
+                log.warning(f"Lỗi ghi inline system_events: {exc}")
         else:
             try:
-                loop = asyncio.get_running_loop()
-                loop.run_in_executor(None, _write)
-            except RuntimeError:
-                _write()
+                self._db_queue.put_nowait(event)
+            except Exception as exc:
+                log.warning(f"Lỗi queue system_events: {exc}")
 
     def get_history(self, limit: int = 50, event_type: Optional[str] = None) -> List[Dict[str, Any]]:
         """Truy vấn các sự kiện gần nhất từ in-memory ring buffer."""

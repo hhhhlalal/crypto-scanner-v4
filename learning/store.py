@@ -68,6 +68,10 @@ class LearningStore:
     def initialize(self) -> None:
         _store_schema.initialize_schema(self)
 
+    def vacuum_old_data(self, days_retention: int = 30) -> Dict[str, int]:
+        """Auto-vacuum records older than days_retention."""
+        return _store_schema.vacuum_old_data(self, days_retention)
+
     # =========================================================================
     # Market Data (→ _store_market_data.py)
     # =========================================================================
