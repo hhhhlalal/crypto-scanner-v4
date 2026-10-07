@@ -14,14 +14,22 @@ from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
 def replay_events(tracker, events):
-    counts = {"setups": 0, "quotes": 0, "filled": 0, "exited": 0, "rejected_quotes": 0}
+    counts = {"setups": 0, "quotes": 0, "filled": 0, "exited": 0, "rejected_quotes": 0, "blocked_entries": 0}
     previous_received = None
     for event in events:
         received = int(event['received_ms'])
         if previous_received is None:
             with tracker.store._connect() as conn:
-                if conn.execute('SELECT 1 FROM paper_trades LIMIT 1').fetchone():
-                    raise ValueError('Replay needs an empty paper history')
+                conn.execute('BEGIN IMMEDIATE')
+                account_id = tracker.portfolio.account_id
+                dirty = conn.execute('SELECT 1 FROM paper_trades LIMIT 1').fetchone()
+                for table in ('paper_portfolio_positions', 'paper_portfolio_events', 'paper_equity_peaks', 'paper_circuit_breaker_audit'):
+                    dirty = dirty or conn.execute(f'SELECT 1 FROM {table} WHERE account_id=? LIMIT 1', (account_id,)).fetchone()
+                account = conn.execute('SELECT * FROM paper_accounts WHERE account_id=?', (account_id,)).fetchone()
+                if (dirty or account is None or account['realized_balance_usdt'] != account['initial_balance_usdt']
+                        or account['equity_high_water_mark_usdt'] != account['initial_balance_usdt']
+                        or account['circuit_breaker_state'] != 'ACTIVE'):
+                    raise ValueError('Replay needs a pristine account and empty paper history')
                 conn.execute('UPDATE paper_accounts SET started_at_ms=? WHERE account_id=?',
                              (received, tracker.portfolio.account_id))
         elif received < previous_received:
@@ -38,7 +46,7 @@ def replay_events(tracker, events):
         elif event['kind'] == 'quote':
             report = tracker.update_with_live_prices({event['symbol']: event}, now_ms=received)
             counts['quotes'] += 1
-            for key in ('filled', 'exited', 'rejected_quotes'):
+            for key in ('filled', 'exited', 'rejected_quotes', 'blocked_entries'):
                 counts[key] += report[key]
         else:
             raise ValueError('Unsupported replay event kind')

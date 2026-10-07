@@ -171,14 +171,18 @@ def mark_ignored(
 
 
 def allocate(
-    portfolio: Any, conn: Any, trade: Any, event_time_ms: int
+    portfolio: Any, conn: Any, trade: Any, event_time_ms: int, *, prefer_live: bool = False
 ) -> Dict[str, Any]:
     trade_id = str(trade["paper_trade_id"])
     existing = get_position(portfolio, conn, trade_id)
     if existing is not None:
         return {"status": "exists", "paper_trade_id": trade_id}
 
-    eq_state = equity_state(portfolio, conn, int(event_time_ms))
+    eq_state = equity_state(portfolio, conn, int(event_time_ms), prefer_live=prefer_live)
+    if eq_state["missing_marks"]:
+        mark_ignored(portfolio, conn, trade, "BLOCKED_MISSING_MARKS", event_time_ms=event_time_ms,
+                     portfolio_gate={"status": "BLOCKED_MISSING_MARKS", "missing_marks": eq_state["missing_marks"]})
+        return {"status": "blocked_missing_marks", "paper_trade_id": trade_id}
     balance = float(eq_state["risk_equity_usdt"])
     realized_balance = float(eq_state["realized_balance_usdt"])
     entry = _number(trade["actual_entry_price"])

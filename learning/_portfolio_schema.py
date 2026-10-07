@@ -20,6 +20,13 @@ def initialize_schema(portfolio: Any) -> None:
         updated_at_ms INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS paper_equity_peaks (
+        account_id TEXT NOT NULL,
+        observed_at_ms INTEGER NOT NULL,
+        equity_usdt REAL NOT NULL,
+        PRIMARY KEY (account_id, observed_at_ms)
+    );
+
     CREATE TABLE IF NOT EXISTS paper_portfolio_positions (
         account_id TEXT NOT NULL,
         paper_trade_id TEXT NOT NULL,
@@ -192,6 +199,11 @@ def initialize_schema(portfolio: Any) -> None:
                 """,
                 (portfolio.account_id, initial, initial, now_ms, now_ms, initial),
             )
+        # Legacy scalar peaks have no history: do not backdate them into replay.
+        conn.execute("""INSERT OR IGNORE INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
+            SELECT account_id, updated_at_ms, equity_high_water_mark_usdt FROM paper_accounts a
+            WHERE equity_high_water_mark_usdt > initial_balance_usdt
+              AND NOT EXISTS (SELECT 1 FROM paper_equity_peaks p WHERE p.account_id=a.account_id)""")
         conn.execute("PRAGMA optimize")
 
 
@@ -222,8 +234,9 @@ def configure_initial_capital(portfolio: Any, capital: float) -> float:
             ).fetchone()
         if has_history or account["realized_balance_usdt"] != account["initial_balance_usdt"]:
             raise ValueError("Account has trading history; use a separate database for a new experiment")
+        conn.execute("DELETE FROM paper_equity_peaks WHERE account_id=?", (portfolio.account_id,))
         conn.execute(
-            "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, equity_high_water_mark_usdt=?, updated_at_ms=? WHERE account_id=?",
+            "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, equity_high_water_mark_usdt=?, circuit_breaker_state='ACTIVE', circuit_breaker_updated_at_ms=NULL, updated_at_ms=? WHERE account_id=?",
             (capital, capital, capital, _now_ms(), portfolio.account_id),
         )
     return capital

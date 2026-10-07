@@ -19,7 +19,7 @@ from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from config.execution import EXECUTION, ExecutionConfig
 
-FORMAT = 'execution-tape-v1'
+FORMAT = 'execution-tape-v2'
 TRADE_FIELDS = ('paper_trade_id', 'status', 'fill_time_ms', 'actual_entry_price',
                 'partial_time_ms', 'partial_exit_price', 'active_stop', 'exit_time_ms',
                 'exit_price', 'gross_r', 'cost_r', 'net_r', 'dca_count')
@@ -50,8 +50,9 @@ def ledger_state(tracker, ids):
             (tracker.portfolio.account_id,))]
         account = dict(conn.execute('SELECT * FROM paper_accounts WHERE account_id=?',
                                     (tracker.portfolio.account_id,)).fetchone())
+        peaks = [dict(row) for row in conn.execute('SELECT observed_at_ms,equity_usdt FROM paper_equity_peaks WHERE account_id=? ORDER BY observed_at_ms', (tracker.portfolio.account_id,))]
     account = {k: v for k, v in account.items() if k not in ('created_at_ms', 'updated_at_ms')}
-    return {'trades': trades, 'positions': positions, 'account': account}
+    return {'trades': trades, 'positions': positions, 'account': account, 'equity_peaks': peaks}
 
 
 def state_digest(tracker, ids):
@@ -128,7 +129,7 @@ class ExecutionTape:
             return
         try:
             self._write({'kind': 'receipt', 'digest': state_digest(self.tracker, self.known),
-                         'counts': {k: result[k] for k in ('filled', 'exited', 'rejected_quotes')}})
+                         'counts': {k: result[k] for k in ('filled', 'exited', 'rejected_quotes', 'blocked_entries')}})
             self.steps += 1
         except (OSError, ValueError, TypeError) as exc:
             self.error = type(exc).__name__ + ': ' + str(exc)

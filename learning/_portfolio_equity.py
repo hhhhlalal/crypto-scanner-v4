@@ -94,6 +94,9 @@ def position_mark_at(
     ):
         stale = as_of_ms - last_evaluated > 2 * timeframe_to_milliseconds(timeframe)
         return float(last_closed), "stale_tracker_mark" if stale else "tracker_closed_mark", stale
+    opened = _number(dict(row).get("opened_at_ms"))
+    if not prefer_live and opened is not None and 0 <= as_of_ms-opened <= timeframe_to_milliseconds(timeframe):
+        return entry, "recent_fill_asof", False
     return entry, "entry_fallback_missing_mark", True
 
 
@@ -135,7 +138,12 @@ def equity_state(
         (portfolio.account_id, int(as_of_ms), int(as_of_ms)),
     ).fetchall()
     unrealized = 0.0
-    missing_marks = 0
+    orphan_positions = conn.execute("""SELECT COUNT(*) FROM paper_portfolio_positions p
+        LEFT JOIN paper_trades t ON t.paper_trade_id=p.paper_trade_id
+        WHERE p.account_id=? AND t.paper_trade_id IS NULL AND p.allocation_status='OPEN'
+          AND (p.opened_at_ms IS NULL OR p.opened_at_ms<=?)""",
+        (portfolio.account_id, int(as_of_ms))).fetchone()[0]
+    missing_marks = int(orphan_positions)
     marks: List[Dict[str, Any]] = []
     for row in rows:
         mark, source, missing = position_mark_at(
@@ -172,19 +180,22 @@ def equity_state(
             }
         )
     equity = realized_balance + unrealized
-    risk_equity = max(0.0, min(realized_balance, equity))
-    account = get_account(portfolio, conn)
-    prev_hwm = (
-        float(account["equity_high_water_mark_usdt"])
-        if account and "equity_high_water_mark_usdt" in account.keys() and account["equity_high_water_mark_usdt"] is not None
-        else float(account["initial_balance_usdt"] if account else realized_balance)
-    )
+    risk_equity = 0.0 if missing_marks else max(0.0, min(realized_balance, equity))
+    # Historical sizing must not read the future scalar high-water mark.
+    peak = conn.execute("""SELECT MAX(equity_usdt) FROM paper_equity_peaks
+        WHERE account_id=? AND observed_at_ms<=?""", (portfolio.account_id, int(as_of_ms))).fetchone()[0]
+    prev_hwm = max(initial, float(peak or initial))
     current_hwm = max(prev_hwm, equity) if not missing_marks else prev_hwm
-    if account and current_hwm > prev_hwm:
-        conn.execute(
-            "UPDATE paper_accounts SET equity_high_water_mark_usdt=?, updated_at_ms=? WHERE account_id=?",
-            (current_hwm, int(as_of_ms), portfolio.account_id),
-        )
+    if current_hwm > prev_hwm:
+        conn.execute("""INSERT INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
+            VALUES (?,?,?) ON CONFLICT(account_id,observed_at_ms)
+            DO UPDATE SET equity_usdt=MAX(equity_usdt,excluded.equity_usdt)""",
+            (portfolio.account_id, int(as_of_ms), current_hwm))
+        # The compatibility scalar remains the all-time maximum, never rewound by replay.
+        conn.execute("""UPDATE paper_accounts SET
+            equity_high_water_mark_usdt=MAX(COALESCE(equity_high_water_mark_usdt,initial_balance_usdt),?),
+            updated_at_ms=MAX(updated_at_ms,?) WHERE account_id=?""",
+            (current_hwm, int(as_of_ms), portfolio.account_id))
     return {
         "as_of_ms": int(as_of_ms),
         "realized_balance_usdt": realized_balance,
@@ -195,5 +206,6 @@ def equity_state(
         "reserved_margin_usdt": sum(float(row["margin_usdt"] or 0.0) for row in rows),
         "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
         "missing_marks": missing_marks,
+        "orphan_positions": int(orphan_positions),
         "marks": marks,
     }

@@ -96,6 +96,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                     "blocked_correlation",
                     "blocked_portfolio_risk",
                     "blocked_circuit_breaker",
+                    "blocked_missing_marks",
                     "rejected_exchange_rules",
                 }:
                     allocations.append(result)
@@ -107,6 +108,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                         "blocked_correlation",
                         "blocked_portfolio_risk",
                         "blocked_circuit_breaker",
+                        "blocked_missing_marks",
                         "rejected_exchange_rules",
                     }:
                         allocations.append(opened)
@@ -129,6 +131,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
         "rejected_exchange_rules": sum(
             item["status"] == "rejected_exchange_rules" for item in allocations
         ),
+        "blocked_missing_marks": sum(item["status"] == "blocked_missing_marks" for item in allocations),
         "closed": sum(item["status"] == "closed" for item in settlements),
         "voided": sum(item["status"] == "voided" for item in settlements),
         "ignored_pre_account": ignored,
@@ -301,12 +304,12 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             }
         )
 
-    missing_marks = sum(item["mark_unavailable"] for item in open_positions)
+    missing_marks = sum(item["mark_unavailable"] for item in open_positions) + eq_state.get("orphan_positions", 0)
     initial = float(account["initial_balance_usdt"])
     balance = float(account["realized_balance_usdt"])
     unrealized = sum(float(item["unrealized_pnl_usdt"]) for item in open_positions)
     equity = balance + unrealized
-    risk_equity = max(0.0, min(balance, equity))
+    risk_equity = 0.0 if missing_marks else max(0.0, min(balance, equity))
     realized_pnl = balance - initial
     total_pnl = equity - initial
     reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
@@ -333,6 +336,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         initial,
         balance,
         float(ledger_peak) if ledger_peak is not None else initial,
+        float(eq_state["equity_high_water_mark_usdt"]),
     )
     drawdown_pct = (equity / peak_balance - 1.0) * 100.0 if peak_balance > 0 else 0.0
     positions_by_trade_id = {
