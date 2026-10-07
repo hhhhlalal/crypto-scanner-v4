@@ -72,7 +72,7 @@ def enrich_board(
 ) -> Dict[str, Any]:
     """Gắn PnL USDT/position size vào board mà không đổi lifecycle."""
     output = dict(board or {})
-    snap = snapshot(portfolio, display_quotes=display_quotes)
+    snap = snapshot(portfolio, display_quotes=display_quotes, now_ms=output.get("generated_at_ms"))
     lookup = dict(snap.pop("positions_by_trade_id", {}) or {})
     snap.pop("positions", None)
     output["portfolio"] = snap

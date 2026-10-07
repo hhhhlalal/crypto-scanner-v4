@@ -291,6 +291,7 @@ def finalize_setup_score(
     """Ch蘯･m setup cu盻訴: volume chi蘯ｿm 50%; order book ch盻・lﾃ l盻孅 xﾃ｡c nh蘯ｭn ph盻･."""
     if score.trade_plan is None:
         return score
+    score.setup_features = dict(score.ml_features)
     score.liquidity = liquidity
     score.trade_plan = enrich_trade_plan_with_liquidity(score.trade_plan, liquidity)
     score = apply_funding_to_trade_plan(score)
@@ -300,10 +301,10 @@ def finalize_setup_score(
     qualified_taker_flow_ok = True
     if taker_flow is not None:
         score.taker_buy_pressure_pct = float(getattr(taker_flow, "buy_pressure_pct"))
-        score.taker_buy_sell_ratio = float(getattr(taker_flow, "buy_sell_ratio"))
-        score.taker_large_trade_ratio = float(getattr(taker_flow, "large_trade_ratio", 0.0))
+        score.taker_buy_sell_ratio = getattr(taker_flow, "buy_sell_ratio", None)
+        score.taker_large_trade_ratio = getattr(taker_flow, "large_trade_ratio", None)
         score.taker_imbalance_ratio = float(getattr(taker_flow, "taker_imbalance_ratio", 0.0))
-        score.taker_cumulative_volume_delta_1h = float(getattr(taker_flow, "cumulative_volume_delta_1h", 0.0))
+        score.taker_cumulative_volume_delta_1h = getattr(taker_flow, "cumulative_volume_delta_1h", None)
         taker_strength = (
             score.taker_buy_pressure_pct
             if side == "LONG"
@@ -322,14 +323,14 @@ def finalize_setup_score(
             if side == "LONG"
             else score.taker_buy_pressure_pct <= 55.0
         )
-        if "buy_pressure_pct" in score.ml_features:
-            score.ml_features["buy_pressure_pct"] = score.taker_buy_pressure_pct
-        if "large_trade_ratio" in score.ml_features:
-            score.ml_features["large_trade_ratio"] = score.taker_large_trade_ratio
-        if "taker_imbalance_ratio" in score.ml_features:
-            score.ml_features["taker_imbalance_ratio"] = score.taker_imbalance_ratio
-        if "cumulative_volume_delta_1h" in score.ml_features:
-            score.ml_features["cumulative_volume_delta_1h"] = score.taker_cumulative_volume_delta_1h
+        if "buy_pressure_pct" in score.setup_features:
+            score.setup_features["buy_pressure_pct"] = score.taker_buy_pressure_pct
+        if "large_trade_ratio" in score.setup_features:
+            score.setup_features["large_trade_ratio"] = score.taker_large_trade_ratio
+        if "taker_imbalance_ratio" in score.setup_features:
+            score.setup_features["taker_imbalance_ratio"] = score.taker_imbalance_ratio
+        if "cumulative_volume_delta_1h" in score.setup_features:
+            score.setup_features["cumulative_volume_delta_1h"] = score.taker_cumulative_volume_delta_1h
     else:
         volume_strength = proxy_volume_strength
     trend_strength = score.trend_score if side == "LONG" else 100.0 - score.trend_score
@@ -337,10 +338,10 @@ def finalize_setup_score(
     toxic_market = False
     if liquidity:
         book_strength = liquidity.directional_score if side == "LONG" else 100.0 - liquidity.directional_score
-        if "spread_bps_signal" in score.ml_features:
-            score.ml_features["spread_bps_signal"] = float(liquidity.spread_bps)
-        if "book_imbalance_signal" in score.ml_features:
-            score.ml_features["book_imbalance_signal"] = float(liquidity.imbalance)
+        if "spread_bps_signal" in score.setup_features:
+            score.setup_features["spread_bps_signal"] = float(liquidity.spread_bps)
+        if "book_imbalance_signal" in score.setup_features:
+            score.setup_features["book_imbalance_signal"] = float(liquidity.imbalance)
         if liquidity.spread_bps > 15.0:
             toxic_market = True
 

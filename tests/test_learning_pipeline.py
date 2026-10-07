@@ -1143,6 +1143,11 @@ class PaperPortfolioTests(unittest.TestCase):
     interval_ms = 3_600_000
 
     def setUp(self):
+        # Snapshot and fixtures share an explicit clock; live prices require timestamps.
+        from unittest.mock import patch
+        clock = patch('learning._portfolio_reporting._now_ms', return_value=self.start_ms + 1000)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.store = LearningStore(f"{self.tmp.name}/learning.db")
         self.tracker_config = types.SimpleNamespace(
@@ -1258,7 +1263,7 @@ class PaperPortfolioTests(unittest.TestCase):
                 """
                 UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
                     actual_entry_price=100.0, last_mark_price=100.0,
-                    live_mark_price=102.0, live_mark_source='futures_mark',
+                    live_mark_price=102.0, live_mark_source='futures_mark', live_mark_time_ms=1900000000000,
                     cost_r=0.10
                 WHERE paper_trade_id=?
                 """,
@@ -1334,7 +1339,7 @@ class PaperPortfolioTests(unittest.TestCase):
                 """
                 UPDATE paper_trades SET status='OPEN', fill_time_ms=?,
                     actual_entry_price=100.0, last_mark_price=100.0,
-                    live_mark_price=98.0, live_mark_source='futures_mark',
+                    live_mark_price=98.0, live_mark_source='futures_mark', live_mark_time_ms=1900000000000,
                     cost_r=0.10
                 WHERE paper_trade_id=?
                 """,

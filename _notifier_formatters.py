@@ -242,10 +242,11 @@ def build_setup_text(rank: int, score: ScoreResult) -> str:
         f"📈 Trend {score.trend_score:.0f}/100 | Tổng hợp {score.total_score:.1f}/100 | Confluence {score.confluence_ratio*100:.0f}%",
     ]
     if score.taker_buy_pressure_pct is not None:
+        ratio_text = f"{score.taker_buy_sell_ratio:.2f}" if score.taker_buy_sell_ratio is not None else "N/A"
         lines.append(
             f"⚔️ Taker flow thật: Buy {score.taker_buy_pressure_pct:.0f}% / "
             f"Sell {100.0-score.taker_buy_pressure_pct:.0f}% | "
-            f"B/S {score.taker_buy_sell_ratio:.2f}"
+            f"B/S {ratio_text}"
         )
     if score.funding_rate is not None:
         interval = score.funding_interval_hours or FUNDING.default_interval_hours

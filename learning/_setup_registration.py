@@ -80,7 +80,7 @@ def register_setups(
         )
         safe_features = {
             key: value
-            for key, raw in dict(getattr(score, "ml_features", {}) or {}).items()
+            for key, raw in dict(getattr(score, "setup_features", {}) or getattr(score, "ml_features", {}) or {}).items()
             if (value := _number(raw)) is not None
         }
         regime = classify_regime(safe_features, side=side).storage_values()

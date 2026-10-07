@@ -135,6 +135,9 @@ class ContextBuilder:
             current_drawdown_pct=drawdown,
             available_balance=available_balance,
             equity=equity,
+            atr_current=ta.get('atr_current'),
+            atr_average=ta.get('atr_average'),
+            bid_ask_spread_pct=(float(liq['spread_bps']) / 100.0 if liq.get('spread_bps') is not None else None),
         )
 
     def _extract_portfolio_state(self, adapter: Any) -> Dict[str, Any]:

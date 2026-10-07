@@ -136,7 +136,8 @@ class AdaptiveTrainer:
     def _fit_calibration(LogisticRegression, raw_probability, y, weights) -> Tuple[Any, float]:
         raw = np.clip(np.asarray(raw_probability, dtype=float), 1e-6, 1 - 1e-6)
         if len(np.unique(y)) < 2:
-            return ([1.0, 1.0] if raw.ndim > 1 else [1.0]), 0.0
+            width = raw.shape[1] if raw.ndim > 1 else 1
+            return [1.0 / width] * width, 0.0
         if raw.ndim == 1:
             logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
         else:
@@ -147,13 +148,16 @@ class AdaptiveTrainer:
 
     @staticmethod
     def _apply_calibration(raw_probability, coef: Any, intercept: float) -> np.ndarray:
-        raw = np.clip(np.asarray(raw_probability, dtype=float), 1e-7, 1 - 1e-7)
-        if raw.ndim == 1:
-            logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
-            coef = [coef] if isinstance(coef, float) else coef
-        else:
-            logits = np.log(raw / (1.0 - raw))
-        calibrated_logit = np.clip(np.dot(logits, coef) + intercept, -35.0, 35.0)
+        raw = np.asarray(raw_probability, dtype=float)
+        if raw.ndim not in (1, 2) or not np.isfinite(raw).all():
+            raise ValueError('Invalid probability array')
+        raw = np.clip(raw, 1e-7, 1 - 1e-7)
+        logits = np.log(raw / (1.0 - raw)).reshape(len(raw), -1)
+        weights = np.atleast_1d(np.asarray(coef, dtype=float))
+        if (weights.shape != (logits.shape[1],) or not np.isfinite(weights).all()
+                or not np.isfinite(intercept)):
+            raise ValueError('Calibration does not match model heads')
+        calibrated_logit = np.clip(np.dot(logits, weights) + intercept, -35.0, 35.0)
         return 1.0 / (1.0 + np.exp(-calibrated_logit))
 
     @staticmethod
@@ -189,6 +193,9 @@ class AdaptiveTrainer:
             & (frame["event_time_ms"] < test_start - purge_ms)
         ]
         test = frame[frame["event_time_ms"] >= test_start]
+        available = frame.get('label_available_at_ms', frame.get('outcome_time_ms', frame['event_time_ms'] + purge_ms))
+        train = train[available.loc[train.index] < calibration_start]
+        calibration = calibration[available.loc[calibration.index] < test_start]
         if min(len(train), len(calibration), len(test)) < 20:
             raise ValueError(
                 f"Split quá nhỏ sau purge: train={len(train)}, calibration={len(calibration)}, test={len(test)}"
@@ -207,12 +214,19 @@ class AdaptiveTrainer:
                 continue
             end_index = min(len(timestamps), start_index + max(2, int(len(timestamps) * 0.12)))
             test_start, test_end = timestamps[start_index], timestamps[end_index - 1]
-            train = frame[frame["event_time_ms"] < test_start - purge_ms]
+            calibration_start = timestamps[int(start_index * 0.80)]
+            available = frame.get('label_available_at_ms', frame.get(
+                'outcome_time_ms', frame['event_time_ms'] + purge_ms))
+            train = frame[(frame['event_time_ms'] < calibration_start - purge_ms)
+                          & (available < calibration_start)]
+            calibration = frame[(frame['event_time_ms'] >= calibration_start)
+                                & (frame['event_time_ms'] < test_start - purge_ms)
+                                & (available < test_start)]
             test = frame[
                 (frame["event_time_ms"] >= test_start)
                 & (frame["event_time_ms"] <= test_end)
             ]
-            if len(train) < 50 or len(test) < 15 or train["label"].nunique() < 2 or test["label"].nunique() < 2:
+            if len(train) < 50 or len(calibration) < 20 or len(test) < 15 or train["label"].nunique() < 2 or test["label"].nunique() < 2:
                 continue
             X_train = train[self.feature_order].to_numpy(dtype=float)
             y_train = train["label"].to_numpy(dtype=int)
@@ -221,9 +235,9 @@ class AdaptiveTrainer:
             probability = booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=True)
             coef, intercept = self._fit_calibration(
                 self._imports()[2], # LogisticRegression
-                probability,
-                test["label"].to_numpy(dtype=int),
-                test["sample_weight"].to_numpy(dtype=float)
+                booster.predict(calibration[self.feature_order].to_numpy(dtype=float), as_2d=True),
+                calibration["label"].to_numpy(dtype=int),
+                calibration["sample_weight"].to_numpy(dtype=float)
             )
             probability_metrics = self._probability_metrics(
                 test["label"].to_numpy(dtype=int),
@@ -536,14 +550,14 @@ class AdaptiveTrainer:
         frame = frame[frame["event_time_ms"] >= int(test_start_ms)].copy()
         if frame.empty:
             return {"status": "unavailable_no_oos_samples", "samples": 0}
-        lgb, *_ = self._imports()
-        booster = lgb.Booster(model_file=self.config.active_model_path)
-        calibration = metadata.get("calibration") or {}
+        from scoring.ml_predictor import MLTrendPredictor
+        predictor = MLTrendPredictor(self.config.active_model_path,
+                                     expected_strategy_version=self.config.strategy_version)
+        if not predictor.is_ready:
+            return {'status': 'unavailable_invalid_model_bundle'}
         probability = self._apply_calibration(
-            booster.predict(frame[self.feature_order].to_numpy(dtype=float)),
-            float(calibration.get("coef", 1.0)),
-            float(calibration.get("intercept", 0.0)),
-        )
+            predictor.model.predict(frame[self.feature_order].to_numpy(dtype=float)),
+            predictor.calibration_coef, predictor.calibration_intercept)
         report = evaluate_probability_signals(
             frame,
             probability,
