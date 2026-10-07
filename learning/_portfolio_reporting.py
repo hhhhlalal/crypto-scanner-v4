@@ -6,6 +6,7 @@ import json
 from typing import Any, Dict, Iterable, List, Optional
 
 from learning._portfolio_helpers import (
+    realized_partial_r,
     _now_ms,
     _number,
     _round,
@@ -136,7 +137,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
     }
 
 
-def live_metrics(row: Any) -> Dict[str, Any]:
+def live_metrics(row: Any, valuation=None) -> Dict[str, Any]:
     entry = float(row["entry_price"])
     stop = float(row["stop_loss"])
     direction = 1.0 if row["side"] == "LONG" else -1.0
@@ -145,11 +146,13 @@ def live_metrics(row: Any) -> Dict[str, Any]:
     if mark is None:
         mark = _number(row["tracker_last_mark_price"], entry)
         mark_source = "last_closed_candle"
+    if valuation is not None:
+        mark, mark_source = valuation["mark_price"], valuation["mark_source"]
     unit_risk = abs(entry - stop)
     current_r = direction * (float(mark) - entry) / unit_risk if unit_risk else 0.0
     if row["tracker_status"] == "PARTIAL_OPEN":
         fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
-        gross_r = float(row["partial_tp_r"] or 0.0) * fraction + current_r * (1.0 - fraction)
+        gross_r = realized_partial_r(row) * fraction + current_r * (1.0 - fraction)
     else:
         gross_r = current_r
     cost_r = _number(row["tracker_cost_r"], 0.0) or 0.0
@@ -164,7 +167,7 @@ def live_metrics(row: Any) -> Dict[str, Any]:
     }
 
 
-def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
+def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, Any]:
     """Balance đã chốt + equity mark-to-market của các vị thế mở."""
     if not portfolio.enabled:
         return {"enabled": False}
@@ -178,7 +181,7 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
                    t.exchange AS tracker_exchange, t.symbol AS tracker_symbol,
                    t.live_mark_time_ms AS tracker_live_mark_time_ms,
                    t.status AS tracker_status,
-                   t.partial_tp_r, t.partial_tp_fraction,
+                   t.partial_tp_r, t.partial_tp_fraction, t.partial_realized_r, t.partial_exit_price,
                    t.live_mark_price AS tracker_live_mark_price,
                    t.live_mark_source AS tracker_live_mark_source,
                    t.last_mark_price AS tracker_last_mark_price,
@@ -228,7 +231,7 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
             """,
             (portfolio.account_id,),
         ).fetchone()["peak_balance"]
-        snapshot_ms = _now_ms()
+        snapshot_ms = int(now_ms) if now_ms is not None else _now_ms()
         eq_state = equity_state(
             portfolio, conn, snapshot_ms, prefer_live=True
         )
@@ -237,7 +240,10 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
         )
 
     open_positions: List[Dict[str, Any]] = []
+    valuations = {item["paper_trade_id"]: item for item in eq_state["marks"]}
     for row in open_rows:
+        valuation = valuations.get(str(row["paper_trade_id"]), {"mark_price": float(row["entry_price"]),
+            "mark_source": "entry_fallback_missing_mark", "mark_unavailable": True})
         if display_quotes:
             from live_prices import contract_id
             from config import LIVE_PRICES
@@ -246,12 +252,15 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
             )
             if quote and (
                 quote['event_ms'] >= int(row['tracker_live_mark_time_ms'] or 0)
-                or snapshot_ms - quote['event_ms'] <= LIVE_PRICES.stale_seconds * 1000
+                and 0 <= snapshot_ms - quote['event_ms'] <= LIVE_PRICES.stale_seconds * 1000
+                and (_number(quote.get('price'), 0) or 0) > 0
             ):
                 row = dict(row)
                 row['tracker_live_mark_price'] = quote['price']
                 row['tracker_live_mark_source'] = quote['source']
-        metrics = live_metrics(row)
+                valuation = {"mark_price": quote['price'], "mark_source": quote['source'], "mark_unavailable": False}
+        metrics = live_metrics(row, valuation)
+        metrics["mark_unavailable"] = valuation.get("mark_unavailable", False)
         open_positions.append(
             {
                 "paper_trade_id": str(row["paper_trade_id"]),
@@ -292,6 +301,7 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
             }
         )
 
+    missing_marks = sum(item["mark_unavailable"] for item in open_positions)
     initial = float(account["initial_balance_usdt"])
     balance = float(account["realized_balance_usdt"])
     unrealized = sum(float(item["unrealized_pnl_usdt"]) for item in open_positions)
@@ -339,6 +349,8 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
         "realized_pnl_usdt": _round(realized_pnl),
         "equity_usdt": _round(equity),
         "risk_equity_usdt": _round(risk_equity),
+        "missing_marks": missing_marks,
+        "equity_data_quality": "degraded" if missing_marks else "available",
         "sizing_equity_policy": "min(realized_balance, live_equity)",
         "total_pnl_usdt": _round(total_pnl),
         "total_return_pct": _round(total_pnl / initial * 100.0 if initial else 0.0, 4),
@@ -346,6 +358,7 @@ def snapshot(portfolio: Any, display_quotes=None) -> Dict[str, Any]:
         "current_drawdown_pct": _round(drawdown_pct, 4),
         "reserved_margin_usdt": _round(reserved_margin),
         "free_balance_usdt": _round(max(0.0, risk_equity - reserved_margin)),
+        "total_exposure_pct": _round(sum(float(item["notional_usdt"]) for item in open_positions) / equity * 100.0 if equity > 0 else 0.0),
         "open_risk_usdt": _round(open_risk),
         "open_risk_pct": _round(
             open_risk / risk_equity * 100.0 if risk_equity > 0 else 0.0, 4

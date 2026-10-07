@@ -63,9 +63,9 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
         "relative_volume": float(ta_result.relative_volume),
         "volume_delta_ratio": float(ta_result.volume_delta_ratio),
         "buy_pressure_pct": float(ta_result.buy_pressure_pct),
-        "large_trade_ratio": 0.0,  # Will be updated by taker_flow
-        "taker_imbalance_ratio": 0.0,  # Will be updated by taker_flow
-        "cumulative_volume_delta_1h": 0.0,  # Will be updated by taker_flow
+        "large_trade_ratio": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
+        "taker_imbalance_ratio": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
+        "cumulative_volume_delta_1h": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
         "confluence_ratio": float(
             ta_result.legacy_confluence_ratio
             if ta_result.legacy_confluence_ratio is not None
@@ -199,6 +199,11 @@ class MLTrendPredictor:
                     f"model có {num_feat} features nhưng metadata khai báo "
                     f"{len(self.feature_order)}"
                 )
+            heads = 2 if hasattr(model, "lgb") else 1
+            coefficients = np.atleast_1d(np.asarray(self.calibration_coef, dtype=float))
+            if (coefficients.shape != (heads,) or not np.isfinite(coefficients).all()
+                    or not np.isfinite(self.calibration_intercept)):
+                raise ValueError("Calibration does not match model heads")
             self.model = model
             log.info(f"Đã tải model LightGBM từ {self.model_path}")
             return True
@@ -247,7 +252,7 @@ class MLTrendPredictor:
         Đây là tiện ích chạy TÁCH BIỆT khỏi scanner live — dùng dữ liệu
         lịch sử tự thu thập & tự gán nhãn của bạn.
         """
-        if not _LGB_AVAILABLE:
+        if not _ML_AVAILABLE:
             raise ImportError("Chưa cài lightgbm: pip install lightgbm")
 
         default_params = {

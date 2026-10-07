@@ -115,6 +115,7 @@ def load_training_frame(
             "symbol": row["symbol"],
             "event_time_ms": row["event_time_ms"],
             "outcome_time_ms": outcome_time_ms,
+            "label_available_at_ms": int(outcome_time_ms) + interval_ms if outcome_time_ms is not None else None,
             "label": int(row["label"]),
             "sample_weight": float(row["sample_weight"]),
             "future_return_pct": float(row["future_return_pct"] or 0.0),

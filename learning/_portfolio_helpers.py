@@ -43,3 +43,17 @@ def _round(value: Optional[float], digits: int = 6) -> Optional[float]:
 
 def _canonical_symbol(symbol: Any) -> str:
     return str(symbol or "").strip().upper().split(":", 1)[0]
+
+
+def realized_partial_r(row: Any) -> float:
+    """Use the executed partial price/R; only legacy rows use the planned target."""
+    row = dict(row)
+    actual = _number(row.get("partial_realized_r"))
+    if actual is not None:
+        return actual
+    price = _number(row.get("partial_exit_price"))
+    entry, stop = _number(row.get("entry_price")), _number(row.get("stop_loss"))
+    if price is not None and entry is not None and stop is not None and entry != stop:
+        direction = 1 if row.get("side") == "LONG" else -1
+        return direction * (price-entry) / abs(entry-stop)
+    return _number(row.get("partial_tp_r"), 0.0) or 0.0

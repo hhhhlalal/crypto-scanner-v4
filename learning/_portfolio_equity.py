@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from learning._portfolio_helpers import _number, _canonical_symbol
+from learning._portfolio_helpers import _number, _canonical_symbol, realized_partial_r
 from learning._portfolio_schema import get_account
 from learning.data_quality import timeframe_to_milliseconds
 
@@ -51,10 +51,12 @@ def position_mark_at(
 ) -> tuple[float, str, bool]:
     """Giá mark causal tại thời điểm cấp vốn; live chỉ dùng cho snapshot hiện tại."""
     entry = float(row["entry_price"])
+    from config import LIVE_PRICES
     if prefer_live:
         live = _number(row["tracker_live_mark_price"])
         live_ms = _number(row["tracker_live_mark_time_ms"])
-        if live is not None and (live_ms is None or live_ms <= as_of_ms):
+        if (live is not None and live > 0 and live_ms is not None
+                and 0 <= as_of_ms - live_ms <= LIVE_PRICES.stale_seconds * 1000):
             return float(live), str(row["tracker_live_mark_source"] or "live"), False
 
     timeframe = str(row["timeframe"])
@@ -72,24 +74,26 @@ def position_mark_at(
     for symbol in candidates:
         mark = conn.execute(
             """
-            SELECT close FROM bars
+            SELECT close, event_time_ms FROM bars
             WHERE exchange=? AND symbol=? AND timeframe=?
               AND event_time_ms<=?
             ORDER BY event_time_ms DESC LIMIT 1
             """,
             (row["exchange"], symbol, timeframe, cutoff_ms),
         ).fetchone()
-        if mark is not None:
-            return float(mark["close"]), "closed_candle_asof", False
+        if mark is not None and (_number(mark["close"], 0) or 0) > 0:
+            stale = as_of_ms - (int(mark["event_time_ms"]) + timeframe_to_milliseconds(timeframe)) > timeframe_to_milliseconds(timeframe)
+            return float(mark["close"]), "stale_closed_candle" if stale else "closed_candle_asof", stale
 
     last_closed = _number(row["tracker_last_mark_price"])
     last_evaluated = _number(row["tracker_last_evaluated_ms"])
     if (
-        last_closed is not None
+        last_closed is not None and last_closed > 0
         and last_evaluated is not None
         and last_evaluated <= as_of_ms
     ):
-        return float(last_closed), "tracker_closed_mark", False
+        stale = as_of_ms - last_evaluated > 2 * timeframe_to_milliseconds(timeframe)
+        return float(last_closed), "stale_tracker_mark" if stale else "tracker_closed_mark", stale
     return entry, "entry_fallback_missing_mark", True
 
 
@@ -113,7 +117,7 @@ def equity_state(
         """
         SELECT p.*, t.exchange, t.timeframe,
                t.status AS tracker_status, t.partial_time_ms,
-               t.partial_tp_r, t.partial_tp_fraction,
+               t.partial_tp_r, t.partial_tp_fraction, t.partial_realized_r, t.partial_exit_price,
                t.live_mark_price AS tracker_live_mark_price,
                t.live_mark_time_ms AS tracker_live_mark_time_ms,
                t.live_mark_source AS tracker_live_mark_source,
@@ -149,7 +153,7 @@ def equity_state(
         )
         if partial_before_asof:
             fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
-            gross_r = float(row["partial_tp_r"] or 0.0) * fraction + current_r * (1.0 - fraction)
+            gross_r = realized_partial_r(row) * fraction + current_r * (1.0 - fraction)
         else:
             gross_r = current_r
         cost_r = 0.0
@@ -163,6 +167,7 @@ def equity_state(
                 "paper_trade_id": str(row["paper_trade_id"]),
                 "mark_price": mark,
                 "mark_source": source,
+                "mark_unavailable": missing,
                 "unrealized_pnl_usdt": pnl,
             }
         )
@@ -174,7 +179,7 @@ def equity_state(
         if account and "equity_high_water_mark_usdt" in account.keys() and account["equity_high_water_mark_usdt"] is not None
         else float(account["initial_balance_usdt"] if account else realized_balance)
     )
-    current_hwm = max(prev_hwm, equity)
+    current_hwm = max(prev_hwm, equity) if not missing_marks else prev_hwm
     if account and current_hwm > prev_hwm:
         conn.execute(
             "UPDATE paper_accounts SET equity_high_water_mark_usdt=?, updated_at_ms=? WHERE account_id=?",

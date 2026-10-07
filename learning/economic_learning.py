@@ -392,7 +392,7 @@ def score_features(score: Any) -> Dict[str, float]:
         ask_depth=getattr(liquidity, "ask_notional", None),
         persistence=persistence,
     )
-    raw = dict(getattr(score, "ml_features", {}) or {})
+    raw = dict(getattr(score, "setup_features", {}) or getattr(score, "ml_features", {}) or {})
     raw.update(context)
     return {name: _number(raw.get(name)) for name in ECONOMIC_FEATURE_ORDER}
 

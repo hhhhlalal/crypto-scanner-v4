@@ -440,61 +440,22 @@ class ScannerCore:
             if score.symbol not in selected_symbols:
                 score.setup_rejection_reasons = ["top_setups_cap"]
         
-        # =========================================================================
-        # SAFE-004: TÍCH HỢP AI BRAIN & SAFETY VALIDATOR 
-        # Chạy AI evaluation (LLM + Hard Rules) trên các setup lọt vào top
-        # =========================================================================
+        # Shadow review records observations; opt-in veto can only remove setups.
         if getattr(self, "ai_brain", None) is not None and selected:
-            portfolio_state = {}
-            if self.learning:
+            from ai.scanner_review import review_setup
+            board = await asyncio.to_thread(self.paper_board)
+            mode = os.getenv("AI_REVIEW_MODE", "shadow").lower()
+            audits = await asyncio.gather(*(review_setup(self.ai_brain, score, board, mode=mode)
+                                           for score in selected))
+            if self.learning is not None and record_learning:
+                import json
                 try:
-                    board = self.paper_board()
-                    portfolio_state = {
-                        "open_positions": board.get("active_trades", 0),
-                        "total_exposure_pct": board.get("total_exposure_pct", 0.0),
-                        "drawdown_pct": board.get("current_drawdown_pct", 0.0),
-                        "available_balance": board.get("available_balance", 10000.0),
-                        "equity": board.get("equity", 10000.0),
-                    }
-                except Exception:
-                    pass
-
-            async def _eval_with_ai(score: ScoreResult) -> None:
-                try:
-                    decision = await self.ai_brain.evaluate_symbol(
-                        symbol=score.symbol,
-                        current_price=score.current_price or 0.0,
-                        timeframe="5m",
-                        market_regime="trending" if score.trend_strength > 60 else "ranging",
-                        portfolio_state=portfolio_state,
-                    )
-                    
-                    if not decision.is_approved:
-                        score.actionable = False
-                        if not hasattr(score, "setup_rejection_reasons") or score.setup_rejection_reasons is None:
-                            score.setup_rejection_reasons = []
-                        score.setup_rejection_reasons.extend(decision.veto_reasons)
-                    else:
-                        # Ghi đè bằng quyết định của AI nếu AI đưa ra giá trị
-                        if score.trade_plan and decision.entry_price > 0:
-                            score.trade_plan.entry = decision.entry_price
-                        if score.trade_plan and decision.stop_loss > 0:
-                            score.trade_plan.stop_loss = decision.stop_loss
-                        if score.trade_plan and decision.take_profit_1 > 0:
-                            score.trade_plan.take_profit_1 = decision.take_profit_1
-                        
-                        if decision.modifications:
-                            if not hasattr(score, "setup_rejection_reasons") or score.setup_rejection_reasons is None:
-                                score.setup_rejection_reasons = []
-                            score.setup_rejection_reasons.extend(decision.modifications)
-                except Exception as e:
-                    log.warning(f"AI Brain error for {score.symbol}: {e}")
-
-            # Chạy song song AI evaluate, không làm chậm pipeline
-            await asyncio.gather(*[_eval_with_ai(s) for s in selected])
-            # Bỏ đi những setup bị SafetyValidator hoặc AI từ chối
-            selected = [s for s in selected if s.actionable]
-
+                    await asyncio.to_thread(self.learning.store.set_metadata, 'ai_scanner_review_v1',
+                        json.dumps({score.symbol: audit for score, audit in zip(selected, audits)}, allow_nan=False))
+                except Exception as exc:
+                    log.warning(f"Cannot persist AI review: {exc}")
+            selected = [score for score in selected if score.actionable]
+        grade_a = sum(score.setup_grade == "A" for score in selected)
         grade_b = sum(score.setup_grade == "B" for score in selected)
         selected_long = sum(score.trade_plan.side == "LONG" for score in selected)
         selected_short = sum(score.trade_plan.side == "SHORT" for score in selected)

@@ -56,6 +56,7 @@ def _compute_rsi(close: pd.Series, period: int) -> pd.Series:
     rsi = 100 - (100 / (1 + rs))
     # Khi avg_loss = 0 (giá chỉ toàn tăng trong window) -> RSI = 100
     rsi = rsi.where(avg_loss != 0, 100.0)
+    rsi = rsi.where(~((avg_gain == 0) & (avg_loss == 0)), 50.0)
     return rsi
 
 

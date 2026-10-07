@@ -27,11 +27,16 @@ class TakerVolumeFlow:
     symbol: str
     buy_volume: float
     sell_volume: float
-    buy_sell_ratio: float
+    buy_sell_ratio: Optional[float]
     buy_pressure_pct: float
-    large_trade_ratio: float = 0.0
+    large_trade_ratio: Optional[float] = None
     taker_imbalance_ratio: float = 0.0
-    cumulative_volume_delta_1h: float = 0.0
+    cumulative_volume_delta_1h: Optional[float] = None
+    source: str = "binance_taker_volume"
+    window_start_ms: Optional[int] = None
+    window_end_ms: Optional[int] = None
+    window_ms: Optional[int] = None
+    quality: str = "unknown"
 
 
 @dataclass

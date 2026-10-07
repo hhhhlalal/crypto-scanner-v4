@@ -132,6 +132,9 @@ class ScoreResult:
     # Vector point-in-time đúng như model nhìn thấy; recorder lưu lại để
     # gắn nhãn sau này, không tái tính bằng dữ liệu tương lai.
     ml_features: Dict[str, float] = field(default_factory=dict)
+    # Enrichment belongs to the later economic head, not the direction snapshot.
+    setup_features: Dict[str, float] = field(default_factory=dict)
+    ai_review: Dict[str, Any] = field(default_factory=dict)
     # Economic model alpha.6 là SHADOW: các trường này chỉ dùng để ghi/audit
     # và hiển thị. Chúng không được tham gia verdict, actionable hay ranking.
     economic_fill_probability: Optional[float] = None
@@ -146,4 +149,3 @@ class ScoreResult:
     economic_payoff: Optional[Dict[str, Any]] = None
     feedback_eligible: bool = False
     setup_rejection_reasons: List[str] = field(default_factory=list)
-
