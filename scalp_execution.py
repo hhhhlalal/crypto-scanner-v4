@@ -5,6 +5,7 @@ snapshots, not diff-depth updates; update IDs need not be contiguous.
 """
 import asyncio
 from collections import deque
+from dataclasses import replace
 import json
 import time
 
@@ -37,6 +38,8 @@ class ScalpExecutionService(LivePriceService):
         self.latest = {}
         self.timings = {key: deque(maxlen=2048) for key in ("receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms")}
         self.processed = self.rejected = self.backpressure = 0
+        self.blocked_entries = 0
+        self.last_entry_block_reason = None
         self.last_error = None
         self.tape = None
         self.tape_error = None
@@ -63,7 +66,8 @@ class ScalpExecutionService(LivePriceService):
                                   "event_ms": row.get("E"), "update_id": row.get("u"),
                                   "received_ms": received, "contract": row.get("s"),
                                   "bid_qty": row.get("B"), "ask_qty": row.get("A"),
-                                  "source": "book_ws", "exchange": self.exchange}, received)
+                                  "source": "book_ws", "exchange": self.exchange}, received,
+                                 replace(EXECUTION, quote_max_age_ms=max(EXECUTION.quote_max_age_ms, EXECUTION.exit_quote_max_age_ms)))
         if quote is None:
             self.rejected += 1
             return
@@ -89,7 +93,8 @@ class ScalpExecutionService(LivePriceService):
                                              allow_entries=self.tape_error is None)
             samples.append((quote["received_ms"] - quote["event_ms"],
                             (start-enqueued)*1000, (time.perf_counter()-start)*1000,
-                            now_ms()-quote["event_ms"], result["rejected_quotes"]))
+                            now_ms()-quote["event_ms"], result["rejected_quotes"], result["blocked_entries"],
+                            result["entry_blocks"][-1]["reason"] if result["entry_blocks"] else None))
         return samples
 
     async def consume(self, stop):
@@ -102,11 +107,14 @@ class ScalpExecutionService(LivePriceService):
             while len(batch) < EXECUTION.batch_size and not self.queue.empty():
                 batch.append(self.queue.get_nowait())
             try:
-                for age, queued, matching, total, rejected in await asyncio.to_thread(self._match_batch, batch):
+                for age, queued, matching, total, rejected, blocked, reason in await asyncio.to_thread(self._match_batch, batch):
                     for key, value in zip(self.timings, (age, queued, matching, total)):
                         self.timings[key].append(value)
                     self.processed += 1
                     self.rejected += rejected
+                    self.blocked_entries += blocked
+                    if reason:
+                        self.last_entry_block_reason = reason
                 self.last_error = None
             except Exception as exc:
                 self.last_error = type(exc).__name__
@@ -123,6 +131,7 @@ class ScalpExecutionService(LivePriceService):
 
     def metrics(self):
         return {"source": "book_ws", "processed": self.processed, "rejected": self.rejected,
+                "blocked_entries": self.blocked_entries, "last_entry_block_reason": self.last_entry_block_reason,
                 "queue_size": self.queue.qsize(), "backpressure": self.backpressure,
                 "last_error": self.last_error, "last_quote_ms": self.last_ws_ms,
                 "recording": self.tape.status() if self.tape else {

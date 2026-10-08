@@ -32,6 +32,10 @@ def circuit_breaker_gate(
         "max_consecutive_losses": streak_limit,
         "cooldown_hours": cooldown_hours,
     }
+    if int(equity_state.get("missing_marks", 0)):
+        return {**base, "allowed": False, "status": "BLOCKED_MISSING_MARKS", "state": "DATA_UNAVAILABLE",
+                "reasons": ["MISSING_MARKS"], "budget_multiplier": 0.0,
+                "missing_marks": int(equity_state["missing_marks"])}
     if not enabled:
         return {
             **base,
@@ -145,7 +149,8 @@ def circuit_breaker_gate(
         budget_multiplier = 1.0
 
     # Record audit trail if state transitioned
-    if account and new_state != current_db_state:
+    if (account and new_state != current_db_state
+            and int(event_time_ms) >= int(account["circuit_breaker_updated_at_ms"] or 0)):
         conn.execute(
             """
             INSERT INTO paper_circuit_breaker_audit (

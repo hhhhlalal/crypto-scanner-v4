@@ -558,34 +558,43 @@ def initialize_schema(store: Any) -> None:
         conn.execute("PRAGMA optimize")
 
 def vacuum_old_data(store: Any, days_retention: int = 30) -> dict[str, int]:
-    """Auto-vacuum records older than days_retention. Keeps only aggregated statistics.
-    Returns a dictionary with the number of rows deleted per table.
+    """Prune raw market history only; preserve ledger, snapshots and active dependencies.
+
+    Does not compact SQLite or claim to aggregate discarded records. Open/repair
+    contracts and unresolved labels pin their complete raw history conservatively.
     """
-    cutoff_ms = _now_ms() - (days_retention * 86400 * 1000)
-    deleted_counts = {}
-    
+    if isinstance(days_retention, bool) or not isinstance(days_retention, int) or days_retention < 1:
+        raise ValueError("days_retention must be a positive integer")
+    cutoff_ms = _now_ms() - days_retention * 86400000
+    from learning._tracker_helpers import RESOLVED_EXIT_STATUSES, NO_FILL_STATUSES
+    terminal = sorted(RESOLVED_EXIT_STATUSES | NO_FILL_STATUSES | {"INVALID_PLAN", "CLOSED"})
+    canonical = lambda value: str(value).upper().split(":", 1)[0]
+    venue = lambda value: "binance" if value == "binanceusdm" else value
+    deleted = {"paper_trades": 0, "signal_samples": 0}
     with store._connect() as conn:
-        # Delete old bars
-        cursor = conn.execute("DELETE FROM bars WHERE event_time_ms < ?", (cutoff_ms,))
-        deleted_counts["bars"] = cursor.rowcount
-        
-        # Delete old signal samples
-        cursor = conn.execute("DELETE FROM signal_samples WHERE event_time_ms < ?", (cutoff_ms,))
-        deleted_counts["signal_samples"] = cursor.rowcount
-        
-        # Delete old funding rates
-        cursor = conn.execute("DELETE FROM funding_rates WHERE funding_time_ms < ?", (cutoff_ms,))
-        deleted_counts["funding_rates"] = cursor.rowcount
-        
-        # Delete old liquidity snapshots
-        cursor = conn.execute("DELETE FROM liquidity_snapshots WHERE snapshot_time_ms < ?", (cutoff_ms,))
-        deleted_counts["liquidity_snapshots"] = cursor.rowcount
-        
-        # Delete old paper trades
-        cursor = conn.execute("DELETE FROM paper_trades WHERE created_at_ms < ?", (cutoff_ms,))
-        deleted_counts["paper_trades"] = cursor.rowcount
-        
-        # Perform VACUUM (must run outside the transaction, but we are inside one here. We'll rely on auto_vacuum or run PRAGMA optimize)
-        conn.execute("PRAGMA optimize")
-        
-    return deleted_counts
+        conn.execute("BEGIN IMMEDIATE")
+        marks = ','.join('?' for _ in terminal)
+        protected = list(conn.execute(f"SELECT exchange,symbol FROM paper_trades WHERE status NOT IN ({marks})", terminal))
+        protected += list(conn.execute("""SELECT exchange,symbol FROM signal_samples
+            WHERE label_status='PENDING' OR plan_status IN ('PENDING','WAIT_ENTRY','WAIT_CONFIRMATION','OPEN','PARTIAL_OPEN','DATA_REPAIR_PENDING')"""))
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_portfolio_positions'").fetchone():
+            # Include even a terminal tracker row if its account position is still open.
+            protected += list(conn.execute("""SELECT t.exchange,t.symbol FROM paper_trades t
+                JOIN paper_portfolio_positions p ON p.paper_trade_id=t.paper_trade_id WHERE p.allocation_status='OPEN'"""))
+            orphan = conn.execute("""SELECT 1 FROM paper_portfolio_positions p LEFT JOIN paper_trades t
+                ON p.paper_trade_id=t.paper_trade_id WHERE p.allocation_status='OPEN' AND t.paper_trade_id IS NULL LIMIT 1""").fetchone()
+            if orphan:
+                return {**deleted, "bars": 0, "funding_rates": 0, "liquidity_snapshots": 0}
+        conn.execute("CREATE TEMP TABLE retained_contracts(exchange TEXT,symbol TEXT, PRIMARY KEY(exchange,symbol))")
+        conn.executemany("INSERT OR IGNORE INTO retained_contracts VALUES (?,?)",
+                         [(venue(row['exchange']), canonical(row['symbol'])) for row in protected])
+        for table, timestamp in (("bars", "event_time_ms"), ("funding_rates", "funding_time_ms"),
+                                 ("liquidity_snapshots", "observed_at_ms")):
+            cursor = conn.execute(f"""DELETE FROM {table} WHERE {timestamp} < ? AND NOT EXISTS (
+                SELECT 1 FROM retained_contracts p
+                WHERE p.exchange=CASE WHEN {table}.exchange='binanceusdm' THEN 'binance' ELSE {table}.exchange END
+                  AND p.symbol=UPPER(CASE WHEN INSTR({table}.symbol,':')>0
+                    THEN SUBSTR({table}.symbol,1,INSTR({table}.symbol,':')-1) ELSE {table}.symbol END))""", (cutoff_ms,))
+            deleted[table] = cursor.rowcount
+        conn.execute("DROP TABLE retained_contracts")
+    return deleted

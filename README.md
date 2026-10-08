@@ -3,7 +3,8 @@
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 
-**Hiện tại: Alpha.25 — sửa tính đúng đắn của AI review, dữ liệu ML, taker flow và PnL.**
+**Hiện tại: Alpha.26 — chặn cấp vốn khi thiếu giá, bảo vệ exit, peak/replay và retention.**
+Chi tiết và checklist đã làm/chưa làm: [P2 risk/execution](docs/P2_RISK_EXECUTION.md).
 Chi tiết, cấu hình và phần còn lại: [P1 correctness](docs/P1_CORRECTNESS.md).
 Hướng dẫn bật worker: [DERIVATIVE_OBSERVER](docs/DERIVATIVE_OBSERVER.md).
 Hướng dẫn kiểm tra bản nâng cấp: [MARKET_MEMORY](docs/MARKET_MEMORY.md).

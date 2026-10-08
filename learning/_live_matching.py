@@ -35,7 +35,9 @@ def universe_mark_map(universe: Optional[Dict[str, Any]]) -> Dict[str, Dict[str,
         mark_time_ms = _number(getattr(bundle, "as_of_ms", None))
         if mark_time_ms is None:
             fetched_at = _number(getattr(bundle, "fetched_at", None))
-            mark_time_ms = fetched_at * 1000.0 if fetched_at is not None else _now_ms()
+            mark_time_ms = fetched_at * 1000.0 if fetched_at is not None else None
+        if mark_time_ms is None:
+            continue
         payload = {
             "price": float(mark),
             "time_ms": int(mark_time_ms),
@@ -107,10 +109,11 @@ def update_with_live_prices(
 
     now = int(now_ms if now_ms is not None else _now_ms())
     result = {"evaluated": 0, "filled": 0, "exited": 0, "rejected_quotes": 0,
-              "transitions": [], "portfolio": None}
+              "transitions": [], "portfolio": None, "blocked_entries": 0, "entry_blocks": []}
     if not bool(tracker.config.enabled) or not quotes:
         return result
     transitions = result["transitions"]
+    live_allocations = []
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     with tracker.store._connect() as conn:
         # Serialize state changes from stream, CLI, replay and candle workers.
@@ -122,6 +125,30 @@ def update_with_live_prices(
         audit = getattr(tracker, 'execution_audit', None)
         if audit is not None:
             allow_entries = audit.before_match(conn, trades, quotes, now, allow_entries)
+        from learning._portfolio_execution import allocate
+        from learning._execution_guard import entry_data_gate
+        # Publish validated marks first so portfolio valuation is independent of SQL row order.
+        # Execution cursors are only consumed in the lifecycle loop below.
+        for pending in trades:
+            symbol = _canonical_symbol(pending["symbol"])
+            raw = quotes.get(str(pending["symbol"])) or quotes.get(symbol) or quotes.get(contract_id(pending["exchange"], symbol))
+            if not raw:
+                continue
+            venue = lambda value: "binance" if value == "binanceusdm" else value
+            if raw.get("exchange") and venue(raw["exchange"]) != venue(pending["exchange"]):
+                continue
+            q = executable_quote(raw, now, EXECUTION)
+            if q is None or q["event_ms"] < max(int(pending["created_at_ms"]), int(pending["signal_time_ms"]),
+                                                  int(pending["live_execution_time_ms"] or 0)):
+                continue
+            previous_id = int(pending["live_execution_sequence"] or 0)
+            if (previous_id and q["update_id"] <= previous_id) or (
+                    q["event_ms"] == int(pending["live_execution_time_ms"] or 0) and not q["update_id"]):
+                continue
+            conn.execute("""UPDATE paper_trades SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
+                WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?""",
+                ((q["bid"]+q["ask"])/2, q["event_ms"], q.get("source") or "book_quote",
+                 pending["paper_trade_id"], q["event_ms"]))
         for trade in trades:
             sym = _canonical_symbol(trade["symbol"])
             raw = quotes.get(str(trade["symbol"])) or quotes.get(sym) or quotes.get(contract_id(trade["exchange"], sym))
@@ -133,7 +160,7 @@ def update_with_live_prices(
             if raw.get("exchange") and venue(raw["exchange"]) != venue(trade["exchange"]):
                 result["rejected_quotes"] += 1
                 continue
-            quote = executable_quote(raw, now, EXECUTION)
+            quote = executable_quote(raw, now, EXECUTION, for_exit=trade["fill_time_ms"] is not None)
             if quote is None:
                 result["rejected_quotes"] += 1
                 continue
@@ -142,7 +169,7 @@ def update_with_live_prices(
             previous_sequence = int(trade["live_execution_sequence"] or 0)
             floor = max(int(trade["signal_time_ms"]), int(trade["created_at_ms"]), int(trade["fill_time_ms"] or 0))
             if (stamp < floor or stamp < previous or
-                    (sequence and previous_sequence and sequence <= previous_sequence) or
+                    (previous_sequence and (not sequence or sequence <= previous_sequence)) or
                     (stamp == previous and (not sequence or sequence <= previous_sequence))):
                 result["rejected_quotes"] += 1
                 continue
@@ -188,6 +215,11 @@ def update_with_live_prices(
                         not float(trade["entry_low"]) <= price <= float(trade["entry_high"]) or
                         direction * (price - stop) <= 0):
                     continue
+                gate = entry_data_gate(tracker.portfolio, conn, now, EXECUTION.quote_max_age_ms)
+                if not gate["allowed"]:
+                    result["blocked_entries"] += 1
+                    result["entry_blocks"].append({"paper_trade_id": trade_id, **gate})
+                    continue
                 event("ENTRY_TOUCHED", price)
                 event("ENTRY_FILLED", price, fill_type="executable_quote")
                 conn.execute(
@@ -204,10 +236,13 @@ def update_with_live_prices(
                         order_book_observed_at_ms=? WHERE paper_trade_id=?""",
                         (quote["bid"], quote["ask"], max(0, bid_qty)*quote["bid"],
                          max(0, ask_qty)*quote["ask"], quote["spread_bps"], stamp, trade_id))
+                if tracker.portfolio.enabled:
+                    filled_trade = conn.execute("SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)).fetchone()
+                    live_allocations.append(allocate(tracker.portfolio, conn, filled_trade, now, prefer_live=True))
                 result["filled"] += 1
                 continue
 
-            if status not in ("OPEN", "PARTIAL_OPEN") or trade["fill_time_ms"] is None:
+            if status not in OPEN_LIKE_STATUSES or trade["fill_time_ms"] is None:
                 continue
             price = quote["bid"] if side == "LONG" else quote["ask"]
             entry = float(trade["actual_entry_price"])
@@ -287,6 +322,13 @@ def update_with_live_prices(
                 )
     if result["filled"] or result["exited"]:
         result["portfolio"] = tracker.portfolio.sync()
+        report = result["portfolio"]
+        if live_allocations and report.get("enabled"):
+            report["allocations"].extend(live_allocations)
+            for allocation in live_allocations:
+                key = allocation["status"]
+                if key in report and isinstance(report[key], int):
+                    report[key] += 1
         result["transitions"] = tracker.portfolio.enrich_events(transitions)
     if audit is not None:
         audit.after_match(result)
