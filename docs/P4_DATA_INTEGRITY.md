@@ -76,9 +76,11 @@ bằng CLI hiện hành. Không sửa fingerprint trực tiếp hay bỏ gate đ
 
 ## Kiểm chứng
 
-28 regression cases mới kiểm tra cutoff OHLCV, cache lỗi, timestamp nguồn, missingness,
+33 regression cases mới kiểm tra cutoff OHLCV, cache lỗi, timestamp nguồn, missingness,
 schema/predictor/dataset, PSI, identity theo venue, snapshot WAL, tampering/sidecar,
-rollback retention, writer reservation và CLI archive không migrate nguồn.
+rollback retention, writer reservation và CLI archive không migrate nguồn. Mẫu cũ thiếu
+scope được chống trùng bảo thủ dù đứng trước hay sau mẫu có scope; NaN/NA không biến
+thành tên sàn giả. Lookup duplicate dùng set thay vì quét lại toàn bộ mẫu đã thấy.
 
 ```powershell
 python -m pytest tests/test_p4_data_integrity.py -q

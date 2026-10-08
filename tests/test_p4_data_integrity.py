@@ -281,3 +281,37 @@ def test_manual_archive_cli_does_not_migrate_source(tmp_path, capsys):
         learning_cli.main()
     with sqlite3.connect(source) as conn:
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [('evidence',)]
+
+
+@pytest.mark.parametrize('missing', [None, np.nan, pd.NA])
+def test_missing_scope_never_becomes_a_venue_name(missing):
+    row = dict(exchange=missing, timeframe=missing, symbol='BTC/USDT', side='LONG', event_time_ms=1)
+    key = setup_identity(row)
+    assert key[0] == key[2] == ''
+
+
+@pytest.mark.parametrize('first_scope', ['', '1h'])
+def test_mixed_legacy_candidate_duplicates_are_order_independent(first_scope):
+    from test_active_learning import ActiveTrainingTests, START
+    from learning.active_learning import SELECTOR_VERSION
+    fixture = ActiveTrainingTests()
+    fixture.setUp()
+    try:
+        # Distinct immutable predictions in one captured batch. The
+        # explicit strategy id sorts before the default id in DESC order.
+        selection = {'batch_id': 'mixed-batch', 'selector_version': SELECTOR_VERSION}
+        fixture.insert(n=1, strategy=fixture.learning.strategy_version, symbol='PROXY/USDT', audit=False,
+            snapshot_changes={'active_learning': selection, 'plan': {'timeframe': first_scope}})
+        fixture.insert(n=1, first=0, symbol='PROXY/USDT', audit=False,
+            snapshot_changes={'active_learning': selection, 'plan': {'timeframe': '1h' if not first_scope else ''}})
+        with fixture.store._connect() as conn:
+            ids = [r[0] for r in conn.execute('SELECT prediction_id FROM feedback_predictions')]
+            conn.execute('INSERT INTO feedback_selection_batches VALUES (?,?,?,?,?,?,?)',
+                ('mixed-batch', fixture.learning.strategy_version, fixture.policy.policy_version,
+                 'binance', START, START+1000, json.dumps({'captured_prediction_ids': ids,
+                 'selector_version': SELECTOR_VERSION})))
+        result, audit = fixture.augment()
+        assert audit['added_samples'] == 1
+        assert audit['excluded']['duplicate_setup'] == 1
+    finally:
+        fixture.doCleanups()

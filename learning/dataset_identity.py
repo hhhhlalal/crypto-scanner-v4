@@ -1,12 +1,18 @@
 """Contract-scoped identity for research rows, independent of feature values."""
 
 
+def _text(value):
+    # DB scope columns are strings. Pandas NaN/NA from mixed legacy frames
+    # must remain unknown, never become an apparent venue named "nan".
+    return value.strip() if isinstance(value, str) else ''
+
+
 def contract_scope(row):
-    exchange = str(row.get('exchange') or '').strip().lower()
+    exchange = _text(row.get('exchange')).lower()
     if exchange == 'binanceusdm':
         exchange = 'binance'
-    symbol = str(row.get('symbol') or '').strip().upper().split(':', 1)[0]
-    return exchange, symbol, str(row.get('timeframe') or '').strip().lower()
+    symbol = _text(row.get('symbol')).upper().split(':', 1)[0]
+    return exchange, symbol, _text(row.get('timeframe')).lower()
 
 
 def setup_identity(row, *, time_field='event_time_ms'):

@@ -204,10 +204,11 @@ calibration, test, the payoff fit, drift evidence, or outcome-count triggers.
                 for batch in conn.execute(query, [*part, strategy, policy]):
                     batches[batch["batch_id"]] = dict(batch)
     from learning.dataset_identity import setup_identity
-    seen, legacy_seen = set(), set()
+    seen, legacy_seen, seen_basic = set(), set(), set()
     if {"symbol", "side", "event_time_ms"}.issubset(base_frame.columns):
         for item in base_frame.to_dict('records'):
             identity = setup_identity(item)
+            seen_basic.add((identity[1], identity[3], identity[4]))
             if not identity[0] or not identity[2]:
                 legacy_seen.add((identity[1], identity[3], identity[4]))
             else:
@@ -252,12 +253,15 @@ calibration, test, the payoff fit, drift evidence, or outcome-count triggers.
                 continue
             row['timeframe'] = (snap.get('plan') or {}).get('timeframe') or ''
             identity = setup_identity(row, time_field='signal_time_ms')
+            basic = (identity[1], identity[3], identity[4])
             ambiguous = not identity[0] or not identity[2]
-            if (identity in seen or (identity[1], identity[3], identity[4]) in legacy_seen
-                    or (ambiguous and any((key[1], key[3], key[4]) == (identity[1], identity[3], identity[4]) for key in seen))):
+            if identity in seen or basic in legacy_seen or (ambiguous and basic in seen_basic):
                 excluded["duplicate_setup"] += 1
                 continue
             seen.add(identity)
+            seen_basic.add(basic)
+            if ambiguous:
+                legacy_seen.add(basic)
             records.append({**features, "event_time_ms": row["signal_time_ms"],
                 "outcome_time_ms": labels["utility"]["available_at_ms"],
                 "label_available_at_ms": max(l["label_recorded"] for l in labels.values()),
