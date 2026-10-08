@@ -27,14 +27,18 @@ def universe_mark_map(universe: Optional[Dict[str, Any]]) -> Dict[str, Dict[str,
     for key, bundle in (universe or {}).items():
         mark = _number(getattr(bundle, "mark_price", None))
         source = "futures_mark"
+        if hasattr(bundle, 'mark_price_source_ms') and getattr(bundle, 'mark_price_source_ms', None) is None:
+            mark = None
         if mark is None or mark <= 0:
             mark = _number(getattr(bundle, "last_price", None))
             source = "ticker_last"
         if mark is None or mark <= 0:
             continue
 
-        mark_time_ms = _number(getattr(bundle, "as_of_ms", None))
-        if mark_time_ms is None:
+        source_field = 'mark_price_source_ms' if source == 'futures_mark' else 'last_price_source_ms'
+        explicit_provenance = hasattr(bundle, source_field)
+        mark_time_ms = _number(getattr(bundle, source_field, None)) if explicit_provenance else _number(getattr(bundle, "as_of_ms", None))
+        if mark_time_ms is None and not explicit_provenance:
             fetched_at = _number(getattr(bundle, "fetched_at", None))
             mark_time_ms = fetched_at * 1000.0 if fetched_at is not None else None
         if mark_time_ms is None:

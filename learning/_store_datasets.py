@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence
 import pandas as pd
 
 from config import TRADE_LIFECYCLE
+from learning.feature_schema import finite_feature, LEGACY_SCHEMA_VERSION, FEATURE_SCHEMA_VERSION
 from learning.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime, effective_regime_version
 from learning._store_helpers import _finite, _canonical_contract_symbol
@@ -88,7 +89,8 @@ def load_training_frame(
         rows = conn.execute(
             f"""
             SELECT sample_id, exchange, symbol, timeframe, event_time_ms, outcome_time_ms,
-                   feature_json, label, sample_weight, future_return_pct,
+                   feature_json, feature_schema_version, feature_missing_json, sample_source, research_only,
+                   label, sample_weight, future_return_pct,
                    realized_return_pct, funding_rate, funding_rate_mean,
                    funding_interval_hours, next_funding_time_ms,
                    mark_index_basis_pct
@@ -100,8 +102,19 @@ def load_training_frame(
             params,
         ).fetchall()
     records: List[Dict[str, Any]] = []
+    rejected = {"invalid_feature_json": 0, "unknown_schema": 0}
     for row in rows:
-        features = json.loads(row["feature_json"])
+        if row["feature_schema_version"] not in (None, LEGACY_SCHEMA_VERSION, FEATURE_SCHEMA_VERSION):
+            rejected['unknown_schema'] += 1
+            continue
+        try:
+            features = json.loads(row["feature_json"])
+        except (TypeError, ValueError):
+            rejected['invalid_feature_json'] += 1
+            continue
+        if not isinstance(features, dict):
+            rejected['invalid_feature_json'] += 1
+            continue
         interval_ms = timeframe_to_milliseconds(row["timeframe"])
         outcome_time_ms = row["outcome_time_ms"]
         holding_ms = (
@@ -113,6 +126,11 @@ def load_training_frame(
             "sample_id": row["sample_id"],
             "exchange": row["exchange"],
             "symbol": row["symbol"],
+            "timeframe": row["timeframe"],
+            "sample_source": row["sample_source"],
+            "research_only": bool(row["research_only"]),
+            "feature_schema_version": row["feature_schema_version"] or LEGACY_SCHEMA_VERSION,
+            "missing_features": [name for name in feature_order if finite_feature(features.get(name)) is None],
             "event_time_ms": row["event_time_ms"],
             "outcome_time_ms": outcome_time_ms,
             "label_available_at_ms": int(outcome_time_ms) + interval_ms if outcome_time_ms is not None else None,
@@ -127,10 +145,14 @@ def load_training_frame(
             "next_funding_time_ms": _finite(row["next_funding_time_ms"]),
             "mark_index_basis_pct": _finite(row["mark_index_basis_pct"]),
         }
-        record.update({name: _finite(features.get(name), 0.0) for name in feature_order})
+        for name in feature_order:
+            value = finite_feature(features.get(name))
+            record[name] = float('nan') if value is None else value
         records.append(record)
     attach_realized_funding(store, records, "event_time_ms", "outcome_time_ms")
-    return pd.DataFrame.from_records(records)
+    frame = pd.DataFrame.from_records(records)
+    frame.attrs['data_quality'] = {'rows_read': len(rows), 'accepted': len(records), 'rejected': rejected}
+    return frame
 
 
 def load_plan_outcomes(

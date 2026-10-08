@@ -85,7 +85,7 @@ class HealthIntegrationTests(unittest.IsolatedAsyncioTestCase):
         collector.exchange = types.SimpleNamespace(fetch_tickers=fetch)
         for now in (0, 120, 240, 300):
             self.now = now
-            self.assertIs(await collector._fetch_tickers_snapshot(), collector._latest_tickers)
+            self.assertEqual(await collector._fetch_tickers_snapshot(), {})
             self.monitor.record_http_status(200)
         self.assertEqual(fetch.await_count, 4)
         self.assertTrue(self.monitor.poll().send_rate_limit_alert)
@@ -119,7 +119,7 @@ class HealthIntegrationTests(unittest.IsolatedAsyncioTestCase):
                   patch('data_collector.BINANCE_FUTURES_MARK_FUNDING_URL', str(server.make_url('/funding')))):
                 for now in (0, 120, 240, 300):
                     self.now = now
-                    self.assertIs(await collector._fetch_binance_funding_snapshot(), collector._funding_snapshot_cache)
+                    self.assertEqual(await collector._fetch_binance_funding_snapshot(), {})
             self.assertTrue(self.monitor.poll().send_rate_limit_alert)
             self.assertEqual(len(calls), 4)
         finally:

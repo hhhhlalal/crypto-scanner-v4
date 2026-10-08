@@ -28,10 +28,10 @@ log = get_logger("data_collector")
 
 
 async def fetch_tickers_snapshot(collector: Any) -> Dict[str, Dict]:
-    """Một bulk request/chu kỳ, có fallback về snapshot gần nhất nếu lỗi."""
+    """Reuse snapshots only inside their original TTL; failures never renew age."""
     cached = getattr(collector, "_latest_tickers", {})
     cached_at = getattr(collector, "_latest_tickers_at", 0.0)
-    if cached and (time.monotonic() - cached_at) < SCANNER.ticker_cache_seconds:
+    if cached and 0 <= (time.monotonic() - cached_at) < SCANNER.ticker_cache_seconds:
         return cached
     try:
         async with collector._limiter:
@@ -41,8 +41,8 @@ async def fetch_tickers_snapshot(collector: Any) -> Dict[str, Dict]:
             collector._latest_tickers_at = time.monotonic()
             return tickers
     except Exception as e:
-        log.warning(f"Không fetch được bulk ticker, dùng snapshot gần nhất: {e}")
-    return cached
+        log.warning(f"Không fetch được bulk ticker, snapshot đã hết hạn bị loại: {e}")
+    return {}
 
 
 async def fetch_ticker(collector: Any, symbol: str) -> Dict:
@@ -58,7 +58,7 @@ async def fetch_binance_funding_snapshot(collector: Any) -> Dict[str, Dict[str, 
     cfg_funding = get_collector_attr("FUNDING", FUNDING)
     cached = getattr(collector, "_funding_snapshot_cache", {})
     cached_at = getattr(collector, "_funding_snapshot_cache_at", 0.0)
-    if cached and time.monotonic() - cached_at < cfg_funding.refresh_seconds:
+    if cached and 0 <= time.monotonic() - cached_at < cfg_funding.refresh_seconds:
         return cached
     try:
         session = await collector._get_session()
@@ -71,7 +71,7 @@ async def fetch_binance_funding_snapshot(collector: Any) -> Dict[str, Dict[str, 
                 timeout=aiohttp.ClientTimeout(total=8),
             ) as resp:
                 if resp.status != 200:
-                    return cached
+                    return {}
                 payload = await resp.json()
         rows = payload if isinstance(payload, list) else [payload]
         parsed = {
@@ -85,7 +85,7 @@ async def fetch_binance_funding_snapshot(collector: Any) -> Dict[str, Dict[str, 
             return parsed
     except Exception as e:
         log.debug(f"Lỗi bulk funding/mark price Binance: {e}")
-    return cached
+    return {}
 
 
 async def fetch_binance_funding_info(collector: Any) -> Dict[str, Dict[str, Any]]:
@@ -96,7 +96,7 @@ async def fetch_binance_funding_info(collector: Any) -> Dict[str, Dict[str, Any]
     cfg_scanner = get_collector_attr("SCANNER", SCANNER)
     cached = getattr(collector, "_funding_info_cache", {})
     cached_at = getattr(collector, "_funding_info_cache_at", 0.0)
-    if cached_at and time.monotonic() - cached_at < cfg_scanner.derivatives_cache_seconds:
+    if cached_at and 0 <= time.monotonic() - cached_at < cfg_scanner.derivatives_cache_seconds:
         return cached
     try:
         session = await collector._get_session()
@@ -109,7 +109,7 @@ async def fetch_binance_funding_info(collector: Any) -> Dict[str, Dict[str, Any]
                 timeout=aiohttp.ClientTimeout(total=8),
             ) as resp:
                 if resp.status != 200:
-                    return cached
+                    return {}
                 payload = await resp.json()
         rows = payload if isinstance(payload, list) else [payload]
         parsed = {
@@ -122,7 +122,7 @@ async def fetch_binance_funding_info(collector: Any) -> Dict[str, Dict[str, Any]
         return parsed
     except Exception as e:
         log.debug(f"Lỗi funding info Binance: {e}")
-        return cached
+        return {}
 
 
 async def fetch_funding_history(collector: Any, symbol: str) -> List[Dict[str, Any]]:

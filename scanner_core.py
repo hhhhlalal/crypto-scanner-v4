@@ -652,6 +652,7 @@ class ScannerCore:
                     bundle.funding_cap_rate = payload.get("funding_cap_rate")
                     bundle.funding_floor_rate = payload.get("funding_floor_rate")
                     bundle.mark_price = payload.get("mark_price")
+                    bundle.mark_price_source_ms = payload.get("funding_rate_source_ms")
                     bundle.index_price = payload.get("index_price")
                     bundle.mark_index_basis_pct = payload.get("mark_index_basis_pct")
                     bundle.funding_history = list(payload.get("funding_history") or [])

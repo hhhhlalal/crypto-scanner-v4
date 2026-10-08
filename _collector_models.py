@@ -49,6 +49,8 @@ class SymbolMarketData:
     as_of_ms: Optional[int] = None
     clock_skew_ms: Optional[int] = None
 
+    last_price_source_ms: Optional[int] = None
+    mark_price_source_ms: Optional[int] = None
     last_price: Optional[float] = None
     quote_volume_24h: Optional[float] = None
     price_change_pct_24h: Optional[float] = None
