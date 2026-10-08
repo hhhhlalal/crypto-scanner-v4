@@ -5,6 +5,7 @@ snapshots, not diff-depth updates; update IDs need not be contiguous.
 """
 import asyncio
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 import time
@@ -36,7 +37,12 @@ class ScalpExecutionService(LivePriceService):
         self.tracker = tracker
         self.queue = asyncio.Queue(maxsize=EXECUTION.queue_capacity)
         self.latest = {}
-        self.timings = {key: deque(maxlen=2048) for key in ("receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms")}
+        self.timings = {key: deque(maxlen=2048) for key in (
+            "receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms", "db_wait_ms")}
+        self.enqueue_wait_ms = deque(maxlen=2048)
+        self.queue_high_water = 0
+        self._matching_executor = None
+        self._last_metrics_saved = None
         self.processed = self.rejected = self.backpressure = 0
         self.blocked_entries = 0
         self.last_entry_block_reason = None
@@ -82,7 +88,28 @@ class ScalpExecutionService(LivePriceService):
         if self.queue.full():
             self.backpressure += 1
         # Await capacity instead of coalescing prices and losing TP/SL touches.
-        await self.queue.put((quote, time.perf_counter()))
+        enqueued = time.perf_counter()
+        await self.queue.put((quote, enqueued))
+        self.enqueue_wait_ms.append((time.perf_counter() - enqueued) * 1000)
+        self.queue_high_water = max(self.queue_high_water, self.queue.qsize())
+
+    async def _execute(self, function, *args):
+        # Never queue matching behind scanner/ML/display work in the default pool.
+        if self._matching_executor is None:
+            self._matching_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='paper-execution')
+        future = asyncio.get_running_loop().run_in_executor(self._matching_executor, function, *args)
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # Cancelling an asyncio future does not stop a running SQLite writer.
+            # Finish it before closing the tape or reporting shutdown complete.
+            await asyncio.shield(future)
+            raise
+
+    def _shutdown_executor(self):
+        if self._matching_executor is not None:
+            self._matching_executor.shutdown(wait=False)
+            self._matching_executor = None
 
     def _match_batch(self, batch):
         samples = []
@@ -94,7 +121,8 @@ class ScalpExecutionService(LivePriceService):
             samples.append((quote["received_ms"] - quote["event_ms"],
                             (start-enqueued)*1000, (time.perf_counter()-start)*1000,
                             now_ms()-quote["event_ms"], result["rejected_quotes"], result["blocked_entries"],
-                            result["entry_blocks"][-1]["reason"] if result["entry_blocks"] else None))
+                            result["entry_blocks"][-1]["reason"] if result["entry_blocks"] else None,
+                            result.get('db_wait_ms', 0.0)))
         return samples
 
     async def consume(self, stop):
@@ -107,8 +135,8 @@ class ScalpExecutionService(LivePriceService):
             while len(batch) < EXECUTION.batch_size and not self.queue.empty():
                 batch.append(self.queue.get_nowait())
             try:
-                for age, queued, matching, total, rejected, blocked, reason in await asyncio.to_thread(self._match_batch, batch):
-                    for key, value in zip(self.timings, (age, queued, matching, total)):
+                for age, queued, matching, total, rejected, blocked, reason, db_wait in await self._execute(self._match_batch, batch):
+                    for key, value in zip(self.timings, (age, queued, matching, total, db_wait)):
                         self.timings[key].append(value)
                     self.processed += 1
                     self.rejected += rejected
@@ -132,7 +160,9 @@ class ScalpExecutionService(LivePriceService):
     def metrics(self):
         return {"source": "book_ws", "processed": self.processed, "rejected": self.rejected,
                 "blocked_entries": self.blocked_entries, "last_entry_block_reason": self.last_entry_block_reason,
-                "queue_size": self.queue.qsize(), "backpressure": self.backpressure,
+                "queue_size": self.queue.qsize(), "queue_capacity": self.queue.maxsize,
+                "queue_high_water": self.queue_high_water, "backpressure": self.backpressure,
+                "enqueue_wait_ms": percentiles(self.enqueue_wait_ms),
                 "last_error": self.last_error, "last_quote_ms": self.last_ws_ms,
                 "recording": self.tape.status() if self.tape else {
                     "enabled": TAPE.enabled, "state": "error" if self.tape_error else "disabled",
@@ -144,10 +174,31 @@ class ScalpExecutionService(LivePriceService):
             conn.execute("INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)",
                          ("scalp_execution_metrics", json.dumps(metrics), now_ms()))
 
+    async def _publish_metrics(self, *, force=False):
+        clock = time.monotonic()
+        if (not force and self._last_metrics_saved is not None and
+                clock - self._last_metrics_saved < EXECUTION.metrics_interval_seconds):
+            return
+        await asyncio.to_thread(self._save_metrics, self.metrics())
+        self._last_metrics_saved = clock
+
     async def run(self, stop):
+        try:
+            await self._run(stop)
+        finally:
+            try:
+                # Also cover startup/session failures before the consumer exists.
+                if self.tape is not None and not self.tape.closed:
+                    self.tape.error = self.tape.error or 'Execution service interrupted before tape finalization'
+                    await self._execute(self.tape.close)
+                    self.tracker.execution_audit = None
+            finally:
+                self._shutdown_executor()
+
+    async def _run(self, stop):
         if not self.config.enabled or self.exchange not in ("binance", "binanceusdm") or self.testnet:
             return
-        await asyncio.to_thread(self._start_tape)
+        await self._execute(self._start_tape)
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             consumer = asyncio.create_task(self.consume(stop))
             stream = asyncio.create_task(self._stream(stop, session))
@@ -158,7 +209,7 @@ class ScalpExecutionService(LivePriceService):
                         await consumer
                     if stream.done():
                         await stream
-                    await asyncio.to_thread(self._save_metrics, self.metrics())
+                    await self._publish_metrics()
                     await self._wait(stop, 1)
             finally:
                 stop.set()
@@ -176,6 +227,6 @@ class ScalpExecutionService(LivePriceService):
                     pass
                 await asyncio.gather(consumer, return_exceptions=True)
                 if self.tape is not None:
-                    await asyncio.to_thread(self.tape.close)
+                    await self._execute(self.tape.close)
                     self.tracker.execution_audit = None
-                await asyncio.to_thread(self._save_metrics, self.metrics())
+                await self._publish_metrics(force=True)

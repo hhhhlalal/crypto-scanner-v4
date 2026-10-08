@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from config import LEARNING
+from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
 from learning.feature_schema import MODEL_FEATURE_ORDER
@@ -107,7 +108,7 @@ class AdaptiveTrainer:
             "seed": 42,
             "feature_fraction_seed": 42,
             "bagging_seed": 42,
-            "num_threads": max(1, min(8, os.cpu_count() or 2)),
+            "num_threads": PERFORMANCE.training_threads,
         }
         dataset = lgb.Dataset(X, label=y, weight=weights, free_raw_data=False)
         lgb_model = lgb.train(lgb_params, dataset, num_boost_round=180)
@@ -125,9 +126,9 @@ class AdaptiveTrainer:
             "lambda": 1.0,
             "scale_pos_weight": negatives / positives,
             "seed": 42,
-            "nthread": max(1, min(8, os.cpu_count() or 2)),
+            "nthread": PERFORMANCE.training_threads,
         }
-        dtrain = xgb.DMatrix(X, label=y, weight=weights)
+        dtrain = xgb.DMatrix(X, label=y, weight=weights, nthread=PERFORMANCE.training_threads)
         xgb_model = xgb.train(xgb_params, dtrain, num_boost_round=180)
         
         return AdaptiveTrainer.EnsembleBooster(lgb_model, xgb_model)

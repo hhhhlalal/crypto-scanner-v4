@@ -1,5 +1,6 @@
 """Settings shared by single-entry paper execution and replay."""
 from dataclasses import dataclass
+import math
 import os
 
 
@@ -11,8 +12,9 @@ class ExecutionConfig:
     quote_future_tolerance_ms: int = 250
     max_entry_spread_bps: float = float(os.getenv("SCALP_MAX_SPREAD_BPS", "10"))
     max_scalp_symbols: int = int(os.getenv("SCALP_MAX_SYMBOLS", "10"))
-    queue_capacity: int = 2048
-    batch_size: int = 64
+    queue_capacity: int = int(os.getenv("EXECUTION_QUEUE_CAPACITY", "2048"))
+    batch_size: int = int(os.getenv("EXECUTION_BATCH_SIZE", "64"))
+    metrics_interval_seconds: float = float(os.getenv("EXECUTION_METRICS_INTERVAL_SECONDS", "5"))
 
     def allows_entry(self, strategy_type):
         is_scalp = strategy_type == "SCALP"
@@ -21,6 +23,14 @@ class ExecutionConfig:
                 (self.trading_mode == "SWING_ONLY" and not is_scalp))
 
     def __post_init__(self):
+        for name, maximum in (("queue_capacity", 65536), ("batch_size", 1024)):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(name + ' is outside its integer capacity range')
+        if (isinstance(self.metrics_interval_seconds, bool) or
+                not math.isfinite(self.metrics_interval_seconds) or
+                not 1 <= self.metrics_interval_seconds <= 300):
+            raise ValueError('EXECUTION_METRICS_INTERVAL_SECONDS must be between 1 and 300')
         if self.trading_mode not in {"SCALP_ONLY", "SWING_ONLY", "HYBRID"}:
             raise ValueError("TRADING_MODE must be SCALP_ONLY, SWING_ONLY or HYBRID")
         if not 100 <= self.quote_max_age_ms <= 15000:

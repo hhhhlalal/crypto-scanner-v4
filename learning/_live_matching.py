@@ -7,6 +7,7 @@ exits and live mark price updates.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, List, Optional
 
 from config import LEARNING
@@ -115,9 +116,15 @@ def update_with_live_prices(
     transitions = result["transitions"]
     live_allocations = []
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    db_started = time.perf_counter()
     with tracker.store._connect() as conn:
         # Serialize state changes from stream, CLI, replay and candle workers.
         conn.execute("BEGIN IMMEDIATE")
+        result['db_wait_ms'] = (time.perf_counter() - db_started) * 1000
+        # A live quote may expire while waiting for another SQLite writer.
+        # Explicit replay clocks remain deterministic and never use wall time.
+        if now_ms is None:
+            now = _now_ms()
         trades = conn.execute(
             f"SELECT * FROM paper_trades WHERE status IN ({placeholders}) ORDER BY signal_time_ms, paper_trade_id",
             tuple(sorted(ACTIVE_STATUSES)),

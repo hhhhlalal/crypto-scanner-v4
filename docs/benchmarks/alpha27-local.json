@@ -1,0 +1,132 @@
+{
+  "date": "2026-10-08",
+  "method": "Sequential runs without simultaneous pytest; one sample run per scenario, not a statistical speedup claim.",
+  "results": {
+    "p2_shared": {
+      "version": "4.0.0-alpha.26-p2-risk-execution",
+      "python": "3.12.14",
+      "platform": "Linux",
+      "machine": "x86_64",
+      "logical_cpus": 9,
+      "dispatch": "shared",
+      "recording": false,
+      "scenario": "one active scalp position; one quote per dispatch; local temporary SQLite",
+      "uncontended_roundtrip_ms": {
+        "count": 500,
+        "p50": 1.361,
+        "p95": 3.193,
+        "p99": 4.64
+      },
+      "matching_ms": {
+        "count": 500,
+        "p50": 1.144,
+        "p95": 2.331,
+        "p99": 4.113
+      },
+      "db_wait_ms": {
+        "count": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null
+      },
+      "synthetic_default_pool_block_ms": 100,
+      "contended_roundtrip_ms": {
+        "count": 30,
+        "p50": 103.77,
+        "p95": 110.315,
+        "p99": 123.439
+      },
+      "final_paper_states": [
+        {
+          "status": "OPEN",
+          "dca_count": 0
+        }
+      ],
+      "limitations": "No exchange/network, production database, real AI/training load or profitability measurement."
+    },
+    "p3_dedicated": {
+      "version": "4.0.0-alpha.27-p3-performance",
+      "python": "3.12.14",
+      "platform": "Linux",
+      "machine": "x86_64",
+      "logical_cpus": 9,
+      "dispatch": "dedicated",
+      "recording": false,
+      "scenario": "one active scalp position; one quote per dispatch; local temporary SQLite",
+      "uncontended_roundtrip_ms": {
+        "count": 500,
+        "p50": 1.292,
+        "p95": 2.23,
+        "p99": 3.09
+      },
+      "matching_ms": {
+        "count": 500,
+        "p50": 1.124,
+        "p95": 1.924,
+        "p99": 2.639
+      },
+      "db_wait_ms": {
+        "count": 500,
+        "p50": 0.602,
+        "p95": 1.088,
+        "p99": 1.493
+      },
+      "synthetic_default_pool_block_ms": 100,
+      "contended_roundtrip_ms": {
+        "count": 30,
+        "p50": 1.42,
+        "p95": 2.085,
+        "p99": 2.115
+      },
+      "final_paper_states": [
+        {
+          "status": "OPEN",
+          "dca_count": 0
+        }
+      ],
+      "limitations": "No exchange/network, production database, real AI/training load or profitability measurement."
+    },
+    "p3_dedicated_tape": {
+      "version": "4.0.0-alpha.27-p3-performance",
+      "python": "3.12.14",
+      "platform": "Linux",
+      "machine": "x86_64",
+      "logical_cpus": 9,
+      "dispatch": "dedicated",
+      "recording": true,
+      "scenario": "one active scalp position; one quote per dispatch; local temporary SQLite",
+      "uncontended_roundtrip_ms": {
+        "count": 500,
+        "p50": 3.211,
+        "p95": 5.562,
+        "p99": 8.227
+      },
+      "matching_ms": {
+        "count": 500,
+        "p50": 2.727,
+        "p95": 4.616,
+        "p99": 6.18
+      },
+      "db_wait_ms": {
+        "count": 500,
+        "p50": 0.705,
+        "p95": 1.341,
+        "p99": 2.19
+      },
+      "synthetic_default_pool_block_ms": 100,
+      "contended_roundtrip_ms": {
+        "count": 30,
+        "p50": 2.723,
+        "p95": 3.926,
+        "p99": 3.992
+      },
+      "final_paper_states": [
+        {
+          "status": "OPEN",
+          "dca_count": 0
+        }
+      ],
+      "limitations": "No exchange/network, production database, real AI/training load or profitability measurement."
+    }
+  }
+}

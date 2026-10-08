@@ -50,6 +50,7 @@ from sentiment_analyzer import MarketNewsDigest, SentimentAnalyzer
 from ta_engine import TAResult, analyze_symbol
 from utils.logger import get_logger
 from config.execution import EXECUTION
+from config.performance import PERFORMANCE
 
 log = get_logger("scanner_core")
 
@@ -115,7 +116,7 @@ class ScannerCore:
         # ThreadPoolExecutor riêng cho tính toán TA (CPU-bound), tách khỏi
         # event loop chính đang bận I/O (network requests).
         self._executor = ThreadPoolExecutor(
-            max_workers=min(8, os.cpu_count() or 4), thread_name_prefix="ta-worker"
+            max_workers=PERFORMANCE.ta_workers, thread_name_prefix="ta-worker"
         )
 
         # Cache dữ liệu chu kỳ quét GẦN NHẤT — cho phép các module khác
@@ -136,6 +137,9 @@ class ScannerCore:
                 log.warning(f"Không khởi tạo được AIBrain: {e}")
 
     async def close(self) -> None:
+        shadow = getattr(self, '_shadow_review', None)
+        if shadow is not None:
+            await shadow.close()
         await self.collector.close()
         await self.sentiment.close()
         await self.market_data.close()
@@ -406,7 +410,7 @@ class ScannerCore:
             liquidity = analyze_order_book(score.symbol, books[score.symbol]) if score.symbol in books else None
             if record_learning and liquidity is not None and self.learning is not None:
                 try:
-                    liquidity.persistence = self.learning.store.record_liquidity_snapshot(
+                    liquidity.persistence = await asyncio.to_thread(self.learning.store.record_liquidity_snapshot,
                         EXCHANGE.exchange_id,
                         liquidity,
                         min_observations=LIQUIDITY.persistence_min_observations,
@@ -443,18 +447,26 @@ class ScannerCore:
         # Shadow review records observations; opt-in veto can only remove setups.
         if getattr(self, "ai_brain", None) is not None and selected:
             from ai.scanner_review import review_setup
-            board = await asyncio.to_thread(self.paper_board)
             mode = os.getenv("AI_REVIEW_MODE", "shadow").lower()
-            audits = await asyncio.gather(*(review_setup(self.ai_brain, score, board, mode=mode)
-                                           for score in selected))
-            if self.learning is not None and record_learning:
-                import json
-                try:
-                    await asyncio.to_thread(self.learning.store.set_metadata, 'ai_scanner_review_v1',
-                        json.dumps({score.symbol: audit for score, audit in zip(selected, audits)}, allow_nan=False))
-                except Exception as exc:
-                    log.warning(f"Cannot persist AI review: {exc}")
-            selected = [score for score in selected if score.actionable]
+            if mode == 'shadow':
+                from ai.shadow_review import ShadowReviewWorker
+                if getattr(self, '_shadow_review', None) is None:
+                    self._shadow_review = ShadowReviewWorker()
+                self._shadow_review.submit(self.ai_brain, selected, self.paper_board,
+                    self.learning.store if self.learning is not None and record_learning else None)
+            else:
+                # Veto is a synchronous safety decision; invalid modes fail closed too.
+                board = await asyncio.to_thread(self.paper_board)
+                audits = await asyncio.gather(*(review_setup(self.ai_brain, score, board, mode=mode)
+                                               for score in selected))
+                if self.learning is not None and record_learning:
+                    import json
+                    try:
+                        await asyncio.to_thread(self.learning.store.set_metadata, 'ai_scanner_review_v1',
+                            json.dumps({score.symbol: audit for score, audit in zip(selected, audits)}, allow_nan=False))
+                    except Exception as exc:
+                        log.warning(f"Cannot persist AI review: {exc}")
+                selected = [score for score in selected if score.actionable]
         grade_a = sum(score.setup_grade == "A" for score in selected)
         grade_b = sum(score.setup_grade == "B" for score in selected)
         selected_long = sum(score.trade_plan.side == "LONG" for score in selected)
@@ -762,6 +774,9 @@ class ScannerCore:
             except Exception as e:  # learning fail-open; cảnh báo vẫn phải tới người dùng
                 log.warning(f"Không ghi được learning dataset trong chu kỳ này: {e}")
 
+        shadow = getattr(self, '_shadow_review', None)
+        if shadow is not None:
+            result.learning_summary['ai_shadow'] = shadow.status()
         result.duration_seconds = time.perf_counter() - cycle_start
         log.info(
             f"Hoàn tất chu kỳ quét: {result.symbols_scanned} coin đã chấm điểm, "
