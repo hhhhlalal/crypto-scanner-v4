@@ -303,32 +303,30 @@ def calculate_psi(expected: np.ndarray, actual: np.ndarray, buckets: int = 10) -
     Returns:
         float: The PSI value. > 0.25 indicates significant shift.
     """
-    if len(expected) == 0 or len(actual) == 0:
-        return 0.0
-
-    # Create quantiles based on expected distribution
-    breakpoints = np.arange(0, buckets + 1) / buckets * 100
-    q = np.unique(np.percentile(expected, breakpoints))
-    
-    # Ensure min/max bounds capture all data
-    q[0] = -np.inf
-    q[-1] = np.inf
-    
-    # Count frequencies in each bin
-    expected_counts, _ = np.histogram(expected, bins=q)
-    actual_counts, _ = np.histogram(actual, bins=q)
-    
-    # Convert to percentages
-    expected_pct = expected_counts / len(expected)
-    actual_pct = actual_counts / len(actual)
-    
-    # Replace zeros with a small value to avoid division by zero
-    expected_pct = np.clip(expected_pct, 1e-4, 1.0)
-    actual_pct = np.clip(actual_pct, 1e-4, 1.0)
-    
-    # Calculate PSI
-    psi = (actual_pct - expected_pct) * np.log(actual_pct / expected_pct)
-    return float(np.sum(psi))
+    if isinstance(buckets, bool) or not isinstance(buckets, int) or not 2 <= buckets <= 100:
+        raise ValueError("buckets must be an integer between 2 and 100")
+    expected = np.asarray(expected, dtype=float).ravel()
+    actual = np.asarray(actual, dtype=float).ravel()
+    if not len(expected) or not len(actual):
+        return float("nan")
+    ref = expected[np.isfinite(expected)]
+    current = actual[np.isfinite(actual)]
+    if not len(ref):
+        expected_counts = np.array([len(expected), 0.0])
+        actual_counts = np.array([len(actual) - len(current), len(current)])
+    elif len(np.unique(ref)) == 1:
+        value = ref[0]
+        expected_counts = np.array([0, len(ref), 0, len(expected)-len(ref)])
+        actual_counts = np.array([(current < value).sum(), (current == value).sum(),
+                                  (current > value).sum(), len(actual)-len(current)])
+    else:
+        cuts = np.unique(np.quantile(ref, np.linspace(0, 1, buckets+1)))
+        bins = np.r_[-np.inf, cuts, np.inf]
+        expected_counts = np.r_[np.histogram(ref, bins=bins)[0], len(expected)-len(ref)]
+        actual_counts = np.r_[np.histogram(current, bins=bins)[0], len(actual)-len(current)]
+    expected_pct = np.clip(expected_counts / len(expected), 1e-4, 1.0)
+    actual_pct = np.clip(actual_counts / len(actual), 1e-4, 1.0)
+    return float(np.sum((actual_pct-expected_pct) * np.log(actual_pct/expected_pct)))
 
 def feature_drift_alerts(expected_df: pd.DataFrame, actual_df: pd.DataFrame, threshold: float = 0.25) -> list[str]:
     """
@@ -337,16 +335,16 @@ def feature_drift_alerts(expected_df: pd.DataFrame, actual_df: pd.DataFrame, thr
     alerts = []
     common_cols = set(expected_df.columns).intersection(actual_df.columns)
     
-    for col in common_cols:
-        expected_arr = expected_df[col].dropna().to_numpy()
-        actual_arr = actual_df[col].dropna().to_numpy()
-        
-        # Skip string/object columns
-        if expected_arr.dtype == object or actual_arr.dtype == object:
+    for col in sorted(common_cols):
+        if not (pd.api.types.is_numeric_dtype(expected_df[col]) or pd.api.types.is_numeric_dtype(actual_df[col])):
             continue
+        expected_arr = pd.to_numeric(expected_df[col], errors='coerce').to_numpy(dtype=float)
+        actual_arr = pd.to_numeric(actual_df[col], errors='coerce').to_numpy(dtype=float)
             
         psi = calculate_psi(expected_arr, actual_arr)
-        if psi > threshold:
+        if not np.isfinite(psi):
+            alerts.append(f"Drift unavailable for '{col}': empty cohort")
+        elif psi > threshold:
             alerts.append(f"Significant drift detected in '{col}' (PSI={psi:.3f})")
             
     return alerts

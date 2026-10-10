@@ -203,10 +203,16 @@ calibration, test, the payoff fit, drift evidence, or outcome-count triggers.
                 query = "SELECT * FROM feedback_selection_batches WHERE batch_id IN ("+','.join('?' for _ in part)+") AND strategy_version=? AND policy_version=?"
                 for batch in conn.execute(query, [*part, strategy, policy]):
                     batches[batch["batch_id"]] = dict(batch)
-    seen = set()
+    from learning.dataset_identity import setup_identity
+    seen, legacy_seen, seen_basic = set(), set(), set()
     if {"symbol", "side", "event_time_ms"}.issubset(base_frame.columns):
-        seen = {(str(r.symbol).upper(), r.side, int(r.event_time_ms))
-                for r in base_frame[["symbol", "side", "event_time_ms"]].itertuples(index=False)}
+        for item in base_frame.to_dict('records'):
+            identity = setup_identity(item)
+            seen_basic.add((identity[1], identity[3], identity[4]))
+            if not identity[0] or not identity[2]:
+                legacy_seen.add((identity[1], identity[3], identity[4]))
+            else:
+                seen.add(identity)
     excluded, records, ids = Counter(), [], []
     schema = feature_hash(feature_order)
     for row in grouped.values():
@@ -245,14 +251,21 @@ calibration, test, the payoff fit, drift evidence, or outcome-count triggers.
             if any(v is None for v in features.values()):
                 excluded["invalid_features"] += 1
                 continue
-            identity = (row["symbol"].upper(), row["side"], row["signal_time_ms"])
-            if identity in seen:
+            row['timeframe'] = (snap.get('plan') or {}).get('timeframe') or ''
+            identity = setup_identity(row, time_field='signal_time_ms')
+            basic = (identity[1], identity[3], identity[4])
+            ambiguous = not identity[0] or not identity[2]
+            if identity in seen or basic in legacy_seen or (ambiguous and basic in seen_basic):
                 excluded["duplicate_setup"] += 1
                 continue
             seen.add(identity)
+            seen_basic.add(basic)
+            if ambiguous:
+                legacy_seen.add(basic)
             records.append({**features, "event_time_ms": row["signal_time_ms"],
                 "outcome_time_ms": labels["utility"]["available_at_ms"],
                 "label_available_at_ms": max(l["label_recorded"] for l in labels.values()),
+                "exchange": row["exchange"], "timeframe": row["timeframe"],
                 "symbol": row["symbol"], "side": row["side"], "plan_status": "SHADOW_COUNTERFACTUAL",
                 "outcome_source": "rejected_shadow", "utility_provenance": "rejected_ohlcv_counterfactual",
                 "fill_label": fill, "profit_label": float(utility > 0) if fill else np.nan,

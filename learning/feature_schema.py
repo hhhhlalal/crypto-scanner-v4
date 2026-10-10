@@ -30,3 +30,49 @@ MODEL_FEATURE_ORDER = [
     "interaction_rsi_adx",
     "interaction_vol_trend",
 ]
+
+
+import hashlib
+import json
+import math
+
+FEATURE_SCHEMA_VERSION = "direction-native-missing-v2"
+LEGACY_SCHEMA_VERSION = "legacy-zero-v1"
+
+
+def finite_feature(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def schema_metadata(order=MODEL_FEATURE_ORDER):
+    spec = {"feature_schema_version": FEATURE_SCHEMA_VERSION,
+            "missing_policy": "native_nan", "feature_order": list(order)}
+    return {**spec, "feature_schema_hash": hashlib.sha256(
+        json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+
+
+def validate_schema(metadata):
+    version = metadata.get("feature_schema_version")
+    if version is None or version == LEGACY_SCHEMA_VERSION:
+        if metadata.get("missing_policy") not in (None, "legacy_zero") or metadata.get("feature_schema_hash"):
+            raise ValueError("Incomplete legacy feature contract")
+        return LEGACY_SCHEMA_VERSION
+    expected = schema_metadata(metadata.get("feature_order") or [])
+    if version != FEATURE_SCHEMA_VERSION or any(metadata.get(k) != v for k, v in expected.items()):
+        raise ValueError("Incompatible feature schema/missingness contract")
+    return version
+
+
+def model_matrix(values, metadata):
+    import numpy as np
+    array = np.asarray(values, dtype=float).copy()
+    array[~np.isfinite(array)] = np.nan
+    if validate_schema(metadata) == LEGACY_SCHEMA_VERSION:
+        array = np.nan_to_num(array, nan=0.0)
+    return array

@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Sequence
 
 from config import TRADE_LIFECYCLE
+from learning.feature_schema import FEATURE_SCHEMA_VERSION, MODEL_FEATURE_ORDER, finite_feature
 from learning.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime
 from learning.trade_lifecycle import simulate_retest_plan
@@ -37,7 +38,7 @@ def upsert_signal_sample(
         return 0
     safe_features = {
         key: value for key, raw in features.items()
-        if (value := _finite(raw)) is not None
+        if (value := finite_feature(raw)) is not None
     }
     if not safe_features:
         return 0
@@ -83,6 +84,8 @@ def upsert_signal_sample(
         _finite(getattr(plan, "funding_adjusted_rr1", None)),
         plan_status,
         _now_ms(),
+        FEATURE_SCHEMA_VERSION,
+        json.dumps([name for name in MODEL_FEATURE_ORDER if finite_feature(features.get(name)) is None]),
     )
     with store._connect() as conn:
         before = conn.total_changes
@@ -98,13 +101,15 @@ def upsert_signal_sample(
                 take_profit_1, setup_score, actionable, funding_rate,
                 funding_rate_mean, funding_interval_hours, next_funding_time_ms,
                 mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
-                plan_status, created_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                plan_status, created_at_ms, feature_schema_version, feature_missing_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(exchange, symbol, timeframe, event_time_ms, strategy_version)
             DO UPDATE SET
                 sample_source=excluded.sample_source,
                 research_only=excluded.research_only,
                 feature_json=excluded.feature_json,
+                feature_schema_version=excluded.feature_schema_version,
+                feature_missing_json=excluded.feature_missing_json,
                 regime_version=excluded.regime_version,
                 market_regime=excluded.market_regime,
                 trend_regime=excluded.trend_regime,

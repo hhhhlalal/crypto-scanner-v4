@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from config import TIMEFRAMES
-from _collector_models import SymbolMarketData
+from _collector_models import SymbolMarketData, _optional_int, _first_present
 
 
 async def fetch_symbol_bundle(
@@ -64,8 +64,9 @@ async def fetch_symbol_bundle(
         ticker = ticker_snapshot if ticker_snapshot is not None else await ticker_task
         data.last_price = ticker.get("last")
         info = ticker.get("info") or {}
+        data.last_price_source_ms = _optional_int(_first_present(ticker.get("timestamp"), info.get("closeTime")))
         data.quote_volume_24h = ticker.get("quoteVolume") or info.get("quoteVolume")
-        data.price_change_pct_24h = ticker.get("percentage") or info.get("priceChangePercent")
+        data.price_change_pct_24h = _first_present(ticker.get("percentage"), info.get("priceChangePercent"))
         if data.quote_volume_24h is None:
             base_volume = ticker.get("baseVolume")
             if base_volume is not None and data.last_price is not None:
@@ -84,6 +85,7 @@ async def fetch_symbol_bundle(
         data.funding_cap_rate = payload.get("funding_cap_rate")
         data.funding_floor_rate = payload.get("funding_floor_rate")
         data.mark_price = payload.get("mark_price")
+        data.mark_price_source_ms = payload.get("funding_rate_source_ms")
         data.index_price = payload.get("index_price")
         data.mark_index_basis_pct = payload.get("mark_index_basis_pct")
         data.funding_history = list(payload.get("funding_history") or [])

@@ -35,7 +35,8 @@ def get_fresh_cached_ohlcv(
         interval_ms = timeframe_to_milliseconds(timeframe)
         last_open_ms = timestamp_to_milliseconds(cached.index[-1])
         current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        if current_ms < last_open_ms + 2 * interval_ms + 2_000:
+        grace = DATA_QUALITY.candle_close_grace_ms
+        if last_open_ms + interval_ms + grace <= current_ms < last_open_ms + 2 * interval_ms + grace:
             collector._ohlcv_cache_hits = (
                 getattr(collector, "_ohlcv_cache_hits", 0) + 1
             )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from learning._store_helpers import _now_ms
 
@@ -391,6 +392,8 @@ def initialize_schema(store: Any) -> None:
                 "ALTER TABLE signal_samples ADD COLUMN plan_outcome_time_ms INTEGER"
             )
         migrations = {
+            "feature_schema_version": "TEXT",
+            "feature_missing_json": "TEXT",
             "sample_source": "TEXT NOT NULL DEFAULT 'live_scanner'",
             "research_only": "INTEGER NOT NULL DEFAULT 0",
             "plan_policy_version": "TEXT NOT NULL DEFAULT 'legacy-touch-v1'",
@@ -557,7 +560,7 @@ def initialize_schema(store: Any) -> None:
         )
         conn.execute("PRAGMA optimize")
 
-def vacuum_old_data(store: Any, days_retention: int = 30) -> dict[str, int]:
+def vacuum_old_data(store: Any, days_retention: int = 30, *, archive_root=None) -> dict[str, int]:
     """Prune raw market history only; preserve ledger, snapshots and active dependencies.
 
     Does not compact SQLite or claim to aggregate discarded records. Open/repair
@@ -585,6 +588,14 @@ def vacuum_old_data(store: Any, days_retention: int = 30) -> dict[str, int]:
                 ON p.paper_trade_id=t.paper_trade_id WHERE p.allocation_status='OPEN' AND t.paper_trade_id IS NULL LIMIT 1""").fetchone()
             if orphan:
                 return {**deleted, "bars": 0, "funding_rates": 0, "liquidity_snapshots": 0}
+        # Reserve the writer before the separate read-only backup, so no new
+        # records can arrive between a verified snapshot and deletion.
+        from pathlib import Path
+        from learning.data_archive import create_archive
+        archive = create_archive(store.database_path,
+            archive_root or Path(store.database_path).parent / 'archives', purpose='before_retention')
+        conn.execute("INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)",
+                     ('last_retention_archive', json.dumps(archive), _now_ms()))
         conn.execute("CREATE TEMP TABLE retained_contracts(exchange TEXT,symbol TEXT, PRIMARY KEY(exchange,symbol))")
         conn.executemany("INSERT OR IGNORE INTO retained_contracts VALUES (?,?)",
                          [(venue(row['exchange']), canonical(row['symbol'])) for row in protected])

@@ -18,7 +18,7 @@ from config import LEARNING
 from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
-from learning.feature_schema import MODEL_FEATURE_ORDER
+from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
 from learning.store import LearningStore
 from utils.logger import get_logger
 
@@ -280,6 +280,7 @@ class AdaptiveTrainer:
                 return None
             if metadata.get("strategy_version") not in (None, self.config.strategy_version):
                 return None
+            validate_schema(metadata)
             lgb_model = lgb.Booster(model_file=path)
             xgb_path = f"{path}.xgb"
             if os.path.exists(xgb_path):
@@ -297,7 +298,7 @@ class AdaptiveTrainer:
                 coef_val = float(coef_val)
                 
             probability = self._apply_calibration(
-                booster.predict(test[self.feature_order].to_numpy(dtype=float), as_2d=is_2d) if is_2d else booster.predict(test[self.feature_order].to_numpy(dtype=float)),
+                booster.predict(model_matrix(test[self.feature_order].to_numpy(dtype=float), metadata), as_2d=is_2d) if is_2d else booster.predict(model_matrix(test[self.feature_order].to_numpy(dtype=float), metadata)),
                 coef_val,
                 float(calibration.get("intercept", 0.0)),
             )
@@ -424,7 +425,12 @@ class AdaptiveTrainer:
             "run_id": run_id,
             "model_role": "direction_probability",
             "target_version": "symmetric-triple-barrier-v1",
-            "feature_order": self.feature_order,
+            **schema_metadata(self.feature_order),
+            "training_data_quality": {
+                "dataset": frame.attrs.get("data_quality", {}),
+                "schema_counts": frame['feature_schema_version'].value_counts().to_dict() if 'feature_schema_version' in frame else {"legacy_unknown": len(frame)},
+                "missing_rates": frame[self.feature_order].isna().mean().to_dict(),
+            },
             "calibration": {"method": "platt", "coef": coef, "intercept": intercept},
             "strategy_version": self.config.strategy_version,
             "label_timeframe": self.config.label_timeframe,
@@ -557,7 +563,7 @@ class AdaptiveTrainer:
         if not predictor.is_ready:
             return {'status': 'unavailable_invalid_model_bundle'}
         probability = self._apply_calibration(
-            predictor.model.predict(frame[self.feature_order].to_numpy(dtype=float)),
+            predictor.model.predict(model_matrix(frame[self.feature_order].to_numpy(dtype=float), predictor.metadata)),
             predictor.calibration_coef, predictor.calibration_intercept)
         report = evaluate_probability_signals(
             frame,

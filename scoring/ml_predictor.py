@@ -5,7 +5,7 @@ import numpy as np
 from utils.logger import get_logger
 from ta_engine import TAResult
 from scoring.protocols import MLPredictorProtocol
-from learning.feature_schema import MODEL_FEATURE_ORDER
+from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix, finite_feature
 from learning.session_features import get_session_features
 from learning.regime import classify_regime
 try:
@@ -51,7 +51,7 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
     trend_regime_map = {"TREND_UP": 1, "TREND_DOWN": -1, "RANGE": 0, "TRANSITION": 0, "UNKNOWN": 0}
     vol_regime_map = {"HIGH_VOL": 1, "LOW_VOL": -1, "NORMAL_VOL": 0, "UNKNOWN_VOL": 0}
     
-    return {
+    features = {
         "trend_score": float(ta_result.trend_score),
         "volume_score": float(ta_result.volume_score),
         "rsi_1h": float(tf1h.rsi if tf1h else 50.0),
@@ -63,9 +63,9 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
         "relative_volume": float(ta_result.relative_volume),
         "volume_delta_ratio": float(ta_result.volume_delta_ratio),
         "buy_pressure_pct": float(ta_result.buy_pressure_pct),
-        "large_trade_ratio": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
-        "taker_imbalance_ratio": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
-        "cumulative_volume_delta_1h": 0.0,  # Direction snapshot: unavailable; setup enrichment is separate
+        "large_trade_ratio": None,  # Direction snapshot: unavailable; setup enrichment is separate
+        "taker_imbalance_ratio": None,  # Direction snapshot: unavailable; setup enrichment is separate
+        "cumulative_volume_delta_1h": None,  # Direction snapshot: unavailable; setup enrichment is separate
         "confluence_ratio": float(
             ta_result.legacy_confluence_ratio
             if ta_result.legacy_confluence_ratio is not None
@@ -87,6 +87,19 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
         "interaction_rsi_adx": float(tf1h.rsi if tf1h else 50.0) * float(tf1h.adx if tf1h else 0.0),
         "interaction_vol_trend": float(ta_result.volume_delta_ratio) * float(ta_result.trend_score),
     }
+    if tf1h is None:
+        for name in ('rsi_1h', 'macd_hist_pct_1h', 'bb_bandwidth_1h', 'bb_bandwidth_pctile_1h',
+                     'atr_pct_1h', 'adx_1h', 'interaction_rsi_adx'):
+            features[name] = None
+    if not vp or atr <= 0:
+        for name in ('distance_to_poc_atr', 'position_in_value_area', 'hvn_density'):
+            features[name] = None
+    if regime.trend_regime == 'UNKNOWN':
+        features['trend_regime_encoded'] = None
+    if regime.volatility_regime == 'UNKNOWN_VOL':
+        features['volatility_regime_encoded'] = None
+    return {name: finite_feature(value) for name, value in features.items()}
+
 
 
 class MLTrendPredictor:
@@ -126,6 +139,7 @@ class MLTrendPredictor:
         self.model_path = model_path
         self.expected_strategy_version = expected_strategy_version
         self.model = None
+        self.metadata = {}
         self.feature_order = list(self.FEATURE_ORDER)
         self.calibration_coef = 1.0
         self.calibration_intercept = 0.0
@@ -134,6 +148,7 @@ class MLTrendPredictor:
     def reload(self) -> bool:
         """Nạp lại active model sau khi learning pipeline thăng hạng candidate."""
         self.model = None
+        self.metadata = {}
         self.feature_order = list(self.FEATURE_ORDER)
         self.calibration_coef = 1.0
         self.calibration_intercept = 0.0
@@ -164,6 +179,8 @@ class MLTrendPredictor:
             if os.path.exists(meta_path):
                 with open(meta_path, "r", encoding="utf-8") as handle:
                     metadata = json.load(handle)
+                validate_schema(metadata)
+                self.metadata = metadata
                 model_strategy = metadata.get("strategy_version")
                 model_role = metadata.get("model_role")
                 if model_role not in (None, "direction_probability"):
@@ -221,7 +238,7 @@ class MLTrendPredictor:
         if not self.is_ready:
             return None
         try:
-            x = np.array([[features.get(f, 0.0) for f in self.feature_order]])
+            x = model_matrix([[finite_feature(features.get(f)) for f in self.feature_order]], self.metadata)
             proba = self.model.predict(x)
             
             # Handle Ensemble (2D probability) or LightGBM only (1D scalar probability)
@@ -270,7 +287,7 @@ class MLTrendPredictor:
         os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
         booster.save_model(save_path)
         with open(f"{save_path}.meta.json", "w", encoding="utf-8") as handle:
-            json.dump({"feature_order": MODEL_FEATURE_ORDER}, handle, indent=2)
+            json.dump(schema_metadata(), handle, indent=2)
         log.info(f"Đã huấn luyện & lưu model tại {save_path}")
         return booster
 

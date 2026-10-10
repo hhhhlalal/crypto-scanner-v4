@@ -68,9 +68,9 @@ class LearningStore:
     def initialize(self) -> None:
         _store_schema.initialize_schema(self)
 
-    def vacuum_old_data(self, days_retention: int = 30) -> Dict[str, int]:
-        """Auto-vacuum records older than days_retention."""
-        return _store_schema.vacuum_old_data(self, days_retention)
+    def vacuum_old_data(self, days_retention: int = 30, *, archive_root=None) -> Dict[str, int]:
+        """Archive and verify first, then prune unpinned raw history atomically."""
+        return _store_schema.vacuum_old_data(self, days_retention, archive_root=archive_root)
 
     # =========================================================================
     # Market Data (→ _store_market_data.py)

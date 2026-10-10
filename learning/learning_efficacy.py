@@ -95,8 +95,9 @@ from a favorable subset. Other sources cannot contribute evidence.
              & paper["side"].isin(["LONG", "SHORT"])
              & ((filled & profit.isin([0, 1]) & (profit == (numbers["realized_utility_r"] > 0).astype(float)))
                 | (~filled & profit.isna() & (numbers["realized_utility_r"] == 0))))
-    identity = paper[["symbol", "side", "event_time_ms"]].copy()
-    identity["symbol"] = identity["symbol"].astype(str).str.upper()
+    from learning.dataset_identity import setup_identity
+    identity = pd.Series([setup_identity(row) for row in paper.to_dict('records')], index=paper.index)
+    required += [name for name in ('exchange', 'timeframe') if name in paper.columns]
     valid &= ~identity.duplicated(keep=False)
     info["invalid_rows"] = int((~valid).sum())
     if not valid.all():

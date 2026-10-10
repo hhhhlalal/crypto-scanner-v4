@@ -268,6 +268,8 @@ def build_economic_learning_frame(
         "event_time_ms",
         "outcome_time_ms",
         "label_available_at_ms",
+        "exchange",
+        "timeframe",
         "symbol",
         "side",
         "plan_status",
@@ -327,6 +329,8 @@ def build_economic_learning_frame(
                 "outcome_time_ms": int(row["outcome_time_ms"]),
                 "label_available_at_ms": int(row["outcome_time_ms"]) + timeframe_to_milliseconds(
                     str(row.get("timeframe") or LEARNING.label_timeframe)),
+                "exchange": str(row.get("exchange") or ""),
+                "timeframe": str(row.get("timeframe") or ""),
                 "symbol": str(row.get("symbol") or ""),
                 "side": str(row.get("side") or ""),
                 "plan_status": str(row.get("plan_status") or ""),

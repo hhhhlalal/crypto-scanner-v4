@@ -264,6 +264,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    for name in ('archive-data', 'verify-archive', 'archive-prune'):
+        archive = sub.add_parser(name, help='Snapshot/verify SQLite trước khi dọn raw history')
+        archive.add_argument('--db', default=LEARNING.database_path)
+        archive.add_argument('--directory', required=True, help='Archive root, hoặc session directory cho verify-archive')
+        if name == 'archive-prune':
+            archive.add_argument('--days', type=int, default=30)
+
     confluence = sub.add_parser('confluence-audit', help='Đối chiếu grade cũ/nhóm trên bars đã lưu, chỉ đọc DB')
     confluence.add_argument('--db', default=LEARNING.database_path)
     confluence.add_argument('--exchange', help='Giới hạn một exchange; mặc định đối chiếu riêng từng exchange')
@@ -560,6 +567,29 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command in {'archive-data', 'verify-archive', 'archive-prune'}:
+        import sqlite3
+        from pathlib import Path
+        from learning.data_archive import create_archive, verify_archive
+        try:
+            if args.command == 'verify-archive':
+                report = verify_archive(args.directory)
+            elif args.command == 'archive-data':
+                report = create_archive(args.db, args.directory)
+            else:
+                if not Path(args.db).is_file():
+                    raise ValueError('Source database must exist')
+                if args.days < 1:
+                    raise ValueError('--days must be positive')
+                store = LearningStore(args.db)
+                before = store.get_metadata('last_retention_archive')
+                deleted = store.vacuum_old_data(args.days, archive_root=args.directory)
+                after = store.get_metadata('last_retention_archive')
+                report = {'deleted': deleted, 'archive': json.loads(after) if after and after != before else None}
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        _print(report)
+        return
     if args.command == 'confluence-audit':
         import sqlite3
         from pathlib import Path
