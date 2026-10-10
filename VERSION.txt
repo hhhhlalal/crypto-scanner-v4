@@ -1,1 +1,1 @@
-4.0.0-alpha.29-p5-scalp-research
+4.0.0-alpha.30-p6-adaptive-governance

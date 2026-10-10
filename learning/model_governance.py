@@ -223,7 +223,8 @@ class ModelGovernance:
                     gate, reason = (self.trainer._promotion_decision(state['candidate']['metadata']['metrics'],
                         historical,True) if bound else (False,'historical_incumbent_identity_unavailable'))
                     result['historical_gate'] = {'passed':gate,'reason':reason}
-                    if gate and health['healthy']:
+                    result['regime_gate'] = report.get('regime_calibration') or {'passed':False,'reason':'missing_regime_evidence'}
+                    if gate and health['healthy'] and result['regime_gate'].get('passed') is True:
                         validate_bundle(state['candidate'])
                         monitor = self.trials['monitor'].start_pair(state['candidate'],state['active'],resume_existing=True)
                         state = {**state,'previous':state['active'],'active':state['candidate'],
@@ -236,7 +237,7 @@ class ModelGovernance:
                     state = self._rollback(conn,state,'prospective_incumbent_outperformed')
                     result['status'] = 'rolled_back'
                 elif report.get('status') in ('improved','regressed','inconclusive','insufficient_evidence',
-                                             'incomplete_capture','budget_exceeded','invalid_evidence'):
+                                             'incomplete_capture','budget_exceeded','invalid_evidence','calibration_blocked'):
                     # A rollback blocked by data health remains pending, never forgotten.
                     if not (name == 'monitor' and report.get('rollback_ready')):
                         phase = 'rejected' if name == 'challenger' else 'monitor_complete'

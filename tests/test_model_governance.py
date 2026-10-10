@@ -85,7 +85,8 @@ class GovernanceTests(unittest.TestCase):
         bundle = json.loads(raw['bundle_json'])
         report = seal_report({'version':TRIAL_VERSION,'purpose':name,'trial_id':raw['trial_id'],
             'run_id':raw['run_id'],'bundle_fingerprint':bundle['report_fingerprint'],'generated_at_ms':self.fixture.clock,
-            'status':'regressed' if rollback else 'improved','review_ready':not rollback,'rollback_ready':rollback})
+            'status':'regressed' if rollback else 'improved','review_ready':not rollback,'rollback_ready':rollback,
+            'regime_calibration':{'passed':True}})
         with self.store._connect() as conn:
             conn.execute(f'INSERT INTO {name}_trial_reports VALUES (?,?,?,?)',
                 (report['report_fingerprint'],raw['trial_id'],self.fixture.clock,encode(report)))
@@ -187,6 +188,23 @@ class GovernanceTests(unittest.TestCase):
             expected_policy_version=self.fx.policy.policy_version)
         self.assertTrue(predictor.is_ready)
         self.assertEqual(predictor.metadata['run_id'],after['active']['run_id'])
+
+    def test_missing_regime_guard_blocks_otherwise_passing_promotion(self):
+        self.start()
+        self.heartbeat()
+        before = self.manager.registry.read()['active']
+        report = self.transition_report()
+        report.pop('regime_calibration')
+        report = seal_report(report)
+        with self.store._connect() as conn:
+            conn.execute('INSERT INTO challenger_trial_reports VALUES (?,?,?,?)',
+                (report['report_fingerprint'],report['trial_id'],self.fixture.clock,encode(report)))
+        with mock.patch.object(self.fixture.trial,'evaluate',return_value=report), \
+             mock.patch.object(self.manager.trainer,'_promotion_decision',return_value=(True,'ok')):
+            result = self.manager.tick()
+        self.assertEqual(result['status'],'promotion_blocked')
+        self.assertFalse(result['regime_gate']['passed'])
+        self.assertEqual(self.manager.registry.read()['active'],before)
 
     def test_corrupt_active_bundle_rolls_back_without_using_legacy_files(self):
         self.start()

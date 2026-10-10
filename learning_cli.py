@@ -407,6 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
     sub.add_parser("learning-efficacy-report", help="Alpha.17: đọc so sánh hiệu quả học và tối đa 20 lần train; không train lại")
     sub.add_parser("learning-efficacy-status", help="Đọc kết quả so sánh hiệu quả học gần nhất")
+    sub.add_parser('adaptive-cycle', help='P6: bounded daily challenger fit or advance managed trial (opt-in)')
+    sub.add_parser('adaptive-status', help='P6: latest daily cycle; no fit or promotion')
     managed = sub.add_parser("model-governance-start", help="Alpha.19: thử candidate với incumbent, tự quản lý shadow sau khi đủ gate")
     managed.add_argument("--run-id", required=True)
     sub.add_parser("model-governance-status", help="Đọc trạng thái model và các gate đang chặn")
@@ -789,6 +791,10 @@ def main() -> None:
                 finally:
                     await collector.close()
             _print(asyncio.run(repair()))
+    elif args.command in {'adaptive-cycle','adaptive-status'}:
+        from learning.adaptive_cycle import AdaptiveCycle
+        cycle = AdaptiveCycle(store)
+        _print(cycle.run() if args.command == 'adaptive-cycle' else cycle.latest())
     elif args.command.startswith("model-governance-"):
         from learning.model_governance import ModelGovernance, governance_status
         if args.command == "model-governance-status":
