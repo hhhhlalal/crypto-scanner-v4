@@ -3,7 +3,8 @@
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 
-**Hiện tại: Alpha.28 — dữ liệu thiếu/schema, cache đúng thời điểm và archive trước retention.**
+**Hiện tại: Alpha.29 — nghiên cứu scalping theo regime, holdout khóa và forward paper.**
+Chi tiết P5: [Scalp research](docs/P5_SCALP_RESEARCH.md).
 Chi tiết và checklist đã làm/chưa làm: [P4 data integrity](docs/P4_DATA_INTEGRITY.md). Các mốc trước: [P3 performance](docs/P3_PERFORMANCE.md), [P2 risk/execution](docs/P2_RISK_EXECUTION.md).
 Chi tiết, cấu hình và phần còn lại: [P1 correctness](docs/P1_CORRECTNESS.md).
 Hướng dẫn bật worker: [DERIVATIVE_OBSERVER](docs/DERIVATIVE_OBSERVER.md).

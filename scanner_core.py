@@ -137,6 +137,10 @@ class ScannerCore:
                 log.warning(f"Không khởi tạo được AIBrain: {e}")
 
     async def close(self) -> None:
+        flow_task = getattr(self, '_scalp_flow_task', None)
+        if flow_task is not None:
+            flow_task.cancel()
+            await asyncio.gather(flow_task, return_exceptions=True)
         shadow = getattr(self, '_shadow_review', None)
         if shadow is not None:
             await shadow.close()
@@ -260,6 +264,23 @@ class ScannerCore:
         if not candidates:
             return []
 
+        # Optional research feed: one bounded background batch, never awaited by
+        # matching or this scan. Only observations known BEFORE a later signal
+        # may enter its frozen research snapshot.
+        task = getattr(self, '_scalp_flow_task', None)
+        if os.getenv('SCALP_RESEARCH_TAKER_FLOW', 'false').lower() == 'true' and (task is None or task.done()):
+            async def collect_flow():
+                try:
+                    flows = await self.collector.fetch_taker_volume_flows([s for _,s,_ in candidates])
+                    observed = int(time.time()*1000)
+                    self._scalp_flow_snapshots = {symbol: {'source':'exchange_taker',
+                        'window_end_ms':flow.window_end_ms, 'observed_at_ms':observed,
+                        'imbalance':flow.taker_imbalance_ratio}
+                        for symbol,flow in flows.items() if flow is not None and flow.quality == 'complete_closed_intervals'}
+                except Exception as exc:
+                    log.debug('Scalp research flow unavailable: {}', type(exc).__name__)
+            self._scalp_flow_task = asyncio.create_task(collect_flow())
+
         log.info(f"Scalp pass: {len(candidates)} coin có con nước rõ ràng, đang fetch thêm 1m/5m...")
 
         async def _one(symbol: str, ta_result: TAResult) -> Optional[ScalpSignal]:
@@ -268,6 +289,8 @@ class ScannerCore:
                     symbol, SCALP.fine_timeframes, as_of_ms=as_of_ms
                 )
                 bundle = universe.get(symbol)
+                if bundle is not None:
+                    bundle.ohlcv.update(fine)
                 # Tái dùng dữ liệu 1h ĐÃ CÓ SẴN từ vòng quét chính (không fetch lại)
                 ohlcv_by_tf = dict(fine)
                 if bundle and SCALP.tide_timeframe in bundle.ohlcv:
@@ -548,7 +571,8 @@ class ScannerCore:
                 from learning.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
-                    exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta)
+                    exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta,
+                    universe=universe, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}))
                 result.learning_summary = {"scalp_registration": registration}
                 result.paper_events = registration.get("new_setups", [])
                 result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)

@@ -291,6 +291,10 @@ def build_parser() -> argparse.ArgumentParser:
     macro.add_argument('--symbols',help='Mặc định dùng MACRO_CORRELATION_COINS')
     macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
     macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
+    for name in ('scalp-research', 'scalp-research-status', 'scalp-forward-start', 'scalp-forward-report'):
+        scalp_lab = sub.add_parser(name, help='P5: fixed scalp hypotheses, locked holdout and prospective paper filters')
+        if name == 'scalp-research':
+            scalp_lab.add_argument('--new-window', action='store_true', help='Chỉ dùng dữ liệu mới sau cửa sổ nghiên cứu/forward trước')
     session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
     session_lab.add_argument('--latest',action='store_true')
     session_lab.add_argument('--source',choices=('historical_proxy','paper_plans'),default='historical_proxy')
@@ -654,6 +658,16 @@ def main() -> None:
         _print(macro.status() if args.latest else macro.run(
             coins=None if args.symbols is None else tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),
             as_of_ms=args.as_of_ms))
+    elif args.command in {'scalp-research','scalp-research-status','scalp-forward-start','scalp-forward-report'}:
+        from learning.scalp_research import ScalpResearch
+        lab = ScalpResearch(store)
+        try:
+            result = (lab.run(new_window=args.new_window) if args.command == 'scalp-research' else
+                      lab.latest() if args.command == 'scalp-research-status' else
+                      lab.start_forward() if args.command == 'scalp-forward-start' else lab.forward_report())
+        except ValueError as exc:
+            parser.error(str(exc))
+        _print(result)
     elif args.command == 'session-breakout-lab':
         from learning.session_breakout_lab import SessionBreakoutLab
         lab = SessionBreakoutLab(store,source=args.source)

@@ -355,6 +355,8 @@ def register_scalp_setups(
     ta_by_symbol: Optional[Dict[str, Any]] = None,
     strategy_version: Optional[str] = None,
     now_ms: Optional[int] = None,
+    universe: Optional[Dict[str, Any]] = None,
+    flow_snapshots: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh."""
     counters = Counter()
@@ -414,6 +416,16 @@ def register_scalp_setups(
                 counters["blocked_active"] += 1
                 continue
 
+            from learning.scalp_research import bundle_snapshot, capture_plan, snapshot
+            research = bundle_snapshot((universe or {}).get(symbol), signal_time_ms, side)
+            if flow_snapshots and symbol in flow_snapshots:
+                bundle = (universe or {}).get(symbol)
+                frame = getattr(bundle, 'ohlcv', {}).get('5m') if bundle is not None else None
+                if frame is not None:
+                    from learning.data_quality import timestamp_to_milliseconds
+                    history = [dict(event_time_ms=timestamp_to_milliseconds(t),
+                        **{k:float(r[k]) for k in ('open','high','low','close','volume')}) for t,r in frame.tail(34).iterrows()]
+                    research = snapshot(history, signal_time_ms, side, flow=flow_snapshots[symbol])
             payload = {
                 "paper_trade_id": trade_id,
                 "exchange": exchange,
@@ -444,7 +456,7 @@ def register_scalp_setups(
                 "setup_grade": "A" if getattr(sig, "ripple_confirmed", False) else "B",
                 "total_score": 85.0,
                 "verdict": "ENTER_SCALP",
-                "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", [])}),
+                "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", []), "scalp_research": research}),
                 "status": "WAIT_ENTRY",
                 "active_stop": stop,
                 "strategy_type": "SCALP",
@@ -455,6 +467,7 @@ def register_scalp_setups(
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
             conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
+            capture_plan(conn, payload, research)
             tracker._insert_event(
                 conn,
                 trade_id,
