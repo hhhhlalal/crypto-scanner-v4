@@ -27,8 +27,9 @@ from learning.economic_payoff import PAYOFF_FEATURES, predictions
 from learning.feedback_store import FeedbackStore
 from learning.learning_efficacy import EFFICACY_VERSION, compare_predictions, evidence_ready, seal_report
 from learning.policy_registry import encode
+from learning.regime_calibration import CalibrationGuard, calibration_guard
 
-TRIAL_VERSION = 'forward-learning-trial-v1'
+TRIAL_VERSION = 'forward-learning-trial-v2'
 FEATURE_HASH = hashlib.sha256('|'.join(ECONOMIC_FEATURE_ORDER).encode()).hexdigest()[:16]
 ARMS = ('candidate', 'control')
 
@@ -58,7 +59,7 @@ def _report_matches(report, trial, bundle):
 
 def _engine():
     files = ('forward_trial.py','economic_payoff.py','economic_learning.py','trainer.py','feedback.py',
-             'feature_schema.py','model_bundles.py','model_governance.py')
+             'feature_schema.py','model_bundles.py','model_governance.py','regime_calibration.py')
     return {'code':hashlib.sha256(b''.join(Path(__file__).with_name(f).read_bytes() for f in files)).hexdigest(),
             'runtime':{name:version(name) for name in ('numpy','pandas','lightgbm','scikit-learn')}}
 
@@ -155,6 +156,7 @@ class ForwardTrial:
             raise ValueError('Invalid frozen bundle')
         if bundle['engine'] != _engine():
             raise ValueError('Trial prediction engine/runtime changed; stop and register a new model pair')
+        CalibrationGuard(**bundle['regime_guard'])
         bytes_cache = {}
         texts = {}
         for arm in ARMS:
@@ -260,7 +262,7 @@ class ForwardTrial:
                 'economic':{k:getattr(self.economic,k) for k in ('min_fill_probability','min_profit_probability',
                     'min_expected_net_r','min_paper_holdout_samples','min_paper_holdout_filled','min_paper_holdout_days')},
                 'source_report_fingerprint':report['report_fingerprint'],'arms':arms})
-            bundle = seal_report({**bundle,'engine':_engine()})
+            bundle = seal_report({**bundle,'engine':_engine(),'regime_guard':asdict(CalibrationGuard())})
             self._models(bundle)
             with self.store._connect() as conn:
                 conn.execute('BEGIN IMMEDIATE')
@@ -316,6 +318,7 @@ class ForwardTrial:
             'strategy':self.scope[0],'policy':self.scope[1],'target':self.scope[2],
             'started_at_ms':now,'ends_at_ms':now+self.config.enrollment_days*86_400_000,
             'config':asdict(self.config),'efficacy':asdict(self.efficacy),'engine':_engine(),
+            'regime_guard':asdict(CalibrationGuard()),
             'economic':{k:getattr(self.economic,k) for k in ('min_fill_probability','min_profit_probability',
                 'min_expected_net_r','min_paper_holdout_samples','min_paper_holdout_filled','min_paper_holdout_days')},
             'arms':arms,'candidate_fingerprint':candidate['report_fingerprint'],
@@ -517,6 +520,7 @@ class ForwardTrial:
                 counts['invalid'] += 1
                 continue
             cohort.append({'event_time_ms':row['signal_time_ms'],'fill_label':filled,
+                'regime':snapshot.get('regime','UNKNOWN'),
                 'profit_label':profit if filled else np.nan,'realized_utility_r':utility})
             for arm in ARMS:
                 for key in paired[arm]:
@@ -555,7 +559,11 @@ class ForwardTrial:
         else:
             comparison = compare_predictions(frame,paired['candidate'],paired['control'],economic,efficacy)
             report.update({k:v for k,v in comparison.items() if k != 'gate_passed'})
-            report['review_ready'] = comparison['gate_passed']
+            guard = calibration_guard(frame,paired,config=CalibrationGuard(**bundle['regime_guard']))
+            report['regime_calibration'] = guard
+            report['review_ready'] = bool(comparison['gate_passed'] and guard['passed'])
+            if comparison['gate_passed'] and not guard['passed']:
+                report['status'] = 'calibration_blocked'
             if self.namespace == 'monitor':
                 reverse = compare_predictions(frame,paired['control'],paired['candidate'],economic,efficacy)
                 report['rollback_ready'] = reverse['gate_passed']
@@ -569,6 +577,6 @@ class ForwardTrial:
                 (report['report_fingerprint'],trial['trial_id'],now,encode(report)))
             conn.execute('INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)',
                 (f'{self.namespace}_trial_report:'+trial['trial_id'],encode(report),now))
-            if report['status'] in ('improved','regressed','inconclusive','insufficient_evidence','incomplete_capture','budget_exceeded','invalid_evidence'):
+            if report['status'] in ('improved','regressed','inconclusive','insufficient_evidence','incomplete_capture','budget_exceeded','invalid_evidence','calibration_blocked'):
                 conn.execute(f"UPDATE {self.namespace}_trial_state SET state='complete',reason=? WHERE trial_id=?",(report['status'],trial['trial_id']))
         return report

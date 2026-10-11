@@ -259,6 +259,8 @@ class WaveTrackerAgent:
                 exchange="binance",
                 scalp_signals=signals,
                 ta_by_symbol=ta_by_symbol,
+                universe=universe,
+                flow_snapshots=getattr(self.scanner, '_scalp_flow_snapshots', {}),
             )
 
         results = []

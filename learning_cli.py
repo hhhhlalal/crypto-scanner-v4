@@ -291,6 +291,10 @@ def build_parser() -> argparse.ArgumentParser:
     macro.add_argument('--symbols',help='Mặc định dùng MACRO_CORRELATION_COINS')
     macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
     macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
+    for name in ('scalp-research', 'scalp-research-status', 'scalp-forward-start', 'scalp-forward-report'):
+        scalp_lab = sub.add_parser(name, help='P5: fixed scalp hypotheses, locked holdout and prospective paper filters')
+        if name == 'scalp-research':
+            scalp_lab.add_argument('--new-window', action='store_true', help='Chỉ dùng dữ liệu mới sau cửa sổ nghiên cứu/forward trước')
     session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
     session_lab.add_argument('--latest',action='store_true')
     session_lab.add_argument('--source',choices=('historical_proxy','paper_plans'),default='historical_proxy')
@@ -403,6 +407,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("active-learning-status", help="Đọc báo cáo active learning đã cache")
     sub.add_parser("learning-efficacy-report", help="Alpha.17: đọc so sánh hiệu quả học và tối đa 20 lần train; không train lại")
     sub.add_parser("learning-efficacy-status", help="Đọc kết quả so sánh hiệu quả học gần nhất")
+    sub.add_parser('adaptive-cycle', help='P6: bounded daily challenger fit or advance managed trial (opt-in)')
+    sub.add_parser('adaptive-status', help='P6: latest daily cycle; no fit or promotion')
     managed = sub.add_parser("model-governance-start", help="Alpha.19: thử candidate với incumbent, tự quản lý shadow sau khi đủ gate")
     managed.add_argument("--run-id", required=True)
     sub.add_parser("model-governance-status", help="Đọc trạng thái model và các gate đang chặn")
@@ -654,6 +660,16 @@ def main() -> None:
         _print(macro.status() if args.latest else macro.run(
             coins=None if args.symbols is None else tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),
             as_of_ms=args.as_of_ms))
+    elif args.command in {'scalp-research','scalp-research-status','scalp-forward-start','scalp-forward-report'}:
+        from learning.scalp_research import ScalpResearch
+        lab = ScalpResearch(store)
+        try:
+            result = (lab.run(new_window=args.new_window) if args.command == 'scalp-research' else
+                      lab.latest() if args.command == 'scalp-research-status' else
+                      lab.start_forward() if args.command == 'scalp-forward-start' else lab.forward_report())
+        except ValueError as exc:
+            parser.error(str(exc))
+        _print(result)
     elif args.command == 'session-breakout-lab':
         from learning.session_breakout_lab import SessionBreakoutLab
         lab = SessionBreakoutLab(store,source=args.source)
@@ -775,6 +791,10 @@ def main() -> None:
                 finally:
                     await collector.close()
             _print(asyncio.run(repair()))
+    elif args.command in {'adaptive-cycle','adaptive-status'}:
+        from learning.adaptive_cycle import AdaptiveCycle
+        cycle = AdaptiveCycle(store)
+        _print(cycle.run() if args.command == 'adaptive-cycle' else cycle.latest())
     elif args.command.startswith("model-governance-"):
         from learning.model_governance import ModelGovernance, governance_status
         if args.command == "model-governance-status":

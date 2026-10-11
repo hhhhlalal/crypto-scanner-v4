@@ -227,7 +227,9 @@ class AdaptiveLearningCoordinator:
         result["meta_label_candidate"] = self.meta_trainer.maybe_train()
         # Hai head economic chỉ được promote vào vùng SHADOW để forward-test;
         # không lọc/rerank setup hay thay đổi cấp vốn paper.
-        result["economic_setup_shadow"] = self.economic_trainer.maybe_train()
+        from learning.adaptive_cycle import AdaptiveCycle, enabled as adaptive_enabled
+        result["economic_setup_shadow"] = (AdaptiveCycle(self.store,self.config).run()
+            if adaptive_enabled() else self.economic_trainer.maybe_train())
         if (
             result["economic_setup_shadow"].get("promoted")
             and self.economic_predictor is not None

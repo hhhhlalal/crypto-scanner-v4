@@ -77,6 +77,22 @@ def register_dashboard_routes(
     async def ml_index(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC_DIR / "index.html")
 
+    async def research_index(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC_DIR / "research.html", headers={"Cache-Control": "no-cache"})
+
+    async def research_api(request: web.Request) -> web.Response:
+        payload = await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].research_summary)
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
+    async def research_manifest(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC_DIR / "research.webmanifest",
+            headers={"Content-Type": "application/manifest+json", "Cache-Control": "no-cache"})
+
+    async def research_worker(_request: web.Request) -> web.FileResponse:
+        return web.FileResponse(STATIC_DIR / "research-sw.js",
+            headers={"Content-Type": "application/javascript", "Cache-Control": "no-cache",
+                     "Service-Worker-Allowed": "/research"})
+
     async def health(request: web.Request) -> web.Response:
         payload = await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].health)
         return web.json_response(payload)
@@ -132,6 +148,12 @@ def register_dashboard_routes(
     if include_ml_index:
         app.router.add_get("/ml", ml_index)
         app.router.add_get("/ml/", ml_index)
+
+    app.router.add_get("/research", research_index)
+    app.router.add_get("/research/", research_index)
+    app.router.add_get("/api/v1/research", research_api)
+    app.router.add_get("/research.webmanifest", research_manifest)
+    app.router.add_get("/research-sw.js", research_worker)
 
     # Core API v1 routes
     app.router.add_get("/api/v1/health", health)
