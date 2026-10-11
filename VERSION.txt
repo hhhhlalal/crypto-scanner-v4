@@ -1,1 +1,1 @@
-4.0.0-alpha.30-p6-adaptive-governance
+4.0.0-alpha.31-p7-research-pwa

@@ -3,7 +3,8 @@
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 
-**Hiện tại: Alpha.30 — adaptive challenger và calibration guard theo regime.**
+**Hiện tại: Alpha.31 — dashboard nghiên cứu và PWA tại `/research`.**
+Chi tiết P7: [Research PWA](docs/P7_RESEARCH_PWA.md).
 Chi tiết P6: [Adaptive governance](docs/P6_ADAPTIVE_GOVERNANCE.md).
 Chi tiết P5: [Scalp research](docs/P5_SCALP_RESEARCH.md).
 Chi tiết và checklist đã làm/chưa làm: [P4 data integrity](docs/P4_DATA_INTEGRITY.md). Các mốc trước: [P3 performance](docs/P3_PERFORMANCE.md), [P2 risk/execution](docs/P2_RISK_EXECUTION.md).

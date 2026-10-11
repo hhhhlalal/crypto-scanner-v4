@@ -156,6 +156,12 @@ class DashboardService:
             ),
         }
 
+    def research_summary(self) -> Dict[str, Any]:
+        from app_dashboard.research import read_summary
+        return self._cached(("research",), lambda: read_summary(
+            self.database_path, learning=self.learning_config,
+            economic=self.economic_trainer.config, policy=self.economic_trainer.lifecycle), ttl=10)
+
     def learning_summary(self, *, force: bool = False) -> Dict[str, Any]:
         def build() -> Dict[str, Any]:
             raw = self.store.status()
