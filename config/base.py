@@ -400,9 +400,9 @@ class ScalpConfig:
     top_signals_count: int = 5
 
     # Phương pháp chuyên gia: Fair Value Gap (ICT/SMC), Micro-VWAP & EMA Cloud
-    fvg_enabled: bool = True
+    fvg_enabled: bool = os.getenv("SCALP_FVG_ENABLED", "true").lower() == "true"
     fvg_min_gap_pct: float = 0.05
-    vwap_enabled: bool = True
+    vwap_enabled: bool = os.getenv("SCALP_VWAP_ENABLED", "true").lower() == "true"
     vwap_deviation_threshold: float = 1.5
     micro_ema_fast: int = 9
     micro_ema_slow: int = 21

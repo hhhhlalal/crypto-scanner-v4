@@ -33,7 +33,13 @@ def digest(value):
 
 
 def engine_fingerprint():
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    root = Path(__file__).resolve().parent
+    files = ('scalp_research.py', 'risk_engine.py', '_portfolio_sizing.py',
+             '_portfolio_execution.py', '_setup_registration.py', '_live_matching.py',
+             'execution_simulator.py', '../scalp_engine.py', '../config/base.py')
+    from config import SCALP
+    return hashlib.sha256(b''.join((root/f).read_bytes() for f in files)
+        + encode(asdict(SCALP)).encode()).hexdigest()
 
 
 def finite(value):

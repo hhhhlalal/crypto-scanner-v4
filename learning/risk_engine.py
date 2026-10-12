@@ -24,8 +24,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from learning.execution_simulator import (
     ExecutionDecision,
@@ -79,6 +78,8 @@ class RiskCalculationResult:
     execution_reason: str
     is_preview: bool
     reasons: List[str] = field(default_factory=list)
+    execution: Dict[str, Any] = field(default_factory=dict)
+    sizing_version: str = "single-entry-risk-v2"
     limitations: str = (
         "Stop loss budget is an estimate based on continuous market assumptions. "
         "It does not guarantee protection against overnight gaps, exchange downtime, "
@@ -90,330 +91,161 @@ class RiskCalculationResult:
         return data
 
 
+def _finite(value):
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not a financial number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Financial numbers must be finite")
+    return number
+
+
 class RiskEngine:
-    """Core mathematical engine for risk-managed position sizing."""
+    """Pure sizing shared by agent preview and transactional paper allocation."""
 
     @staticmethod
     def calculate_trade_risk(
-        *,
-        symbol: str,
-        side: str,
-        entry_price: float,
-        stop_loss: float,
-        account_snapshot: Dict[str, Any],
-        risk_per_trade_pct: float = 1.0,
-        max_margin_per_trade_pct: float = 1.0,
-        max_leverage_allowed: float = 20.0,
-        fee_bps_per_side: float = 4.0,
-        slippage_bps_per_side: float = 2.0,
-        funding_rate_estimate_pct: float = 0.0,
-        exchange_rules: Optional[Dict[str, Any]] = None,
-        visible_depth_notional: Optional[float] = None,
-        max_depth_participation_pct: float = 1.0,
-        is_preview: bool = False,
+        *, symbol, side, entry_price, stop_loss, account_snapshot,
+        risk_per_trade_pct=1.0, max_margin_per_trade_pct=1.0,
+        max_leverage_allowed=20.0, fee_bps_per_side=4.0,
+        slippage_bps_per_side=2.0, funding_rate_estimate_pct=0.0,
+        funding_bps_per_8h=0.0, holding_hours=0.0,
+        spread_bps_at_signal=0.0, execution_model="bid-ask-single-entry-v1",
+        budget_multiplier=1.0, exchange_rules=None, visible_depth_notional=None,
+        max_depth_participation_pct=1.0, is_preview=False,
     ) -> RiskCalculationResult:
-        """Calculates strict risk-budgeted position size and leverage.
+        """Reserve exit fees at stop, horizon funding and legacy spread.
 
-        Args:
-            symbol: Trading pair (e.g. 'BTC/USDT').
-            side: 'LONG' or 'SHORT'.
-            entry_price: Planned entry price.
-            stop_loss: Hard stop-loss price.
-            account_snapshot: Current state from PaperPortfolio.snapshot().
-            risk_per_trade_pct: Max risk % of risk_equity per trade (e.g. 1.0).
-            max_margin_per_trade_pct: Max margin % of risk_equity per trade (e.g. 1.0).
-            max_leverage_allowed: Upper cap on leverage.
-            fee_bps_per_side: Estimated taker/maker fee in bps (e.g. 4.0 bps = 0.04%).
-            slippage_bps_per_side: Estimated slippage in bps.
-            funding_rate_estimate_pct: Expected funding rate (conservative: never used to increase size).
-            exchange_rules: Market filters (minQty, stepSize, minNotional, etc.).
-            visible_depth_notional: Visible book depth on opposite side.
-            max_depth_participation_pct: Ceiling on book depth consumption.
-            is_preview: True if called for preview, False for execution.
+        Bid/ask fills already include spread. Funding reserve never increases
+        quantity through an assumed credit. Results retain unrounded economic
+        values; rounding belongs to presentation, not the ledger.
         """
-        side = str(side or "").upper()
-        sym = str(symbol or "").upper()
-        reasons: List[str] = []
-
-        # 1. Geometry and numeric sanity validation
+        side, symbol = str(side or "").upper(), str(symbol or "").upper()
+        reject = lambda status, reason, decision=None: RiskEngine._rejected(
+            status, symbol, side, entry_price, stop_loss, account_snapshot,
+            reason, is_preview=is_preview, execution_decision=decision)
         try:
-            entry = float(entry_price)
-            stop = float(stop_loss)
-        except (TypeError, ValueError):
-            return RiskEngine._rejected(
-                "REJECTED_INVALID_GEOMETRY",
-                sym, side, 0.0, 0.0, account_snapshot,
-                "Entry or stop loss is not a valid number",
-                is_preview=is_preview,
-            )
+            entry, stop = _finite(entry_price), _finite(stop_loss)
+            if (side not in {"LONG", "SHORT"} or entry <= 0 or stop <= 0
+                    or (side == "LONG" and stop >= entry)
+                    or (side == "SHORT" and stop <= entry)):
+                raise ValueError("Stop must be on the loss side of entry")
+        except (TypeError, ValueError, OverflowError):
+            return reject("REJECTED_INVALID_GEOMETRY", "Invalid side, entry or stop")
+        try:
+            realized = _finite(account_snapshot.get("realized_balance_usdt", 0))
+            equity = _finite(account_snapshot.get("equity_usdt", realized))
+            risk_equity = _finite(account_snapshot.get("risk_equity_usdt", realized))
+            reserved = _finite(account_snapshot.get("reserved_margin_usdt", 0))
+            free = _finite(account_snapshot.get("free_margin_usdt",
+                account_snapshot.get("free_balance_usdt", max(0, risk_equity-reserved))))
+            risk_pct, margin_pct, leverage = map(_finite, (risk_per_trade_pct,
+                max_margin_per_trade_pct, max_leverage_allowed))
+            multiplier = _finite(budget_multiplier)
+            fee, slip, funding, hours, spread, rate = map(_finite, (fee_bps_per_side,
+                slippage_bps_per_side, funding_bps_per_8h, holding_hours,
+                spread_bps_at_signal, funding_rate_estimate_pct))
+            participation = _finite(max_depth_participation_pct)
+            if (reserved < 0 or free < 0 or not 0 <= risk_pct <= 100
+                    or not 0 <= margin_pct <= 100 or leverage < 1
+                    or not 0 <= multiplier <= 1 or min(fee, slip, funding, hours, spread) < 0
+                    or not 0 < participation <= 100):
+                raise ValueError("Invalid risk, cost, margin or leverage input")
+            if visible_depth_notional is not None and _finite(visible_depth_notional) <= 0:
+                raise ValueError("Visible depth must be positive when supplied")
+            base_budget = max(0, risk_equity) * min(1.0, risk_pct)/100 * multiplier
+            total = _finite(account_snapshot.get("remaining_total_open_risk_usdt", base_budget))
+            same_side = _finite(account_snapshot.get("remaining_same_side_risk_usdt",
+                account_snapshot.get("remaining_same_side_open_risk_usdt", base_budget)))
+            if min(total, same_side) < 0:
+                raise ValueError("Invalid remaining risk")
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return reject("REJECTED_INVALID_INPUT", "Invalid account, cost or sizing inputs")
+        if risk_equity <= 0 or account_snapshot.get("missing_marks", 0):
+            return reject("REJECTED_NO_RISK_EQUITY", "Missing marks or no usable risk equity")
+        budget = min(base_budget, total, same_side)
+        if budget <= 0:
+            return reject("BLOCKED_PORTFOLIO_RISK", "No remaining risk budget")
+        free = min(free, max(0, risk_equity-reserved))
+        margin_budget = min(free, risk_equity * margin_pct/100)
+        if margin_budget <= 0:
+            return reject("REJECTED_NO_FREE_MARGIN", "No free margin budget")
 
-        if not math.isfinite(entry) or not math.isfinite(stop) or entry <= 0 or stop <= 0:
-            return RiskEngine._rejected(
-                "REJECTED_INVALID_GEOMETRY",
-                sym, side, entry, stop, account_snapshot,
-                "Prices must be finite and positive",
-                is_preview=is_preview,
-            )
-
-        if side == "LONG" and stop >= entry:
-            return RiskEngine._rejected(
-                "REJECTED_INVALID_GEOMETRY",
-                sym, side, entry, stop, account_snapshot,
-                "LONG stop loss must be strictly below entry price",
-                is_preview=is_preview,
-            )
-        elif side == "SHORT" and stop <= entry:
-            return RiskEngine._rejected(
-                "REJECTED_INVALID_GEOMETRY",
-                sym, side, entry, stop, account_snapshot,
-                "SHORT stop loss must be strictly above entry price",
-                is_preview=is_preview,
-            )
-
-        stop_loss_per_unit = abs(entry - stop)
-        if stop_loss_per_unit <= 1e-12:
-            return RiskEngine._rejected(
-                "REJECTED_INVALID_GEOMETRY",
-                sym, side, entry, stop, account_snapshot,
-                "Stop distance is virtually zero",
-                is_preview=is_preview,
-            )
-
-        # 2. Extract account state
-        realized_bal = float(account_snapshot.get("realized_balance_usdt", 0.0))
-        equity = float(account_snapshot.get("equity_usdt", realized_bal))
-        risk_equity = float(account_snapshot.get("risk_equity_usdt", realized_bal))
-        reserved_margin = float(account_snapshot.get("reserved_margin_usdt", 0.0))
-        free_margin = float(
-            account_snapshot.get("free_margin_usdt", max(0.0, risk_equity - reserved_margin))
-        )
-
-        if risk_equity <= 0:
-            return RiskEngine._rejected(
-                "REJECTED_NO_RISK_EQUITY",
-                sym, side, entry, stop, account_snapshot,
-                "Risk equity is zero or negative",
-                is_preview=is_preview,
-            )
-
-        # 3. Budget computation
-        risk_pct = max(0.0, float(risk_per_trade_pct)) / 100.0
-        base_budget = risk_equity * risk_pct
-
-        # Portfolio aggregate and direction limits
-        rem_total = float(
-            account_snapshot.get("remaining_total_open_risk_usdt", base_budget)
-        )
-        rem_side = float(
-            account_snapshot.get(
-                "remaining_same_side_risk_usdt"
-                if "remaining_same_side_risk_usdt" in account_snapshot
-                else "remaining_same_side_open_risk_usdt",
-                base_budget,
-            )
-        )
-
-        risk_budget = min(base_budget, max(0.0, rem_total), max(0.0, rem_side))
-        if risk_budget <= 1e-9:
-            return RiskEngine._rejected(
-                "BLOCKED_PORTFOLIO_RISK",
-                sym, side, entry, stop, account_snapshot,
-                "Open portfolio risk limit reached",
-                is_preview=is_preview,
-            )
-
-        if risk_budget < base_budget - 1e-9:
-            reasons.append(f"Risk scaled from {base_budget:.4f} to {risk_budget:.4f} by portfolio limits")
-
-        # 4. Adverse Cost Modeling (round-trip fee + slippage)
-        # Note: funding_rate_estimate_pct is only added if adverse (e.g. paying funding).
-        # We NEVER use receiving funding to artificially increase position size!
-        cost_bps = 2.0 * (float(fee_bps_per_side) + float(slippage_bps_per_side))
-        if side == "LONG" and funding_rate_estimate_pct > 0:
-            cost_bps += funding_rate_estimate_pct * 100.0
-        elif side == "SHORT" and funding_rate_estimate_pct < 0:
-            cost_bps += abs(funding_rate_estimate_pct) * 100.0
-
-        estimated_adverse_cost_per_unit = entry * (cost_bps / 10000.0)
-        total_unit_risk_at_stop = stop_loss_per_unit + estimated_adverse_cost_per_unit
-
-        # Sizing formula: quantity = risk_budget / (stop_loss_per_unit + estimated_adverse_cost_per_unit)
-        desired_quantity = risk_budget / total_unit_risk_at_stop
-        desired_notional = desired_quantity * entry
-
-        # 5. Margin and Leverage Caps
-        margin_pct = max(0.0, float(max_margin_per_trade_pct)) / 100.0
-        max_margin_budget = min(free_margin, risk_equity * margin_pct)
-        if max_margin_budget <= 1e-9:
-            return RiskEngine._rejected(
-                "REJECTED_NO_FREE_MARGIN",
-                sym, side, entry, stop, account_snapshot,
-                "Insufficient free margin to collateralize trade",
-                is_preview=is_preview,
-            )
-
-        hard_leverage_cap = max(1.0, float(max_leverage_allowed))
-        max_notional_by_margin = max_margin_budget * hard_leverage_cap
-
-        requested_notional = min(desired_notional, max_notional_by_margin)
-        if requested_notional < desired_notional - 1e-9:
-            reasons.append("Sizing constrained by margin/leverage cap")
-
-        # 6. Exchange Rules & Liquidity Execution Simulation
+        per_side = (fee + slip)/10000
+        funding_fraction = funding/10000 * hours/8
+        funding_fraction += max(0, rate if side == "LONG" else -rate)/100
+        extra = funding_fraction + (spread/10000 if execution_model != "bid-ask-single-entry-v1" else 0)
+        # Same per-unit reserve used for quantity, risk caps and the ledger.
+        unit_cost = (entry + stop)*per_side + entry*extra
+        unit_stop = abs(entry-stop)
+        desired = budget/(unit_stop+unit_cost)*entry
+        requested = min(desired, margin_budget*leverage)
+        if not all(math.isfinite(v) for v in (unit_cost, desired, requested)) or per_side >= 1:
+            return reject("REJECTED_INVALID_INPUT", "Unsupported cost magnitude")
         rules = normalize_execution_rules(exchange_rules)
-        decision = simulate_order_size(
-            requested_notional_usdt=requested_notional,
-            reference_price=entry,
-            rules=rules,
+        contract_price = entry * rules["contract_size"]
+        if not math.isfinite(contract_price) or contract_price <= 0:
+            return reject("REJECTED_INVALID_INPUT", "Unsupported contract price magnitude")
+        decision = simulate_order_size(requested_notional_usdt=requested,
+            reference_price=entry, rules=rules,
             visible_depth_notional_usdt=visible_depth_notional,
-            max_depth_participation_pct=max_depth_participation_pct,
-        )
-
+            max_depth_participation_pct=participation)
         if decision.status == "REJECTED":
-            return RiskEngine._rejected(
-                f"REJECTED_{decision.reason.upper()}",
-                sym, side, entry, stop, account_snapshot,
-                f"Exchange rule rejection: {decision.reason}",
-                is_preview=is_preview,
-                execution_decision=decision,
-            )
-
-        approved_quantity = float(decision.base_quantity)
-        approved_notional = float(decision.approved_notional_usdt)
-
-        if approved_quantity <= 0 or approved_notional <= 0:
-            return RiskEngine._rejected(
-                "REJECTED_ZERO_QUANTITY",
-                sym, side, entry, stop, account_snapshot,
-                "Quantity rounded down to zero by step size",
-                is_preview=is_preview,
-                execution_decision=decision,
-            )
-
-        # 7. Recalculate true risk at stop after rounding
-        stop_risk = approved_quantity * stop_loss_per_unit
-        costs_risk = approved_quantity * estimated_adverse_cost_per_unit
-        total_risk_at_stop = stop_risk + costs_risk
-
-        # Double check: Never exceed risk budget (allow epsilon for float precision)
-        if total_risk_at_stop > risk_budget + 1e-8:
-            # Scale down one step if rounding error caused exceedance
-            step = rules.get("quantity_step")
-            if step and approved_quantity > step:
-                approved_quantity -= step
-                approved_notional = approved_quantity * entry
-                stop_risk = approved_quantity * stop_loss_per_unit
-                costs_risk = approved_quantity * estimated_adverse_cost_per_unit
-                total_risk_at_stop = stop_risk + costs_risk
-
-        # 8. Effective leverage & margin required (Do NOT default to max leverage!)
-        # We allocate only the required leverage to fit within margin budget.
-        # If notional <= max_margin_budget, we can safely run at 1.0x (unleveraged).
-        if approved_notional <= max_margin_budget:
-            effective_leverage = 1.0
-            margin_required = approved_notional
-        else:
-            # We need leverage = notional / margin_budget, capped at hard_leverage_cap
-            effective_leverage = min(hard_leverage_cap, approved_notional / max_margin_budget)
-            # Round leverage to 2 decimals for clean reporting
-            effective_leverage = max(1.0, math.ceil(effective_leverage * 100.0) / 100.0)
-            margin_required = approved_notional / effective_leverage
-
-        # 9. Breakeven calculations
-        # Net breakeven covers entry and exit costs:
-        cost_frac = cost_bps / 10000.0
-        if side == "LONG":
-            gross_be = entry
-            # Net price required to cover round-trip fee: P_exit * (1 - fee) = P_entry * (1 + fee)
-            net_be = entry * (1.0 + cost_frac)
-        else:
-            gross_be = entry
-            net_be = entry * (1.0 - cost_frac)
-
-        risk_pct_actual = (total_risk_at_stop / risk_equity * 100.0) if risk_equity > 0 else 0.0
-
-        return RiskCalculationResult(
-            status="APPROVED",
-            symbol=sym,
-            side=side,
-            entry_price=entry,
-            stop_loss=stop,
-            realized_balance_usdt=realized_bal,
-            equity_usdt=equity,
-            risk_equity_usdt=risk_equity,
-            reserved_margin_usdt=reserved_margin,
-            free_margin_usdt=free_margin,
-            risk_budget_usdt=round(risk_budget, 6),
-            stop_loss_per_unit=round(stop_loss_per_unit, 8),
-            estimated_adverse_cost_per_unit=round(estimated_adverse_cost_per_unit, 8),
-            total_unit_risk_at_stop=round(total_unit_risk_at_stop, 8),
-            quantity=round(approved_quantity, 8),
-            notional_usdt=round(approved_notional, 6),
-            margin_required_usdt=round(margin_required, 6),
-            effective_leverage=round(effective_leverage, 2),
-            max_leverage_allowed=hard_leverage_cap,
-            stop_risk_usdt=round(stop_risk, 6),
-            estimated_costs_usdt=round(costs_risk, 6),
-            total_risk_at_stop_usdt=round(total_risk_at_stop, 6),
-            risk_pct_of_equity=round(risk_pct_actual, 4),
-            gross_breakeven_price=round(gross_be, 8),
-            net_breakeven_price=round(net_be, 8),
-            execution_status=decision.status,
-            execution_reason=decision.reason,
-            is_preview=is_preview,
-            reasons=reasons,
-        )
+            return reject("REJECTED_" + decision.reason.upper(), decision.reason, decision)
+        quantity, notional = decision.base_quantity, decision.approved_notional_usdt
+        stop_risk, costs = quantity*unit_stop, quantity*unit_cost
+        if (not all(math.isfinite(v) for v in (quantity, notional, stop_risk, costs))
+                or stop_risk+costs > budget+1e-9 or notional > margin_budget*leverage+1e-9):
+            return reject("REJECTED_RISK_OVERFLOW", "Rounded size exceeds a financial cap", decision)
+        effective = max(1.0, notional/margin_budget)
+        margin = notional/effective
+        net_be = (entry*(1+per_side+extra)/(1-per_side) if side == "LONG"
+                  else entry*(1-per_side-extra)/(1+per_side))
+        if not math.isfinite(net_be) or net_be <= 0:
+            return reject("REJECTED_INVALID_INPUT", "No positive net break-even price", decision)
+        reasons = []
+        if budget < base_budget: reasons.append("Portfolio risk budget reduced")
+        if requested < desired: reasons.append("Sizing constrained by margin/leverage cap")
+        return RiskCalculationResult(status="APPROVED", symbol=symbol, side=side,
+            entry_price=entry, stop_loss=stop, realized_balance_usdt=realized,
+            equity_usdt=equity, risk_equity_usdt=risk_equity,
+            reserved_margin_usdt=reserved, free_margin_usdt=free,
+            risk_budget_usdt=budget, stop_loss_per_unit=unit_stop,
+            estimated_adverse_cost_per_unit=unit_cost,
+            total_unit_risk_at_stop=unit_stop+unit_cost, quantity=quantity,
+            notional_usdt=notional, margin_required_usdt=margin,
+            effective_leverage=effective, max_leverage_allowed=leverage,
+            stop_risk_usdt=stop_risk, estimated_costs_usdt=costs,
+            total_risk_at_stop_usdt=stop_risk+costs,
+            risk_pct_of_equity=(stop_risk+costs)/risk_equity*100,
+            gross_breakeven_price=entry, net_breakeven_price=net_be,
+            execution_status=decision.status, execution_reason=decision.reason,
+            is_preview=is_preview, reasons=reasons, execution=decision.to_dict())
 
     @staticmethod
-    def _rejected(
-        status: str,
-        symbol: str,
-        side: str,
-        entry: float,
-        stop: float,
-        account_snapshot: Dict[str, Any],
-        reason_msg: str,
-        *,
-        is_preview: bool = False,
-        execution_decision: Optional[ExecutionDecision] = None,
-    ) -> RiskCalculationResult:
-        realized_bal = float(account_snapshot.get("realized_balance_usdt", 0.0))
-        equity = float(account_snapshot.get("equity_usdt", realized_bal))
-        risk_equity = float(account_snapshot.get("risk_equity_usdt", realized_bal))
-        reserved_margin = float(account_snapshot.get("reserved_margin_usdt", 0.0))
-        free_margin = float(account_snapshot.get("free_margin_usdt", max(0.0, risk_equity - reserved_margin)))
-        
-        exec_status = execution_decision.status if execution_decision else "REJECTED"
-        exec_reason = execution_decision.reason if execution_decision else reason_msg
-
-        return RiskCalculationResult(
-            status=status,
-            symbol=symbol,
-            side=side,
-            entry_price=entry,
-            stop_loss=stop,
-            realized_balance_usdt=realized_bal,
-            equity_usdt=equity,
-            risk_equity_usdt=risk_equity,
-            reserved_margin_usdt=reserved_margin,
-            free_margin_usdt=free_margin,
-            risk_budget_usdt=0.0,
-            stop_loss_per_unit=abs(entry - stop) if entry and stop else 0.0,
-            estimated_adverse_cost_per_unit=0.0,
-            total_unit_risk_at_stop=0.0,
-            quantity=0.0,
-            notional_usdt=0.0,
-            margin_required_usdt=0.0,
-            effective_leverage=1.0,
-            max_leverage_allowed=1.0,
-            stop_risk_usdt=0.0,
-            estimated_costs_usdt=0.0,
-            total_risk_at_stop_usdt=0.0,
-            risk_pct_of_equity=0.0,
-            gross_breakeven_price=entry,
-            net_breakeven_price=entry,
-            execution_status=exec_status,
-            execution_reason=exec_reason,
-            is_preview=is_preview,
-            reasons=[reason_msg],
-        )
+    def _rejected(status, symbol, side, entry, stop, account_snapshot, reason_msg,
+                  *, is_preview=False, execution_decision=None):
+        def safe(value):
+            try: return _finite(value)
+            except (TypeError, ValueError, OverflowError): return 0.0
+        account = account_snapshot if isinstance(account_snapshot, dict) else {}
+        entry, stop = safe(entry), safe(stop)
+        realized = safe(account.get("realized_balance_usdt", 0))
+        equity = safe(account.get("equity_usdt", realized))
+        risk_equity = safe(account.get("risk_equity_usdt", realized))
+        reserved = safe(account.get("reserved_margin_usdt", 0))
+        free = safe(account.get("free_margin_usdt", account.get("free_balance_usdt", 0)))
+        return RiskCalculationResult(status=status, symbol=symbol, side=side,
+            entry_price=entry, stop_loss=stop, realized_balance_usdt=realized,
+            equity_usdt=equity, risk_equity_usdt=risk_equity,
+            reserved_margin_usdt=reserved, free_margin_usdt=free,
+            risk_budget_usdt=0, stop_loss_per_unit=abs(entry-stop),
+            estimated_adverse_cost_per_unit=0, total_unit_risk_at_stop=0,
+            quantity=0, notional_usdt=0, margin_required_usdt=0,
+            effective_leverage=1, max_leverage_allowed=1, stop_risk_usdt=0,
+            estimated_costs_usdt=0, total_risk_at_stop_usdt=0, risk_pct_of_equity=0,
+            gross_breakeven_price=entry, net_breakeven_price=entry,
+            execution_status=execution_decision.status if execution_decision else "REJECTED",
+            execution_reason=execution_decision.reason if execution_decision else reason_msg,
+            is_preview=is_preview, reasons=[reason_msg],
+            execution=execution_decision.to_dict() if execution_decision else {})
