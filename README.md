@@ -3,7 +3,8 @@
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 
-**Hiện tại: Alpha.31 — dashboard nghiên cứu và PWA tại `/research`.**
+**Hiện tại: Alpha.32 — thống nhất sizing và sửa cờ FVG/VWAP.**
+Chi tiết P8 và phần còn lại: [Sizing correctness](docs/P8_SIZING_CORRECTNESS.md).
 Chi tiết P7: [Research PWA](docs/P7_RESEARCH_PWA.md).
 Chi tiết P6: [Adaptive governance](docs/P6_ADAPTIVE_GOVERNANCE.md).
 Chi tiết P5: [Scalp research](docs/P5_SCALP_RESEARCH.md).

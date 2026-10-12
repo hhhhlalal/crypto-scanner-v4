@@ -59,7 +59,9 @@ def _report_matches(report, trial, bundle):
 
 def _engine():
     files = ('forward_trial.py','economic_payoff.py','economic_learning.py','trainer.py','feedback.py',
-             'feature_schema.py','model_bundles.py','model_governance.py','regime_calibration.py')
+             'feature_schema.py','model_bundles.py','model_governance.py','regime_calibration.py',
+             'risk_engine.py','_portfolio_sizing.py','_portfolio_execution.py','_live_matching.py',
+             'execution_simulator.py')
     return {'code':hashlib.sha256(b''.join(Path(__file__).with_name(f).read_bytes() for f in files)).hexdigest(),
             'runtime':{name:version(name) for name in ('numpy','pandas','lightgbm','scikit-learn')}}
 

@@ -22,7 +22,8 @@ from learning._portfolio_risk_gates import (
     correlation_gate,
     portfolio_risk_gate,
 )
-from learning.execution_simulator import simulate_order_size
+from learning._portfolio_sizing import calculate_sizing
+from learning._portfolio_sizing import resolve_max_leverage as sizing_leverage
 
 
 def insert_event(
@@ -57,18 +58,7 @@ def insert_event(
 
 
 def resolve_max_leverage(portfolio: Any, trade: Any) -> tuple[float, str]:
-    resolver = getattr(portfolio.config, "max_leverage_for", None)
-    snapshot = trade["max_leverage_at_signal"]
-    if callable(resolver):
-        return resolver(str(trade["symbol"]), snapshot)
-    try:
-        raw = float(snapshot)
-        source = "exchange_metadata"
-    except (TypeError, ValueError):
-        raw = float(getattr(portfolio.config, "fallback_max_leverage", 20.0))
-        source = "safe_fallback"
-    hard_cap = float(getattr(portfolio.config, "hard_max_leverage", 125.0))
-    return max(1.0, min(raw, hard_cap)), source
+    return sizing_leverage(portfolio.config, dict(trade))
 
 
 def mark_ignored(
@@ -264,69 +254,36 @@ def allocate(
             "portfolio_risk_gate": port_gate,
         }
     risk_budget = float(port_gate["approved_risk_usdt"])
-    free_margin = max(0.0, balance - get_reserved_margin(portfolio, conn))
-    margin_budget = min(max(0.0, balance * margin_fraction), free_margin)
-    stop_fraction = abs(entry - stop) / entry
     from config import LEARNING
-    from learning.data_quality import timeframe_to_milliseconds
     costs = getattr(portfolio, "learning_config", LEARNING)
-    horizon_hours = int(trade["tracking_horizon_bars"]) * timeframe_to_milliseconds(trade["timeframe"]) / 3600000
-    cost_fraction = ((1 + stop / entry) * (float(costs.fee_bps_per_side) + float(costs.slippage_bps_per_side))
-                     + max(0, float(costs.funding_bps_per_8h)) * horizon_hours / 8) / 10000
-    if trade["execution_model"] != "bid-ask-single-entry-v1":
-        cost_fraction += max(0.0, float(trade["spread_bps_at_signal"] or 0)) / 10000
-    notional_by_risk = risk_budget / (stop_fraction + cost_fraction)
-    notional_by_margin = margin_budget * max_leverage
-    requested_notional = min(notional_by_risk, notional_by_margin)
-
-    if requested_notional <= 0 or margin_budget <= 0:
-        mark_ignored(portfolio, conn, trade, "REJECTED_NO_FREE_MARGIN")
-        return {"status": "rejected_no_free_margin", "paper_trade_id": trade_id}
-
-    try:
-        exchange_rules = json.loads(trade["exchange_rules_json"] or "{}")
-    except (TypeError, json.JSONDecodeError):
-        exchange_rules = {}
-    visible_depth = (
-        trade["ask_depth_notional_at_signal"]
-        if str(trade["side"]).upper() == "LONG"
-        else trade["bid_depth_notional_at_signal"]
-    )
-    decision = simulate_order_size(
-        requested_notional_usdt=requested_notional,
-        reference_price=entry,
-        rules=exchange_rules,
-        visible_depth_notional_usdt=visible_depth,
-        max_depth_participation_pct=float(
-            getattr(portfolio.config, "max_depth_participation_pct", 1.0)
-        ),
-    )
-    execution = decision.to_dict()
-    if decision.status == "REJECTED":
-        mark_ignored(
-            portfolio,
-            conn,
-            trade,
-            "REJECTED_EXCHANGE_RULES",
-            gate=corr_gate,
-            portfolio_gate=port_gate,
-            execution=execution,
-            circuit_breaker=cb_gate,
-            event_time_ms=event_time_ms,
-        )
-        return {
-            "status": "rejected_exchange_rules",
-            "paper_trade_id": trade_id,
-            "symbol": str(trade["symbol"]),
-            "side": str(trade["side"]),
-            "execution": execution,
-        }
-
-    notional = float(decision.approved_notional_usdt)
-    margin = notional / max_leverage
-    quantity = float(decision.base_quantity)
-    actual_risk = quantity * abs(entry - stop)
-    estimated_costs = notional * cost_fraction
+    account_snapshot = {**eq_state,
+        "reserved_margin_usdt": get_reserved_margin(portfolio, conn),
+        "free_margin_usdt": max(0.0, balance - get_reserved_margin(portfolio, conn)),
+        "remaining_total_open_risk_usdt": risk_budget,
+        "remaining_same_side_open_risk_usdt": risk_budget,
+        "circuit_breaker": cb_gate}
+    sizing, leverage_source = calculate_sizing(portfolio.config, costs, trade, account_snapshot)
+    execution = {**sizing.execution, "sizing_version": sizing.sizing_version,
+                 "risk_calculation": sizing.to_dict()}
+    if sizing.status != "APPROVED":
+        reason = ("REJECTED_NO_FREE_MARGIN" if sizing.status == "REJECTED_NO_FREE_MARGIN"
+                  else "REJECTED_INVALID_GEOMETRY" if sizing.status == "REJECTED_INVALID_GEOMETRY"
+                  else "REJECTED_EXCHANGE_RULES")
+        mark_ignored(portfolio, conn, trade, reason, gate=corr_gate,
+                     portfolio_gate=port_gate, execution=execution, circuit_breaker=cb_gate,
+                     event_time_ms=event_time_ms)
+        return {"status": "rejected_exchange_rules", "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]), "side": str(trade["side"]), "execution": execution}
+    risk_budget = sizing.risk_budget_usdt
+    requested_notional = sizing.execution["requested_notional_usdt"]
+    requested_quantity = sizing.execution["requested_quantity"]
+    filled_contracts = sizing.execution["filled_quantity"]
+    notional = sizing.notional_usdt
+    margin = sizing.margin_required_usdt
+    quantity = sizing.quantity
+    actual_risk = sizing.stop_risk_usdt
+    estimated_costs = sizing.estimated_costs_usdt
+    max_leverage = sizing.max_leverage_allowed
     now_ms = _now_ms()
     conn.execute(
         """
@@ -362,11 +319,11 @@ def allocate(
             notional,
             quantity,
             requested_notional,
-            decision.requested_quantity,
-            decision.filled_quantity,
-            decision.status,
-            decision.reason,
-            decision.fill_fraction,
+            requested_quantity,
+            filled_contracts,
+            sizing.execution_status,
+            sizing.execution_reason,
+            sizing.execution["fill_fraction"],
             json.dumps(execution, sort_keys=True, separators=(",", ":")),
             cb_gate["status"],
             json.dumps(cb_gate, sort_keys=True, separators=(",", ":")),

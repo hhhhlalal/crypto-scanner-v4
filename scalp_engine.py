@@ -297,7 +297,7 @@ def _build_scalp_trade_plan(
     sl, tp, basis = sl_atr, tp_atr, "atr"
 
     # 1. Kiểm tra Fair Value Gap (FVG)
-    if fvgs:
+    if SCALP.fvg_enabled and fvgs:
         matching_fvg = next((f for f in fvgs if f["type"] == ("BULLISH" if side == "LONG" else "BEARISH")), None)
         if matching_fvg:
             if side == "LONG" and matching_fvg["bottom"] < entry:
@@ -400,7 +400,7 @@ def evaluate_scalp_signal(
     df_1m = ohlcv_by_tf.get("1m")
 
     # ---- Màn hình 4 (Chuyên gia): FVG & Micro-VWAP ----
-    fvgs = compute_fair_value_gaps(df_5m, min_gap_pct=SCALP.fvg_min_gap_pct)
+    fvgs = compute_fair_value_gaps(df_5m, min_gap_pct=SCALP.fvg_min_gap_pct) if SCALP.fvg_enabled else []
     fvg_zone = None
     if fvgs:
         match_fvg = next((f for f in fvgs if f["type"] == ("BULLISH" if tide == "BULLISH" else "BEARISH")), None)
@@ -408,7 +408,7 @@ def evaluate_scalp_signal(
             fvg_zone = (match_fvg["bottom"], match_fvg["top"])
             confluence_factors.append(f"FVG_{match_fvg['type']}")
 
-    vwap_res = compute_micro_vwap(df_5m)
+    vwap_res = compute_micro_vwap(df_5m) if SCALP.vwap_enabled else {}
     vwap_deviation = vwap_res.get("z_score")
     if vwap_deviation is not None:
         if tide == "BULLISH" and vwap_deviation <= -SCALP.vwap_deviation_threshold:

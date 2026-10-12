@@ -141,44 +141,42 @@ class WaveTrackerAgent:
         return self.tracker.update_with_live_prices(quotes, now_ms=now_ms)
 
     def calculate_position_sizing(
-        self,
-        entry: float,
-        stop_loss: float,
-        risk_pct: float = 0.01,
-        max_leverage: float = 5.0,
-        *, snapshot: Optional[Dict[str, Any]] = None,
+        self, entry: float, stop_loss: float, risk_pct: float = 0.01,
+        max_leverage: Optional[float] = None, *, snapshot: Optional[Dict[str, Any]] = None,
+        trade: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Tính toán quản lý vốn: rủi ro 1% tài khoản, khối lượng, ký quỹ và đòn bẩy khuyến nghị."""
-        values = (entry, stop_loss, risk_pct, max_leverage, self.capital)
-        if any(isinstance(v, bool) or not math.isfinite(float(v)) or float(v) <= 0 for v in values):
-            return {"error": "Inputs must be finite positive numbers"}
-        if entry == stop_loss or not 0 < risk_pct <= 0.01 or max_leverage < 1:
-            return {"error": "Invalid price geometry, risk or leverage"}
-        snapshot = self.portfolio.snapshot() if snapshot is None else snapshot
-        equity = max(0.0, float(snapshot.get("risk_equity_usdt", 0)))
-        free_margin = max(0.0, float(snapshot.get("free_balance_usdt", 0)))
-        risk_budget = min(equity * risk_pct, max(0.0, float(snapshot.get("remaining_total_open_risk_usdt", 0))))
-        stop_fraction = abs(entry - stop_loss) / entry
-        # Preview includes round-trip fee/slippage. Funding and gaps remain uncertain.
-        cost_fraction = 2 * (self.learning_config.fee_bps_per_side + self.learning_config.slippage_bps_per_side) / 10000
-        leverage = min(max_leverage, float(PAPER_PORTFOLIO.hard_max_leverage))
-        margin_budget = min(free_margin, equity * PAPER_PORTFOLIO.max_margin_per_trade_pct / 100)
-        desired = risk_budget / (stop_fraction + cost_fraction)
-        notional = min(desired, margin_budget * leverage)
-        return {
-            "capital_usdt": self.capital, "sizing_equity_usdt": equity,
-            "risk_pct": risk_pct * 100,
-            "risk_usdt": round(notional * (stop_fraction + cost_fraction), 6),
-            "stop_risk_usdt": round(notional * stop_fraction, 6),
-            "estimated_cost_usdt": round(notional * cost_fraction, 6),
-            "stop_distance_pct": round(stop_fraction * 100, 4),
-            "notional_usdt": round(notional, 6), "quantity": notional / entry,
-            "recommended_leverage": leverage,
-            "margin_required_usdt": round(notional / leverage, 6),
-            "capped_by_max_leverage": notional < desired,
-            "preview_only": True,
-            "limitations": "Execution applies symbol leverage, exchange rules, depth and correlation gates; funding/gaps are not guaranteed",
+        """Preview uses the allocator's sizing adapter with available signal metadata."""
+        from learning._portfolio_sizing import calculate_sizing
+        try:
+            if (any(isinstance(v, bool) or not math.isfinite(float(v)) for v in (entry, stop_loss, risk_pct))
+                    or not 0 < risk_pct <= 0.01):
+                raise ValueError("Invalid prices or risk fraction")
+            context = dict(trade or {})
+            context.setdefault("symbol", "PREVIEW/USDT")
+            context.setdefault("side", "LONG" if stop_loss < entry else "SHORT")
+            context.update(actual_entry_price=entry, stop_loss=stop_loss)
+            account = self.portfolio.snapshot() if snapshot is None else snapshot
+            sizing, source = calculate_sizing(self.portfolio.config, self.learning_config,
+                context, account, is_preview=True, risk_per_trade_pct=risk_pct*100,
+                max_leverage=max_leverage)
+        except (TypeError, ValueError, OverflowError):
+            return {"error": "Invalid sizing inputs", "preview_only": True}
+        payload = {
+            "capital_usdt": self.capital, "sizing_equity_usdt": sizing.risk_equity_usdt,
+            "risk_pct": risk_pct*100, "risk_usdt": sizing.total_risk_at_stop_usdt,
+            "stop_risk_usdt": sizing.stop_risk_usdt, "estimated_cost_usdt": sizing.estimated_costs_usdt,
+            "stop_distance_pct": abs(entry-stop_loss)/entry*100 if entry > 0 else 0,
+            "notional_usdt": sizing.notional_usdt, "quantity": sizing.quantity,
+            "recommended_leverage": sizing.effective_leverage, "max_leverage": sizing.max_leverage_allowed,
+            "leverage_source": source, "margin_required_usdt": sizing.margin_required_usdt,
+            "capped_by_max_leverage": "Sizing constrained by margin/leverage cap" in sizing.reasons,
+            "preview_only": True, "risk_calculation": sizing.to_dict(),
+            "sizing_context_provided": trade is not None,
+            "limitations": "Allocation rechecks current quotes, equity, correlation and circuit breakers at fill time",
         }
+        if sizing.status != "APPROVED":
+            payload["error"] = sizing.execution_reason
+        return payload
 
     async def scan_waves(self, symbols: List[str], *, execute: bool = False) -> Tuple[Any, List[Dict[str, Any]]]:
         """Quét sóng thị trường, đánh giá cấu trúc đa khung và thiết lập điểm vào lệnh/SL/TP."""
@@ -228,7 +226,13 @@ class WaveTrackerAgent:
                 entry_data["risk_reward_1"] = plan.risk_reward_1
                 entry_data["risk_reward_2"] = plan.risk_reward_2
                 entry_data["funding_adjusted_rr1"] = plan.funding_adjusted_rr1
-                entry_data["sizing"] = self.calculate_position_sizing(plan.entry, plan.stop_loss, snapshot=snapshot)
+                from learning._portfolio_sizing import signal_context
+                context = {**signal_context(self.scanner.last_universe.get(symbol), score),
+                    "symbol": symbol, "side": plan.side, "timeframe": self.tracker.config.timeframe,
+                    "tracking_horizon_bars": self.tracker.config.horizon_bars,
+                    "execution_model": "candle-confirmed"}
+                entry_data["sizing"] = self.calculate_position_sizing(plan.entry, plan.stop_loss,
+                    snapshot=snapshot, trade=context)
 
             results.append(entry_data)
 
@@ -292,8 +296,12 @@ class WaveTrackerAgent:
                     "risk_reward": plan.risk_reward,
                     "basis": plan.basis,
                 }
+                from learning._portfolio_sizing import signal_context
+                context = {**signal_context(universe.get(sym)), "symbol": sym, "side": plan.side,
+                    "timeframe": "5m", "tracking_horizon_bars": 48,
+                    "execution_model": "bid-ask-single-entry-v1"}
                 data["sizing"] = self.calculate_position_sizing(
-                    plan.entry, plan.stop_loss, snapshot=snapshot
+                    plan.entry, plan.stop_loss, snapshot=snapshot, trade=context
                 )
             results.append(data)
 

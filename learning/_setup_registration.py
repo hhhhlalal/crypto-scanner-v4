@@ -426,7 +426,10 @@ def register_scalp_setups(
                     history = [dict(event_time_ms=timestamp_to_milliseconds(t),
                         **{k:float(r[k]) for k in ('open','high','low','close','volume')}) for t,r in frame.tail(34).iterrows()]
                     research = snapshot(history, signal_time_ms, side, flow=flow_snapshots[symbol])
+            from learning._portfolio_sizing import signal_context
+            bundle = tracker._universe_bundle(universe, symbol)
             payload = {
+                **signal_context(bundle),
                 "paper_trade_id": trade_id,
                 "exchange": exchange,
                 "symbol": symbol,
