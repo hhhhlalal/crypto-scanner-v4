@@ -166,6 +166,7 @@ class RiskEngine:
         budget = min(base_budget, total, same_side)
         if budget <= 0:
             return reject("BLOCKED_PORTFOLIO_RISK", "No remaining risk budget")
+        free = min(free, max(0, risk_equity-reserved))
         margin_budget = min(free, risk_equity * margin_pct/100)
         if margin_budget <= 0:
             return reject("REJECTED_NO_FREE_MARGIN", "No free margin budget")

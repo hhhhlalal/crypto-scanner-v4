@@ -141,3 +141,30 @@ def test_funding_and_legacy_spread_do_not_expand_size():
     legacy = RiskEngine.calculate_trade_risk(**kwargs,spread_bps_at_signal=10,execution_model='candle-confirmed')
     assert funded.quantity < base.quantity and legacy.quantity < base.quantity
     assert base.margin_required_usdt == base.notional_usdt  # 1x is enough
+
+
+def test_configured_risk_cap_is_shared_by_default_preview_and_allocation(tmp_path):
+    tracker,agent,trade,stamp = fixture_tracker(tmp_path,'LONG')
+    tracker.portfolio.config = replace(tracker.portfolio.config,
+        risk_per_trade_pct=.25, max_margin_per_trade_pct=100)
+    preview = agent.calculate_position_sizing(100,99,snapshot=tracker.portfolio.snapshot(),trade=trade)
+    assert preview['risk_calculation']['risk_budget_usdt'] == .25
+    assert preview['risk_pct'] == .25
+    tracker.update_with_live_prices({'BTC/USDT':{'bid':100,'ask':100,'event_ms':stamp+1,
+        'update_id':1}},now_ms=stamp+1)
+    with tracker.store._connect() as conn:
+        position = conn.execute('SELECT * FROM paper_portfolio_positions').fetchone()
+        assert position['quantity'] == pytest.approx(preview['quantity'])
+        assert position['risk_budget_usdt'] == .25
+        assert position['total_risk_at_stop_usdt'] <= .25+1e-9
+
+
+def test_available_margin_never_exceeds_equity_less_reserved_margin():
+    result = RiskEngine.calculate_trade_risk(symbol='BTC/USDT',side='LONG',entry_price=100,
+        stop_loss=99,max_margin_per_trade_pct=100,max_leverage_allowed=1,
+        account_snapshot={'realized_balance_usdt':100,'risk_equity_usdt':90,
+                          'reserved_margin_usdt':80,'free_margin_usdt':100})
+    assert result.status == 'APPROVED'
+    assert result.free_margin_usdt <= 10
+    assert result.margin_required_usdt <= 10
+    assert result.notional_usdt <= 10

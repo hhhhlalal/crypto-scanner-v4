@@ -14,7 +14,9 @@ Nền: main `3137232`, P5–P7 đã merge và toàn bộ 5 job CI thành công.
   hạn sẽ cho cùng khối lượng/notional/risk/margin.
 - Ngân sách tính từ risk equity; trần loss-at-stop gồm phí, slippage, dự phòng
   funding theo horizon, trần tổng risk, trần cùng hướng và budget multiplier
-  circuit breaker. Trần risk tại SL vẫn tối đa 1% mỗi lệnh.
+  circuit breaker. Trần risk tại SL vẫn tối đa 1% mỗi lệnh; khi tài khoản cấu
+  hình trần thấp hơn (ví dụ 0,25%), preview mặc định cũng tuân theo trần đó.
+  Free margin không vượt risk equity trừ reserved margin.
 - Reserve fee/slippage trên notional entry và notional tại stop; funding reserve
   dùng cấu hình bps/8h và horizon hiện hành. Không dùng funding credit để tăng size.
   Fill bid/ask đã chứa spread; chỉ model lịch sử cũ cộng spread riêng, không
@@ -93,8 +95,8 @@ node --test tests/test_dashboard_prices.js tests/test_market_charts.js tests/tes
 - Chưa benchmark VPS/DB người dùng, chưa có PnL forward mới, không tăng ngân sách
   risk, không thêm DCA hoặc đặt lệnh sàn.
 
-Kết quả local: 14 regression P8 passed; suite tổng có 835 passed và 74 subtests
-passed. Một test SIGKILL bị lỗi vì runtime local không đọc được
+Kết quả local cuối: 16 regression P8 passed; suite tổng có 837 passed và
+74 subtests passed. Một test SIGKILL bị lỗi vì runtime local không đọc được
 `/proc/<child-pid>/stat`; không sửa hoặc skip test đó. 14 test JavaScript passed,
 compile Python và `git diff --check` passed. CI Linux/Windows trên PR kiểm chứng
-lại các test và deployment ở môi trường hỗ trợ process identity.
+lại toàn bộ suite và deployment.

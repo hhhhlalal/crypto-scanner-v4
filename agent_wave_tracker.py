@@ -163,7 +163,8 @@ class WaveTrackerAgent:
             return {"error": "Invalid sizing inputs", "preview_only": True}
         payload = {
             "capital_usdt": self.capital, "sizing_equity_usdt": sizing.risk_equity_usdt,
-            "risk_pct": risk_pct*100, "risk_usdt": sizing.total_risk_at_stop_usdt,
+            "risk_pct": min(risk_pct*100, float(self.portfolio.config.risk_per_trade_pct), 1.0),
+            "requested_risk_pct": risk_pct*100, "risk_usdt": sizing.total_risk_at_stop_usdt,
             "stop_risk_usdt": sizing.stop_risk_usdt, "estimated_cost_usdt": sizing.estimated_costs_usdt,
             "stop_distance_pct": abs(entry-stop_loss)/entry*100 if entry > 0 else 0,
             "notional_usdt": sizing.notional_usdt, "quantity": sizing.quantity,

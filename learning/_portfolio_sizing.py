@@ -2,7 +2,7 @@
 import json
 import math
 from learning.data_quality import timeframe_to_milliseconds
-from learning.risk_engine import RiskEngine
+from learning.risk_engine import RiskEngine, _finite
 
 
 def resolve_max_leverage(config, trade):
@@ -53,11 +53,12 @@ def calculate_sizing(config, costs, trade, snapshot, *, is_preview=False,
     if isinstance(horizon, bool) or float(horizon) < 0 or not float(horizon).is_integer():
         raise ValueError('Invalid sizing horizon')
     hours = int(horizon)*timeframe_to_milliseconds(trade.get('timeframe', '5m'))/3600000
+    risk_limit = _finite(getattr(config, 'risk_per_trade_pct', 1.0))
+    requested_risk = risk_limit if risk_per_trade_pct is None else _finite(risk_per_trade_pct)
     result = RiskEngine.calculate_trade_risk(symbol=trade['symbol'], side=side,
         entry_price=(trade.get('actual_entry_price') if trade.get('actual_entry_price') is not None else trade.get('planned_entry')),
         stop_loss=trade['stop_loss'], account_snapshot=account,
-        risk_per_trade_pct=(getattr(config, 'risk_per_trade_pct', 1.0)
-                            if risk_per_trade_pct is None else risk_per_trade_pct),
+        risk_per_trade_pct=min(risk_limit, requested_risk),
         max_margin_per_trade_pct=getattr(config, 'max_margin_per_trade_pct', 1.0),
         max_leverage_allowed=leverage, fee_bps_per_side=costs.fee_bps_per_side,
         slippage_bps_per_side=costs.slippage_bps_per_side,
