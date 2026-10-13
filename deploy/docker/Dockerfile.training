@@ -1,0 +1,48 @@
+# ==============================================================================
+# Dockerfile.training — Multi-Factor Crypto Scanner Training & ML Environment
+# ==============================================================================
+FROM python:3.11-slim
+
+# Prevent interactive prompts during apt install
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Install OS dependencies:
+# - libgomp1: required for LightGBM OpenMP support on Linux
+# - git, curl, ca-certificates: required for repository & market data utilities
+# - procps: required for process inspection
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    ca-certificates \
+    libgomp1 \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create dedicated non-root user
+RUN groupadd -g 1000 scanner && \
+    useradd -u 1000 -g scanner -m -s /bin/bash scanner
+
+WORKDIR /workspace
+
+# Install python dependencies first (cached layer)
+COPY requirements.txt /workspace/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy project source code
+COPY --chown=scanner:scanner . /workspace/
+
+# Ensure workspace persistent directories exist and have proper ownership
+RUN mkdir -p /workspace/data /workspace/models /workspace/models/candidates /workspace/logs && \
+    chown -R scanner:scanner /workspace/data /workspace/models /workspace/logs
+
+USER scanner
+
+# Expose Web Dashboard Port (training_app.py)
+EXPOSE 8766
+
+# Default command: launch training app with browser disabled
+CMD ["python", "training_app.py", "--host", "0.0.0.0", "--port", "8766", "--no-browser"]
