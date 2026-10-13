@@ -1,6 +1,27 @@
 {
   "$schema": "schemas/manifest.schema.json",
   "agents": {
+    "architect": {
+      "model": "inherit",
+      "path": "agent/architect.md",
+      "requires": {
+        "skills": {
+          "api-patterns": "^1.0.0",
+          "architecture": "^1.0.0",
+          "code-review-graph": "^1.0.0",
+          "database-design": "^1.0.0"
+        }
+      },
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Write",
+        "Edit"
+      ],
+      "version": "1.0.0"
+    },
     "backend-specialist": {
       "model": "inherit",
       "path": "agent/backend-specialist.md",
@@ -125,6 +146,28 @@
       ],
       "version": "1.0.0"
     },
+    "engineer": {
+      "model": "inherit",
+      "path": "agent/engineer.md",
+      "requires": {
+        "skills": {
+          "batch-operations": "^1.0.0",
+          "clean-code": "^2.0.0",
+          "python-patterns": "^1.0.0",
+          "simplify-code": "^1.0.0",
+          "tdd-workflow": "^1.0.0"
+        }
+      },
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Write",
+        "Edit"
+      ],
+      "version": "1.0.0"
+    },
     "explorer-agent": {
       "model": "inherit",
       "path": "agent/explorer-agent.md",
@@ -188,6 +231,27 @@
         "Bash",
         "Grep",
         "Glob"
+      ],
+      "version": "1.0.0"
+    },
+    "knowledge-curator": {
+      "model": "inherit",
+      "path": "agent/knowledge-curator.md",
+      "requires": {
+        "skills": {
+          "context-compression": "^1.0.0",
+          "documentation-templates": "^1.0.0",
+          "memory-system": "^1.0.0",
+          "skillify": "^1.0.0"
+        }
+      },
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Write",
+        "Edit"
       ],
       "version": "1.0.0"
     },
@@ -359,6 +423,27 @@
       ],
       "version": "1.0.0"
     },
+    "reviewer-qa": {
+      "model": "inherit",
+      "path": "agent/reviewer-qa.md",
+      "requires": {
+        "skills": {
+          "code-review-checklist": "^1.0.0",
+          "lint-and-validate": "^1.0.0",
+          "systematic-debugging": "^1.0.0",
+          "testing-patterns": "^1.0.0",
+          "verify-changes": "^1.0.0"
+        }
+      },
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Edit"
+      ],
+      "version": "1.0.0"
+    },
     "security-auditor": {
       "model": "inherit",
       "path": "agent/security-auditor.md",
@@ -396,6 +481,30 @@
         "Glob",
         "Bash",
         "Write"
+      ],
+      "version": "1.0.0"
+    },
+    "tech-lead": {
+      "model": "inherit",
+      "path": "agent/tech-lead.md",
+      "requires": {
+        "skills": {
+          "behavioral-modes": "^1.0.0",
+          "brainstorming": "^1.0.0",
+          "coordinator-mode": "^1.0.0",
+          "intelligent-routing": "^1.1.0",
+          "parallel-agents": "^1.0.0",
+          "plan-writing": "^1.0.0"
+        }
+      },
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Write",
+        "Edit",
+        "Agent"
       ],
       "version": "1.0.0"
     },
@@ -442,6 +551,12 @@
       "path": "rules/core-protocol.md",
       "priority": "P0",
       "trigger": "always_on",
+      "version": "1.0.0"
+    },
+    "crypto-research-skills": {
+      "path": "rules/crypto-research-skills.md",
+      "priority": "P0",
+      "trigger": "model_decision",
       "version": "1.0.0"
     },
     "design-rules": {
@@ -559,6 +674,32 @@
         "Grep"
       ],
       "path": "skills/architecture/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "async-python-patterns": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/async-python-patterns/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "backtesting-frameworks": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/backtesting-frameworks/SKILL.md",
       "scripts": [],
       "version": "1.0.0"
     },
@@ -700,6 +841,14 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "differential-review": {
+      "allowedTools": [
+        "Read Write Grep Glob Bash"
+      ],
+      "path": "skills/differential-review/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
     "documentation-templates": {
       "allowedTools": [
         "Read",
@@ -760,6 +909,21 @@
       "path": "skills/geo-fundamentals/SKILL.md",
       "scripts": [
         "skills/geo-fundamentals/scripts/geo_checker.py"
+      ],
+      "version": "1.0.0"
+    },
+    "gh-fix-ci": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/gh-fix-ci/SKILL.md",
+      "scripts": [
+        "skills/gh-fix-ci/scripts/inspect_pr_checks.py"
       ],
       "version": "1.0.0"
     },
@@ -897,6 +1061,19 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "playwright": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/playwright/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
     "powershell-windows": {
       "allowedTools": [
         "Read",
@@ -907,6 +1084,19 @@
         "Bash"
       ],
       "path": "skills/powershell-windows/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "property-based-testing": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/property-based-testing/SKILL.md",
       "scripts": [],
       "version": "1.0.0"
     },
@@ -922,6 +1112,19 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "python-performance-optimization": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/python-performance-optimization/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
     "red-team-tactics": {
       "allowedTools": [
         "Read",
@@ -929,6 +1132,19 @@
         "Grep"
       ],
       "path": "skills/red-team-tactics/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "risk-metrics-calculation": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/risk-metrics-calculation/SKILL.md",
       "scripts": [],
       "version": "1.0.0"
     },
@@ -970,6 +1186,16 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "shap": {
+      "allowedTools": [
+        "Read Bash"
+      ],
+      "path": "skills/shap/SKILL.md",
+      "scripts": [
+        "skills/shap/scripts/tabular_report.py"
+      ],
+      "version": "1.0.0"
+    },
     "simplify-code": {
       "allowedTools": [
         "Read",
@@ -982,6 +1208,29 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "skill-creator": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/skill-creator/SKILL.md",
+      "scripts": [
+        "skills/skill-creator/scripts/__init__.py",
+        "skills/skill-creator/scripts/aggregate_benchmark.py",
+        "skills/skill-creator/scripts/generate_report.py",
+        "skills/skill-creator/scripts/improve_description.py",
+        "skills/skill-creator/scripts/package_skill.py",
+        "skills/skill-creator/scripts/quick_validate.py",
+        "skills/skill-creator/scripts/run_eval.py",
+        "skills/skill-creator/scripts/run_loop.py",
+        "skills/skill-creator/scripts/utils.py"
+      ],
+      "version": "1.0.0"
+    },
     "skillify": {
       "allowedTools": [
         "Read",
@@ -990,6 +1239,42 @@
         "Grep"
       ],
       "path": "skills/skillify/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "statistical-analysis": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/statistical-analysis/SKILL.md",
+      "scripts": [
+        "skills/statistical-analysis/scripts/assumption_checks.py"
+      ],
+      "version": "1.0.0"
+    },
+    "statsmodels": {
+      "allowedTools": [
+        "Read Write Edit Bash"
+      ],
+      "path": "skills/statsmodels/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
+    "superpowers-systematic-debugging": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/superpowers-systematic-debugging/SKILL.md",
       "scripts": [],
       "version": "1.0.0"
     },
@@ -1041,6 +1326,19 @@
       "scripts": [
         "skills/testing-patterns/scripts/test_runner.py"
       ],
+      "version": "1.0.0"
+    },
+    "verification-before-completion": {
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Edit",
+        "Write"
+      ],
+      "path": "skills/verification-before-completion/SKILL.md",
+      "scripts": [],
       "version": "1.0.0"
     },
     "verify-changes": {
@@ -1119,6 +1417,31 @@
         ],
         "skills": [
           "brainstorming"
+        ]
+      },
+      "version": "1.0.0"
+    },
+    "company": {
+      "artifactOutputs": [
+        "task plan",
+        "verification evidence",
+        "updated project memory"
+      ],
+      "path": "workflows/company.md",
+      "requires": {
+        "agents": [
+          "tech-lead",
+          "architect",
+          "engineer",
+          "reviewer-qa",
+          "knowledge-curator"
+        ],
+        "skills": [
+          "coordinator-mode",
+          "clean-code",
+          "code-review-checklist",
+          "memory-system",
+          "verify-changes"
         ]
       },
       "version": "1.0.0"

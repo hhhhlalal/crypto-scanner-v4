@@ -4,6 +4,7 @@ description: Full lifecycle workflow for the AI Software Company (Tech Lead, Arc
 version: 1.0.0
 requires_agents: tech-lead, architect, engineer, reviewer-qa, knowledge-curator
 requires_skills: coordinator-mode, clean-code, code-review-checklist, memory-system, verify-changes
+artifact_outputs: task plan, verification evidence, updated project memory
 ---
 
 # /company — AI Software Company Engineering Workflow
