@@ -1,0 +1,977 @@
+{
+  "schema_version": 1,
+  "imported_on": "2026-10-13",
+  "base_commit": "98591bde62f0ef8915c78d1c8f9d9bc45898735f",
+  "purpose": "AI-assisted development and offline research; no runtime trading integration.",
+  "skills": [
+    {
+      "name": "backtesting-frameworks",
+      "repository": "wshobson/agents",
+      "commit": "46891e7e60da0e52baf1050b7b6391b64e84c6d9",
+      "source_directory": "plugins/quantitative-trading/skills/backtesting-frameworks",
+      "destination": ".agents/skills/backtesting-frameworks",
+      "phase": "P9",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/backtesting-frameworks/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/quantitative-trading/skills/backtesting-frameworks/SKILL.md",
+          "upstream_blob_sha1": "1da42f3ba2ff366b33467ec0feec86c86668c174",
+          "local_sha256": "759c6b544c7f9e3ddaa8670bafc955e9722c850e1c128ff97b46e61d3fbff3e4"
+        },
+        {
+          "path": ".agents/skills/backtesting-frameworks/references/details.md",
+          "mode": "100644",
+          "upstream_path": "plugins/quantitative-trading/skills/backtesting-frameworks/references/details.md",
+          "upstream_blob_sha1": "ac76424935f233ae514734412d8839dec0920d84",
+          "local_sha256": "7c48f2d5fa11026ad50523ef93b5ff3cd01ba8b6a8f60464010bb3fa3923607f"
+        },
+        {
+          "path": ".agents/skills/backtesting-frameworks/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "326f0a55c96e672fedf9d807ca043c00df05ba0e",
+          "local_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746"
+        }
+      ]
+    },
+    {
+      "name": "risk-metrics-calculation",
+      "repository": "wshobson/agents",
+      "commit": "46891e7e60da0e52baf1050b7b6391b64e84c6d9",
+      "source_directory": "plugins/quantitative-trading/skills/risk-metrics-calculation",
+      "destination": ".agents/skills/risk-metrics-calculation",
+      "phase": "P9–P10",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/risk-metrics-calculation/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/quantitative-trading/skills/risk-metrics-calculation/SKILL.md",
+          "upstream_blob_sha1": "11d5af8dbf81335fa70b02797bfcf282e0f63b67",
+          "local_sha256": "1fa3f735bea62631eed16fff1e9994f337b4b1ccfdc628d28b70f2e2a703bff0"
+        },
+        {
+          "path": ".agents/skills/risk-metrics-calculation/references/details.md",
+          "mode": "100644",
+          "upstream_path": "plugins/quantitative-trading/skills/risk-metrics-calculation/references/details.md",
+          "upstream_blob_sha1": "5739d06357b20e17a983e47c0ff4686c78b488d7",
+          "local_sha256": "641d46ca37d050b17862e99dd0c8463b3c81926248ac9de50d1cb147ce6cef9e"
+        },
+        {
+          "path": ".agents/skills/risk-metrics-calculation/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "326f0a55c96e672fedf9d807ca043c00df05ba0e",
+          "local_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746"
+        }
+      ]
+    },
+    {
+      "name": "async-python-patterns",
+      "repository": "wshobson/agents",
+      "commit": "46891e7e60da0e52baf1050b7b6391b64e84c6d9",
+      "source_directory": "plugins/python-development/skills/async-python-patterns",
+      "destination": ".agents/skills/async-python-patterns",
+      "phase": "P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/async-python-patterns/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/python-development/skills/async-python-patterns/SKILL.md",
+          "upstream_blob_sha1": "0814e85b222e0085bb71fc96d6bae6f83846089a",
+          "local_sha256": "04d1193fdd98121b935020ad52e9796f20585e5a13a57b66663cedc7efb6e2cc"
+        },
+        {
+          "path": ".agents/skills/async-python-patterns/references/details.md",
+          "mode": "100644",
+          "upstream_path": "plugins/python-development/skills/async-python-patterns/references/details.md",
+          "upstream_blob_sha1": "475eb9ae56926df1e66c59c79770cfacfcda25ab",
+          "local_sha256": "94df4840e91f1d237ba9d3d9bbcb7073be90c42e17ea94ebcb364370920081fa"
+        },
+        {
+          "path": ".agents/skills/async-python-patterns/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "326f0a55c96e672fedf9d807ca043c00df05ba0e",
+          "local_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746"
+        }
+      ]
+    },
+    {
+      "name": "python-performance-optimization",
+      "repository": "wshobson/agents",
+      "commit": "46891e7e60da0e52baf1050b7b6391b64e84c6d9",
+      "source_directory": "plugins/python-development/skills/python-performance-optimization",
+      "destination": ".agents/skills/python-performance-optimization",
+      "phase": "P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/python-performance-optimization/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/python-development/skills/python-performance-optimization/SKILL.md",
+          "upstream_blob_sha1": "32d8363f3d69f19f77368724690269e79b604f88",
+          "local_sha256": "aaba14e259dadbf76ada0be99a38e94a1f14bef35ddad1db0945692a586e1587"
+        },
+        {
+          "path": ".agents/skills/python-performance-optimization/references/advanced-patterns.md",
+          "mode": "100644",
+          "upstream_path": "plugins/python-development/skills/python-performance-optimization/references/advanced-patterns.md",
+          "upstream_blob_sha1": "10f45b1ac3b5b7003bc522bb77c6d1e239b73e6c",
+          "local_sha256": "dc1bca8a377572ba1583316b8288af0e5ca2d2be864dc33889b2d3b1ee5c2abf"
+        },
+        {
+          "path": ".agents/skills/python-performance-optimization/references/details.md",
+          "mode": "100644",
+          "upstream_path": "plugins/python-development/skills/python-performance-optimization/references/details.md",
+          "upstream_blob_sha1": "255ebff62e8b3c85aef29668b153aecda532337b",
+          "local_sha256": "8643031fabcbaf555ae1b4e702f1b5159689a31a4b286280d4df2822c9731281"
+        },
+        {
+          "path": ".agents/skills/python-performance-optimization/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "326f0a55c96e672fedf9d807ca043c00df05ba0e",
+          "local_sha256": "f89abb55d9f073f38f1703e4518f0613c788c6174be7f13b8dfe48a1c076c746"
+        }
+      ]
+    },
+    {
+      "name": "statistical-analysis",
+      "repository": "K-Dense-AI/scientific-agent-skills",
+      "commit": "a1043ef544e3a100c28e70a736b6cf32554d0677",
+      "source_directory": "skills/statistical-analysis",
+      "destination": ".agents/skills/statistical-analysis",
+      "phase": "P9–P10",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/statistical-analysis/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/SKILL.md",
+          "upstream_blob_sha1": "4ea7453a12e63f0dbc31d7a47ed41fe3ff4c4c1a",
+          "local_sha256": "b74572db72ea9b75f12de5dbe623b2f806a4052d859a3a13fc69eb17fb6f1dc9"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/references/assumptions_and_diagnostics.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/references/assumptions_and_diagnostics.md",
+          "upstream_blob_sha1": "08fa85f9709297dcad84bfbb138b94df7692685c",
+          "local_sha256": "6e1ebc110c092845b93e5c6d28f38c8a990780105ba1865f0bd47c007620b073"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/references/bayesian_statistics.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/references/bayesian_statistics.md",
+          "upstream_blob_sha1": "e78e65e190fd3a68034f0e1b1706383eb0888022",
+          "local_sha256": "34d62e1b20dd82a11497be40e07c93e4fdb555d56e4944e200f881c1b7629cbf"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/references/effect_sizes_and_power.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/references/effect_sizes_and_power.md",
+          "upstream_blob_sha1": "44d0c74e9d9d416485b2d7a8f56010494d907bcc",
+          "local_sha256": "5e1321c9058b2931a1bd2a753c7a8f4295f58274412d62e99a34eabd478e42b2"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/references/reporting_standards.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/references/reporting_standards.md",
+          "upstream_blob_sha1": "38e0ccd4b1d835504f70a1cea3a6526667fe890a",
+          "local_sha256": "0a30a1bec63231c94c9c285977acaa4218c50a34c8385857d18f62c61ac817b7"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/references/test_selection_guide.md",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/references/test_selection_guide.md",
+          "upstream_blob_sha1": "c518d9e57aee5f8713d153cdc6fe154a9293a9e7",
+          "local_sha256": "e72e00b6ebe9450e5e84849503db223c4908a8d9a68c3b87cf0ab8ec3254fe83"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/scripts/assumption_checks.py",
+          "mode": "100644",
+          "upstream_path": "skills/statistical-analysis/scripts/assumption_checks.py",
+          "upstream_blob_sha1": "a55993050ec75027fc7e9b465b4c0b718548b198",
+          "local_sha256": "3e37a4e04407b5f040f103962ed0e73935d114d3892ee45b5a06a1da42c10341"
+        },
+        {
+          "path": ".agents/skills/statistical-analysis/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE.md",
+          "upstream_blob_sha1": "eb246475fd5a66b9bb56176f3a718984632dd98d",
+          "local_sha256": "09b02a3c9df3053c55531d503357a9c7cde275970e6c3ceaa1ddf5f0e90b40c1"
+        }
+      ]
+    },
+    {
+      "name": "statsmodels",
+      "repository": "K-Dense-AI/scientific-agent-skills",
+      "commit": "a1043ef544e3a100c28e70a736b6cf32554d0677",
+      "source_directory": "skills/statsmodels",
+      "destination": ".agents/skills/statsmodels",
+      "phase": "P9–P10",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/statsmodels/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/SKILL.md",
+          "upstream_blob_sha1": "0af65089389b2602e857d503c7874154c6c9de4c",
+          "local_sha256": "dfb0a0366da376a61052f0d09d45761f03c2e168fda074e617554cd00113c075"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/discrete_choice.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/discrete_choice.md",
+          "upstream_blob_sha1": "d8454071067bdc0f439a212879559b95888b1697",
+          "local_sha256": "30422e14c2e05bfc4a3da924086c8f067b6e4eb9c1c828ec7f25ab79ed16d54e"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/glm.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/glm.md",
+          "upstream_blob_sha1": "16bdb164548bd984b03b28352ad6fea329f2ee39",
+          "local_sha256": "dca241c58df3b08c05aa4f0a96e4efd8ebb24ce37c57dd23402c236f86db57e4"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/linear_models.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/linear_models.md",
+          "upstream_blob_sha1": "c5125e3eca596e8ae9e2c09218307496597b89f4",
+          "local_sha256": "a14ce5ba795442bc8805f6d59e9a397efe9e6587b09b19dcaba40e88d3c4654c"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/model_selection.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/model_selection.md",
+          "upstream_blob_sha1": "b0a415e46393d90ab9f88ceeb273b0679dfecbe3",
+          "local_sha256": "5666665df87dccdb82ddae0d2ffcf13c7e681fee6b410ea279a8edf4688ad75a"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/modeling_capabilities.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/modeling_capabilities.md",
+          "upstream_blob_sha1": "c7282c64e2b301bdba4c055befa9abbd49704546",
+          "local_sha256": "7794c4a3d7c82e647f4705caa47614796f34cc07db9d11bc057dec2310e9787c"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/quick_start_guide.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/quick_start_guide.md",
+          "upstream_blob_sha1": "b5397f3edd47ec2c6237d6408303155cbff8c2f4",
+          "local_sha256": "202c61810e3bb59a72f1736c6624899c8ad0c2eabffbf11eff98a987f13eaa2d"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/review.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/review.md",
+          "upstream_blob_sha1": "da2e2c1a2299b03a55f6536f9c321d1456afd79b",
+          "local_sha256": "38d49c7d705d250376c013be489bc5dad2b94b9373e1c7aaa0afe51980af29da"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/stats_diagnostics.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/stats_diagnostics.md",
+          "upstream_blob_sha1": "90c7625968542d648708be44316e9bcaa4130859",
+          "local_sha256": "23fd23d9b415b9060151409220f03f203cc1775d517b51d978d5ffe8edad009e"
+        },
+        {
+          "path": ".agents/skills/statsmodels/references/time_series.md",
+          "mode": "100644",
+          "upstream_path": "skills/statsmodels/references/time_series.md",
+          "upstream_blob_sha1": "9fec06d4abb9677282bd2494a4d27e6488ae12b6",
+          "local_sha256": "29b97f1de7fedd5be582cd6e4168403978a5094f54211ccfc53b896f3bece04e"
+        },
+        {
+          "path": ".agents/skills/statsmodels/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE.md",
+          "upstream_blob_sha1": "eb246475fd5a66b9bb56176f3a718984632dd98d",
+          "local_sha256": "09b02a3c9df3053c55531d503357a9c7cde275970e6c3ceaa1ddf5f0e90b40c1"
+        }
+      ]
+    },
+    {
+      "name": "shap",
+      "repository": "K-Dense-AI/scientific-agent-skills",
+      "commit": "a1043ef544e3a100c28e70a736b6cf32554d0677",
+      "source_directory": "skills/shap",
+      "destination": ".agents/skills/shap",
+      "phase": "P10",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/shap/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/SKILL.md",
+          "upstream_blob_sha1": "b04b316bc8871705dbbaef72f5f3f88c2972df1f",
+          "local_sha256": "a3728e1743f97ae2e81ea1455b8eca18000e37431facefc806465d2ef98799b3"
+        },
+        {
+          "path": ".agents/skills/shap/references/data-maskers.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/data-maskers.md",
+          "upstream_blob_sha1": "519e1d7c353b9babd68e6aa5702253cb91e395ea",
+          "local_sha256": "fe586f1d7aac5c799437506c2353dc7c0b4916a09c10ea714b22db49aaa12f12"
+        },
+        {
+          "path": ".agents/skills/shap/references/explainers.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/explainers.md",
+          "upstream_blob_sha1": "c98fcfad8ef999a4fc206f7b793c5a7d8ffd210c",
+          "local_sha256": "d173b54e0ee1d5c5e627609967000926fd6036e8efba282534f68857d9cdefca"
+        },
+        {
+          "path": ".agents/skills/shap/references/migration.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/migration.md",
+          "upstream_blob_sha1": "04dbf3a5a823e5d310fa91b68549afb022a9b53b",
+          "local_sha256": "81278c5d30634b1e2f16bf7b6b703b2b968bfa01636bd7eecae2201baa76e721"
+        },
+        {
+          "path": ".agents/skills/shap/references/modalities.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/modalities.md",
+          "upstream_blob_sha1": "78d6056823213f92fcfd8cc40c0d8698777229dd",
+          "local_sha256": "dd19dc010438ed9dca06bce06d3820d617c2fa5740bf0ac86706081ae2ade518"
+        },
+        {
+          "path": ".agents/skills/shap/references/plots.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/plots.md",
+          "upstream_blob_sha1": "6c08d0cd706bdd3ad0a44f836272339bbad430cb",
+          "local_sha256": "634067fd6d2c951ac4db35a182109f8313be501b6fcd04e0d99e7957f77d3ec2"
+        },
+        {
+          "path": ".agents/skills/shap/references/theory.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/theory.md",
+          "upstream_blob_sha1": "a4bba4442d31176df3668923077fa1045c0fb8f4",
+          "local_sha256": "103d0f50131649c63d6c0895a723d28f5fc175cb5ef923adec0655adc7a136dd"
+        },
+        {
+          "path": ".agents/skills/shap/references/troubleshooting.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/troubleshooting.md",
+          "upstream_blob_sha1": "62ec1df3381550aeca6570173988ec145a804fbf",
+          "local_sha256": "92ddecfa7a40e30274b812f14abd0ae2e1ec9ab6f14d1a93e77cb15208e754f8"
+        },
+        {
+          "path": ".agents/skills/shap/references/workflows.md",
+          "mode": "100644",
+          "upstream_path": "skills/shap/references/workflows.md",
+          "upstream_blob_sha1": "d4ace2b9de0725f711270fb34780604de8dda425",
+          "local_sha256": "d227b27899216451daa89b145c6f9e0f4850efacba687d0db00a06921743132e"
+        },
+        {
+          "path": ".agents/skills/shap/scripts/tabular_report.py",
+          "mode": "100644",
+          "upstream_path": "skills/shap/scripts/tabular_report.py",
+          "upstream_blob_sha1": "38d97912c2e9b55575182f1926ac860c6c2b248f",
+          "local_sha256": "06161aefd48914406f41ad8b26389853537235c5577a962a29fb4a246013214e"
+        },
+        {
+          "path": ".agents/skills/shap/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE.md",
+          "upstream_blob_sha1": "eb246475fd5a66b9bb56176f3a718984632dd98d",
+          "local_sha256": "09b02a3c9df3053c55531d503357a9c7cde275970e6c3ceaa1ddf5f0e90b40c1"
+        }
+      ]
+    },
+    {
+      "name": "property-based-testing",
+      "repository": "trailofbits/skills",
+      "commit": "442fc9d6c89b1e937e6f7a477e7071ea75fcbea4",
+      "source_directory": "plugins/property-based-testing/skills/property-based-testing",
+      "destination": ".agents/skills/property-based-testing",
+      "phase": "P9–P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/property-based-testing/README.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/README.md",
+          "upstream_blob_sha1": "2c49678009a0e3e796a31dda185935497dec450a",
+          "local_sha256": "ffbe30eec09cc64fb1eae836b07ca1d82939bda3f1e6f0dceadcdd78793a3112"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/SKILL.md",
+          "upstream_blob_sha1": "1cc39d8d8cba5955bf9c8d7c9a2aef348722a55e",
+          "local_sha256": "828114fb151fc0529477d80cf78bb6abffffdbc707ef0ad42b8b86d4b0d49c8c"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/agents/openai.yaml",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/agents/openai.yaml",
+          "upstream_blob_sha1": "fdde0c37ebd8f31ea34fd945a0c3b784d51defe7",
+          "local_sha256": "51d635deefa254d8cdf6dc56450851b6ec9545cd37f88a4eb4035cf3f2262fff"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/assets/trail-of-bits-mark.svg",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/assets/trail-of-bits-mark.svg",
+          "upstream_blob_sha1": "7cd6e7ca7348897984f2498f301a888bb2f3ca71",
+          "local_sha256": "4bf74c789b38dcf6ad762c136b6832363d27ae19fbaa9a18ec18d66ecce6ca05"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/references/generating.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/references/generating.md",
+          "upstream_blob_sha1": "0133ccd27580a6f68d662807832de67cb1d91514",
+          "local_sha256": "c0e72dfc89babe3c32de718b81b94044362c85e776d7475e950dfeaab78bb58e"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/references/interpreting-failures.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/references/interpreting-failures.md",
+          "upstream_blob_sha1": "10aeac48d239da352206b8c49f72ee776e5ca5be",
+          "local_sha256": "dbae7db8773712ba03268a3d56ea5aa6720af0650a5189580bfd88aa2edc3f9a"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/references/libraries.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/references/libraries.md",
+          "upstream_blob_sha1": "6b9964a46c014f5ecee78cd356fb0bdc4cbcd830",
+          "local_sha256": "f7218acf8e668130ef3048983472579d04e12030c5401926f666363e5f69c686"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/references/refactoring.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/references/refactoring.md",
+          "upstream_blob_sha1": "d4be7fb1fd4f00e53fde109254dd6dc937248011",
+          "local_sha256": "6eb5c206f575704791f089608bb06e41d6eed91b9d3c7fb27912f969aed07a18"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/references/reviewing.md",
+          "mode": "100644",
+          "upstream_path": "plugins/property-based-testing/skills/property-based-testing/references/reviewing.md",
+          "upstream_blob_sha1": "a2ca783a7dabaece9e383f0ace972bb4fe2f7881",
+          "local_sha256": "110b08118a1e7b1a2566def6e9d2a0bf43fc2deefce857d2ce3b4382b07bc774"
+        },
+        {
+          "path": ".agents/skills/property-based-testing/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "3b7b82d0da2db857eda1a798dbd908ea136f07b5",
+          "local_sha256": "7abe19ec9bb73b36141b999b861d24ad855e808bafe0f81e84cce28556f6c297"
+        }
+      ]
+    },
+    {
+      "name": "differential-review",
+      "repository": "trailofbits/skills",
+      "commit": "442fc9d6c89b1e937e6f7a477e7071ea75fcbea4",
+      "source_directory": "plugins/differential-review/skills/differential-review",
+      "destination": ".agents/skills/differential-review",
+      "phase": "P9–P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/differential-review/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/SKILL.md",
+          "upstream_blob_sha1": "536e9258092876017b098f1712a92e7d06bb1480",
+          "local_sha256": "07171159117f8c9d8276e551b681370db1f4945764ac33be3afc9c09e7eec943"
+        },
+        {
+          "path": ".agents/skills/differential-review/adversarial.md",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/adversarial.md",
+          "upstream_blob_sha1": "0176d374bc2d9d59f114b647cb21f0685bc7e9f3",
+          "local_sha256": "3cb823f38c6e551cbcf5f72325d2bb219dacdad774072519c31d50d92db19800"
+        },
+        {
+          "path": ".agents/skills/differential-review/agents/openai.yaml",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/agents/openai.yaml",
+          "upstream_blob_sha1": "ba287073f8a5f482350b8149cf55a7ce101b2d68",
+          "local_sha256": "0279d56f88dc1a04d4b1941a25fa7672912a3ceb0557b13c38d069908b30ae61"
+        },
+        {
+          "path": ".agents/skills/differential-review/assets/trail-of-bits-mark.svg",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/assets/trail-of-bits-mark.svg",
+          "upstream_blob_sha1": "7cd6e7ca7348897984f2498f301a888bb2f3ca71",
+          "local_sha256": "4bf74c789b38dcf6ad762c136b6832363d27ae19fbaa9a18ec18d66ecce6ca05"
+        },
+        {
+          "path": ".agents/skills/differential-review/methodology.md",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/methodology.md",
+          "upstream_blob_sha1": "71d9dc0babf1417ee79ec8d5214ea690d0c2fe6b",
+          "local_sha256": "16b335d24cf2145e3dc4a37f50056550d29db2efa20e6df78fec95ec1e6fb0b4"
+        },
+        {
+          "path": ".agents/skills/differential-review/patterns.md",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/patterns.md",
+          "upstream_blob_sha1": "71078a725d986c90d014cceff0cc54414ad3b1a1",
+          "local_sha256": "52abb18abbc73502a3d3b2f36a7a035adc1db40fd812d1d5424cf065036a06e9"
+        },
+        {
+          "path": ".agents/skills/differential-review/reporting.md",
+          "mode": "100644",
+          "upstream_path": "plugins/differential-review/skills/differential-review/reporting.md",
+          "upstream_blob_sha1": "cb5e37b4eab89c429bf6f968d3e3482adaa39faa",
+          "local_sha256": "0016876dc6f158e926448bff1b6f634796757c7afe09dff177cfe30250724fc4"
+        },
+        {
+          "path": ".agents/skills/differential-review/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "3b7b82d0da2db857eda1a798dbd908ea136f07b5",
+          "local_sha256": "7abe19ec9bb73b36141b999b861d24ad855e808bafe0f81e84cce28556f6c297"
+        }
+      ]
+    },
+    {
+      "name": "superpowers-systematic-debugging",
+      "repository": "obra/superpowers",
+      "commit": "bb92a77741419a4ab5f06e711a283343f1ada0c3",
+      "source_directory": "skills/systematic-debugging",
+      "destination": ".agents/skills/superpowers-systematic-debugging",
+      "phase": "P9–P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice.",
+        "Namespace the skill to preserve the existing systematic-debugging skill; map two upstream cross-skill names to available project skills."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/CREATION-LOG.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/CREATION-LOG.md",
+          "upstream_blob_sha1": "9aa03092809feaf93c9bfa985252f6f1c9624692",
+          "local_sha256": "c24733a5b1821bd6bed1fc950261f0b9f4e90097e0bbb96459d8179713730789"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/SKILL.md",
+          "upstream_blob_sha1": "62fc752aaef59a8bbed5d305f4cadc60f8ae07ed",
+          "local_sha256": "0f59cd8cf7ca6a2fa6444c95d33c82fc593660f76c207bef0f5a0380837b0eb8"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/condition-based-waiting-example.ts",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/condition-based-waiting-example.ts",
+          "upstream_blob_sha1": "703a06b653160d060bbf46ab5c6e0cd7446bd592",
+          "local_sha256": "40ae5ebe497fdf310200e43fe986552546d0a22837c0d39e855db1cfd33eb88e"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/condition-based-waiting.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/condition-based-waiting.md",
+          "upstream_blob_sha1": "70994f777c586f7d4c43033aac34c7cf0da6688b",
+          "local_sha256": "e89fec8400d6cd50f43407cec9fab50976ba4d55d0ec2eb51c0bd68036b54c26"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/defense-in-depth.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/defense-in-depth.md",
+          "upstream_blob_sha1": "e2483354dc2b62478a2624e34ca18bc0efe887b2",
+          "local_sha256": "1e175fb86fc357e58c6aebf5441e481e1b7868b4380c0456b63a17eefbd18ba7"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/find-polluter.sh",
+          "mode": "100755",
+          "upstream_path": "skills/systematic-debugging/find-polluter.sh",
+          "upstream_blob_sha1": "985f5d08ccf8a3f2d40739cfcaf4413bb24bf1cb",
+          "local_sha256": "dd7b8f13c4cc2a24b33ff87b18da9248f3e1c80a085c3316224f69ff0fa5c43c"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/root-cause-tracing.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/root-cause-tracing.md",
+          "upstream_blob_sha1": "0e72e8f9566b7ef85e814633d1feacad9d0c5868",
+          "local_sha256": "75b933b6a8c40bdb2031b10f21654395b56ec6ab6bc7b018c18d3fe57aeb7fb8"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/test-academic.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/test-academic.md",
+          "upstream_blob_sha1": "23a6ed7a2044e0c44d74c3101406140f4851aa41",
+          "local_sha256": "fe2ba480d78ac0d686dc025f41c2a32a43d642bf533f91b0c6053a04d35d6486"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/test-pressure-1.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/test-pressure-1.md",
+          "upstream_blob_sha1": "8d13b467e4a98abfffd12161cbc3c418021d6023",
+          "local_sha256": "0b6a915db0054577819834c79be9eb614e97bddba10d73768e1fbe91cfed048a"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/test-pressure-2.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/test-pressure-2.md",
+          "upstream_blob_sha1": "2d2315ec8a24ca872bc80d2f4056468ba051462a",
+          "local_sha256": "b2030aeffba07050e8ad573ddf87486457c4a016a786bb326235bebd856f2016"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/test-pressure-3.md",
+          "mode": "100644",
+          "upstream_path": "skills/systematic-debugging/test-pressure-3.md",
+          "upstream_blob_sha1": "89734b86fdc756488df315d53e5c3ac2d3752cd8",
+          "local_sha256": "96b50a52e2c7989c9cf20fb752c47c1e9a3a70dc362f8f7989f8f5b64dac7708"
+        },
+        {
+          "path": ".agents/skills/superpowers-systematic-debugging/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "abf0390320aa14406af7a520b9b0739fdda9bf08",
+          "local_sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+        }
+      ]
+    },
+    {
+      "name": "verification-before-completion",
+      "repository": "obra/superpowers",
+      "commit": "bb92a77741419a4ab5f06e711a283343f1ada0c3",
+      "source_directory": "skills/verification-before-completion",
+      "destination": ".agents/skills/verification-before-completion",
+      "phase": "P9–P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/verification-before-completion/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/verification-before-completion/SKILL.md",
+          "upstream_blob_sha1": "7d45333cc4a49c57a80df6c1fe2fa777a207afbc",
+          "local_sha256": "d81ec1663f707a0d4d9ff26a9a1fd77bbeef87675d90fd49f37189e7ca7a83b9"
+        },
+        {
+          "path": ".agents/skills/verification-before-completion/UPSTREAM_LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "LICENSE",
+          "upstream_blob_sha1": "abf0390320aa14406af7a520b9b0739fdda9bf08",
+          "local_sha256": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400"
+        }
+      ]
+    },
+    {
+      "name": "gh-fix-ci",
+      "repository": "openai/skills",
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "source_directory": "skills/.curated/gh-fix-ci",
+      "destination": ".agents/skills/gh-fix-ci",
+      "phase": "CI",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/gh-fix-ci/LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/gh-fix-ci/LICENSE.txt",
+          "upstream_blob_sha1": "13e25df86ce06eb6488e6a6bc5c5847f5dedc352",
+          "local_sha256": "4dd13869245e356246a5b770723247bbb80a8f07a181d1d3d873a1734297cdb9"
+        },
+        {
+          "path": ".agents/skills/gh-fix-ci/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/gh-fix-ci/SKILL.md",
+          "upstream_blob_sha1": "76bdeb6a7bff93cbe924c0652f1fd7a3c3ffc46c",
+          "local_sha256": "a6de191c7fe8c31f16c78bd4a43c05cf918f24439b2cfb598113b4afc9600a30"
+        },
+        {
+          "path": ".agents/skills/gh-fix-ci/agents/openai.yaml",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/gh-fix-ci/agents/openai.yaml",
+          "upstream_blob_sha1": "262bd70c8214ffc8fcc698465a8122d69066fe4f",
+          "local_sha256": "36f73b9450504983d1647c960689596f59bf9147c14b1b43162912ed7ada9af6"
+        },
+        {
+          "path": ".agents/skills/gh-fix-ci/assets/github-small.svg",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/gh-fix-ci/assets/github-small.svg",
+          "upstream_blob_sha1": "828e9d9d1d29e1a525a1aeee5eb1e4162249c77e",
+          "local_sha256": "ee05e92d373d4d84f4612af3c1090ef67698d421bbe30896a4ed5a00cb86a069"
+        },
+        {
+          "path": ".agents/skills/gh-fix-ci/assets/github.png",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/gh-fix-ci/assets/github.png",
+          "upstream_blob_sha1": "e23dbe59099a594c06a46081ce48b82aa409b0e7",
+          "local_sha256": "d55a9baa41798d8b5108e3058df3a5bda09914ea9fd73b49929cc38a8832424f"
+        },
+        {
+          "path": ".agents/skills/gh-fix-ci/scripts/inspect_pr_checks.py",
+          "mode": "100755",
+          "upstream_path": "skills/.curated/gh-fix-ci/scripts/inspect_pr_checks.py",
+          "upstream_blob_sha1": "06cd03c5fc61c784d082e1c25a533c94e0912b3f",
+          "local_sha256": "9459e5b03f86785d184a83e5cd8d621b832e918ec04158a2962d867785812c6c"
+        }
+      ]
+    },
+    {
+      "name": "playwright",
+      "repository": "openai/skills",
+      "commit": "49f948faa9258a0c61caceaf225e179651397431",
+      "source_directory": "skills/.curated/playwright",
+      "destination": ".agents/skills/playwright",
+      "phase": "P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice.",
+        "Use the repository-local Playwright wrapper and a task-specific variable; document Windows Bash prerequisites."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/playwright/LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/LICENSE.txt",
+          "upstream_blob_sha1": "cefe596afef12e19a8e5e923f1a04c7da3188760",
+          "local_sha256": "9a7110fc2d2f964038e5dc49128f908f29f47a574c961cba16085914e879cbda"
+        },
+        {
+          "path": ".agents/skills/playwright/NOTICE.txt",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/NOTICE.txt",
+          "upstream_blob_sha1": "f3a1933ff01c4402bc4210aa30ae4a52aa23c05f",
+          "local_sha256": "417d5d3372914ecfd9fe102ac1d7dc2119253209f9718d6c222f616876c1904b"
+        },
+        {
+          "path": ".agents/skills/playwright/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/SKILL.md",
+          "upstream_blob_sha1": "77c01afb31aa602d0b002ae2438c2b67f0335fcb",
+          "local_sha256": "e1ed296353d445c7125dc6c2abe82d4768755f57894d281c897f1c8f41eba52b"
+        },
+        {
+          "path": ".agents/skills/playwright/agents/openai.yaml",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/agents/openai.yaml",
+          "upstream_blob_sha1": "e74575e62f7c0e4b2b825de3cae2062a483fadd4",
+          "local_sha256": "ddda43720fc566fffa45264be8f17f7745a3cee28d5245d41d3b963bc9967230"
+        },
+        {
+          "path": ".agents/skills/playwright/assets/playwright-small.svg",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/assets/playwright-small.svg",
+          "upstream_blob_sha1": "bf694d6611157cf88d478ee8e26004b3bfb5b3c2",
+          "local_sha256": "f1d213c0f76735d8272c3d3e9fbf71fe7b894e2d1588907044c780f2c33a9732"
+        },
+        {
+          "path": ".agents/skills/playwright/assets/playwright.png",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/assets/playwright.png",
+          "upstream_blob_sha1": "c651868b94ffbed29cf5e6a07a5f6ced79edbd51",
+          "local_sha256": "521669f088c838196c6c852ccc9abdd7234d8f37fc9a8a7a9af7db2d50193381"
+        },
+        {
+          "path": ".agents/skills/playwright/references/cli.md",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/references/cli.md",
+          "upstream_blob_sha1": "ec0b4e1aca28021a493ba84ce67489bd8ef9e876",
+          "local_sha256": "7c069a8206ba20b9ddbdc42436b04de30bb3aa4a825ba98680757ee62e954900"
+        },
+        {
+          "path": ".agents/skills/playwright/references/workflows.md",
+          "mode": "100644",
+          "upstream_path": "skills/.curated/playwright/references/workflows.md",
+          "upstream_blob_sha1": "ffd45c0d8249fe1a3766f9745b75154112d04d87",
+          "local_sha256": "a2b5835a00ebee3906c146adf7f764f7718ea3f89a8702d86eaa135dfe0fc8c2"
+        },
+        {
+          "path": ".agents/skills/playwright/scripts/playwright_cli.sh",
+          "mode": "100755",
+          "upstream_path": "skills/.curated/playwright/scripts/playwright_cli.sh",
+          "upstream_blob_sha1": "51fabc65500efd877d2c3de36b19b48b733ebb15",
+          "local_sha256": "aa3fdff5d0e4556177f4dfd5f04117e772aa54f94b6a2e34b6c0edf629c6b9b5"
+        }
+      ]
+    },
+    {
+      "name": "skill-creator",
+      "repository": "anthropics/skills",
+      "commit": "dbd4588f9e1033efb41dad4bef2f7947c8993d44",
+      "source_directory": "skills/skill-creator",
+      "destination": ".agents/skills/skill-creator",
+      "phase": "P9–P11",
+      "integration_version": "1.0.0",
+      "adaptations": [
+        "Add AG Kit when_to_use, allowed-tools where absent, and local integration SemVer 1.0.0.",
+        "Add a project compatibility and source-provenance notice.",
+        "Adapt quick_validate.py to accept AG Kit when_to_use/version and upstream effort fields; read SKILL.md as UTF-8 for Windows."
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/skill-creator/LICENSE.txt",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/LICENSE.txt",
+          "upstream_blob_sha1": "4f881c52d1f72f4cfb720e339e2d35c3058d01a9",
+          "local_sha256": "bc6b3af2f331cbc7fb0da1344efb2cbe5877a31498b4d70dbc7000f3405a1362"
+        },
+        {
+          "path": ".agents/skills/skill-creator/SKILL.md",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/SKILL.md",
+          "upstream_blob_sha1": "65b3a402dbd09b8e83f9d637c6b553875189085c",
+          "local_sha256": "c09659723aa532ac66134d66e14dcf89ec3291241c931ed5a3ea5138f01de905"
+        },
+        {
+          "path": ".agents/skills/skill-creator/agents/analyzer.md",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/agents/analyzer.md",
+          "upstream_blob_sha1": "14e41d6068635f4dd3fb878fd1626312395dda63",
+          "local_sha256": "bf68f4cac5a56c673a928c2e6d619586c5b93ea364026ab37547772cb45a663a"
+        },
+        {
+          "path": ".agents/skills/skill-creator/agents/comparator.md",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/agents/comparator.md",
+          "upstream_blob_sha1": "80e00eb45db3ee53a132fc2ba97fd59a7339e563",
+          "local_sha256": "fe1fc9787c495d864c5d6eada47396478572325fde1b33a96d78bf4b849b7a3e"
+        },
+        {
+          "path": ".agents/skills/skill-creator/agents/grader.md",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/agents/grader.md",
+          "upstream_blob_sha1": "558ab05c0a9a8bb062ef4c51823d4d76c3acf7c4",
+          "local_sha256": "57134da0c1a4eea33fbd74a1c9c44aa814f07d6bc64de303edb586f941e5d21a"
+        },
+        {
+          "path": ".agents/skills/skill-creator/assets/eval_review.html",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/assets/eval_review.html",
+          "upstream_blob_sha1": "938ff32aed9bffabf723bd5492d720f4736c8e4d",
+          "local_sha256": "ce477dcc74dc1c0d1d3352646a79167b5a63634e936b1019160025065974e452"
+        },
+        {
+          "path": ".agents/skills/skill-creator/eval-viewer/generate_review.py",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/eval-viewer/generate_review.py",
+          "upstream_blob_sha1": "7fa5978631fed1ed545591dbb2b0eb21ce3f3d08",
+          "local_sha256": "fc9d1b9243fe5ab6012ebd579bd76d0035de1b79fd3b969de114defab26478fb"
+        },
+        {
+          "path": ".agents/skills/skill-creator/eval-viewer/viewer.html",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/eval-viewer/viewer.html",
+          "upstream_blob_sha1": "6d8e96348a02e66c3363d2ff3b3ae58ac11e6382",
+          "local_sha256": "a53213426ee1100441d701a3a0d49cda7a842f992d2c36463f4d3cc0258575fa"
+        },
+        {
+          "path": ".agents/skills/skill-creator/references/schemas.md",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/references/schemas.md",
+          "upstream_blob_sha1": "b6eeaa2d4a34c1653069585c6c5603da39a5bdbe",
+          "local_sha256": "8e8876180a8989b406a4d3edddf875b04cdfd5805cc8616686d552b11ce4455f"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/__init__.py",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/scripts/__init__.py",
+          "upstream_blob_sha1": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+          "local_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/aggregate_benchmark.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/aggregate_benchmark.py",
+          "upstream_blob_sha1": "3e66e8c105be9bab9f0e9c61f0d1482619401580",
+          "local_sha256": "123ef128ea5ccc01a4b1ac212ef5567f21e9c13d3d240609780beeb3200c49aa"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/generate_report.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/generate_report.py",
+          "upstream_blob_sha1": "959e30a0014ec165c41a2bb7420b7dfe1416bbac",
+          "local_sha256": "13df7118a3c50c83c4c3250a606d5f2b20b25a3d44cbc392b3d669ec75281453"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/improve_description.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/improve_description.py",
+          "upstream_blob_sha1": "06bcec76122446986e3610c20a39c466de36f495",
+          "local_sha256": "87d864570220b699fac52da309d2d6efdb060647bfebc74f768128e646accf80"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/package_skill.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/package_skill.py",
+          "upstream_blob_sha1": "f48eac444656ddc41204aac1760a217951ce609e",
+          "local_sha256": "1a33059b0db1ef73375d46d513e5ea81369d2e8838c970597b0d52ddef8d1c0f"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/quick_validate.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/quick_validate.py",
+          "upstream_blob_sha1": "ed8e1dddce77b16af13c6f36b3fe86c4ac7c590c",
+          "local_sha256": "04dd31988548dcc2c801dd09df38bfb667af30f4d6e4af17629f2fea16e7fc6a"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/run_eval.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/run_eval.py",
+          "upstream_blob_sha1": "e58c70bea39d5b252a1e819f242bbdcdf20e8b87",
+          "local_sha256": "43e3b8f80dbf69c343967ba77e268fae991d9fa3ed68b32a0ff02532cd48657f"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/run_loop.py",
+          "mode": "100755",
+          "upstream_path": "skills/skill-creator/scripts/run_loop.py",
+          "upstream_blob_sha1": "30a263d674ef19de11c756d6f7537f91a421909e",
+          "local_sha256": "7bd6f674203168520517eec94c55f493c0d154339b061b4d7c0f0dad187d0f21"
+        },
+        {
+          "path": ".agents/skills/skill-creator/scripts/utils.py",
+          "mode": "100644",
+          "upstream_path": "skills/skill-creator/scripts/utils.py",
+          "upstream_blob_sha1": "51b6a07dd57174197a937034b7eecebd5768ff8a",
+          "local_sha256": "3af8ae62c40c73ab712207436a0d9a981e845f25c5a7040229eb189cc8e45bb1"
+        }
+      ]
+    }
+  ]
+}

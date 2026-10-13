@@ -103,6 +103,7 @@ npm run test:antigravity
 
 ## Documentation
 
+- [Crypto-scanner research skill catalog and compatibility](../docs/AGENT_SKILLS.md)
 - [Architecture and inventory](ARCHITECTURE.md)
 - [Antigravity integration](hooks/README.md)
 - [Dependency graph](DEPENDENCY_GRAPH.md)
