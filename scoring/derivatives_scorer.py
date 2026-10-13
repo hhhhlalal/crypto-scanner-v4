@@ -69,9 +69,9 @@ def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapI
         return 50.0
 
     if market_info:
-        if "dilution_risk" in market_info.market_risk_flags:
+        if "dilution_risk" in market_info.risk_flags:
             score -= 10.0
-        if "pump_risk" in market_info.market_risk_flags:
+        if "pump_risk" in market_info.risk_flags:
             score -= 8.0
 
     return max(0.0, min(100.0, score))

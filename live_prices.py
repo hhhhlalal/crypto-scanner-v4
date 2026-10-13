@@ -12,6 +12,7 @@ import math
 import re
 import time
 import inspect
+from typing import Optional
 
 import aiohttp
 
@@ -71,17 +72,22 @@ class PriceStore:
                 event_ms INTEGER NOT NULL,received_ms INTEGER NOT NULL,source TEXT NOT NULL,
                 PRIMARY KEY(exchange,contract))''')
 
-    def watchlist(self, exchange, limit=100, extra_symbols=None):
+    def watchlist(self, exchange, limit=100, extra_symbols=None, *, for_execution=False):
         with self.store._connect() as conn:
             # Open exposure first; bounded even if a legacy DB has many setups.
             rows = conn.execute('''SELECT symbol, MAX(fill_time_ms IS NOT NULL) AS filled,
                 MAX(signal_time_ms) AS newest FROM paper_trades
-                WHERE exchange=? AND status IN (?,?,?,?,?) GROUP BY symbol
+                WHERE exchange=? AND status IN (?,?,?,?,?)
+                AND (?=0 OR COALESCE(require_retest_confirmation,0)=0
+                     OR execution_model='bid-ask-single-entry-v1')
+                GROUP BY symbol
                 ORDER BY filled DESC,newest DESC,symbol LIMIT ?''',
-                (exchange, *ACTIVE, min(500, max(1, limit)))).fetchall()
-            focus_row = conn.execute(
-                "SELECT value FROM learning_metadata WHERE key='user_focus_symbols'"
-            ).fetchone()
+                (exchange, *ACTIVE, int(for_execution), min(500, max(1, limit)))).fetchall()
+            focus_row = None
+            if not for_execution:
+                focus_row = conn.execute(
+                    "SELECT value FROM learning_metadata WHERE key='user_focus_symbols'"
+                ).fetchone()
         watched = {c for row in rows if (c := contract_id(exchange, row['symbol']))}
         if focus_row and focus_row[0]:
             try:
@@ -90,7 +96,7 @@ class PriceStore:
                         watched.add(c)
             except Exception:
                 pass
-        if extra_symbols:
+        if not for_execution and extra_symbols:
             for sym in extra_symbols:
                 if c := contract_id(exchange, sym):
                     watched.add(c)

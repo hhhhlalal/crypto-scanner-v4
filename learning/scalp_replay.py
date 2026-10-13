@@ -13,6 +13,44 @@ from learning.store import LearningStore
 from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
+def register_replay_setup(tracker, event):
+    """Restore captured signal context before the first possible execution tick."""
+    import pandas as pd
+
+    received = int(event['received_ms'])
+    symbol = str(event['symbol']).upper()
+    metadata = event.get('metadata', {})
+    history = event.get('history', [])
+    frame = None
+    if history:
+        frame = pd.DataFrame(history).set_index('event_time_ms')
+        frame.index = pd.to_datetime(frame.index, unit='ms', utc=True)
+    bundle = SimpleNamespace(max_leverage=metadata.get('max_leverage'),
+                             execution_rules=metadata.get('execution_rules', {}),
+                             ohlcv={'5m': frame} if frame is not None else {})
+    signal = ScalpSignal(symbol=symbol, tide=event.get('tide', 'BULLISH'),
+                         rsi=ScalpRSISnapshot(), ripple_confirmed=event.get('confirmed', False),
+                         confluence_factors=event.get('confluence_factors', []),
+                         trade_plan=ScalpTradePlan(**event['plan']))
+    report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
+        scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
+        ta_by_symbol={symbol: SimpleNamespace(as_of_ms=int(event.get('event_ms', received)))})
+    # Scalp registration's shared sizing context currently only copies rules and
+    # leverage. Preserve captured depth/funding instead of its absent defaults.
+    for setup in report.get('new_setups', []):
+        with tracker.store._connect() as conn:
+            conn.execute('''UPDATE paper_trades SET funding_rate=?, funding_rate_mean=?,
+                funding_interval_hours=?, next_funding_time_ms=?, spread_bps_at_signal=?,
+                bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?,
+                order_book_observed_at_ms=?, market_regime=? WHERE paper_trade_id=?''',
+                (metadata.get('funding_rate'), metadata.get('funding_rate_mean'),
+                 metadata.get('funding_interval_hours'), metadata.get('next_funding_time_ms'),
+                 metadata.get('spread_bps'), metadata.get('bid_depth_notional'),
+                 metadata.get('ask_depth_notional'), metadata.get('observed_at_ms'),
+                 event.get('regime'), setup['paper_trade_id']))
+    return report
+
+
 def replay_events(tracker, events):
     counts = {"setups": 0, "quotes": 0, "filled": 0, "exited": 0, "rejected_quotes": 0, "blocked_entries": 0}
     previous_received = None
@@ -36,12 +74,7 @@ def replay_events(tracker, events):
             raise ValueError('received_ms must preserve arrival order')
         previous_received = received
         if event['kind'] == 'setup':
-            signal = ScalpSignal(symbol=event['symbol'], tide=event.get('tide', 'BULLISH'),
-                                 rsi=ScalpRSISnapshot(), ripple_confirmed=event.get('confirmed', False),
-                                 trade_plan=ScalpTradePlan(**event['plan']))
-            report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
-                scalp_signals=[signal], now_ms=received,
-                ta_by_symbol={event['symbol']: SimpleNamespace(as_of_ms=int(event.get('event_ms', received)))})
+            report = register_replay_setup(tracker, event)
             counts['setups'] += report['registered']
         elif event['kind'] == 'quote':
             report = tracker.update_with_live_prices({event['symbol']: event}, now_ms=received)

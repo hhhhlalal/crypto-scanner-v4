@@ -54,12 +54,12 @@ class LearningStore:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """Mở một transaction ngắn và luôn đóng handle SQLite."""
         conn = sqlite3.connect(self.database_path, timeout=60)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=60000")
-        conn.execute("PRAGMA foreign_keys=ON")
         try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=60000")
+            conn.execute("PRAGMA foreign_keys=ON")
             with conn:
                 yield conn
         finally:

@@ -8,6 +8,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
+import sqlite3
+import sys
 import time
 
 import aiohttp
@@ -19,6 +21,16 @@ from live_prices import LivePriceService, now_ms
 from utils.logger import get_logger
 
 log = get_logger("scalp_execution")
+
+
+def _database_busy(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is not None:
+        return code & 0xff in (5, 6)  # SQLite BUSY and LOCKED primary result codes.
+    # Python 3.10 does not expose SQLite result codes on exceptions.
+    return sys.version_info < (3, 11) and str(exc).partition(":")[0].strip().lower() in (
+        "database is locked", "database table is locked", "database schema is locked",
+    )
 
 
 def percentiles(values):
@@ -179,7 +191,13 @@ class ScalpExecutionService(LivePriceService):
         if (not force and self._last_metrics_saved is not None and
                 clock - self._last_metrics_saved < EXECUTION.metrics_interval_seconds):
             return
-        await asyncio.to_thread(self._save_metrics, self.metrics())
+        try:
+            await asyncio.to_thread(self._save_metrics, self.metrics())
+        except sqlite3.OperationalError as exc:
+            if not _database_busy(exc):
+                raise
+            log.warning("Execution metrics persistence busy; retrying on the next cycle")
+            return
         self._last_metrics_saved = clock
 
     async def run(self, stop):
@@ -204,7 +222,15 @@ class ScalpExecutionService(LivePriceService):
             stream = asyncio.create_task(self._stream(stop, session))
             try:
                 while not stop.is_set():
-                    self.watched = await asyncio.to_thread(self.prices.watchlist, self.exchange, self.config.max_symbols, self.focus_symbols)
+                    try:
+                        self.watched = await asyncio.to_thread(
+                            self.prices.watchlist, self.exchange, self.config.max_symbols,
+                            self.focus_symbols, for_execution=True,
+                        )
+                    except sqlite3.OperationalError as exc:
+                        if not _database_busy(exc):
+                            raise
+                        log.warning("Execution watchlist busy; retaining subscriptions until the next cycle")
                     if consumer.done():
                         await consumer
                     if stream.done():
