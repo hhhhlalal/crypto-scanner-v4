@@ -811,7 +811,8 @@
         "Glob",
         "Bash",
         "Edit",
-        "Write"
+        "Write",
+        "Agent"
       ],
       "path": "skills/crypto-company/SKILL.md",
       "scripts": [],

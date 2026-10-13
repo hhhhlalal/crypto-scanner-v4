@@ -2,7 +2,7 @@
 name: crypto-company
 description: Coordinate the crypto-scanner project's five native Codex roles for scoped implementation, independent review and verified project learning. Use when the user explicitly invokes $crypto-company or asks the native company team to audit or update this repository.
 when_to_use: Explicit native company-team audit, implementation or review request in crypto-scanner.
-allowed-tools: Read, Grep, Glob, Bash, Edit, Write
+allowed-tools: Read, Grep, Glob, Bash, Edit, Write, Agent
 version: 1.0.0
 ---
 

@@ -129,7 +129,7 @@
     "skills/code-review-graph/SKILL.md": "9e59161bbd8b251f4bc2076299192f8e0d7d89c9e54a12e3c33057e7e8dcf63d",
     "skills/context-compression/SKILL.md": "1165b2a4192249ce6597fbbeb61853f6e699f5de5f37addb75fa87326d5197b9",
     "skills/coordinator-mode/SKILL.md": "a3c074d5e87655cf34703f19fa7a8eefaeb4498e8017df4c73554d717d3ffc14",
-    "skills/crypto-company/SKILL.md": "b577e7ea8fbc8aeb5fdf7408a91f7d632128f12ab33d31d6d93bbfc3c70da2e4",
+    "skills/crypto-company/SKILL.md": "18da1dd5b8a30d68aac028186ae86e4efbd7361eb2c92860f1103e078d52e561",
     "skills/crypto-company/agents/openai.yaml": "613cb9cfd6d18b09b8e3a0c62195ebe56b96f79085a65db4fc8bff000ace8e05",
     "skills/database-design/SKILL.md": "f1561bf94e3605673d4d5985012c8df94c5658b6f3852824847aa546c9c2c050",
     "skills/database-design/database-selection.md": "c68b0f3383da54379946951783f8c5586add6a8ca76c707b2b9885352d57efee",
@@ -344,6 +344,6 @@
     "workflows/verify.md": "2dc26bcbe24c7e71571953da75629521ea3d7a0a444a7101e3601b39864971fc"
   },
   "kitVersion": "2026.8.31",
-  "manifestSha256": "5b82c19585f2ba4ba0b9c0ea22ad4943c20094d10ac0f9c79ed0ddb04ee1a929",
+  "manifestSha256": "f566b82f83458fa9a27495cd00a2459ab2dc3c104fc331d17d94097ff9f52a99",
   "schemaVersion": "1.0.0"
 }
