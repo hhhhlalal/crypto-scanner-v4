@@ -32,6 +32,7 @@ build/
 .DS_Store
 .venv-clean/
 .pytest_cache/
+.setup/
 
 # Dumps, diffs, và file tạm
 *.diff

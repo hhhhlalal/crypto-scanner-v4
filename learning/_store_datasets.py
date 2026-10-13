@@ -23,25 +23,44 @@ def attach_realized_funding(
     """Gắn tổng funding LONG thực tế trong (entry, exit]."""
     if not records:
         return
-    keys = {
-        (str(r.get("exchange")), _canonical_contract_symbol(str(r.get("symbol"))))
-        for r in records
-    }
-    histories: Dict[tuple, List[tuple]] = {key: [] for key in keys}
+    bounds: dict[tuple, tuple] = {}
+    for record in records:
+        record["realized_funding_rate_sum_long"] = None
+        start, end = record.get(start_field), record.get(end_field)
+        if start is None or end is None:
+            continue
+        start = int(start)
+        interval_hours = _finite(record.get("funding_interval_hours"), 8.0) or 8.0
+        coverage_end = start + max(2.0, interval_hours * 1.5) * 3_600_000
+        key = (str(record.get("exchange")), _canonical_contract_symbol(str(record.get("symbol"))))
+        lower, upper = bounds.get(key, (start, coverage_end))
+        bounds[key] = (min(lower, start), max(upper, int(end), coverage_end))
+    if not bounds:
+        return
+
+    histories: Dict[tuple, List[tuple]] = {key: [] for key in bounds}
+    aliases: dict[tuple, list[str]] = {key: [] for key in bounds}
     with store._connect() as conn:
-        rows = conn.execute(
-            """SELECT exchange, symbol, funding_time_ms, funding_rate
-               FROM funding_rates ORDER BY exchange, symbol, funding_time_ms"""
-        ).fetchall()
-    for row in rows:
-        key = (
-            str(row["exchange"]),
-            _canonical_contract_symbol(str(row["symbol"])),
-        )
-        if key in histories:
-            histories[key].append(
+        for row in conn.execute("SELECT DISTINCT exchange, symbol FROM funding_rates").fetchall():
+            key = (str(row["exchange"]), _canonical_contract_symbol(str(row["symbol"])))
+            if key in aliases:
+                aliases[key].append(str(row["symbol"]))
+        for key, (lower, upper) in bounds.items():
+            if not aliases[key]:
+                continue
+            rows = []
+            for alias in aliases[key]:
+                rows.extend(conn.execute(
+                    """SELECT funding_time_ms, funding_rate FROM funding_rates
+                       WHERE exchange=? AND symbol=?
+                         AND funding_time_ms>? AND funding_time_ms<=?
+                       ORDER BY funding_time_ms""",
+                    (key[0], alias, lower, upper),
+                ).fetchall())
+            histories[key] = sorted((
                 (int(row["funding_time_ms"]), float(row["funding_rate"]))
-            )
+                for row in rows
+            ), key=lambda item: item[0])
     indexed_histories: Dict[tuple, tuple] = {}
     for key, history in histories.items():
         timestamps = [item[0] for item in history]

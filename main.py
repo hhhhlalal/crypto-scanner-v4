@@ -324,30 +324,41 @@ async def run_forever(
             except asyncio.TimeoutError:
                 pass
     finally:
+        active_error = sys.exc_info()[1]
         stop_event.set()  # đảm bảo news_monitor_task cũng nhận tín hiệu dừng
-        if derivative_task is not None:
-            derivative_task.cancel()
-            await asyncio.gather(derivative_task, return_exceptions=True)
-        if health_task is not None:
-            health_task.cancel()
-            await asyncio.gather(health_task, return_exceptions=True)
-        if price_task:
-            await price_task
-        if execution_task:
-            await execution_task
-        if chart_task:
-            await chart_task
-        if governance_task:
-            await governance_task
-        if news_monitor_task:
-            await news_monitor_task
-        if intrabar_task:
-            await intrabar_task
-        if learning_task:
-            await learning_task
-        await news_monitor.close()
-        await scanner.close()
-        log.info("Đã tắt scanner an toàn")
+        for task in (derivative_task, health_task):
+            if task is not None:
+                task.cancel()
+        tasks = [task for task in (
+            derivative_task, health_task, price_task, execution_task, chart_task,
+            governance_task, news_monitor_task, intrabar_task, learning_task,
+        ) if task is not None]
+        cleanup_error = None
+        try:
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        except BaseException as exc:
+            cleanup_error = exc
+        else:
+            for result in results:
+                if isinstance(result, Exception):
+                    if cleanup_error is None:
+                        cleanup_error = result
+                    else:
+                        log.opt(exception=result).error("Background service shutdown failed")
+        for close in (news_monitor.close, scanner.close):
+            try:
+                await close()
+            except BaseException as exc:
+                if cleanup_error is None:
+                    cleanup_error = exc
+                else:
+                    log.opt(exception=exc).error("Resource close failed during scanner cleanup")
+        if active_error is None and cleanup_error is not None:
+            raise cleanup_error
+        if cleanup_error is not None:
+            log.opt(exception=cleanup_error).error("Scanner cleanup failed; original error retained")
+        else:
+            log.info("Đã tắt scanner an toàn")
 
 
 async def _run_scanner_health_loop(ntfy, monitor, config, stop_event):
