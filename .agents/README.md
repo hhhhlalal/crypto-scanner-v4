@@ -2,6 +2,11 @@
 
 AG Kit is a modular `.agents/` toolkit for Google Antigravity. It routes software-engineering work to specialist roles, progressively loads focused skills, preserves durable project context, and verifies changes with executable checks.
 
+For native Codex, the five company roles are registered in `.codex/agents/`.
+Invoke `$crypto-company` in a compatible Codex session; see the
+[Codex setup and role guide](../docs/CODEX_AGENTS.md). The Antigravity runtime
+contract below continues to apply to its own tools and slash commands.
+
 ## Runtime contract
 
 Antigravity is the primary production runtime. The machine-readable contract is `.agents/antigravity.json` and covers six phases:
@@ -108,8 +113,8 @@ npm run test:antigravity
 - [Antigravity integration](hooks/README.md)
 - [Dependency graph](DEPENDENCY_GRAPH.md)
 - [Runtime scripts](scripts/README.md)
-- [Root migration guide](../MIGRATION.md)
-- [Production checklist](../PRODUCTION_CHECKLIST.md)
-- [Security policy](../SECURITY.md)
-- [Change history](../CHANGELOG.md)
+- [Native Codex setup](../docs/CODEX_AGENTS.md)
+- [Linux deployment](../docs/LINUX_DEPLOYMENT.md)
+- [Windows setup](../docs/WINDOWS_SETUP.md)
+- [Toolkit change history](CHANGELOG.md)
 - [Quick routing reference](rules/quick-reference.md)

@@ -804,6 +804,20 @@
       "scripts": [],
       "version": "1.0.0"
     },
+    "crypto-company": {
+      "allowedTools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash",
+        "Edit",
+        "Write",
+        "Agent"
+      ],
+      "path": "skills/crypto-company/SKILL.md",
+      "scripts": [],
+      "version": "1.0.0"
+    },
     "database-design": {
       "allowedTools": [
         "Read",
