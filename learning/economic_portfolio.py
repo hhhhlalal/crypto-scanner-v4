@@ -26,6 +26,7 @@ from config import (
 from config.execution import EXECUTION
 from learning._live_matching import update_with_live_prices
 from learning._portfolio_reporting import snapshot
+from learning._tracker_helpers import _canonical_symbol
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_quotes import executable_quote
 from learning.paper_trade_tracker import PaperTradeTracker
@@ -37,9 +38,24 @@ VERSION = 'economic-portfolio-v1'
 DAY_MS = 86_400_000
 CONFIGS = {'portfolio': PAPER_PORTFOLIO, 'learning': LEARNING,
            'execution': EXECUTION, 'tracker': PAPER_TRACKER, 'policy': TRADE_LIFECYCLE}
+COST_SEMANTICS = {'funding': 'runtime_context_estimate', 'spread': 'executable_bid_ask_only',
+                  'slippage': 'configured_model', 'partial_margin_release': 'terminal_settlement',
+                  'stress': 'extra_slippage_per_side_with_quote_latency_and_depth'}
+FINANCIAL_HASH_FIELDS = ('engine_hash', 'config_hash', 'cost_hash')
 SETUP_METADATA = ('observed_at_ms', 'source', 'max_leverage', 'execution_rules',
                   'spread_bps', 'bid_depth_notional', 'ask_depth_notional',
                   'funding_rate', 'funding_interval_hours')
+
+
+def verify_portfolio_report(report):
+    """Verify a saved content hash; this is not an origin authentication signature."""
+    unsigned = {key: value for key, value in report.items() if key != 'report_hash'}
+    if report.get('version') != VERSION or report.get('report_hash') != _hash(unsigned):
+        raise ValueError('Portfolio report integrity check failed')
+    for branch in report['branches'].values():
+        if branch.get('ledger_hash') != _hash(branch['ledger']):
+            raise ValueError('Funded ledger integrity check failed')
+    return True
 
 
 def _encoded(value):
@@ -48,6 +64,55 @@ def _encoded(value):
 
 def _hash(value):
     return hashlib.sha256(_encoded(value).encode('utf-8')).hexdigest()
+
+
+def effective_financial_configs(configs=None, *, live_prices=None):
+    """Use the report projection for deployment binding; ignore only ledger location."""
+    if configs is None:
+        configs = {'portfolio': PAPER_PORTFOLIO, 'learning': LEARNING,
+                   'execution': EXECUTION, 'tracker': PAPER_TRACKER, 'policy': TRADE_LIFECYCLE}
+    effective = {key: copy.deepcopy(value) if isinstance(value, dict) else asdict(value)
+                 for key, value in configs.items()}
+    effective['learning']['database_path'] = 'isolated-ledger'
+    value = LIVE_PRICES if live_prices is None else live_prices
+    effective['live_prices'] = copy.deepcopy(value) if isinstance(value, dict) else asdict(value)
+    return effective
+
+
+def portfolio_cost_fingerprint(configs, semantics):
+    learning = configs.get('learning', {})
+    return _hash({'learning': {key: learning.get(key) for key in
+        ('fee_bps_per_side', 'slippage_bps_per_side', 'funding_bps_per_8h')},
+        'execution': configs.get('execution'), 'semantics': semantics})
+
+
+def current_financial_binding():
+    """Hash the full runtime engine and common financial configuration off-path."""
+    effective = effective_financial_configs()
+    return {'engine_hash': engine_fingerprint(), 'config_hash': _hash(effective),
+            'cost_hash': portfolio_cost_fingerprint(effective, COST_SEMANTICS)}
+
+
+def _input_hashes(events, contract, baseline, candidate, manifest):
+    dataset_hash = hashlib.sha256(''.join(_encoded(event) + '\n' for event in events).encode()).hexdigest()
+    contract_hash = _hash(contract)
+    engine_hash = engine_fingerprint()
+    event_hash = _hash(events)
+    if manifest is not None:
+        unsigned = {key: value for key, value in manifest.items() if key != 'cohort_hash'}
+        if (manifest.get('format') != 'portfolio-cohort-v1'
+                or manifest.get('cohort_hash') != _hash(unsigned)
+                or manifest.get('contract') != contract
+                or manifest.get('contract_hash') != contract_hash
+                or manifest.get('dataset_hash') != dataset_hash
+                or manifest.get('events') != len(events)
+                or manifest.get('engine_hash') != engine_hash):
+            raise ValueError('Locked cohort integrity or engine check failed')
+    return {'contract_hash': contract_hash, 'dataset_hash': dataset_hash,
+            'cohort_hash': manifest['cohort_hash'] if manifest else event_hash,
+            'event_hash': event_hash, 'engine_hash': engine_hash,
+            'comparison_hash': _hash({'contract': contract, 'baseline': baseline, 'candidate': candidate}),
+            'sealed_cohort': manifest is not None}
 
 
 def _integer(value, name):
@@ -74,10 +139,11 @@ def _configurations(contract):
 
 def _validate(events, contract, branches):
     cutoff = _integer(contract['as_of_ms'], 'as_of_ms')
-    if contract.get('source') not in ('observed_feed', 'synthetic_fixture'):
-        raise ValueError('source must distinguish observed_feed from synthetic_fixture')
+    if contract.get('source') not in ('observed_feed', 'synthetic_fixture', 'prospective_capture'):
+        raise ValueError('Explicit observed, prospective, or synthetic provenance is required')
     previous = -1
     missing = Counter()
+    settlements = {}
     for event in events:
         received = _integer(event['received_ms'], 'received_ms')
         if received < previous:
@@ -86,8 +152,18 @@ def _validate(events, contract, branches):
             raise ValueError('Event arrived after the locked as_of_ms')
         previous = received
         kind = event['kind']
-        if kind not in ('setup', 'quote', 'bar', 'funding'):
+        if kind not in ('setup', 'opportunity', 'quote', 'bar', 'funding', 'funding_coverage', 'gap'):
             raise ValueError('Unsupported economic replay event kind')
+        if kind in ('gap', 'funding_coverage'):
+            start = _integer(event['start_ms'], kind + '.start_ms')
+            end = _integer(event['end_ms'], kind + '.end_ms')
+            if end < start or end > received:
+                raise ValueError('Coverage or gap bounds must be causal and ordered')
+            if kind == 'gap':
+                missing['feed.explicit_gap'] += 1
+            elif not event.get('source'):
+                missing['funding_coverage.source'] += 1
+            continue
         source_time = event.get('funding_time_ms') if kind == 'funding' else event.get('event_ms')
         if source_time is None:
             missing[kind + '.event_ms'] += 1
@@ -95,11 +171,36 @@ def _validate(events, contract, branches):
             _integer(source_time, kind + '.event_ms')
             if source_time > cutoff or (kind != 'quote' and source_time > received):
                 raise ValueError('Captured context contains future information')
-        if kind == 'setup':
+        if kind == 'opportunity' and event.get('status') != 'accepted':
+            if str(event.get('status', '')).startswith('missing'):
+                missing['opportunity.' + event['status']] += 1
+            continue
+        if kind in ('setup', 'opportunity'):
             metadata = event.get('metadata', {})
+            if not isinstance(metadata, dict):
+                raise ValueError('Setup metadata must be an object')
+            if metadata.get('execution_rules') is not None and not isinstance(metadata['execution_rules'], dict):
+                raise ValueError('Captured execution rules must be an object')
+            if not event.get('plan'):
+                missing['setup.plan'] += 1
             for key in SETUP_METADATA:
                 if metadata.get(key) is None:
                     missing['setup.' + key] += 1
+            for label in ('method', 'regime'):
+                if not event.get(label):
+                    missing['setup.' + label] += 1
+            if metadata.get('execution_rules') == {}:
+                missing['setup.execution_rules'] += 1
+            for key in ('max_leverage', 'spread_bps', 'bid_depth_notional', 'ask_depth_notional',
+                        'funding_rate', 'funding_interval_hours'):
+                value = metadata.get(key)
+                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                          or not math.isfinite(value)):
+                    raise ValueError('Captured setup metadata must be finite: ' + key)
+            if metadata.get('max_leverage') is not None and metadata['max_leverage'] < 1:
+                raise ValueError('Captured leverage must be at least 1')
+            if metadata.get('funding_interval_hours') is not None and metadata['funding_interval_hours'] <= 0:
+                raise ValueError('Captured funding interval must be positive')
             if metadata.get('observed_at_ms') is not None:
                 observed = _integer(metadata['observed_at_ms'], 'metadata.observed_at_ms')
                 if observed > min(received, int(event.get('event_ms', received))):
@@ -107,6 +208,16 @@ def _validate(events, contract, branches):
             for bar in event.get('history', []):
                 if int(bar['event_time_ms']) + 300_000 > int(event.get('event_ms', received)):
                     raise ValueError('Setup history contains an unclosed future candle')
+        if kind == 'funding':
+            rate = event.get('funding_rate')
+            if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate):
+                raise ValueError('Funding settlement needs a finite observed rate')
+            venue = event.get('exchange', 'binance')
+            key = ('binance' if venue == 'binanceusdm' else venue,
+                   event['symbol'].upper().split(':', 1)[0], source_time)
+            if key in settlements and settlements[key] != rate:
+                raise ValueError('Conflicting captured funding settlement')
+            settlements[key] = rate
         if kind == 'quote':
             for key in ('event_ms', 'update_id', 'bid_qty', 'ask_qty', 'source', 'exchange'):
                 if event.get(key) is None:
@@ -118,6 +229,11 @@ def _validate(events, contract, branches):
         unknown = set(branch) - {'allowed_method', 'allowed_regime', 'geometry_key'}
         if unknown:
             raise ValueError('Branch policy cannot change common execution or capital: ' + str(sorted(unknown)))
+        for key in ('allowed_method', 'allowed_regime'):
+            allowed = branch.get(key)
+            if allowed is not None and not (isinstance(allowed, str) or
+                    isinstance(allowed, list) and all(isinstance(item, str) for item in allowed)):
+                raise ValueError('Branch admission filters must contain captured string labels')
     return dict(sorted(missing.items()))
 
 
@@ -126,13 +242,22 @@ def _admit(event, policy):
         allowed = policy.get('allowed_' + label)
         if allowed is not None:
             allowed = [allowed] if isinstance(allowed, str) else allowed
-            if event.get(label) not in allowed:
+            captured = event.get(label)
+            if label == 'regime' and isinstance(captured, dict):
+                captured = captured.get('regime')
+            if captured not in allowed:
                 return 'filtered_' + label
     return None
 
 
 def _setup(event, policy, depth_multiplier):
+    if not event.get('plan'):
+        return None
     result = copy.deepcopy(event)
+    if isinstance(result.get('regime'), dict):
+        result['regime'] = result['regime'].get('regime')
+    if event['kind'] == 'opportunity':
+        result['confirmed'] = event.get('status') == 'accepted'
     geometry = policy.get('geometry_key')
     if geometry is not None:
         if geometry not in event.get('plan_variants', {}):
@@ -164,7 +289,8 @@ def _feed_context(store, event):
 def _ledger(tracker, labels, fill_received, close_received):
     with tracker.store._connect() as conn:
         positions = [dict(row) for row in conn.execute('''SELECT p.*, t.status AS tracker_status,
-            t.signal_time_ms, t.fill_time_ms, t.partial_time_ms, t.exit_time_ms
+            t.signal_time_ms, t.fill_time_ms, t.partial_time_ms, t.exit_time_ms,
+            t.exchange, t.partial_tp_fraction, t.partial_exit_price
             FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id)
             ORDER BY p.paper_trade_id''')]
         virtual = [dict(row) for row in conn.execute('''SELECT paper_trade_id, symbol, side,
@@ -181,15 +307,82 @@ def _ledger(tracker, labels, fill_received, close_received):
     return positions, virtual
 
 
+def _exit_turnover(row):
+    fraction = row['partial_tp_fraction'] if row['partial_time_ms'] is not None else 0
+    partial = row['partial_exit_price'] or row['exit_price']
+    return row['quantity'] * (fraction * partial + (1 - fraction) * row['exit_price'])
+
+
+def _funding_diagnostics(events, ledger, cost_model):
+    """Audit captured settlements without changing runtime money or capital reuse.
+
+    A range receipt is required to distinguish no payment from missing history.
+    Partial exposure is reduced after the partial source timestamp; a settlement
+    exactly at that timestamp is charged before the partial fill.
+    """
+    def key(exchange, symbol):
+        return ('binance' if exchange == 'binanceusdm' else exchange, symbol.upper().split(':', 1)[0])
+
+    rates, ranges = {}, {}
+    for event in events:
+        if event['kind'] not in ('funding', 'funding_coverage'):
+            continue
+        contract_key = key(event.get('exchange', 'binance'), event['symbol'])
+        if event['kind'] == 'funding_coverage':
+            if event.get('source'):
+                ranges.setdefault(contract_key, []).append((event['start_ms'], event['end_ms']))
+        else:
+            settlement = (contract_key, event['funding_time_ms'])
+            if settlement in rates and rates[settlement] != event['funding_rate']:
+                raise ValueError('Conflicting captured funding settlement')
+            rates[settlement] = event['funding_rate']
+    result = []
+    for row in ledger:
+        if row['allocation_status'] != 'CLOSED':
+            continue
+        contract_key = key(row['exchange'], row['symbol'])
+        start, end = row['fill_time_ms'], row['exit_time_ms']
+        covered_until = start
+        for left, right in sorted(ranges.get(contract_key, [])):
+            if left <= covered_until:
+                covered_until = max(covered_until, right)
+        covered = covered_until >= end
+        settlements = [(stamp, rate) for (venue, stamp), rate in rates.items()
+                       if venue == contract_key and start < stamp <= end]
+        weighted_sum = sum(rate * (1 - row['partial_tp_fraction']
+                           if row['partial_time_ms'] is not None and stamp > row['partial_time_ms'] else 1)
+                           for stamp, rate in settlements)
+        funding_pct = cost_model.funding_cost_pct(0, side=row['side'],
+            realized_funding_rate_sum_long=weighted_sum) if covered else None
+        result.append({'paper_trade_id': row['paper_trade_id'], 'entry_time_ms': start,
+                       'exit_time_ms': end, 'settlement_count': len(settlements),
+                       'coverage': 'complete_range_receipt' if covered else 'missing_range_receipt',
+                       'realized_funding_rate_sum_long': weighted_sum if covered else None,
+                       'historical_funding_cost_usdt': row['notional_usdt'] * funding_pct / 100
+                       if funding_pct is not None else None,
+                       'authoritative_for_ledger': False})
+    return {'positions': result, 'complete_positions': sum(r['historical_funding_cost_usdt'] is not None for r in result),
+            'missing_positions': sum(r['historical_funding_cost_usdt'] is None for r in result),
+            'historical_funding_cost_usdt': sum(r['historical_funding_cost_usdt'] for r in result)
+            if result and all(r['historical_funding_cost_usdt'] is not None for r in result) else None,
+            'ledger_model': 'runtime_context_estimate', 'authoritative_for_ledger': False}
+
+
 def _daily_blocks(events, ledgers):
     if not events:
         return []
-    counts = Counter(event['received_ms'] // DAY_MS * DAY_MS for event in events if event['kind'] == 'setup')
+    opportunities = {}
+    for index, event in enumerate(events):
+        if event['kind'] in ('setup', 'opportunity'):
+            opportunities.setdefault(event.get('opportunity_id', index), event['received_ms'] // DAY_MS * DAY_MS)
+    counts = Counter(opportunities.values())
+    last_close = max((row['close_received_ms'] for ledger in ledgers.values() for row in ledger
+                      if row['allocation_status'] == 'CLOSED'), default=events[-1]['received_ms'])
     blocks = {day: {'block_start_ms': day, 'opportunity_count': counts[day],
                     'baseline_pnl_usdt': 0.0, 'candidate_pnl_usdt': 0.0,
                     'baseline_settlements': 0, 'candidate_settlements': 0}
               for day in range(events[0]['received_ms'] // DAY_MS * DAY_MS,
-                               events[-1]['received_ms'] // DAY_MS * DAY_MS + 1, DAY_MS)}
+                               max(last_close, events[-1]['received_ms']) // DAY_MS * DAY_MS + 1, DAY_MS)}
     for name, ledger in ledgers.items():
         for row in ledger:
             if row['allocation_status'] == 'CLOSED':
@@ -218,7 +411,7 @@ def _metrics(ledger, virtual, curve, events, initial):
     return {'initial_capital_usdt': initial, 'net_pnl_usdt': sum(pnl),
             'return_pct': sum(pnl) / initial * 100, 'equity_usdt': equity,
             'equity_return_pct': (equity / initial - 1) * 100 if equity is not None else None,
-            'max_drawdown_pct': drawdown if all(p['equity_usdt'] is not None for p in curve) else None,
+            'max_drawdown_pct': drawdown if curve and all(p['equity_usdt'] is not None for p in curve) else None,
             'cvar_95_pct': max(0, -sum(tail) / len(tail)) if len(daily) >= 20 else None,
             'profit_factor': positive / negative if negative else None,
             'expectancy_usdt': sum(pnl) / len(pnl) if pnl else None,
@@ -229,8 +422,7 @@ def _metrics(ledger, virtual, curve, events, initial):
             'allocation_rate': len(funded) / len(filled) if filled else None,
             'observation_days': (events[-1]['received_ms'] - events[0]['received_ms']) / DAY_MS if events else 0,
             'net_cost_usdt': sum(row['cost_usdt'] for row in closed),
-            'turnover_usdt': sum(row['notional_usdt'] for row in funded) + sum(
-                row['quantity'] * row['exit_price'] for row in closed),
+            'turnover_usdt': sum(row['notional_usdt'] for row in funded) + sum(_exit_turnover(row) for row in closed),
             'margin_peak_usdt': max((p['reserved_margin_usdt'] for p in curve), default=0),
             'risk_peak_usdt': max((p['total_open_risk_usdt'] for p in curve), default=0),
             'signal_to_fill_ms': _percentiles([row['fill_received_ms'] - row['signal_time_ms'] for row in funded])}
@@ -251,9 +443,14 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
     for event in events:
         clock = event['received_ms'] + latency_ms
         kind = event['kind']
-        if kind == 'setup':
-            reason = _admit(event, branch)
-            setup = _setup(event, branch, depth_multiplier)
+        if kind in ('setup', 'opportunity'):
+            if kind == 'opportunity' and event.get('status') != 'accepted':
+                rejections['captured_' + str(event.get('status', 'missing_status'))] += 1
+                setup = None
+                reason = 'captured_non_entry_opportunity'
+            else:
+                reason = _admit(event, branch)
+                setup = _setup(event, branch, depth_multiplier)
             if reason or setup is None:
                 rejections[reason or 'missing_captured_geometry'] += 1
             else:
@@ -261,10 +458,10 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                 for key in ('invalid', 'duplicate', 'blocked_active'):
                     rejections[key] += result.get(key, 0)
                 for row in result.get('new_setups', []):
-                    labels[row['paper_trade_id']] = {'method': event.get('method'), 'regime': event.get('regime')}
+                    labels[row['paper_trade_id']] = {'method': event.get('method'), 'regime': setup.get('regime')}
         elif kind in ('bar', 'funding'):
             _feed_context(store, event)
-        else:
+        elif kind == 'quote':
             quote = dict(event)
             for key in ('bid_qty', 'ask_qty'):
                 if quote.get(key) is not None:
@@ -273,14 +470,16 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
             acceptance = replace(configs['execution'], quote_max_age_ms=max(
                 configs['execution'].quote_max_age_ms, configs['execution'].exit_quote_max_age_ms))
             quote = executable_quote(quote, clock, acceptance)
-            key = (event.get('exchange', 'binance'), event['symbol'])
+            venue = event.get('exchange', 'binance')
+            symbol = _canonical_symbol(event['symbol'])
+            key = ('binance' if venue == 'binanceusdm' else venue, symbol)
             previous = latest.get(key)
             if quote is None or (previous and (quote['event_ms'] < previous['event_ms']
                                                or quote['update_id'] <= previous['update_id'])):
                 rejections['invalid_or_out_of_order_quote'] += 1
             else:
                 latest[key] = quote
-                result = update_with_live_prices(tracker, {event['symbol']: quote}, now_ms=clock,
+                result = update_with_live_prices(tracker, {symbol: quote}, now_ms=clock,
                                                  execution_config=configs['execution'])
                 rejections['rejected_quotes'] += result['rejected_quotes']
                 for blocked in result['entry_blocks']:
@@ -304,37 +503,47 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
         if row['allocation_status'] not in ('OPEN', 'CLOSED'):
             rejections[row['allocation_status']] += 1
     metrics = _metrics(ledger, virtual, curve, events, configs['portfolio'].initial_balance_usdt)
+    funding = _funding_diagnostics(events, ledger, tracker.cost_model)
     blockers = []
-    if contract['source'] != 'observed_feed':
+    if contract['source'] == 'synthetic_fixture':
         blockers.append('synthetic_source')
     if missing:
         blockers.append('missing_capture_metadata')
     if metrics['open_positions']:
         blockers.append('unsettled_funded_positions')
+    pending = sum(row['exit_time_ms'] is None for row in virtual)
+    if pending:
+        blockers.append('unmatured_virtual_outcomes')
     if any(point['missing_marks'] for point in curve):
         blockers.append('missing_portfolio_marks')
     if rejections['missing_captured_geometry']:
         blockers.append('missing_captured_geometry')
     if metrics['funded_fills']:
         blockers.append('runtime_funding_is_context_estimate')
+    if funding['missing_positions']:
+        blockers.append('missing_historical_funding_coverage')
     return {'metrics': metrics, 'ledger': ledger, 'ledger_hash': _hash(ledger),
             'equity_curve': curve, 'virtual_outcomes': virtual,
+            'funding_diagnostics': funding,
             'rejections': dict(sorted((k, v) for k, v in rejections.items() if v)),
             'coverage': {'blocking_reasons': blockers, 'eligible_for_economic_evidence': not blockers,
-                         'events': len(events), 'setup_events': sum(e['kind'] == 'setup' for e in events),
+                         'events': len(events), 'setup_events': sum(e['kind'] in ('setup', 'opportunity') for e in events),
                          'quote_events': sum(e['kind'] == 'quote' for e in events),
                          'missing_metadata': missing, 'source': contract['source'],
-                         'open_positions': metrics['open_positions']},
+                         'open_positions': metrics['open_positions'], 'unmatured_virtual_outcomes': pending,
+                         'funding_missing_positions': funding['missing_positions']},
             'semantics': {'funding': 'runtime_context_estimate', 'partial_margin_release': 'terminal_settlement',
-                          'spread': 'executable_bid_ask_only', 'cost_stress': 'extra_slippage_bps_per_side'}}
+                          'spread': 'executable_bid_ask_only', 'slippage': 'configured_model',
+                          'cost_stress': 'extra_slippage_bps_per_side'}}
 
 
-def replay_portfolios(events, *, output_directory, baseline, candidate, contract):
+def replay_portfolios(events, *, output_directory, baseline, candidate, contract, manifest=None):
     """Replay one locked feed into two new funded ledgers per registered scenario."""
     events, contract = copy.deepcopy(list(events)), copy.deepcopy(contract)
     baseline, candidate = copy.deepcopy(baseline), copy.deepcopy(candidate)
     configs = _configurations(contract)
     missing = _validate(events, contract, (baseline, candidate))
+    hashes = _input_hashes(events, contract, baseline, candidate, manifest)
     stress = contract.get('stress', {})
     latency = _integer(stress.get('latency_ms', 0), 'stress.latency_ms')
     depth = float(stress.get('depth_multiplier', 1.0))
@@ -344,14 +553,13 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
     if path.suffix.lower() in ('.db', '.sqlite', '.sqlite3'):
         raise ValueError('Output must be a new directory, never a database path')
     path.mkdir(parents=True, exist_ok=False)
-    effective = {key: asdict(value) for key, value in configs.items()}
-    effective['learning']['database_path'] = 'isolated-ledger'
-    effective['live_prices'] = asdict(LIVE_PRICES)
-    report = {'version': VERSION, 'contract_hash': _hash({'contract': contract, 'baseline': baseline, 'candidate': candidate}),
-              'cohort_hash': _hash(events), 'config_hash': _hash(effective), 'engine_hash': engine_fingerprint(),
+    effective = effective_financial_configs(configs)
+    report = {'version': VERSION, **hashes, 'config_hash': _hash(effective),
               'source': contract['source'], 'scope': contract.get('scope'), 'as_of_ms': contract['as_of_ms'],
               'effective_configs': effective, 'branch_policies': {'baseline': baseline, 'candidate': candidate},
               'branches': {}, 'stress': [], 'auto_promote': False, 'paper_only': True}
+    report['cost_semantics'] = dict(COST_SEMANTICS)
+    report['cost_hash'] = portfolio_cost_fingerprint(effective, report['cost_semantics'])
     for extra in (0, 6, 12):
         scenario = {}
         for name, branch in (('baseline', baseline), ('candidate', candidate)):
@@ -359,6 +567,11 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
             directory.mkdir(parents=True)
             scenario[name] = _run(events, directory, configs, branch, missing, contract, extra,
                                   latency if extra else 0, depth if extra else 1)
+            identity = {'comparison_hash': report['comparison_hash'], 'branch': name,
+                        'extra_roundtrip_bps': extra, 'branch_policy': branch}
+            scenario[name]['ledger_provenance'] = {'isolated': True, 'branch_id': _hash(identity),
+                'comparison_hash': report['comparison_hash'], 'branch': name,
+                'extra_roundtrip_bps': extra, 'branch_policy_hash': _hash(branch)}
         if extra == 0:
             report['branches'] = scenario
         else:
@@ -368,11 +581,22 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
     blockers = sorted({reason for branch in report['branches'].values() for reason in branch['coverage']['blocking_reasons']})
     if not events:
         blockers.append('empty_cohort')
+    if contract['source'] != 'synthetic_fixture' and manifest is None:
+        blockers.append('unsealed_cohort')
+    if contract['source'] != 'synthetic_fixture':
+        locked = contract.get('configs', {})
+        if any(not set(asdict(default)).issubset(locked.get(key, {})) for key, default in CONFIGS.items()):
+            blockers.append('incomplete_locked_configuration')
+    if engine_fingerprint() != report['engine_hash']:
+        blockers.append('engine_changed_during_replay')
     if 'latency_ms' not in stress or 'depth_multiplier' not in stress:
         blockers.append('latency_or_depth_stress_not_registered')
+    elif contract['source'] != 'synthetic_fixture' and (latency == 0 or depth == 1):
+        blockers.append('latency_or_depth_stress_not_adverse')
     report['coverage'] = {'blocking_reasons': blockers, 'eligible_for_economic_evidence': not blockers,
-                          'events': len(events), 'setup_events': sum(e['kind'] == 'setup' for e in events),
+                          'events': len(events), 'setup_events': sum(e['kind'] in ('setup', 'opportunity') for e in events),
                           'quote_events': sum(e['kind'] == 'quote' for e in events), 'missing_metadata': missing,
                           'source': contract['source']}
+    report['report_hash'] = _hash(report)
     (path / 'report.json').write_text(_encoded(report), encoding='utf-8')
     return report

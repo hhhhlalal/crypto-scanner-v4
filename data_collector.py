@@ -112,18 +112,18 @@ class DataCollector:
     _first_present = staticmethod(_first_present)
     parse_display_candle = staticmethod(parse_display_candle)
 
-    def __init__(self):
+    def __init__(self, *, public_only: bool = False):
         exchange_class = getattr(ccxt_async, EXCHANGE.exchange_id)
-        self.exchange = exchange_class(
-            {
-                "apiKey": EXCHANGE.api_key or None,
-                "secret": EXCHANGE.api_secret or None,
+        exchange_options = {
                 "enableRateLimit": True,  # cơ chế throttle built-in của ccxt
                 "timeout": EXCHANGE.request_timeout_ms,
                 # defaultType='future' để lấy được funding rate / open interest
                 "options": {"defaultType": "future"},
             }
-        )
+        if not public_only:
+            exchange_options.update(apiKey=EXCHANGE.api_key or None,
+                                    secret=EXCHANGE.api_secret or None)
+        self.exchange = exchange_class(exchange_options)
         if EXCHANGE.testnet and hasattr(self.exchange, "set_sandbox_mode"):
             self.exchange.set_sandbox_mode(True)
 

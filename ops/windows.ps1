@@ -4,6 +4,8 @@ param(
     [ValidateRange(1, 65535)]
     [int]$Port = 8766,
     [string]$Database,
+    [ValidatePattern('^[A-Za-z0-9/:,._-]*$')]
+    [string]$Symbols,
     [switch]$NoNotifications
 )
 
@@ -70,10 +72,12 @@ function Start-System {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $stdoutLog = Join-Path $RuntimeDir ("stdout-$stamp.log")
     $stderrLog = Join-Path $RuntimeDir ("stderr-$stamp.log")
+    $launchArguments = @('-X', 'utf8', '-u', '-m', 'ops.local_system', '--port', "$Port",
+        '--control-file', ('"' + $ControlFile + '"'),
+        '--stdout-log', ('"' + $stdoutLog + '"'), '--stderr-log', ('"' + $stderrLog + '"'))
+    if ($Symbols) { $launchArguments += @('--symbols', $Symbols) }
     $child = Start-Process -FilePath $Python -WorkingDirectory $Root -WindowStyle Hidden `
-        -ArgumentList @('-X', 'utf8', '-u', '-m', 'ops.local_system', '--port', "$Port", `
-            '--control-file', ('"' + $ControlFile + '"'), `
-            '--stdout-log', ('"' + $stdoutLog + '"'), '--stderr-log', ('"' + $stderrLog + '"')) -PassThru
+        -ArgumentList $launchArguments -PassThru
     $child.Refresh()
     if ($child.HasExited) { throw "Child exited before startup. Inspect $stderrLog" }
     $state = [PSCustomObject]@{
@@ -83,6 +87,7 @@ function Start-System {
         stdout_log = $stdoutLog
         stderr_log = $stderrLog
         no_notifications = ($env:NTFY_ENABLED -eq 'false')
+        symbols = $Symbols
     }
     $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $StateFile -Encoding UTF8
     $deadline = [DateTime]::UtcNow.AddSeconds(45)

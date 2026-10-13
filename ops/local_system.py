@@ -36,7 +36,8 @@ async def run(args: argparse.Namespace) -> None:
         await runner.setup()
         await web.TCPSite(runner, host=args.host, port=args.port).start()
         print(f"Crypto Scanner {APP_VERSION}: http://{args.host}:{args.port}/ml", flush=True)
-        scanner_task = asyncio.create_task(run_forever(), name="local-scanner")
+        symbols = [value.strip() for value in getattr(args, 'symbols', '').split(',') if value.strip()] or None
+        scanner_task = asyncio.create_task(run_forever(**({'symbols': symbols} if symbols else {})), name="local-scanner")
         stop_task = asyncio.create_task(wait_for_stop(args.control_file))
         completed, _ = await asyncio.wait(
             (scanner_task, stop_task), return_when=asyncio.FIRST_COMPLETED,
@@ -76,6 +77,7 @@ def main() -> int:
     parser.add_argument("--control-file", type=Path, required=True)
     parser.add_argument("--stdout-log", type=Path)
     parser.add_argument("--stderr-log", type=Path)
+    parser.add_argument("--symbols", default='', help='Optional comma-separated scan scope for validation')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")

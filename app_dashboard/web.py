@@ -84,6 +84,13 @@ def register_dashboard_routes(
         payload = await asyncio.to_thread(request.app[DASHBOARD_SERVICE_KEY].research_summary)
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
+    async def portfolio_research_api(request: web.Request) -> web.Response:
+        from app_dashboard.research_portfolio import read_portfolio_summary
+        filters = {key: request.query.get(key, '')[:128] for key in ('method', 'regime', 'version', 'stage')}
+        payload = await asyncio.to_thread(read_portfolio_summary, filters=filters,
+                                          limit=_bounded_int(request, 'limit', 100))
+        return web.json_response(payload)
+
     async def research_manifest(_request: web.Request) -> web.FileResponse:
         return web.FileResponse(STATIC_DIR / "research.webmanifest",
             headers={"Content-Type": "application/manifest+json", "Cache-Control": "no-cache"})
@@ -152,6 +159,7 @@ def register_dashboard_routes(
     app.router.add_get("/research", research_index)
     app.router.add_get("/research/", research_index)
     app.router.add_get("/api/v1/research", research_api)
+    app.router.add_get("/api/v1/portfolio-research", portfolio_research_api)
     app.router.add_get("/research.webmanifest", research_manifest)
     app.router.add_get("/research-sw.js", research_worker)
 

@@ -41,7 +41,12 @@ def test_submodules_reexport_same_classes_and_legacy_pickle_address():
                 assert cls.__module__ == 'config'
                 assert pickle.loads(pickle.dumps(cls)) is cls
     instances = [v for v in vars(config).values() if dataclasses.is_dataclass(v) and not isinstance(v, type)]
-    assert len(instances) == 39
+    legacy = [value for value in instances if type(value).__module__ == 'config']
+    assert len(legacy) == 39
+    router = importlib.import_module('config.router')
+    assert config.ROUTER is router.ROUTER
+    assert config.RouterConfig is router.RouterConfig
+    assert len(instances) == len(legacy) + 1
     for value in instances:
         restored = pickle.loads(pickle.dumps(value))
         assert type(restored) is type(value)

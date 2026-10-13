@@ -1,6 +1,6 @@
 /* Static shell only. Never intercept or persist API, quotes, reports or balances. */
 'use strict';
-const CACHE = 'scanner-research-shell-v31';
+const CACHE = 'scanner-research-shell-v32';
 const SHELL = ['/research', '/assets/research.css', '/assets/research.js', '/assets/research-icon.svg'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
