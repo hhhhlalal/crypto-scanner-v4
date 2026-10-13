@@ -23,7 +23,9 @@
 
 ## Sử dụng trong workspace
 
-Mở lại repository trong Antigravity để công cụ làm mới danh sách `.agents/skills/*/SKILL.md`. Chọn skill theo công việc và mở tài liệu tham chiếu khi cần; không nạp toàn bộ 14 bộ vào mỗi tác vụ. Việc đưa file vào GitHub không cài plugin vào tài khoản ChatGPT hoặc cài công cụ vào máy tính.
+Mở lại repository trong Antigravity hoặc bắt đầu phiên Codex mới để công cụ làm mới danh sách `.agents/skills/*/SKILL.md`. Chọn skill theo công việc và mở tài liệu tham chiếu khi cần; không nạp toàn bộ 14 bộ vào mỗi tác vụ. Việc đưa file vào GitHub không cài plugin vào tài khoản ChatGPT hoặc cài công cụ vào máy tính.
+
+Codex có thêm skill điều phối `$crypto-company` và 5 custom agent native. Xem [cách kích hoạt và gọi nhóm](CODEX_AGENTS.md). Skill này chỉ kích hoạt khi gọi rõ ràng; các skill nghiên cứu trong bảng vẫn được chọn theo từng công việc.
 
 Ví dụ yêu cầu AI trong workspace:
 

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Crypto Company"
+  short_description: "Coordinate five native Codex roles for this repo"
+  default_prompt: "Use $crypto-company to coordinate native Codex agents on the current repo task, verify the result, and report completed and pending work."
+policy:
+  allow_implicit_invocation: false

@@ -9,6 +9,26 @@ permissions:
   contents: read
 
 jobs:
+  codex-agents:
+    name: Native Codex agents and toolkit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install toolkit validation dependency
+        run: python -m pip install "PyYAML>=6.0,<7.0"
+      - name: Validate native Codex configuration
+        run: python .agents/scripts/check_codex_agents.py
+      - name: Test configuration and toolkit validators
+        run: python -m unittest discover -s .agents/scripts/tests -v
+      - name: Verify managed toolkit registry
+        run: |
+          python .agents/scripts/generate_manifest.py --check
+          python .agents/scripts/dependency_graph.py --check
+          python .agents/scripts/validate_kit.py
+
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}

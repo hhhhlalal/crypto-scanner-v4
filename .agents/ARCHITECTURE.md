@@ -9,7 +9,7 @@
 AG Kit is a modular Antigravity workspace system consisting of:
 
 - **25 Specialist Agents** — role-based AI personas and orchestration roles;
-- **61 Skills** — domain knowledge modules with progressive conditional loading;
+- **62 Skills** — domain knowledge modules with progressive conditional loading;
 - **14 Workflows** — slash-command procedures;
 - **7 Rules** — workspace routing, coding, design, safety, and quick-reference constraints;
 - **Antigravity runtime layer** — contract, native hook, MCP helper, plugin builder, Doctor, schemas, and tests.
@@ -34,7 +34,7 @@ python .agents/scripts/dependency_graph.py --check
 python .agents/scripts/validate_kit.py
 ```
 
-Any managed change without registry regeneration fails validation and CI. Google Antigravity is the primary production runtime; other Markdown-compatible tools are best-effort consumers.
+Any managed change without registry regeneration fails validation and CI. Google Antigravity is the primary toolkit runtime. The five company roles also have project-native Codex profiles in `.codex/agents/`, coordinated by the `crypto-company` skill; see [the Codex guide](../docs/CODEX_AGENTS.md).
 
 ---
 
@@ -52,7 +52,7 @@ Any managed change without registry regeneration fails validation and CI. Google
 ├── manifest.lock.json        # Generated integrity lock
 ├── DEPENDENCY_GRAPH.md       # Generated workflow → agent → skill graph
 ├── agent/                    # 25 specialist role definitions
-├── skills/                   # 61 progressive skills
+├── skills/                   # 62 progressive skills
 ├── workflows/                # 14 slash-command procedures
 ├── rules/                    # 7 workspace constraints
 ├── memory/                   # Persistent project context
@@ -122,9 +122,9 @@ Specialist AI personas for different domains.
 
 ---
 
-## 🧩 Skills (61)
+## 🧩 Skills (62)
 
-The inventory includes 47 existing top-level skills and 14 project imports from six pinned upstream repositories. See the [crypto-scanner skill guide](../docs/AGENT_SKILLS.md) and [source lock](skills/upstream.lock.json) for their scope, prerequisites and local adaptations.
+The inventory includes 47 existing top-level skills, 14 project imports from six pinned upstream repositories, and the native Codex `crypto-company` coordination skill. See the [crypto-scanner skill guide](../docs/AGENT_SKILLS.md), [Codex role guide](../docs/CODEX_AGENTS.md) and [source lock](skills/upstream.lock.json) for their scope, prerequisites and local adaptations.
 
 Modular knowledge domains that agents can load on-demand based on task context. Each skill has a `when_to_use` frontmatter field for conditional/intelligent loading.
 
@@ -218,6 +218,7 @@ Modular knowledge domains that agents can load on-demand based on task context. 
 | Skill                     | Description                                                 |
 | ------------------------- | ----------------------------------------------------------- |
 | `coordinator-mode`        | Multi-agent orchestration with parallel workers & synthesis  |
+| `crypto-company`          | Five project-native Codex roles with phased ownership and verification |
 | `memory-system`           | Persistent cross-session memory with MEMORY.md index        |
 | `context-compression`     | Auto-compress context in long sessions                      |
 | `verify-changes`          | Prove code works by running it, not just inspecting         |
@@ -369,7 +370,7 @@ For command details and prerequisites, see [scripts/README.md](scripts/README.md
 | Metric              | Value                             |
 | ------------------- | --------------------------------- |
 | **Total Agents**    | 25 |
-| **Total Skills**    | 61 |
+| **Total Skills**    | 62 |
 | **Total Workflows** | 14 |
 | **Toolkit Utilities** | 7 user-facing + 2 internal modules |
 | **Antigravity Utilities** | 4 runtime utilities              |

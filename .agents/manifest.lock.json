@@ -1,9 +1,9 @@
 {
   "$schema": "schemas/manifest-lock.schema.json",
   "components": {
-    "ARCHITECTURE.md": "2f3ec7b483ed592df0d521f3390aa4ae8da158fdb90e94ba304cc4d94abafe37",
+    "ARCHITECTURE.md": "73c602ed55caddf1fc6d2f2a553f1e5255caf46a43eee4a4c8e537aa3a710c8a",
     "CHANGELOG.md": "c29cb325d278be44ad662d91c86c180cf01c05d008f77cf4b3f0bd42de8c46f8",
-    "README.md": "56f40b0cbf3942e3f6cee596c033ae20eed079614ce789b4583a80df60d73d34",
+    "README.md": "dacade134c5e3c073b6c8dabeb02912bd5cb9d82ac16b52a08fd7f8b75560d90",
     "VERSION": "94bc11e2a5617c66e6d2f849e14be6579c44c90d0f985d80ce4dc96dff46fa94",
     "agent/architect.md": "d204819e74ae79c9599e98151cbec198996735e64baccedcc9152bfa430a55a7",
     "agent/backend-specialist.md": "65087ad56011ce55231f2754c3bdbb1c32ee14fa24ae9f389c0a7a67c178f1fd",
@@ -63,12 +63,14 @@
     "schemas/memory.schema.json": "8592059e9efac4dda61a425c6dc8872aeb6d6ad24f389c16fe8cd010382bb53b",
     "scripts/README.md": "fe86574d67fb46cbb914944160575aed11bd4ef28c00e82e6689cd77f4c33c5b",
     "scripts/auto_preview.py": "1208d1f3d89472b397e580993578b75e33f64274e67904233539bcb9d6e48308",
+    "scripts/check_codex_agents.py": "78c2ae7447eb4873baae78f6642d827e497b06abdb7519210d09fa165304324e",
     "scripts/checklist.py": "4f4583b494c6cccdb9f0e01bae333032e381fab9607b2b574dcbf84080864ec3",
     "scripts/component_registry.py": "fcc09d1ac49b457352d5ddc74153972fb3209bef03c3f6b4716ada82e16d5153",
     "scripts/dependency_graph.py": "2a92705a7830bbe6465c05def2fb8e1729c9ce167f02e05bc03985f76bfbfd9d",
     "scripts/generate_manifest.py": "3b4e271cbe82abfecd72419331c9bcc4e165f3f825bcea579e2c4a6ea76b6f50",
     "scripts/model_router.py": "13081ca1b30046d393f971f6ab251f0a7fec49bc741f9c2591f6e89bce9aa52c",
     "scripts/session_manager.py": "dcacd94cc1117f81440c158fb6073cce69ab1e7bc7ecd54684bdef7c1b405d64",
+    "scripts/tests/test_codex_agents.py": "8a007ae5e7e70e7c5f4eda6e7ee3fb854722538e9adda8fdb4040fc8e68256a2",
     "scripts/tests/test_toolkit.py": "9e3937b2873d2954b9820d36b085c0d18a7da9afb85b7995da7ec410bb526805",
     "scripts/validate_kit.py": "c23e2c925172c71f416eab70b0b656900a8ec4b4ad29a6d6e7b13bfd10678f72",
     "scripts/validation_runner.py": "382463ab326c1978e76b45b45943ff99c60b04392e23aa46570e46359bff8664",
@@ -127,6 +129,8 @@
     "skills/code-review-graph/SKILL.md": "9e59161bbd8b251f4bc2076299192f8e0d7d89c9e54a12e3c33057e7e8dcf63d",
     "skills/context-compression/SKILL.md": "1165b2a4192249ce6597fbbeb61853f6e699f5de5f37addb75fa87326d5197b9",
     "skills/coordinator-mode/SKILL.md": "a3c074d5e87655cf34703f19fa7a8eefaeb4498e8017df4c73554d717d3ffc14",
+    "skills/crypto-company/SKILL.md": "b577e7ea8fbc8aeb5fdf7408a91f7d632128f12ab33d31d6d93bbfc3c70da2e4",
+    "skills/crypto-company/agents/openai.yaml": "613cb9cfd6d18b09b8e3a0c62195ebe56b96f79085a65db4fc8bff000ace8e05",
     "skills/database-design/SKILL.md": "f1561bf94e3605673d4d5985012c8df94c5658b6f3852824847aa546c9c2c050",
     "skills/database-design/database-selection.md": "c68b0f3383da54379946951783f8c5586add6a8ca76c707b2b9885352d57efee",
     "skills/database-design/indexing.md": "eec8ce01e7c1c8ec2aed7a96d260a52b12d90c2996288e32814a8d9cf29cc22a",
@@ -340,6 +344,6 @@
     "workflows/verify.md": "2dc26bcbe24c7e71571953da75629521ea3d7a0a444a7101e3601b39864971fc"
   },
   "kitVersion": "2026.8.31",
-  "manifestSha256": "343f4eb8a615a49e9575c1f95331342e719e476250db2fbde5fff700e459e15e",
+  "manifestSha256": "5b82c19585f2ba4ba0b9c0ea22ad4943c20094d10ac0f9c79ed0ddb04ee1a929",
   "schemaVersion": "1.0.0"
 }
