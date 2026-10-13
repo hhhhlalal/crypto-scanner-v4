@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -25,13 +26,18 @@ def engine_fingerprint() -> str:
     names = ("learning/risk_engine.py", "learning/_portfolio_sizing.py",
              "learning/_portfolio_execution.py", "learning/_portfolio_risk_gates.py",
              "learning/_portfolio_equity.py", "learning/_live_matching.py",
+             "learning/_portfolio_reporting.py", "learning/_tracker_helpers.py",
+             "learning/backtest.py", "learning/execution_quotes.py",
              "learning/_setup_registration.py", "learning/execution_simulator.py",
              "learning/scalp_replay.py", "learning/economic_portfolio.py",
              "learning/economic_evidence.py", "learning/market_router.py",
-             "learning/market_producers.py", "config/router.py", "scalp_engine.py")
+             "learning/experiment_matrix.py", "learning/research_cohort.py",
+             "learning/market_producers.py", "config/router.py", "config/execution.py",
+             "config/base.py", "scalp_engine.py")
     contents = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
                 for name in names if (root / name).is_file()}
-    return digest(contents)
+    from config import SCALP
+    return digest({"files": contents, "scalp": asdict(SCALP)})
 
 
 def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict:
@@ -45,7 +51,7 @@ def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict
         def rows(sql: str) -> list[dict]:
             return [dict(row) for row in conn.execute(sql)]
         cohorts = rows("""SELECT strategy_type,strategy_version,policy_version,execution_model,
-            exchange,timeframe,tracking_horizon_bars,COUNT(*) AS setups,
+            exchange,symbol,side,timeframe,tracking_horizon_bars,COUNT(*) AS setups,
             SUM(fill_time_ms IS NOT NULL) AS virtual_fills,
             SUM(exit_time_ms IS NOT NULL AND net_r IS NOT NULL) AS mature_outcomes,
             SUM(exit_time_ms IS NULL) AS pending_outcomes,
@@ -57,7 +63,7 @@ def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict
             SUM(funding_interval_hours IS NULL) AS missing_funding_context,
             MIN(created_at_ms) AS first_ms,MAX(updated_at_ms) AS last_ms
             FROM paper_trades GROUP BY strategy_type,strategy_version,policy_version,
-            execution_model,exchange,timeframe,tracking_horizon_bars""") if "paper_trades" in tables else []
+            execution_model,exchange,symbol,side,timeframe,tracking_horizon_bars""") if "paper_trades" in tables else []
         duplicates = rows("""SELECT exchange,symbol,side,signal_time_ms,strategy_version,
             policy_version,COUNT(*) AS copies FROM paper_trades
             GROUP BY exchange,symbol,side,signal_time_ms,strategy_version,policy_version
@@ -115,7 +121,7 @@ def freeze_cohort(events: list[dict], contract: dict, directory: str | Path) -> 
     if isinstance(as_of, bool) or not isinstance(as_of, int) or as_of <= 0:
         raise ValueError("A positive integer data cutoff is required")
     received = [event.get("received_ms") for event in events]
-    if any(isinstance(stamp, bool) or not isinstance(stamp, int) or stamp > as_of for stamp in received):
+    if any(isinstance(stamp, bool) or not isinstance(stamp, int) or not 0 <= stamp <= as_of for stamp in received):
         raise ValueError("Every arrival must be an integer at or before the data cutoff")
     if received != sorted(received):
         raise ValueError("Arrival order must not be sorted or rewritten")

@@ -74,6 +74,7 @@ from .governance import (
     PolicyGovernanceConfig,
     ForwardTrialConfig,
 )
+from .router import ROUTER, RouterConfig
 
 # Preserve the public class identity used by existing pickled configs.
 # Classes remain implemented in submodules; only their import address is stable.

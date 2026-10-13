@@ -1,0 +1,24 @@
+[Unit]
+Description=Crypto Scanner ML Training Dashboard & Web Console
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/crypto-scanner-v4
+Environment="PATH=/home/ubuntu/crypto-scanner-v4/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="OMP_NUM_THREADS=2"
+ExecStart=/home/ubuntu/crypto-scanner-v4/.venv/bin/python training_app.py --host 127.0.0.1 --port 8766 --no-browser
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=crypto-training-dashboard
+
+# Resource boundaries
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

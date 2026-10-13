@@ -3,6 +3,11 @@
 Hướng dẫn này áp dụng cho `4.0.0-alpha.32-p8-sizing-correctness`, đối chiếu các
 ghi chú P3–P8 và changelog trong `docs/`. Các lệnh dưới đây chạy từ thư mục repo.
 
+CLI cohort/replay, registry P9–P11 và router shadow được mô tả ở
+[P9_P11_RESEARCH.md](P9_P11_RESEARCH.md). Checkpoint mới vẫn chưa có funding
+settlement/forward trưởng thành hoặc pilot; không bật live trading. Các số đo
+runtime dưới đây là lịch sử setup, không xác nhận bot đang chạy sau cập nhật.
+
 ## Bật, kiểm tra và dừng
 
 ```powershell

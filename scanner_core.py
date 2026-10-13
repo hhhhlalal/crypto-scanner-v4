@@ -17,6 +17,7 @@ Bộ ĐIỀU PHỐI TRUNG TÂM (orchestrator) của toàn hệ thống. Một "c
 Mỗi bước đều fail-isolated: một symbol lỗi không làm crash toàn bộ chu kỳ.
 """
 import asyncio
+import copy
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -137,6 +138,13 @@ class ScannerCore:
                 log.warning(f"Không khởi tạo được AIBrain: {e}")
 
     async def close(self) -> None:
+        router_task = getattr(self, '_router_observation_task', None)
+        if router_task is not None:
+            router_task.cancel()
+            await asyncio.gather(router_task, return_exceptions=True)
+        router_writer = getattr(self, '_router_capture_task', None)
+        if router_writer is not None:
+            await asyncio.gather(router_writer, return_exceptions=True)
         flow_task = getattr(self, '_scalp_flow_task', None)
         if flow_task is not None:
             flow_task.cancel()
@@ -148,6 +156,54 @@ class ScannerCore:
         await self.sentiment.close()
         await self.market_data.close()
         self._executor.shutdown(wait=False)
+
+    def _schedule_router_shadow(self, ta_by_symbol, universe, *, record_learning=True):
+        from config.router import ROUTER
+        if not ROUTER.enabled or ROUTER.mode != 'shadow' or not record_learning or self.learning is None:
+            return
+        previous = getattr(self, '_router_observation_task', None)
+        writer = getattr(self, '_router_capture_task', None)
+        if any(task is not None and not task.done() for task in (previous, writer)):
+            return
+        from learning.market_producers import select_observation_symbols
+        symbols = select_observation_symbols(ta_by_symbol, universe, limit=ROUTER.max_symbols)
+        bundles = {symbol: copy.deepcopy(universe[symbol]) for symbol in symbols}
+        features = {symbol: copy.deepcopy(ta_by_symbol[symbol]) for symbol in symbols}
+
+        async def observe():
+            try:
+                from learning.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
+                cutoff = await self.collector.get_server_time_ms()
+                fine, flows = await asyncio.gather(
+                    asyncio.gather(*(self.collector.fetch_fine_timeframes(symbol, ['5m'], as_of_ms=cutoff)
+                                     for symbol in symbols)),
+                    self.collector.fetch_taker_volume_flows(symbols))
+                received = int(time.time()*1000)
+                signal_ms = await self.collector.get_server_time_ms()
+                observations = []
+                for symbol, history in zip(symbols, fine):
+                    bundles[symbol].ohlcv.update(history)
+                    flow = flows.get(symbol)
+                    payload = None if flow is None else {
+                        'source': 'exchange_taker', 'window_end_ms': flow.window_end_ms,
+                        'observed_at_ms': received, 'imbalance': flow.taker_imbalance_ratio}
+                    observations.extend(observe_market(symbol, bundles[symbol], features[symbol], signal_ms,
+                        flow=payload, exchange=EXCHANGE.exchange_id, config=ROUTER))
+                def capture():
+                    recorder = getattr(self, '_router_shadow_recorder', None)
+                    if recorder is None:
+                        recorder = self._router_shadow_recorder = ShadowRecorder(self.learning.store, config=ROUTER)
+                    decision = route(observations, prepare_evidence_cells([]), config=ROUTER)
+                    return recorder.capture(observations, decision, source='prospective_capture')
+                # Recording is separate from the execution worker's executor.
+                writer = self._router_capture_task = asyncio.create_task(asyncio.to_thread(capture))
+                self._router_shadow_status = await asyncio.shield(writer)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._router_shadow_status = {'status': 'capture_failed', 'reason': type(exc).__name__}
+                log.warning('Market router shadow capture failed: %s', type(exc).__name__)
+        self._router_observation_task = asyncio.create_task(observe())
 
     def paper_board(self) -> Dict[str, object]:
         """Đọc nhanh bảng paper hiện tại, kể cả trước chu kỳ quét đầu tiên."""
@@ -576,6 +632,7 @@ class ScannerCore:
                 result.learning_summary = {"scalp_registration": registration}
                 result.paper_events = registration.get("new_setups", [])
                 result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)
+            self._schedule_router_shadow(ta, universe, record_learning=record_learning)
             result.duration_seconds = time.perf_counter() - cycle_start
             return result
 
@@ -802,6 +859,8 @@ class ScannerCore:
         shadow = getattr(self, '_shadow_review', None)
         if shadow is not None:
             result.learning_summary['ai_shadow'] = shadow.status()
+        self._schedule_router_shadow(ta_by_symbol, universe, record_learning=record_learning)
+        result.learning_summary['market_router_shadow'] = getattr(self, '_router_shadow_status', {'status': 'not_started'})
         result.duration_seconds = time.perf_counter() - cycle_start
         log.info(
             f"Hoàn tất chu kỳ quét: {result.symbols_scanned} coin đã chấm điểm, "

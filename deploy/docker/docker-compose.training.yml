@@ -1,0 +1,52 @@
+version: "3.8"
+
+services:
+  # ----------------------------------------------------------------------------
+  # Service 1: Training Web Console & ML Dashboard (24/7 background service)
+  # ----------------------------------------------------------------------------
+  training-dashboard:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.training
+    container_name: crypto-training-dashboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8766:8766"
+    volumes:
+      - ../../data:/workspace/data
+      - ../../models:/workspace/models
+      - ../../logs:/workspace/logs
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LEARNING_DB_PATH=data/learning.db
+      - LEARNING_ACTIVE_MODEL_PATH=models/lgbm_trend_predictor.txt
+      - LEARNING_CANDIDATE_DIR=models/candidates
+      - TRAINING_APP_HOST=0.0.0.0
+      - TRAINING_APP_PORT=8766
+      - OMP_NUM_THREADS=2
+    command: ["python", "training_app.py", "--host", "0.0.0.0", "--port", "8766", "--no-browser"]
+
+  # ----------------------------------------------------------------------------
+  # Service 2: Interactive / Ad-hoc Training Runner (CLI)
+  # Run commands via:
+  #   docker compose -f deploy/docker/docker-compose.training.yml run --rm training-runner python learning_cli.py overview
+  #   docker compose -f deploy/docker/docker-compose.training.yml run --rm training-runner python learning_cli.py train
+  # ----------------------------------------------------------------------------
+  training-runner:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.training
+    container_name: crypto-training-runner
+    volumes:
+      - ../../data:/workspace/data
+      - ../../models:/workspace/models
+      - ../../logs:/workspace/logs
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LEARNING_DB_PATH=data/learning.db
+      - LEARNING_ACTIVE_MODEL_PATH=models/lgbm_trend_predictor.txt
+      - LEARNING_CANDIDATE_DIR=models/candidates
+      - OMP_NUM_THREADS=4
+      - OPENBLAS_NUM_THREADS=4
+    entrypoint: []
+    command: ["/bin/bash"]

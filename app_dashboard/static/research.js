@@ -15,13 +15,31 @@
   const label = v => labels[v] || v || 'Chưa có dữ liệu';
   const date = v => typeof v === 'number' && Number.isFinite(v) ? new Date(v).toLocaleString('vi-VN') : '—';
   const fresh = (stamp, now=Date.now(), limit=25000) => typeof stamp === 'number' && Number.isFinite(stamp) && now-stamp >= 0 && now-stamp <= limit;
-  if (typeof module !== 'undefined' && module.exports) module.exports = {number, fresh, label};
+  const matchesRow = (item, filters) => Object.entries(filters).every(([key,value]) => {
+    if (!value) return true;
+    const actual=item[key] ?? item.scope?.[key];
+    return Array.isArray(actual) ? actual.includes(value) : actual === value ||
+      (key === 'regime' && typeof actual === 'string' && actual.startsWith(value+'__'));
+  });
+  if (typeof module !== 'undefined' && module.exports) module.exports = {number, fresh, label, matchesRow};
   if (typeof document === 'undefined') return;
   const el = id => document.getElementById(id);
   const text = (id, value) => { el(id).textContent = value; };
   const badge = (id, value, kind='') => {text(id,value); el(id).className = `badge ${kind}`;};
   const row = values => {const tr=document.createElement('tr'); for(const value of values){const td=document.createElement('td');td.textContent=value;tr.append(td);}return tr;};
   let snapshot=null, connected=false, controller=null, timer=null, sequence=0, disposed=false;
+  function renderEconomic(data) {
+    const filters=Object.fromEntries(['method','regime','stage'].map(key=>[key,el(`economic-${key}`).value || '']));
+    const rows=(data?.matrix?.rows || []).filter(item=>matchesRow(item,filters));
+    badge('economic-status',data?.status === 'stored_reports' ? `${number(rows.length,0)} báo cáo đã lưu` : label(data?.status));
+    el('economic-matrix').replaceChildren(...(rows.length ? rows.map(item => row([
+      `${item.candidate_id || '—'} / ${item.stage || '—'}`,number(item.delta_net_pnl_usdt,4),
+      number(item.ci?.delta_lower_usdt ?? item.confidence_interval?.delta_lower_usdt,4),
+      `${number(item.max_drawdown_pct)}% / ${number(item.cvar_95_pct)}%`,
+      item.economic_evidence_passed === true ? 'Đạt gate kinh tế · cần forward' :
+        (item.blocking_reasons || []).join(', ') || label(item.status)])) : [row(['Chưa có báo cáo trong phạm vi này.','—','—','—','Chưa đủ bằng chứng'])]));
+    text('economic-evidence',`${number(rows.length,0)} báo cáo trong bộ lọc. Gate xác suất và gate kinh tế được kiểm tra riêng; report hash/cohort hash có trong API xuất báo cáo.`);
+  }
   function freshness() {
     const now=Date.now(), current=connected && navigator.onLine && snapshot && fresh(snapshot.generated_at_ms, now);
     badge('connection', current ? 'Đã kết nối · snapshot mới' : (navigator.onLine ? 'Chưa có snapshot mới' : 'Offline · chỉ có giao diện'), current ? 'good' : 'warn');
@@ -61,6 +79,7 @@
       `${number(r.fill?.candidate?.ece,3)} / ${number(r.fill?.control?.ece,3)}`,
       `${number(r.profit?.candidate?.brier,3)} / ${number(r.profit?.control?.brier,3)}`,r.passed === true ? 'Đạt' : 'Chưa đạt / thiếu mẫu'])) : [row(['Chưa có đánh giá prospective được lưu.','—','—','—','—'])]));
     text('archive',data.archive?.status === 'recorded' ? `Bản sao lưu retention ghi nhận: ${date(data.archive.recorded_at_ms)}. Chưa kiểm tra lại tệp tại thời điểm này.` : 'Chưa ghi nhận bản sao lưu retention.');
+    renderEconomic(data.portfolio_research);
     freshness();
   }
   function cancel() {sequence++; clearTimeout(timer); controller?.abort();}
@@ -83,6 +102,7 @@
     }
   }
   document.addEventListener('visibilitychange',()=>{cancel();if(!document.hidden) poll();});
+  for (const key of ['method','regime','stage']) el(`economic-${key}`).addEventListener('change',()=>renderEconomic(snapshot?.portfolio_research));
   window.addEventListener('offline',()=>{connected=false;cancel();freshness();});
   window.addEventListener('online',()=>{clearTimeout(timer);poll();});
   const clock=setInterval(freshness,1000);

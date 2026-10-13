@@ -1,0 +1,44 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.cursor
+.agents
+.codex
+
+# Local credentials must never enter build layers.
+.env
+.env.*
+!.env.example
+
+# Python caches
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Virtual environments
+.venv
+venv
+.venv-clean
+
+# Heavy operational data & databases (use volumes instead)
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.parquet
+*.csv
+.setup/
+
+# Logs
+logs/
+*.log
+
+# Models & artifacts (mounted via volumes)
+models/*.txt
+models/*.json
+models/candidates/

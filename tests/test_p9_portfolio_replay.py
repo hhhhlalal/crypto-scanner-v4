@@ -5,9 +5,28 @@ import sqlite3
 
 import pytest
 
-from learning.economic_portfolio import replay_portfolios
+from learning.economic_portfolio import replay_portfolios, verify_portfolio_report
+from learning.research_cohort import freeze_cohort, load_cohort
 
 STAMP = 1_900_000_000_000
+
+
+def test_financial_projection_uses_report_cost_hash_and_normalizes_only_database_path():
+    from dataclasses import replace
+    from learning.economic_evidence import canonical_hash, cost_fingerprint
+    from learning.economic_portfolio import (
+        COST_SEMANTICS, CONFIGS, current_financial_binding, effective_financial_configs,
+    )
+    effective = effective_financial_configs()
+    before = copy.deepcopy(effective)
+    modified = {**CONFIGS, 'learning': replace(CONFIGS['learning'], database_path='isolated-fixture.db')}
+    assert effective_financial_configs(modified) == effective
+    assert set(effective) == {'portfolio', 'learning', 'execution', 'tracker', 'policy', 'live_prices'}
+    assert effective['learning']['database_path'] == 'isolated-ledger'
+    binding = current_financial_binding()
+    assert binding['config_hash'] == canonical_hash(effective)
+    assert binding['cost_hash'] == cost_fingerprint({'effective_configs': effective, 'cost_semantics': COST_SEMANTICS})
+    assert effective == before
 
 
 def setup(symbol='BTC/USDT', offset=0, method='baseline'):
@@ -56,7 +75,9 @@ def test_independent_funded_ledgers_deterministic_cost_stress_and_metadata(tmp_p
     assert events == untouched
     assert report == again
     base = report['branches']['baseline']
-    assert base == report['branches']['candidate']
+    assert base['metrics'] == report['branches']['candidate']['metrics']
+    assert base['ledger'] == report['branches']['candidate']['ledger']
+    assert base['ledger_provenance']['branch_id'] != report['branches']['candidate']['ledger_provenance']['branch_id']
     assert base['metrics']['funded_fills'] == base['metrics']['closed_positions'] == 1
     assert base['metrics']['net_pnl_usdt'] == pytest.approx(base['ledger'][0]['net_pnl_usdt'])
     assert base['metrics']['profit_factor'] is None
@@ -141,3 +162,139 @@ def test_existing_output_is_never_opened_or_changed(tmp_path):
     with pytest.raises(FileExistsError):
         replay(tmp_path, [setup(), quote(100, 1)], name='existing')
     assert sentinel.read_bytes() == b'production-history-sentinel'
+
+
+def test_locked_manifest_and_report_hash_reject_mutations(tmp_path):
+    events = [setup(), quote(100, 1), quote(102, 2)]
+    locked = contract(events)
+    freeze_cohort(events, locked, tmp_path / 'cohort')
+    manifest, stored = load_cohort(tmp_path / 'cohort')
+    report = replay_portfolios(stored, output_directory=tmp_path / 'sealed',
+                              baseline={}, candidate={}, contract=locked, manifest=manifest)
+    assert report['contract_hash'] == manifest['contract_hash']
+    assert report['cohort_hash'] == manifest['cohort_hash']
+    assert report['dataset_hash'] == manifest['dataset_hash']
+    assert report['sealed_cohort'] is True
+    assert verify_portfolio_report(report)
+    changed = copy.deepcopy(report)
+    changed['branches']['baseline']['metrics']['net_pnl_usdt'] += 1
+    with pytest.raises(ValueError, match='integrity'):
+        verify_portfolio_report(changed)
+    stored[-1]['bid'] = 999
+    with pytest.raises(ValueError, match='cohort'):
+        replay_portfolios(stored, output_directory=tmp_path / 'tampered',
+                          baseline={}, candidate={}, contract=locked, manifest=manifest)
+    assert not (tmp_path / 'tampered').exists()
+
+
+def test_prospective_capture_is_accepted_but_unsealed_data_cannot_be_evidence(tmp_path):
+    events = [setup(), quote(100, 1), quote(102, 2)]
+    locked = contract(events)
+    locked['source'] = 'prospective_capture'
+    report = replay(tmp_path, events, locked=locked)
+    assert report['source'] == 'prospective_capture'
+    reasons = report['coverage']['blocking_reasons']
+    assert 'unsealed_cohort' in reasons
+    assert 'incomplete_locked_configuration' in reasons
+    assert 'runtime_funding_is_context_estimate' in reasons
+    assert 'synthetic_source' not in reasons
+    assert report['coverage']['eligible_for_economic_evidence'] is False
+
+
+def test_all_captured_opportunities_and_explicit_gaps_remain_visible(tmp_path):
+    rejected = {**setup(), 'kind': 'opportunity', 'opportunity_id': 'same-window',
+                'status': 'rejected', 'plan': None}
+    missing = {**rejected, 'method': 'sweep_reclaim', 'status': 'missing_history'}
+    accepted = {**setup(offset=1), 'kind': 'opportunity', 'opportunity_id': 'same-window',
+                'status': 'accepted', 'regime': {'regime': 'RANGE'}}
+    gap = {'kind': 'gap', 'received_ms': STAMP + 2, 'start_ms': STAMP,
+           'end_ms': STAMP + 1, 'reason': 'reconnect'}
+    events = [rejected, missing, accepted, gap, quote(100, 3), quote(102, 4)]
+    report = replay(tmp_path, events)
+    branch = report['branches']['baseline']
+    assert branch['metrics']['registered_setups'] == 1
+    assert branch['rejections']['captured_rejected'] == 1
+    assert branch['rejections']['captured_missing_history'] == 1
+    assert report['paired_blocks'][0]['opportunity_count'] == 1
+    assert report['coverage']['missing_metadata']['feed.explicit_gap'] == 1
+    assert report['coverage']['missing_metadata']['opportunity.missing_history'] == 1
+    assert branch['ledger'][0]['regime'] == 'RANGE'
+
+
+@pytest.mark.parametrize('side', ['LONG', 'SHORT'])
+def test_historical_funding_audit_uses_settlement_boundaries_and_partial_exposure(tmp_path, side):
+    initial = setup()
+    if side == 'LONG':
+        initial['plan'].update(take_profit=101, take_profit_2=103)
+        partial, terminal = 101.5, 103
+    else:
+        initial['plan'].update(side='SHORT', stop_loss=101, take_profit=99, take_profit_2=97)
+        partial, terminal = 98.5, 97
+
+    def funding(offset, rate):
+        return {'kind': 'funding', 'received_ms': STAMP + offset, 'funding_time_ms': STAMP + offset,
+                'exchange': 'binance', 'symbol': 'BTC/USDT', 'funding_rate': rate}
+
+    events = [initial, funding(1, 9), quote(100, 1), funding(2, .002),
+              quote(partial, 3), funding(4, .004), funding(5, .001), quote(terminal, 5),
+              {'kind': 'funding_coverage', 'received_ms': STAMP + 6, 'start_ms': STAMP + 1,
+               'end_ms': STAMP + 5, 'exchange': 'binance', 'symbol': 'BTC/USDT',
+               'source': 'exchange_funding_history'}]
+    report = replay(tmp_path, events)
+    branch = report['branches']['baseline']
+    row = branch['ledger'][0]
+    audit = branch['funding_diagnostics']['positions'][0]
+    assert audit['settlement_count'] == 3  # funding exactly at entry is excluded
+    assert audit['realized_funding_rate_sum_long'] == pytest.approx(.0045)
+    assert audit['historical_funding_cost_usdt'] == pytest.approx(
+        row['notional_usdt'] * .0045 * (1 if side == 'LONG' else -1))
+    assert audit['authoritative_for_ledger'] is False
+    assert 'runtime_funding_is_context_estimate' in branch['coverage']['blocking_reasons']
+    assert 'missing_historical_funding_coverage' not in branch['coverage']['blocking_reasons']
+    expected_exit_turnover = row['quantity'] * (.5 * partial + .5 * terminal)
+    assert branch['metrics']['turnover_usdt'] == pytest.approx(row['notional_usdt'] + expected_exit_turnover)
+    assert branch['metrics']['net_pnl_usdt'] == row['net_pnl_usdt']
+
+
+def test_funding_known_zero_and_missing_range_have_different_results(tmp_path):
+    events = [setup(), quote(100, 1), quote(102, 2)]
+    missing = replay(tmp_path, events)['branches']['baseline']['funding_diagnostics']
+    events.append({'kind': 'funding_coverage', 'received_ms': STAMP + 3, 'start_ms': STAMP + 1,
+                   'end_ms': STAMP + 2, 'exchange': 'binance', 'symbol': 'BTC/USDT',
+                   'source': 'exchange_funding_history'})
+    known = replay(tmp_path, events, name='known')['branches']['baseline']['funding_diagnostics']
+    assert missing['historical_funding_cost_usdt'] is None
+    assert missing['missing_positions'] == 1
+    assert known['historical_funding_cost_usdt'] == 0
+    assert known['missing_positions'] == 0
+
+
+def test_adverse_latency_and_depth_stress_change_real_matching_and_allocations(tmp_path):
+    events = [setup(), quote(100, 1), quote(102, 2)]
+    locked = contract(events)
+    locked['stress'] = {'latency_ms': 2100, 'depth_multiplier': .00001}
+    report = replay(tmp_path, events, locked=locked)
+    assert report['branches']['baseline']['metrics']['funded_fills'] == 1
+    for scenario in report['stress']:
+        branch = scenario['branches']['baseline']
+        assert branch['metrics']['funded_fills'] == 0
+        assert branch['rejections']['invalid_or_out_of_order_quote'] == 2
+    locked['stress']['latency_ms'] = 0
+    depth = replay(tmp_path, events, locked=locked, name='depth')
+    locked['stress']['depth_multiplier'] = 1
+    control = replay(tmp_path, events, locked=locked, name='normal-depth')
+    assert depth['stress'][0]['branches']['baseline']['ledger'][0]['quantity'] < \
+        control['stress'][0]['branches']['baseline']['ledger'][0]['quantity']
+
+
+def test_breakers_are_branch_local_and_cannot_be_bypassed_by_filtered_pnl(tmp_path):
+    events = [setup(method='skip'), quote(100, 1), quote(98, 2),
+              setup('ETH/USDT', 3, 'keep'), quote(100, 4, 'ETH/USDT'), quote(102, 5, 'ETH/USDT')]
+    locked = contract(events)
+    locked['configs']['portfolio'].update(circuit_breakers_enabled=True, max_consecutive_losses=1)
+    report = replay(tmp_path, events, candidate={'allowed_method': 'keep'}, locked=locked)
+    baseline, candidate = (report['branches'][key] for key in ('baseline', 'candidate'))
+    assert baseline['metrics']['funded_fills'] == 1
+    assert baseline['rejections']['BLOCKED_CIRCUIT_BREAKER'] == 1
+    assert candidate['metrics']['funded_fills'] == 1
+    assert candidate['metrics']['net_pnl_usdt'] > 0

@@ -26,7 +26,52 @@ Không mở live exchange trading. Holdout, paper forward và pilot chỉ đư�
 đạt khi dữ liệu prospective thật đã mature và các gate khóa trước đồng thời đạt.
 Kết quả chạy tại `.setup/p8-p11/`; code và tài liệu được giữ trong workspace để review.
 
-## Bản chốt tiến độ ngày 13/10/2026
+## Checkpoint research/shadow ngày 13/10/2026
+
+Đây là bản cập nhật tiếp nối theo checklist, chuẩn bị đưa code đã kiểm chứng lên
+GitHub. Các ô ở trên là nghiệm thu toàn bộ roadmap; vẫn để mở khi còn thiếu
+dữ liệu vận hành, bằng chứng kinh tế hoặc tích hợp thực tế. Hướng dẫn CLI và
+giới hạn hiện tại ở [P9_P11_RESEARCH.md](docs/P9_P11_RESEARCH.md).
+
+| Phần | Đã triển khai và kiểm chứng phần mềm | Chưa nghiệm thu |
+|---|---|---|
+| P8 | Audit chỉ đọc, cấu hình thực, archive/restore 52 bảng và checksum 24 file; regression sizing/risk LONG/SHORT. | Audit chưa quan sát runtime đang chạy; latency execution không có mẫu, giữ `null`. Chưa có cohort SCALP trưởng thành. |
+| P9 | Cohort khóa arrival-order/config/engine; hai ledger độc lập dùng allocator/matcher P8, thêm 6/12 bps stress, latency/depth; gate bootstrap ghép cặp và đối chiếu ledger. | Funding settlement thực chưa đi vào funded ledger; cohort thị trường thực, backtest đủ coverage và bằng chứng ngoài mẫu chưa có. |
+| P10 | Registry bất biến giữ cả blocked/failed; ngân sách thử nghiệm, khóa holdout/forward; ma trận phiên bản, interaction và covariance causal/PSD diagnostics; CLI/API/dashboard chỉ đọc kết quả đã lưu. | Chưa chạy các ablation/cohort thực, holdout và forward trưởng thành. Diagnostics không tự thay thế risk gates. |
+| P11 | Producers độc lập LONG/SHORT, causal regime/transition và TTL; router SELECT/ABSTAIN, capture bất biến; scanner nối shadow qua worker nền, chờ writer hoàn tất khi đóng. | Chưa bật pilot; chưa nối pilot vào allocator; chưa có forward đủ gate và phép đo overhead/SLO thực. |
+
+Giữ single-entry, không DCA, vốn và risk caps P8. Kiểm tra engine/config/chi
+phí của evidence được chuẩn bị ngoài đường xử lý quote. Router mặc định tắt,
+mode `shadow`; code research không tự quảng bá chiến lược hay bật live trading.
+
+Kiểm chứng độc lập tại `.setup/company-20261013/push-review/`: **101 passed**
+cho capture/router/evidence/registry/integration, **84 passed** cho replay và
+risk/single-entry, **26 passed** cho sửa shutdown/config/cleanup. JavaScript:
+**15 passed**; toolkit: **26 passed**, validators không có lỗi/cảnh báo. Các
+nhóm có thể trùng bài, không cộng thành tổng suite. Full suite cuối checkpoint
+trên Windows/Python 3.13 đạt **1049 passed, 9 skipped, 74 subtests passed**;
+9 bài bỏ qua yêu cầu Linux. XML và log tại
+`.setup/company-20261013/push/final-tests.xml` và `final-tests.log`.
+
+Audit `.setup/company-20261013/p8-audit-cli-fixed.json` xác minh backup nhưng
+`operational_evidence_complete=false`: chưa quan sát runtime và thiếu latency.
+Replay tổng hợp trước đó có **661 events, 31 daily blocks, 210 baseline fills,
+180 candidate fills**, sáu ledger; bị chặn bởi `synthetic_source`,
+`runtime_funding_is_context_estimate` và `engine_changed_during_replay`. Không
+dùng artifact engine cũ làm bằng chứng cho bản code hiện tại.
+
+Đã sử dụng các thread role native theo `$crypto-company` để lập phạm vi, thiết
+kế, sửa lỗi, kiểm chứng độc lập và cập nhật tài liệu. Các template Docker/VPS
+chỉ được review cấu hình; chưa build container, chạy Linux/systemd hay deploy.
+Phiên checkpoint này chưa chạy public capture thực, backtest trên cohort mới,
+forward trưởng thành, pilot hoặc kiểm tra PWA trên thiết bị. Ghi nhận bài học
+không đồng nghĩa huấn luyện lại model hay chứng minh lợi nhuận.
+
+## Snapshot trước checkpoint research/shadow
+
+Phần dưới ghi lại bản chốt trước đó trong ngày 13/10/2026. Các mô tả như
+“chưa có gate kinh tế” và “chưa nối producers vào scanner” chỉ áp dụng cho
+snapshot này; trạng thái hiện tại nằm ở phần checkpoint phía trên.
 
 Theo yêu cầu mới, phiên này chỉ chốt và push các thay đổi hiện có; các mục lớn
 ở trên vẫn chưa được đánh dấu hoàn tất.

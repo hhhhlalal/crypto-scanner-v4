@@ -1,9 +1,14 @@
 'use strict';
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
-const {number,fresh}=require('../app_dashboard/static/research.js');
+const {number,fresh,matchesRow}=require('../app_dashboard/static/research.js');
 test('missing numbers stay missing and clocks fail closed',()=>{
   assert.equal(number(null),'—');assert.equal(number(NaN),'—');assert.equal(number(0),'0');
   assert.equal(fresh(100,99),false);assert.equal(fresh(100,26000),false);assert.equal(fresh(null,100),false);assert.equal(fresh(100,101),true);
+});
+test('evidence filters preserve missing scopes and match locked method sets',()=>{
+  assert.equal(matchesRow({scope:{method:['sweep_reclaim','order_flow']},stage:'forward'},{method:'sweep_reclaim',stage:'forward'}),true);
+  assert.equal(matchesRow({scope:{},stage:'research'},{method:'sweep_reclaim'}),false);
+  assert.equal(matchesRow({stage:'research'},{stage:'forward'}),false);
 });
 function worker() {
   const handlers={}, deleted=[], stored=[];
@@ -17,7 +22,7 @@ test('service worker caches only shell, preserves other applications, never inte
   const {handlers,deleted,stored}=worker();
   let done;handlers.install({waitUntil:p=>done=p});await done;
   assert.equal(stored.includes('/research'),true);assert.equal(stored.some(p=>p.startsWith('/api/')),false);
-  handlers.activate({waitUntil:p=>done=p});await done;assert.deepEqual(deleted,['scanner-research-shell-v30']);
+  handlers.activate({waitUntil:p=>done=p});await done;assert.deepEqual(deleted,['scanner-research-shell-v30','scanner-research-shell-v31']);
   for(const path of ['/api/v1/research','/api/v1/live-board','/api/v1/dashboard','/ml','/assets/app.js']) {
     let intercepted=false;handlers.fetch({request:{url:'https://scanner.test'+path,method:'GET',mode:'cors'},respondWith:()=>intercepted=true});assert.equal(intercepted,false,path);
   }

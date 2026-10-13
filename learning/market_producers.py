@@ -1,4 +1,4 @@
-"""Unwired P11 observation groundwork; no routing, orders or capital effects."""
+"""Independent causal method observations; no orders or capital effects."""
 import hashlib
 import json
 import math
@@ -29,7 +29,7 @@ def digest(value):
 @lru_cache(maxsize=1)
 def engine_hash():
     root = Path(__file__).resolve().parent
-    files = ('market_producers.py', 'regime.py', 'risk_engine.py',
+    files = ('market_producers.py', 'market_router.py', '../config/router.py', 'regime.py', 'risk_engine.py',
              '_portfolio_sizing.py', '_portfolio_execution.py', '_live_matching.py',
              '../scalp_engine.py')
     from config import SCALP
@@ -42,7 +42,7 @@ def number(value):
     try:
         result = float(value)
         return result if math.isfinite(result) else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -56,7 +56,27 @@ def telemetry_quality(value, signal_ms, ttl_ms):
         return {'usable': False, 'reason': 'missing_provenance', 'age_ms': None}
     age = signal_ms - source
     reason = 'fresh' if 0 < source <= observed <= signal_ms and 0 <= age <= ttl_ms else 'future_or_stale'
+    start = number(value.get('window_start_ms'))
+    if 'window_start_ms' in value and (start is None or not 0 < start < source):
+        reason = 'invalid_window'
     return {'usable': reason == 'fresh', 'reason': reason, 'age_ms': age}
+
+
+def crowd_telemetry(observations, signal_ms, *, config=ROUTER):
+    observations = observations if isinstance(observations, dict) else {}
+    return {name: {'observation': observations.get(name),
+                   'quality': telemetry_quality(observations.get(name), signal_ms, ttl)}
+            for name, ttl in (('funding', config.funding_ttl_ms), ('open_interest', config.oi_ttl_ms))}
+
+
+def _safe_json(value):
+    if isinstance(value, dict):
+        return {str(k): _safe_json(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_safe_json(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
 
 
 def select_observation_symbols(ta_by_symbol, universe, *, limit=10):
@@ -97,7 +117,7 @@ def _regime(ta, as_of_ms, side):
     return classify_regime(features, side=side).to_dict(), features
 
 
-def observe_market(symbol, bundle, ta, as_of_ms, *, flow=None, exchange='binance', config=ROUTER):
+def observe_market(symbol, bundle, ta, as_of_ms, *, flow=None, telemetry=None, exchange='binance', config=ROUTER):
     """Return all three methods for BOTH sides, including rejected/missing inputs."""
     if type(as_of_ms) is not int or as_of_ms <= 0:
         raise ValueError('A positive integer signal cutoff is required')
@@ -134,8 +154,8 @@ def observe_market(symbol, bundle, ta, as_of_ms, *, flow=None, exchange='binance
                 statuses['order_flow'] = 'accepted' if aligned and sign * imbalance >= .15 and reclaimed and atr > 0 else 'rejected'
         context = {'max_leverage_at_signal': getattr(bundle, 'max_leverage', None),
                    'exchange_rules_json': json.dumps(getattr(bundle, 'execution_rules', {}) or {}),
-                   'funding_rate_at_signal': getattr(bundle, 'funding_rate', None),
-                   'funding_interval_hours': getattr(bundle, 'funding_interval_hours', None)}
+                   'funding_rate_at_signal': number(getattr(bundle, 'funding_rate', None)),
+                   'funding_interval_hours': number(getattr(bundle, 'funding_interval_hours', None))}
         for method in METHODS:
             plan = None
             if atr is not None and atr > 0:
@@ -150,9 +170,11 @@ def observe_market(symbol, bundle, ta, as_of_ms, *, flow=None, exchange='binance
                     'status': statuses[method], 'regime': regime, 'features': features,
                     'regime_version': effective_regime_version(), 'engine_hash': engine_hash(),
                     'config_hash': config.fingerprint(), 'history_hash': digest(bars),
+                    'routing_engine_hash': engine_hash(), 'routing_config_hash': config.fingerprint(),
                     'history_last_close_ms': bars[-1]['event_time_ms'] + BAR_MS if bars else None,
                     'flow': {'observation': flow, 'quality': flow_quality}, 'plan': plan,
+                    'crowd': crowd_telemetry(telemetry, as_of_ms, config=config),
                     'context': context, 'execution_model': 'bid-ask-single-entry-v1',
                     'tracking_horizon_bars': 48, 'source': 'public_market_observation'}
-            output.append(item)
+            output.append(_safe_json(item))
     return output

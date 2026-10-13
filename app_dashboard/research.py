@@ -59,9 +59,20 @@ def read_summary(database_path, *, learning, economic, policy, now_ms=None):
               'refresh_seconds': 10, 'status': 'ready', 'scalp': {'status': 'not_started'},
               'adaptive': {'status': 'not_started'}, 'governance': {'status': 'not_started'},
               'telemetry': {'status': 'missing'}, 'archive': {'status': 'missing'}}
+    from app_dashboard.research_portfolio import read_portfolio_summary
+    result['portfolio_research'] = read_portfolio_summary()
     path = Path(database_path).resolve()
     if not path.exists():
         return {**result, 'status': 'database_missing'}
+    class ReadOnlyStore:
+        def _connect(self):
+            return closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2))
+    from learning.market_router import summarize
+    try:
+        result['market_router'] = summarize(ReadOnlyStore())
+    except (sqlite3.Error, ValueError, OSError, TypeError, KeyError):
+        result['market_router'] = {'status': 'unavailable', 'read_only': True,
+            'blocking_reasons': ['router_projection_unavailable'], 'capital_effect': False}
     registry = ModelRegistry(economic)
     try:
         state = registry.read() or {}
