@@ -344,7 +344,29 @@ npm run test:antigravity
 python .agents/scripts/checklist.py .
 
 # Full verification with a running app
-python .agents/scripts/verify_all.py .  25 | Metric              | Value                             |
+python .agents/scripts/verify_all.py . \
+  --url http://localhost:3000 \
+  --report .agents/reports/verification.json
+```
+
+### Verification coverage
+
+- Component SemVer, registry, lock, dependency graph, memory, links, and references
+- Antigravity discovery, MCP shape/placeholders, native hook registration, orchestration inputs, plugin inputs, and version synchronization
+- Security and secret scanning with blocking exit codes
+- Offline dependency/lock-file hygiene
+- Linting, type coverage, schema validation, and tests
+- UX, accessibility, SEO, GEO, API, mobile, and i18n audits
+- Build asset/bundle sizing
+- Lighthouse and Playwright runtime checks when a URL is available
+
+For command details and prerequisites, see [scripts/README.md](scripts/README.md) and [hooks/README.md](hooks/README.md).
+
+---
+
+## 📊 Statistics
+
+| Metric              | Value                             |
 | ------------------- | --------------------------------- |
 | **Total Agents**    | 25 |
 | **Total Skills**    | 61 |

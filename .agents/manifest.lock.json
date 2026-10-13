@@ -1,7 +1,7 @@
 {
   "$schema": "schemas/manifest-lock.schema.json",
   "components": {
-    "ARCHITECTURE.md": "484e7b7865295b3ce692bfbae28d699e5ea7e3ffd2848325983a499f305bf218",
+    "ARCHITECTURE.md": "2f3ec7b483ed592df0d521f3390aa4ae8da158fdb90e94ba304cc4d94abafe37",
     "CHANGELOG.md": "c29cb325d278be44ad662d91c86c180cf01c05d008f77cf4b3f0bd42de8c46f8",
     "README.md": "56f40b0cbf3942e3f6cee596c033ae20eed079614ce789b4583a80df60d73d34",
     "VERSION": "94bc11e2a5617c66e6d2f849e14be6579c44c90d0f985d80ce4dc96dff46fa94",
