@@ -45,8 +45,8 @@ from config import (
     RSS_FEED_URLS,
 )
 from data_collector import DataCollector, SymbolMarketData
-from market_correlation import rank_by_btc_correlation
-from predictor_model import TradePlan, build_smart_trade_plan
+from macro_correlation import rank_by_btc_correlation
+from scoring import TradePlan, build_smart_trade_plan
 from sentiment_analyzer import NewsArticle, _get_match_pattern, _parse_feed_titles, _scan_catalysts
 from ta_engine import TAResult, analyze_symbol
 from utils.logger import get_logger

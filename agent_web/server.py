@@ -187,7 +187,9 @@ async def scan(request, execute):
         raise ValueError("Use /api/capital to configure an unused account before scanning")
     cycle, results = await agent.scan_waves(symbols, execute=execute)
     payload = {"status": "success", "capital": agent.capital, "symbols_scanned": cycle.symbols_scanned,
-               "execution_requested": execute, "wave_results" if execute else "results": results}
+               "execution_requested": execute, "wave_results" if execute else "results": results,
+               "rejection_funnel": getattr(cycle, "rejection_funnel", {}),
+               "crowd_hypotheses": getattr(cycle, "crowd_hypotheses", {})}
     if execute:
         payload.update(await asyncio.to_thread(account_view, agent))
         payload["learning_summary"] = cycle.learning_summary

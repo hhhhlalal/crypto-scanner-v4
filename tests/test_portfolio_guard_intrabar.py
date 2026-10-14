@@ -6,7 +6,7 @@ import pandas as pd
 
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from market_correlation import compute_correlation, exposure_correlation
+from macro_correlation import compute_correlation, exposure_correlation
 
 
 class PortfolioGuardIntrabarTests(unittest.TestCase):

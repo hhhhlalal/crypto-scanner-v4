@@ -1,6 +1,6 @@
 """Validate closed Binance aggregate intervals before using volume as a feature."""
 import math
-from _collector_models import TakerVolumeFlow
+from collector import TakerVolumeFlow
 
 _PERIODS = {"5m": 300000, "15m": 900000, "30m": 1800000,
             "1h": 3600000, "2h": 7200000, "4h": 14400000,

@@ -105,16 +105,12 @@ This document records technical defects, their verified root causes, and proven 
     - Take Profit (partial or full): `TP1` (or `PARTIAL_TP` event with `PARTIAL_OPEN` state).
     - Stop Loss: `SL` (or `SL_AFTER_PARTIAL` if partial TP was taken).
     - Break-Even: `BREAKEVEN` (or `BREAKEVEN_AFTER_PARTIAL` if partial TP was taken).
-### [LL-009] Safe Dollar-Cost Averaging (DCA) vs Blind Martingale in Autonomous Execution
-*   **Version / Context**: Crypto Scanner v4 — `scalp_engine.py`, `learning/paper_trade_tracker.py`.
-*   **Trigger**: Automated position scale-in during drawdowns.
-*   **Root Cause**: Naive retail Martingale (unbounded double-down averaging into free-falling assets) inevitably causes catastrophic liquidation when high-momentum impulse waves breach key structural supports.
-*   **Verified Solution**: Enforce institutional Prop Firm risk governance:
-    1. **Bounded Pullback Scale-In**: Only allowed within `[-0.2R, -0.6R]` while price strictly stays above the initial `active_stop`. If the initial stop is breached, DCA is strictly prohibited.
-    2. **Trend Pyramiding**: Only permitted when running in profit (`cur_r >= +0.5R`) with the stop loss automatically trailed to breakeven (`new_stop = max(stop_loss, entry)` for LONG).
-    3. **Hard Bounds**: Volume multiplier fixed at `0.5x`, `dca_max_steps = 2`, and total risk multiplier <= 2.0% equity.
-    4. **Scope Isolation**: Limit DCA execution strictly to `strategy_type == 'SCALP'`, preventing unintended scale-ins on swing/wave positions.
-*   **Verification Status**: PASSED (Verified across bounded pullback, breach rejection, trend pyramiding, and unit tests in `tests/test_auto_scalp_dca.py`).
+### [LL-009] Deprecation of DCA in Favor of Strict Single-Entry Risk Governance (P8)
+*   **Version / Context**: Crypto Scanner v4 (P8+) — `learning/risk_engine.py`, `learning/_portfolio_sizing.py`.
+*   **Decision / Mandate**: Dollar-Cost Averaging (DCA), Martingale, and multi-step scale-in have been officially deprecated and prohibited across all execution modes.
+*   **Root Cause**: Multi-step scale-ins introduce compounding tail-risk during sudden regime shifts, breach single-trade risk geometry, and distort statistical evaluation in purged cross-validation.
+*   **Verified Solution**: Enforce institutional Single-Entry Only positions with zero scale-in. Position sizing is strictly calculated once at signal trigger via `Unified RiskEngine P8` with non-negotiable risk caps, dynamic ATR stops, and zero lookahead bias.
+*   **Verification Status**: VERIFIED & LOCKED (Preserved across all tests in `tests/test_single_entry_execution.py` and `tests/test_p8_sizing_correctness.py`).
 
 ---
 

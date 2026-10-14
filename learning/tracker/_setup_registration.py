@@ -1,0 +1,497 @@
+"""Setup registration logic — extracted from PaperTradeTracker.
+
+Registers new swing and scalp setups into paper_trades, with deduplication,
+active-position limits and idempotent event emission.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any, Dict, Iterable, List, Optional
+
+from config import LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
+from ._tracker_helpers import (
+    ACTIVE_STATUSES,
+    _now_ms,
+    _number,
+)
+from learning.regime import classify_regime
+
+
+def register_setups(
+    tracker: Any,
+    *,
+    exchange: str,
+    setups: Iterable[Any],
+    ta_by_symbol: Dict[str, Any],
+    strategy_version: str,
+    timeframe: Optional[str] = None,
+    universe: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Đăng ký setup mới; lặp scan/restart không tạo bản ghi trùng."""
+    counters = Counter()
+    new_setups: List[Dict[str, Any]] = []
+    if not bool(tracker.config.enabled):
+        return {"disabled": 1, "registered": 0, "new_setups": []}
+
+    selected_timeframe = str(timeframe or tracker.config.timeframe).lower()
+    now_ms = _now_ms()
+    active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+
+    for score in setups:
+        plan = getattr(score, "trade_plan", None)
+        symbol = str(getattr(score, "symbol", "")).upper()
+        ta_result = ta_by_symbol.get(getattr(score, "symbol", symbol))
+        if plan is None or not symbol or ta_result is None:
+            counters["invalid"] += 1
+            continue
+
+        side = str(getattr(plan, "side", "")).upper()
+        signal_time_ms = _number(getattr(ta_result, "as_of_ms", None))
+        entry_low = _number(getattr(plan, "entry_low", None))
+        entry_high = _number(getattr(plan, "entry_high", None))
+        planned_entry = _number(getattr(plan, "entry", None))
+        stop = _number(getattr(plan, "stop_loss", None))
+        target_1 = _number(getattr(plan, "take_profit_1", None))
+        target_2 = _number(getattr(plan, "take_profit_2", None))
+        required = (signal_time_ms, entry_low, entry_high, planned_entry, stop, target_1)
+        if side not in {"LONG", "SHORT"} or any(value is None for value in required):
+            counters["invalid"] += 1
+            continue
+
+        if entry_low > entry_high:
+            entry_low, entry_high = entry_high, entry_low
+        if not (
+            entry_low <= planned_entry <= entry_high
+            and tracker._valid_geometry(side, planned_entry, stop, target_1)
+        ):
+            counters["invalid"] += 1
+            continue
+
+        trade_id = tracker._trade_id(
+            exchange,
+            symbol,
+            selected_timeframe,
+            int(signal_time_ms),
+            strategy_version,
+            str(tracker.policy.policy_version),
+            side,
+        )
+        safe_features = {
+            key: value
+            for key, raw in dict(getattr(score, "setup_features", {}) or getattr(score, "ml_features", {}) or {}).items()
+            if (value := _number(raw)) is not None
+        }
+        regime = classify_regime(safe_features, side=side).storage_values()
+        bundle = tracker._universe_bundle(universe, symbol)
+        max_leverage = _number(getattr(score, "max_leverage", None))
+        if max_leverage is None and bundle is not None:
+            max_leverage = _number(getattr(bundle, "max_leverage", None))
+        liquidity = getattr(score, "liquidity", None)
+        execution_rules = dict(
+            getattr(bundle, "execution_rules", {}) or {}
+        ) if bundle is not None else {}
+
+        with tracker.store._connect() as conn:
+            if conn.execute(
+                "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
+            ).fetchone():
+                counters["duplicate"] += 1
+                continue
+
+            active_count = conn.execute(
+                f"""
+                SELECT COUNT(*) AS n FROM paper_trades
+                WHERE exchange=? AND symbol=? AND status IN ({active_placeholders})
+                """,
+                (exchange, symbol, *sorted(ACTIVE_STATUSES)),
+            ).fetchone()["n"]
+            if int(active_count) >= int(tracker.config.max_active_per_symbol):
+                counters["blocked_active"] += 1
+                continue
+
+            conn.execute(
+                """
+                INSERT INTO paper_trades(
+                    paper_trade_id, exchange, symbol, timeframe, signal_time_ms,
+                    strategy_version, policy_version, tracking_horizon_bars,
+                    require_retest_confirmation, entry_expiry_bars,
+                    confirmation_max_bars, partial_tp_r, partial_tp_fraction,
+                    break_even_trigger_r, time_stop_bars, time_stop_min_mfe_r,
+                    side, entry_low, entry_high, planned_entry, stop_loss,
+                    take_profit_1, take_profit_2, current_price_at_signal,
+                    atr_at_signal, setup_score, setup_grade, total_score, verdict,
+                    feature_json, regime_version, market_regime,
+                    trend_regime, volatility_regime, regime_quality,
+                    funding_rate, funding_rate_mean,
+                    funding_interval_hours, next_funding_time_ms,
+                    mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
+                    max_leverage_at_signal, best_bid_at_signal,
+                    best_ask_at_signal, spread_bps_at_signal,
+                    order_book_observed_at_ms, bid_depth_notional_at_signal,
+                    ask_depth_notional_at_signal,
+                    order_book_imbalance_at_signal,
+                    liquidity_persistence_json, exchange_rules_json,
+                    economic_target_version, economic_model_run_id,
+                    economic_fill_probability, economic_profit_probability,
+                    economic_expected_net_r, economic_prediction_mode,
+                    status, active_stop,
+                    created_at_ms, updated_at_ms
+                ) VALUES (
+                    :paper_trade_id, :exchange, :symbol, :timeframe,
+                    :signal_time_ms, :strategy_version, :policy_version,
+                    :tracking_horizon_bars, :require_retest_confirmation,
+                    :entry_expiry_bars, :confirmation_max_bars, :partial_tp_r,
+                    :partial_tp_fraction, :break_even_trigger_r,
+                    :time_stop_bars, :time_stop_min_mfe_r, :side, :entry_low,
+                    :entry_high, :planned_entry, :stop_loss, :take_profit_1,
+                    :take_profit_2, :current_price_at_signal, :atr_at_signal,
+                    :setup_score, :setup_grade, :total_score, :verdict,
+                    :feature_json, :regime_version, :market_regime,
+                    :trend_regime, :volatility_regime, :regime_quality,
+                    :funding_rate, :funding_rate_mean,
+                    :funding_interval_hours, :next_funding_time_ms,
+                    :mark_index_basis_pct, :funding_cost_pct,
+                    :funding_adjusted_rr1, :max_leverage_at_signal,
+                    :best_bid_at_signal, :best_ask_at_signal,
+                    :spread_bps_at_signal, :order_book_observed_at_ms,
+                    :bid_depth_notional_at_signal,
+                    :ask_depth_notional_at_signal,
+                    :order_book_imbalance_at_signal,
+                    :liquidity_persistence_json, :exchange_rules_json,
+                    :economic_target_version, :economic_model_run_id,
+                    :economic_fill_probability, :economic_profit_probability,
+                    :economic_expected_net_r, :economic_prediction_mode,
+                    'WAIT_ENTRY', :active_stop,
+                    :created_at_ms, :updated_at_ms
+                )
+                """,
+                {
+                    "paper_trade_id": trade_id,
+                    "exchange": exchange,
+                    "symbol": symbol,
+                    "timeframe": selected_timeframe,
+                    "signal_time_ms": int(signal_time_ms),
+                    "strategy_version": strategy_version,
+                    "policy_version": str(tracker.policy.policy_version),
+                    "tracking_horizon_bars": int(tracker.config.horizon_bars),
+                    "require_retest_confirmation": int(
+                        bool(tracker.policy.require_retest_confirmation)
+                    ),
+                    "entry_expiry_bars": int(tracker.policy.entry_expiry_bars),
+                    "confirmation_max_bars": int(tracker.policy.confirmation_max_bars),
+                    "partial_tp_r": float(tracker.policy.partial_tp_r),
+                    "partial_tp_fraction": float(tracker.policy.partial_tp_fraction),
+                    "break_even_trigger_r": float(tracker.policy.break_even_trigger_r),
+                    "time_stop_bars": int(tracker.policy.time_stop_bars),
+                    "time_stop_min_mfe_r": float(tracker.policy.time_stop_min_mfe_r),
+                    "side": side,
+                    "entry_low": entry_low,
+                    "entry_high": entry_high,
+                    "planned_entry": planned_entry,
+                    "stop_loss": stop,
+                    "take_profit_1": target_1,
+                    "take_profit_2": target_2,
+                    "current_price_at_signal": _number(
+                        getattr(plan, "current_price", None),
+                        _number(getattr(ta_result, "last_close", None)),
+                    ),
+                    "atr_at_signal": _number(getattr(ta_result, "atr_primary", None)),
+                    "setup_score": _number(getattr(score, "setup_score", None)),
+                    "setup_grade": str(getattr(score, "setup_grade", "") or ""),
+                    "total_score": _number(getattr(score, "total_score", None)),
+                    "verdict": str(getattr(score, "verdict", "") or ""),
+                    "feature_json": json.dumps(
+                        safe_features, sort_keys=True, separators=(",", ":")
+                    ),
+                    **regime,
+                    "funding_rate": _number(getattr(score, "funding_rate", None)),
+                    "funding_rate_mean": _number(
+                        getattr(score, "funding_rate_mean", None)
+                    ),
+                    "funding_interval_hours": _number(
+                        getattr(score, "funding_interval_hours", None)
+                    ),
+                    "next_funding_time_ms": _number(
+                        getattr(score, "next_funding_time_ms", None)
+                    ),
+                    "mark_index_basis_pct": _number(
+                        getattr(score, "mark_index_basis_pct", None)
+                    ),
+                    "funding_cost_pct": _number(
+                        getattr(plan, "funding_cost_pct", None)
+                    ),
+                    "funding_adjusted_rr1": _number(
+                        getattr(plan, "funding_adjusted_rr1", None)
+                    ),
+                    "max_leverage_at_signal": max_leverage,
+                    "best_bid_at_signal": _number(
+                        getattr(liquidity, "best_bid", None)
+                    ),
+                    "best_ask_at_signal": _number(
+                        getattr(liquidity, "best_ask", None)
+                    ),
+                    "spread_bps_at_signal": _number(
+                        getattr(liquidity, "spread_bps", None)
+                    ),
+                    "order_book_observed_at_ms": _number(
+                        getattr(liquidity, "observed_at_ms", None)
+                    ),
+                    "bid_depth_notional_at_signal": _number(
+                        getattr(liquidity, "bid_notional", None)
+                    ),
+                    "ask_depth_notional_at_signal": _number(
+                        getattr(liquidity, "ask_notional", None)
+                    ),
+                    "order_book_imbalance_at_signal": _number(
+                        getattr(liquidity, "imbalance", None)
+                    ),
+                    "liquidity_persistence_json": json.dumps(
+                        dict(getattr(liquidity, "persistence", {}) or {}),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                    "exchange_rules_json": json.dumps(
+                        execution_rules, sort_keys=True, separators=(",", ":")
+                    ),
+                    "economic_target_version": str(
+                        getattr(score, "economic_target_version", "") or ""
+                    ) or None,
+                    "economic_model_run_id": str(
+                        getattr(score, "economic_model_run_id", "") or ""
+                    ) or None,
+                    "economic_fill_probability": _number(
+                        getattr(score, "economic_fill_probability", None)
+                    ),
+                    "economic_profit_probability": _number(
+                        getattr(score, "economic_profit_probability", None)
+                    ),
+                    "economic_expected_net_r": _number(
+                        getattr(score, "economic_expected_net_r", None)
+                    ),
+                    "economic_prediction_mode": str(
+                        getattr(score, "economic_prediction_mode", "") or ""
+                    ) or None,
+                    "active_stop": stop,
+                    "created_at_ms": now_ms,
+                    "updated_at_ms": now_ms,
+                },
+            )
+            tracker._insert_event(
+                conn,
+                trade_id,
+                "SIGNAL_CREATED",
+                int(signal_time_ms),
+                price=planned_entry,
+                metadata={
+                    "side": side,
+                    "entry_low": entry_low,
+                    "entry_high": entry_high,
+                    "stop_loss": stop,
+                    "take_profit_1": target_1,
+                    "take_profit_2": target_2,
+                    "max_leverage_at_signal": max_leverage,
+                    "spread_bps_at_signal": _number(
+                        getattr(liquidity, "spread_bps", None)
+                    ),
+                    "economic_shadow": {
+                        "fill_probability": _number(
+                            getattr(score, "economic_fill_probability", None)
+                        ),
+                        "profit_probability": _number(
+                            getattr(score, "economic_profit_probability", None)
+                        ),
+                        "expected_net_r": _number(
+                            getattr(score, "economic_expected_net_r", None)
+                        ),
+                        "model_run_id": getattr(
+                            score, "economic_model_run_id", None
+                        ),
+                    },
+                    "regime_snapshot": regime,
+                    "exchange_rules": execution_rules,
+                },
+            )
+            counters["registered"] += 1
+            new_setups.append({
+                "event_type": "SIGNAL_CREATED",
+                "paper_trade_id": trade_id,
+                "event_time_ms": int(signal_time_ms),
+                "symbol": symbol,
+                "side": side,
+                "previous_status": None,
+                "status": "WAIT_ENTRY",
+                "price": planned_entry,
+                "current_price": _number(getattr(plan, "current_price", None)),
+                "planned_entry": planned_entry,
+                "entry_low": entry_low,
+                "entry_high": entry_high,
+                "actual_entry_price": None,
+                "stop_loss": stop,
+                "take_profit_1": target_1,
+                "max_leverage_at_signal": max_leverage,
+                "market_regime": regime["market_regime"],
+                "trend_regime": regime["trend_regime"],
+                "volatility_regime": regime["volatility_regime"],
+                "gross_r": None,
+                "net_r": None,
+            })
+
+    return {
+        "registered": int(counters["registered"]),
+        "duplicate": int(counters["duplicate"]),
+        "blocked_active": int(counters["blocked_active"]),
+        "invalid": int(counters["invalid"]),
+        "new_setups": new_setups,
+    }
+
+
+def register_scalp_setups(
+    tracker: Any,
+    *,
+    exchange: str,
+    scalp_signals: Iterable[Any],
+    ta_by_symbol: Optional[Dict[str, Any]] = None,
+    strategy_version: Optional[str] = None,
+    now_ms: Optional[int] = None,
+    universe: Optional[Dict[str, Any]] = None,
+    flow_snapshots: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh."""
+    counters = Counter()
+    new_setups: List[Dict[str, Any]] = []
+    if not bool(tracker.config.enabled):
+        return {"disabled": 1, "registered": 0, "new_setups": []}
+
+    strategy_ver = str(strategy_version or "scalp-single-entry-v1")
+    now = int(now_ms if now_ms is not None else _now_ms())
+    active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    ta_map = ta_by_symbol or {}
+
+    for sig in scalp_signals:
+        if not getattr(sig, "ripple_confirmed", False):
+            counters["invalid"] += 1
+            continue
+        plan = getattr(sig, "trade_plan", None)
+        symbol = str(getattr(sig, "symbol", "")).upper()
+        ta_result = ta_map.get(symbol)
+        if plan is None or not symbol:
+            counters["invalid"] += 1
+            continue
+
+        side = str(getattr(plan, "side", "")).upper()
+        signal_time_ms = int(_number(getattr(ta_result, "as_of_ms", None), now))
+        planned_entry = float(getattr(plan, "entry", 0.0))
+        stop = float(getattr(plan, "stop_loss", 0.0))
+        target_1 = float(getattr(plan, "take_profit", 0.0))
+        target_2 = float(getattr(plan, "take_profit_2", 0.0)) if getattr(plan, "take_profit_2", None) else None
+        entry_low = float(getattr(plan, "entry_low", planned_entry * 0.999) or planned_entry * 0.999)
+        entry_high = float(getattr(plan, "entry_high", planned_entry * 1.001) or planned_entry * 1.001)
+        if entry_low > entry_high:
+            entry_low, entry_high = entry_high, entry_low
+
+        if not tracker._valid_geometry(side, planned_entry, stop, target_1):
+            counters["invalid"] += 1
+            continue
+
+        trade_id = f"scalp_{exchange}_{symbol.replace('/', '_')}_{signal_time_ms}_{side}"
+        with tracker.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
+            ).fetchone()
+            if existing:
+                counters["duplicate"] += 1
+                continue
+
+            active_count = conn.execute(
+                f"""
+                SELECT COUNT(*) AS n FROM paper_trades
+                WHERE exchange=? AND symbol=? AND status IN ({active_placeholders})
+                """,
+                (exchange, symbol, *sorted(ACTIVE_STATUSES)),
+            ).fetchone()["n"]
+            if int(active_count) >= int(tracker.config.max_active_per_symbol):
+                counters["blocked_active"] += 1
+                continue
+
+            from learning.scalp_research import bundle_snapshot, capture_plan, snapshot
+            research = bundle_snapshot((universe or {}).get(symbol), signal_time_ms, side)
+            if flow_snapshots and symbol in flow_snapshots:
+                bundle = (universe or {}).get(symbol)
+                frame = getattr(bundle, 'ohlcv', {}).get('5m') if bundle is not None else None
+                if frame is not None:
+                    from learning.data_quality import timestamp_to_milliseconds
+                    history = [dict(event_time_ms=timestamp_to_milliseconds(t),
+                        **{k:float(r[k]) for k in ('open','high','low','close','volume')}) for t,r in frame.tail(34).iterrows()]
+                    research = snapshot(history, signal_time_ms, side, flow=flow_snapshots[symbol])
+            from learning._portfolio_sizing import signal_context
+            bundle = tracker._universe_bundle(universe, symbol)
+            payload = {
+                **signal_context(bundle),
+                "paper_trade_id": trade_id,
+                "exchange": exchange,
+                "symbol": symbol,
+                "timeframe": "5m",
+                "signal_time_ms": signal_time_ms,
+                "strategy_version": strategy_ver,
+                "policy_version": str(tracker.policy.policy_version),
+                "tracking_horizon_bars": 48,
+                "require_retest_confirmation": 0,
+                "entry_expiry_bars": 12,
+                "confirmation_max_bars": 4,
+                "partial_tp_r": 1.0,
+                "partial_tp_fraction": float(tracker.policy.partial_tp_fraction or 0.5),
+                "break_even_trigger_r": 1.0,
+                "time_stop_bars": 24,
+                "time_stop_min_mfe_r": 0.2,
+                "side": side,
+                "entry_low": entry_low,
+                "entry_high": entry_high,
+                "planned_entry": planned_entry,
+                "stop_loss": stop,
+                "take_profit_1": target_1,
+                "take_profit_2": target_2,
+                "current_price_at_signal": planned_entry,
+                "atr_at_signal": abs(planned_entry - stop),
+                "setup_score": 85.0 if getattr(sig, "ripple_confirmed", False) else 75.0,
+                "setup_grade": "A" if getattr(sig, "ripple_confirmed", False) else "B",
+                "total_score": 85.0,
+                "verdict": "ENTER_SCALP",
+                "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", []), "scalp_research": research}),
+                "status": "WAIT_ENTRY",
+                "active_stop": stop,
+                "strategy_type": "SCALP",
+                "execution_model": "bid-ask-single-entry-v1",
+                "created_at_ms": now,
+                "updated_at_ms": now,
+            }
+            cols = ", ".join(payload.keys())
+            vals = ", ".join(f":{k}" for k in payload.keys())
+            conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
+            capture_plan(conn, payload, research)
+            tracker._insert_event(
+                conn,
+                trade_id,
+                "SCALP_REGISTERED",
+                signal_time_ms,
+                price=planned_entry,
+                metadata={"side": side, "basis": getattr(plan, "basis", "atr")},
+            )
+            counters["registered"] += 1
+            new_setups.append({
+                "paper_trade_id": trade_id,
+                "symbol": symbol,
+                "side": side,
+                "entry": planned_entry,
+                "strategy_type": "SCALP",
+            })
+
+    return {
+        "registered": int(counters["registered"]),
+        "duplicate": int(counters["duplicate"]),
+        "blocked_active": int(counters["blocked_active"]),
+        "invalid": int(counters["invalid"]),
+        "new_setups": new_setups,
+    }

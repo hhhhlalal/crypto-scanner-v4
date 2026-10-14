@@ -201,7 +201,7 @@ async function triggerScan() {
     hideLoading();
 
     if (data.status === "success") {
-      renderSetups(data.results, data.capital);
+      renderSetups(data.results, data.capital, data.rejection_funnel);
       switchTab("tabSetups");
       loadPnl();
     } else {
@@ -213,20 +213,66 @@ async function triggerScan() {
   }
 }
 
-function renderSetups(results, capital) {
+function renderRejectionFunnel(funnel) {
+  if (!funnel || typeof funnel !== "object" || !funnel.universe) return "";
+  return `
+    <div class="funnel-container" style="background: var(--bg-card, #1e222d); border: 1px solid var(--border-color, #2a2e39); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;">
+      <div style="font-weight: 600; font-size: 13px; margin-bottom: 8px; color: var(--text-bright, #fff); display: flex; align-items: center; justify-content: space-between;">
+        <span>🎯 Phễu Lọc Tín Hiệu (Setup Rejection Funnel)</span>
+        <span style="font-size: 11px; color: var(--text-dim, #848e9c);">Single-Entry P8 Governance</span>
+      </div>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">1. Universe</div>
+          <div style="font-size: 14px; font-weight: bold; color: #2962ff;">${funnel.universe || 0}</div>
+        </div>
+        <div style="color: var(--text-dim, #848e9c); font-size: 11px;">➔</div>
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">2. Nến Đóng</div>
+          <div style="font-size: 14px; font-weight: bold; color: #00bcd4;">${funnel.valid_candles || 0}</div>
+        </div>
+        <div style="color: var(--text-dim, #848e9c); font-size: 11px;">➔</div>
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">3. Trend/Vol</div>
+          <div style="font-size: 14px; font-weight: bold; color: #ff9800;">${funnel.trend_volume_passed || 0}</div>
+        </div>
+        <div style="color: var(--text-dim, #848e9c); font-size: 11px;">➔</div>
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">4. T.Khoản</div>
+          <div style="font-size: 14px; font-weight: bold; color: #ab47bc;">${funnel.liquidity_shortlist || 0}</div>
+        </div>
+        <div style="color: var(--text-dim, #848e9c); font-size: 11px;">➔</div>
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">5. Vào Setup</div>
+          <div style="font-size: 14px; font-weight: bold; color: #26a69a;">${funnel.trade_setups || 0}</div>
+        </div>
+        <div style="color: var(--text-dim, #848e9c); font-size: 11px;">➔</div>
+        <div style="text-align: center; flex: 1; min-width: 75px; padding: 4px; background: rgba(255,255,255,0.03); border-radius: 4px;">
+          <div style="font-size: 10px; color: var(--text-dim, #848e9c);">6. Khớp Lệnh</div>
+          <div style="font-size: 14px; font-weight: bold; color: #4caf50;">${funnel.executed_or_registered || 0}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSetups(results, capital, funnel) {
   const container = document.getElementById("setupsContainer");
   if (!results || !results.length) {
-    container.innerHTML = `<div class="empty-box">Không có kết quả phân tích sóng.</div>`;
+    container.innerHTML = `${renderRejectionFunnel(funnel)}<div class="empty-box">Không có kết quả phân tích sóng.</div>`;
     return;
   }
 
-  container.innerHTML = results.map(r => {
+  const funnelHtml = renderRejectionFunnel(funnel);
+  const cardsHtml = results.map(r => {
     const sym = r.symbol;
     const price = r.current_price || 0.0;
     const wave = r.wave_signal || "TÍCH LŨY / CHƯA RÕ SÓNG";
     const shortS = (r.short_term_score || 50).toFixed(1);
     const medS = (r.medium_term_score || 50).toFixed(1);
     const conf = ((r.confluence_ratio || 0) * 100).toFixed(0);
+    const crowd = r.crowd_hypothesis;
+    const crowdHtml = crowd ? `<div style="margin-top:4px; font-size:12px; color: var(--accent-cyan, #00bcd4);">👁️ <strong>Shadow Crowd:</strong> ${crowd.market_regime_hypothesis || "NEUTRAL"} (${Math.round((crowd.evidence_strength || 0.5) * 100)}%)</div>` : "";
 
     if (!r.has_setup) {
       return `
@@ -241,6 +287,7 @@ function renderSetups(results, capital) {
           <div class="wave-info-box">
             <div>🌊 <strong>Tín hiệu:</strong> ${wave}</div>
             <div style="margin-top:4px;">📊 <strong>Ngắn hạn:</strong> ${shortS}/100 | <strong>Trung hạn:</strong> ${medS}/100 | <strong>Đồng thuận:</strong> ${conf}%</div>
+            ${crowdHtml}
           </div>
           <div style="color: var(--text-dim); font-size: 13px; text-align: center; padding: 12px 0;">
             ⏳ Chưa đủ điều kiện retest an toàn. Hệ thống tiếp tục quan sát nến đóng.
@@ -337,7 +384,7 @@ async function triggerTrade() {
     hideLoading();
 
     if (data.status === "success") {
-      renderSetups(data.wave_results, data.capital);
+      renderSetups(data.wave_results, data.capital, data.rejection_funnel);
       updateKpis(data.portfolio);
       renderBoard(data.board);
       switchTab("tabPositions");

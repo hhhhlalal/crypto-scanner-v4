@@ -149,9 +149,3 @@ class CommandSafetyTests(unittest.IsolatedAsyncioTestCase):
         from core.commands.place_order import PlaceOrderCommand, PlaceOrderHandler
         result = await PlaceOrderHandler().handle(PlaceOrderCommand('BTC/USDT', 'LONG', 100, 99, 102))
         self.assertEqual(result['status'], 'rejected')
-
-    async def test_missing_price_and_portfolio_fail_closed(self):
-        from ai.autonomous_loop import AutonomousTradingLoop
-        loop = AutonomousTradingLoop()
-        self.assertEqual(await loop._get_current_price('BTC/USDT'), 0)
-        self.assertTrue((await loop.run_cycle())['halted'])

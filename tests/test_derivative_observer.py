@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 from config.observability import DerivativeObserverConfig
 from derivative_observer import DerivativeObserver, normalize_oi_history, read_derivatives
 from learning.store import LearningStore
-from _collector_derivatives import fetch_open_interest, funding_context, fetch_derivatives
+from collector import fetch_open_interest, funding_context, fetch_derivatives
 from utils.rate_limiter import AsyncRateLimiter
 
 

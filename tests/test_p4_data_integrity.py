@@ -10,9 +10,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _collector_candles import get_fresh_cached_ohlcv
-from _collector_derivatives import fetch_tickers_snapshot, fetch_binance_funding_snapshot
-from _collector_models import SymbolMarketData
+from collector import (
+    SymbolMarketData,
+    fetch_binance_funding_snapshot,
+    fetch_tickers_snapshot,
+    get_fresh_cached_ohlcv,
+)
 from config import DATA_QUALITY
 from learning._live_matching import universe_mark_map
 from learning.data_archive import create_archive, verify_archive

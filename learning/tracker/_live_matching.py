@@ -1,0 +1,346 @@
+"""Live price matching — extracted from PaperTradeTracker.
+
+Handles real-time live price matching for entry fills, take-profit/stop-loss
+exits and live mark price updates.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any, Dict, List, Optional
+
+from config import LEARNING
+from ._tracker_helpers import (
+    ACTIVE_STATUSES,
+    OPEN_LIKE_STATUSES,
+    _canonical_symbol,
+    _now_ms,
+    _number,
+    _policy_for_trade,
+)
+
+
+def universe_mark_map(universe: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Lấy mark/last live mà không dùng nó để đánh giá outcome."""
+    output: Dict[str, Dict[str, Any]] = {}
+    for key, bundle in (universe or {}).items():
+        mark = _number(getattr(bundle, "mark_price", None))
+        source = "futures_mark"
+        if hasattr(bundle, 'mark_price_source_ms') and getattr(bundle, 'mark_price_source_ms', None) is None:
+            mark = None
+        if mark is None or mark <= 0:
+            mark = _number(getattr(bundle, "last_price", None))
+            source = "ticker_last"
+        if mark is None or mark <= 0:
+            continue
+
+        source_field = 'mark_price_source_ms' if source == 'futures_mark' else 'last_price_source_ms'
+        explicit_provenance = hasattr(bundle, source_field)
+        mark_time_ms = _number(getattr(bundle, source_field, None)) if explicit_provenance else _number(getattr(bundle, "as_of_ms", None))
+        if mark_time_ms is None and not explicit_provenance:
+            fetched_at = _number(getattr(bundle, "fetched_at", None))
+            mark_time_ms = fetched_at * 1000.0 if fetched_at is not None else None
+        if mark_time_ms is None:
+            continue
+        payload = {
+            "price": float(mark),
+            "time_ms": int(mark_time_ms),
+            "source": source,
+        }
+        aliases = {
+            str(key).strip().upper(),
+            str(getattr(bundle, "symbol", key)).strip().upper(),
+            _canonical_symbol(key),
+            _canonical_symbol(getattr(bundle, "symbol", key)),
+        }
+        for alias in aliases:
+            if alias:
+                output[alias] = payload
+    return output
+
+
+def refresh_live_marks(tracker: Any, universe: Dict[str, Any]) -> Dict[str, int]:
+    """Lưu giá quan sát live riêng khỏi mark của nến đóng."""
+    if not bool(tracker.config.enabled):
+        return {"active": 0, "updated": 0, "missing": 0}
+
+    marks = universe_mark_map(universe)
+    placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    with tracker.store._connect() as conn:
+        trades = conn.execute(
+            f"""
+            SELECT paper_trade_id, symbol FROM paper_trades
+            WHERE status IN ({placeholders})
+            """,
+            tuple(sorted(ACTIVE_STATUSES)),
+        ).fetchall()
+        updated = 0
+        missing = 0
+        for trade in trades:
+            exact = str(trade["symbol"]).strip().upper()
+            mark = marks.get(exact) or marks.get(_canonical_symbol(exact))
+            if mark is None:
+                missing += 1
+                continue
+            cursor = conn.execute(
+                """
+                UPDATE paper_trades
+                SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
+                WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?
+                """,
+                (
+                    mark["price"],
+                    mark["time_ms"],
+                    mark["source"],
+                    trade["paper_trade_id"],
+                    mark["time_ms"],
+                ),
+            )
+            updated += cursor.rowcount
+    return {"active": len(trades), "updated": updated, "missing": missing}
+
+
+def update_with_live_prices(
+    tracker: Any, quotes: Dict[str, Dict[str, Any]], *,
+    now_ms: Optional[int] = None, allow_entries: bool = True, execution_config=None,
+) -> Dict[str, Any]:
+    """Apply fresh executable quotes in order; marks never trigger fills."""
+    from config.execution import EXECUTION
+    from learning.execution_quotes import executable_quote
+    from learning.data_quality import timeframe_to_milliseconds
+    from live_prices import contract_id
+    EXECUTION = execution_config or EXECUTION
+
+    now = int(now_ms if now_ms is not None else _now_ms())
+    result = {"evaluated": 0, "filled": 0, "exited": 0, "rejected_quotes": 0,
+              "transitions": [], "portfolio": None, "blocked_entries": 0, "entry_blocks": []}
+    if not bool(tracker.config.enabled) or not quotes:
+        return result
+    transitions = result["transitions"]
+    live_allocations = []
+    placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    db_started = time.perf_counter()
+    with tracker.store._connect() as conn:
+        # Serialize state changes from stream, CLI, replay and candle workers.
+        conn.execute("BEGIN IMMEDIATE")
+        result['db_wait_ms'] = (time.perf_counter() - db_started) * 1000
+        # A live quote may expire while waiting for another SQLite writer.
+        # Explicit replay clocks remain deterministic and never use wall time.
+        if now_ms is None:
+            now = _now_ms()
+        trades = conn.execute(
+            f"SELECT * FROM paper_trades WHERE status IN ({placeholders}) ORDER BY signal_time_ms, paper_trade_id",
+            tuple(sorted(ACTIVE_STATUSES)),
+        ).fetchall()
+        audit = getattr(tracker, 'execution_audit', None)
+        if audit is not None:
+            allow_entries = audit.before_match(conn, trades, quotes, now, allow_entries)
+        from learning._portfolio_execution import allocate
+        from learning._execution_guard import entry_data_gate
+        # Publish validated marks first so portfolio valuation is independent of SQL row order.
+        # Execution cursors are only consumed in the lifecycle loop below.
+        for pending in trades:
+            symbol = _canonical_symbol(pending["symbol"])
+            raw = quotes.get(str(pending["symbol"])) or quotes.get(symbol) or quotes.get(contract_id(pending["exchange"], symbol))
+            if not raw:
+                continue
+            venue = lambda value: "binance" if value == "binanceusdm" else value
+            if raw.get("exchange") and venue(raw["exchange"]) != venue(pending["exchange"]):
+                continue
+            q = executable_quote(raw, now, EXECUTION)
+            if q is None or q["event_ms"] < max(int(pending["created_at_ms"]), int(pending["signal_time_ms"]),
+                                                  int(pending["live_execution_time_ms"] or 0)):
+                continue
+            previous_id = int(pending["live_execution_sequence"] or 0)
+            if (previous_id and q["update_id"] <= previous_id) or (
+                    q["event_ms"] == int(pending["live_execution_time_ms"] or 0) and not q["update_id"]):
+                continue
+            conn.execute("""UPDATE paper_trades SET live_mark_price=?, live_mark_time_ms=?, live_mark_source=?
+                WHERE paper_trade_id=? AND COALESCE(live_mark_time_ms,0)<=?""",
+                ((q["bid"]+q["ask"])/2, q["event_ms"], q.get("source") or "book_quote",
+                 pending["paper_trade_id"], q["event_ms"]))
+        for trade in trades:
+            sym = _canonical_symbol(trade["symbol"])
+            raw = quotes.get(str(trade["symbol"])) or quotes.get(sym) or quotes.get(contract_id(trade["exchange"], sym))
+            if not raw:
+                continue
+            result["evaluated"] += 1
+            # A shared database can contain trades from multiple venues.
+            venue = lambda value: "binance" if value == "binanceusdm" else value
+            if raw.get("exchange") and venue(raw["exchange"]) != venue(trade["exchange"]):
+                result["rejected_quotes"] += 1
+                continue
+            quote = executable_quote(raw, now, EXECUTION, for_exit=trade["fill_time_ms"] is not None)
+            if quote is None:
+                result["rejected_quotes"] += 1
+                continue
+            stamp, sequence = quote["event_ms"], quote["update_id"]
+            previous = int(trade["live_execution_time_ms"] or 0)
+            previous_sequence = int(trade["live_execution_sequence"] or 0)
+            floor = max(int(trade["signal_time_ms"]), int(trade["created_at_ms"]), int(trade["fill_time_ms"] or 0))
+            if (stamp < floor or stamp < previous or
+                    (previous_sequence and (not sequence or sequence <= previous_sequence)) or
+                    (stamp == previous and (not sequence or sequence <= previous_sequence))):
+                result["rejected_quotes"] += 1
+                continue
+            side, status = str(trade["side"]), str(trade["status"])
+            trade_id = trade["paper_trade_id"]
+            direction = 1 if side == "LONG" else -1
+            policy = _policy_for_trade(trade)
+            if policy.require_retest_confirmation and trade["execution_model"] != "bid-ask-single-entry-v1":
+                continue
+            source = str(quote.get("source") or "book_quote")
+            midpoint = (quote["bid"] + quote["ask"]) / 2
+            conn.execute(
+                """UPDATE paper_trades SET live_execution_time_ms=?, live_execution_sequence=?,
+                   live_mark_price=?, live_mark_time_ms=?, live_mark_source=? WHERE paper_trade_id=?""",
+                (stamp, sequence, midpoint, stamp, source, trade_id),
+            )
+
+            def event(kind, price, r=None, **metadata):
+                tracker._insert_event(conn, trade_id, kind, stamp, price=price,
+                                      r_multiple=r, metadata={"source": source, "execution_model": "bid-ask-single-entry-v1", **metadata})
+                if kind == "ENTRY_TOUCHED":
+                    return
+                transitions.append({"paper_trade_id": trade_id, "symbol": trade["symbol"],
+                                    "event_type": kind, "event_time_ms": stamp, "price": price, "r_multiple": r})
+
+            if status in ("WAIT_ENTRY", "WAIT_CONFIRMATION"):
+                if not allow_entries:
+                    continue
+                if not EXECUTION.allows_entry(trade["strategy_type"]):
+                    continue
+                # Confirmed candle policies retain their own causal entry engine.
+                if policy.require_retest_confirmation:
+                    continue
+                deadline = int(trade["signal_time_ms"]) + policy.entry_expiry_bars * timeframe_to_milliseconds(trade["timeframe"])
+                if stamp >= deadline:
+                    conn.execute("UPDATE paper_trades SET status='NO_FILL_EXPIRED', last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?",
+                                 (stamp, now, trade_id))
+                    event("NO_FILL_EXPIRED", midpoint)
+                    continue
+                price = quote["ask"] if side == "LONG" else quote["bid"]
+                stop = float(trade["stop_loss"])
+                if (quote["spread_bps"] > EXECUTION.max_entry_spread_bps or
+                        not float(trade["entry_low"]) <= price <= float(trade["entry_high"]) or
+                        direction * (price - stop) <= 0):
+                    continue
+                gate = entry_data_gate(tracker.portfolio, conn, now, EXECUTION.quote_max_age_ms)
+                if not gate["allowed"]:
+                    result["blocked_entries"] += 1
+                    result["entry_blocks"].append({"paper_trade_id": trade_id, **gate})
+                    continue
+                event("ENTRY_TOUCHED", price)
+                event("ENTRY_FILLED", price, fill_type="executable_quote")
+                conn.execute(
+                    """UPDATE paper_trades SET status='OPEN', entry_touch_time_ms=?, confirmation_time_ms=?,
+                       fill_time_ms=?, actual_entry_price=?, active_stop=?, last_mark_price=?,
+                       last_evaluated_ms=?, updated_at_ms=?, execution_model='bid-ask-single-entry-v1'
+                       WHERE paper_trade_id=?""",
+                    (stamp, stamp, stamp, price, stop, midpoint, stamp, now, trade_id),
+                )
+                bid_qty, ask_qty = _number(quote.get("bid_qty")), _number(quote.get("ask_qty"))
+                if bid_qty is not None and ask_qty is not None:
+                    conn.execute("""UPDATE paper_trades SET best_bid_at_signal=?, best_ask_at_signal=?,
+                        bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?, spread_bps_at_signal=?,
+                        order_book_observed_at_ms=? WHERE paper_trade_id=?""",
+                        (quote["bid"], quote["ask"], max(0, bid_qty)*quote["bid"],
+                         max(0, ask_qty)*quote["ask"], quote["spread_bps"], stamp, trade_id))
+                if tracker.portfolio.enabled:
+                    filled_trade = conn.execute("SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)).fetchone()
+                    live_allocations.append(allocate(tracker.portfolio, conn, filled_trade, now, prefer_live=True))
+                result["filled"] += 1
+                continue
+
+            if status not in OPEN_LIKE_STATUSES or trade["fill_time_ms"] is None:
+                continue
+            price = quote["bid"] if side == "LONG" else quote["ask"]
+            entry = float(trade["actual_entry_price"])
+            risk = abs(entry - float(trade["stop_loss"]))
+            if risk <= 0:
+                continue
+            active_stop = float(trade["active_stop"] if trade["active_stop"] is not None else trade["stop_loss"])
+            pnl_pct = direction * (price - entry) / entry * 100
+            cur_r = direction * (price - entry) / risk
+            mfe = max(float(trade["mfe_pct"] or 0), pnl_pct, 0)
+            mae = max(float(trade["mae_pct"] or 0), -pnl_pct, 0)
+            mfe_r = max(float(trade["mfe_r"] or 0), cur_r, 0)
+            mae_r = max(float(trade["mae_r"] or 0), -cur_r, 0)
+            partial = status == "PARTIAL_OPEN" or trade["partial_time_ms"] is not None
+            target1 = float(trade["take_profit_1"])
+            target2 = _number(trade["take_profit_2"])
+            terminal = None
+            # Risk exits take precedence over profit exits.
+            if direction * (price - active_stop) <= 0:
+                at_be = bool(trade["break_even_armed"]) and abs(active_stop - entry) < entry * 1e-9
+                terminal = ("BREAKEVEN_AFTER_PARTIAL" if partial else "BREAKEVEN") if at_be else ("SL_AFTER_PARTIAL" if partial else "SL")
+            elif target2 is not None and direction * (price - target2) >= 0:
+                terminal = "TP1"  # Existing terminal enum covers both final TP levels.
+            elif not partial and direction * (price - target1) >= 0:
+                if 0 < policy.partial_tp_fraction < 1 and target2 is not None:
+                    conn.execute(
+                        """UPDATE paper_trades SET status='PARTIAL_OPEN', partial_time_ms=?,
+                           partial_exit_price=?, partial_realized_r=?, active_stop=?, break_even_armed=1,
+                           mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_evaluated_ms=?, updated_at_ms=?,
+                           last_mark_price=? WHERE paper_trade_id=?""",
+                        (stamp, price, cur_r, entry, mfe, mae, mfe_r, mae_r, stamp, now, midpoint, trade_id),
+                    )
+                    event("PARTIAL_TP", price, cur_r)
+                    continue
+                terminal = "TP1"
+
+            if terminal is None:
+                holding = (stamp - int(trade["fill_time_ms"])) / timeframe_to_milliseconds(trade["timeframe"])
+                if holding >= int(trade["tracking_horizon_bars"]):
+                    terminal = "OPEN_EXPIRED_PARTIAL" if partial else "OPEN_EXPIRED"
+                elif holding >= policy.time_stop_bars and mfe_r < policy.time_stop_min_mfe_r:
+                    terminal = "TIME_STOP_AFTER_PARTIAL" if partial else "TIME_STOP"
+            if terminal:
+                fraction = min(1.0, max(0.0, float(policy.partial_tp_fraction))) if partial else 0.0
+                partial_r = _number(trade["partial_realized_r"])
+                if partial_r is None:
+                    # Legacy partial fills were recorded in the event log.
+                    row = conn.execute("SELECT price FROM paper_trade_events WHERE paper_trade_id=? AND event_type='PARTIAL_TP' ORDER BY event_time_ms LIMIT 1", (trade_id,)).fetchone()
+                    partial_r = direction * (float(row["price"]) - entry) / risk if row and row["price"] else float(policy.partial_tp_r)
+                gross_r = fraction * partial_r + (1 - fraction) * cur_r
+                hours = max(0, stamp - int(trade["fill_time_ms"])) / 3600000
+                cfg = tracker.learning_config
+                # Bid/ask includes spread; fee/slippage remain explicit costs.
+                partial_price = _number(trade["partial_exit_price"], entry)
+                exit_notional_ratio = (fraction * partial_price + (1 - fraction) * price) / entry
+                cost_pct = (1 + exit_notional_ratio) * (float(cfg.fee_bps_per_side) + float(cfg.slippage_bps_per_side)) / 100
+                cost_pct += tracker.cost_model.funding_cost_pct(hours, side=side,
+                    funding_rate=trade["funding_rate"], funding_rate_mean=trade["funding_rate_mean"],
+                    funding_interval_hours=trade["funding_interval_hours"],
+                    next_funding_time_ms=trade["next_funding_time_ms"],
+                    entry_time_ms=trade["fill_time_ms"], exit_time_ms=stamp)
+                cost_r = cost_pct / (risk / entry * 100)
+                net_r = gross_r - cost_r
+                conn.execute(
+                    """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
+                       mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?
+                       WHERE paper_trade_id=?""",
+                    (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
+                )
+                event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r)
+                result["exited"] += 1
+            else:
+                conn.execute(
+                    """UPDATE paper_trades SET mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?,
+                       last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",
+                    (mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
+                )
+    if result["filled"] or result["exited"]:
+        result["portfolio"] = tracker.portfolio.sync()
+        report = result["portfolio"]
+        if live_allocations and report.get("enabled"):
+            report["allocations"].extend(live_allocations)
+            for allocation in live_allocations:
+                key = allocation["status"]
+                if key in report and isinstance(report[key], int):
+                    report[key] += 1
+        result["transitions"] = tracker.portfolio.enrich_events(transitions)
+    if audit is not None:
+        audit.after_match(result)
+    return result

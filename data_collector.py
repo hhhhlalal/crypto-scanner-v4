@@ -33,7 +33,7 @@ from learning.data_quality import DataQualityReport
 from utils.logger import get_logger
 from utils.rate_limiter import AsyncRateLimiter
 
-from _collector_models import (
+from collector import (
     BINANCE_FUTURES_FUNDING_HISTORY_URL,
     BINANCE_FUTURES_FUNDING_INFO_URL,
     BINANCE_FUTURES_LS_RATIO_URL,
@@ -45,17 +45,11 @@ from _collector_models import (
     _first_present,
     _optional_float,
     _optional_int,
-)
-from _collector_metadata import (
     market_execution_rules,
     market_max_leverage,
-)
-from _collector_universe import (
     fetch_universe,
     get_server_time_ms,
     get_top_n_usdt_pairs,
-)
-from _collector_candles import (
     fetch_display_history,
     fetch_intrabar_candles,
     fetch_live_mark_prices,
@@ -64,8 +58,6 @@ from _collector_candles import (
     get_fresh_cached_ohlcv,
     parse_display_candle,
     stream_display_candles,
-)
-from _collector_derivatives import (
     fetch_binance_funding_info,
     fetch_binance_funding_snapshot,
     fetch_derivatives,
@@ -80,8 +72,6 @@ from _collector_derivatives import (
     fetch_ticker,
     fetch_tickers_snapshot,
     funding_context,
-)
-from _collector_bundle import (
     fetch_fine_timeframes,
     fetch_symbol_bundle,
 )

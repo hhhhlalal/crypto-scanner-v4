@@ -206,6 +206,7 @@ class WaveTrackerAgent:
                 "has_setup": False,
                 "plan": None,
                 "sizing": None,
+                "crowd_hypothesis": getattr(cycle, "crowd_hypotheses", {}).get(symbol),
             }
 
             if score and score.trade_plan and score.actionable and symbol in selected:

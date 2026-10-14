@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from predictor_model import DerivativesSignal, MultiFactorScorer, build_ml_features
+from scoring import DerivativesSignal, MultiFactorScorer, build_ml_features
 from scalp_engine import determine_tide
 from ta_engine import (
     CONFLUENCE_FAMILIES, TAResult, TimeframeSignal, _aggregate_family_votes,

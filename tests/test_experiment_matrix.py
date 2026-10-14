@@ -15,6 +15,19 @@ from learning.experiment_matrix import (
 )
 
 
+def shifted_report(report, days):
+    """Move every observation and settlement together into a disjoint window."""
+    def shift(value):
+        if isinstance(value, dict):
+            return {key: (item + days * DAY_MS if key in {
+                'as_of_ms', 'block_start_ms', 'signal_time_ms', 'close_received_ms', 'received_ms'
+            } else shift(item)) for key, item in value.items()}
+        if isinstance(value, list):
+            return [shift(item) for item in value]
+        return value
+    return seal(shift(report))
+
+
 def test_registry_read_paths_do_not_create_storage(tmp_path):
     registry = ExperimentRegistry(tmp_path / 'missing')
     assert registry.list() == registry.summaries() == []
@@ -103,10 +116,12 @@ def test_holdout_selection_and_future_stage_are_immutable_and_cannot_be_retrospe
         registry.select_holdout('trial', 'other')
     with pytest.raises(ValueError, match='precede'):
         registry.register_stage('trial', 'holdout', {'window_start_ms': now, 'window_end_ms': now + DAY_MS})
-    stage = registry.register_stage('trial', 'holdout', {'window_start_ms': spec['window_start_ms'],
-                                                       'window_end_ms': spec['window_end_ms']})
+    holdout_report = shifted_report(report, 40)
+    stage = registry.register_stage('trial', 'holdout', {
+        'window_start_ms': spec['window_start_ms'] + 40 * DAY_MS,
+        'window_end_ms': spec['window_end_ms'] + 40 * DAY_MS})
     assert stage['registered_at_ms'] < stage['window_start_ms']
-    registry.evaluate('trial', report, stage='holdout')
+    registry.evaluate('trial', holdout_report, stage='holdout')
     with pytest.raises(ValueError, match='immutable'):
         registry.register_stage('trial', 'holdout', {'window_end_ms': stage['window_end_ms'] + DAY_MS})
     with pytest.raises(ValueError, match='edit locked'):
@@ -123,14 +138,14 @@ def test_future_dataset_unknown_at_preregistration_but_untrusted_capture_blocked
     registry = ExperimentRegistry(tmp_path)
     registry.register(spec)
     registry.select_holdout('trial', 'candidate')
-    registry.register_stage('trial', 'holdout', {'window_start_ms': spec['window_start_ms'],
-                                                'window_end_ms': spec['window_end_ms']})
-    registry.evaluate('trial', report, stage='holdout')
-    forward = registry.register_forward('trial', {'window_start_ms': spec['window_start_ms'],
-                                                 'window_end_ms': spec['window_end_ms'],
+    registry.register_stage('trial', 'holdout', {'window_start_ms': spec['window_start_ms'] + 40 * DAY_MS,
+                                                'window_end_ms': spec['window_end_ms'] + 40 * DAY_MS})
+    registry.evaluate('trial', shifted_report(report, 40), stage='holdout')
+    forward = registry.register_forward('trial', {'window_start_ms': spec['window_start_ms'] + 80 * DAY_MS,
+                                                 'window_end_ms': spec['window_end_ms'] + 80 * DAY_MS,
                                                  'contract_hash': 'future-capture-contract'})
     assert 'cohort_hash' not in forward
-    prospective = copy.deepcopy(report)
+    prospective = shifted_report(report, 80)
     prospective.update(source='prospective_capture', cohort_hash='new-captured-cohort',
                        contract_hash='future-capture-contract', capture_proof={'status': 'complete'})
     seal(prospective)
@@ -138,7 +153,7 @@ def test_future_dataset_unknown_at_preregistration_but_untrusted_capture_blocked
     verified = registry.verify_forward({'experiment_id': 'trial', 'stage': 'forward',
                                        'report_hash': result['report_hash']},
                                       expected=registry.get('trial')['results']['holdout']['evaluation'],
-                                      now_ms=report['as_of_ms'])
+                                      now_ms=prospective['as_of_ms'])
     assert not verified['paper_ready']
     assert 'trusted_capture_verification_required' in verified['blocking_reasons']
 

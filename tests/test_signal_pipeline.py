@@ -48,7 +48,7 @@ _install_import_fallbacks()
 from liquidity_engine import analyze_order_book  # noqa: E402
 from data_collector import DataCollector  # noqa: E402
 from notifier import NtfyNotifier  # noqa: E402
-from predictor_model import (  # noqa: E402
+from scoring import (  # noqa: E402
     DerivativesSignal,
     MultiFactorScorer,
     ScoreResult,

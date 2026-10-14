@@ -22,7 +22,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from config import (
     CONSENSUS,
@@ -39,7 +39,7 @@ from data_collector import DataCollector, SymbolMarketData
 from liquidity_engine import analyze_order_book
 from learning.economic_learning import EconomicSetupPredictor
 from market_data import MarketDataProvider
-from predictor_model import (
+from scoring import (
     DerivativesSignal,
     MLTrendPredictor,
     MultiFactorScorer,
@@ -88,6 +88,8 @@ class ScanCycleResult:
     learning_summary: Dict[str, object] = field(default_factory=dict)
     paper_board: Dict[str, object] = field(default_factory=dict)
     paper_events: List[Dict[str, object]] = field(default_factory=list)
+    rejection_funnel: Dict[str, int] = field(default_factory=dict)
+    crowd_hypotheses: Dict[str, Any] = field(default_factory=dict)
 
 
 class ScannerCore:
@@ -861,6 +863,50 @@ class ScannerCore:
             result.learning_summary['ai_shadow'] = shadow.status()
         self._schedule_router_shadow(ta_by_symbol, universe, record_learning=record_learning)
         result.learning_summary['market_router_shadow'] = getattr(self, '_router_shadow_status', {'status': 'not_started'})
+
+        # 8. Rejection Funnel & Crowd Sentiment Shadow Analysis (GĐ 4.2)
+        try:
+            from learning.crowd_sentiment import CrowdSentimentAnalyzer
+            for symbol, score_obj in result.scores.items():
+                if score_obj.setup_grade in ("Grade A", "Grade B") or symbol in [s.symbol for s in result.trade_setups]:
+                    bundle = universe.get(symbol)
+                    ta_res = ta_by_symbol.get(symbol)
+                    if bundle and ta_res:
+                        price = bundle.last_price or ta_res.last_close or 1.0
+                        atr = getattr(ta_res, "atr", 1.0) or 1.0
+                        ema20 = getattr(ta_res, "ema_20", price) or price
+                        ema50 = getattr(ta_res, "ema_50", price) or price
+                        ema200 = getattr(ta_res, "ema_200", price) or price
+                        hypo = CrowdSentimentAnalyzer.evaluate(
+                            symbol=symbol,
+                            price=price,
+                            atr=atr,
+                            ema20=ema20,
+                            ema50=ema50,
+                            ema200=ema200,
+                            as_of_ms=result.as_of_ms,
+                            snapshot_time_ms=bundle.mark_price_source_ms or result.as_of_ms,
+                            funding_rate=bundle.funding_rate,
+                            open_interest=bundle.open_interest,
+                            open_interest_change_24h_pct=bundle.open_interest_change_pct,
+                            taker_buy_sell_ratio=getattr(bundle, "taker_buy_sell_ratio", None),
+                            long_short_ratio=bundle.long_short_ratio,
+                            relative_volume=getattr(ta_res, "rvol", 1.0),
+                            price_change_24h_pct=bundle.price_change_pct_24h,
+                        )
+                        result.crowd_hypotheses[symbol] = hypo.to_dict()
+        except Exception as e:
+            log.warning(f"Crowd sentiment shadow evaluation failed: {e}")
+
+        result.rejection_funnel = {
+            "universe": len(symbols) if symbols else 0,
+            "valid_candles": result.symbols_scanned,
+            "trend_volume_passed": len(result.top_bullish) + len(result.top_bearish),
+            "liquidity_shortlist": len(derivative_symbols) if derivative_symbols else 0,
+            "trade_setups": len(result.trade_setups),
+            "executed_or_registered": len(result.paper_events),
+        }
+
         result.duration_seconds = time.perf_counter() - cycle_start
         log.info(
             f"Hoàn tất chu kỳ quét: {result.symbols_scanned} coin đã chấm điểm, "

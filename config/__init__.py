@@ -191,5 +191,3 @@ MACRO_CORRELATION.validate()
 SESSION_BREAKOUT_LAB.validate()
 SCANNER_HEALTH.validate()
 SAFETY.validate()
-
-from .system_config import SystemConfig

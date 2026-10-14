@@ -242,9 +242,8 @@ def test_partial_equity_and_dashboard_use_same_executed_r():
     finally:
         fx.tearDown()
 
-
 def test_taker_collector_requests_period_buckets_not_individual_trades():
-    from _collector_derivatives import fetch_taker_volume_flow
+    from collector import fetch_taker_volume_flow
     from contextlib import asynccontextmanager
     from unittest.mock import MagicMock
     @asynccontextmanager
