@@ -173,7 +173,9 @@ class ForwardSessionTests(unittest.TestCase):
         self.assertEqual(fixture['capture_kind'],'public_demo_feed_fixture_not_exchange_fill')
 
     def test_default_off_does_not_start_network_or_runtime(self):
-        with patch.object(sys,'argv',['forward-session']),patch.object(fs.asyncio,'run') as run,redirect_stdout(io.StringIO()) as out:
+        with patch.object(sys,'argv',['forward-session']),patch.object(fs.asyncio,'run') as run, \
+             patch.object(fs.tempfile,'gettempdir',side_effect=AssertionError('disabled path must not probe writable tempdirs')), \
+             redirect_stdout(io.StringIO()) as out:
             self.assertEqual(fs.main(),0)
         run.assert_not_called()
         self.assertEqual(json.loads(out.getvalue())['status'],'disabled')

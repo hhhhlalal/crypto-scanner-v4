@@ -24,7 +24,7 @@ SYMBOLS=tuple(sorted(bp.SYMBOLS))
 BASE_COMMIT='cebaec87caddc1c13070349b1a86f2031a514fbd'
 MAX_EVENTS=150000
 MAX_SECONDS=7200
-LEASE_DIRECTORY=Path(tempfile.gettempdir())
+LEASE_DIRECTORY=None
 
 
 def validate_stream(url):
@@ -179,7 +179,7 @@ def session_lease(scope=None):
     Kernel releases the advisory lock on crash; never unlink a live lock inode.
     """
     identity=sha256((str(Path(__file__).resolve().parents[1])+str(scope or '')).encode()).hexdigest()[:20]
-    path=LEASE_DIRECTORY/f'binance-demo-forward-{identity}.lock'
+    path=(LEASE_DIRECTORY or Path(tempfile.gettempdir()))/f'binance-demo-forward-{identity}.lock'
     fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     try:
         try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
