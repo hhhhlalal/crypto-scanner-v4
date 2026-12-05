@@ -1,0 +1,36 @@
+2026-12-05 14:52:37 | WARNING  | data_collector     | Đồng hồ local lệch server +3025ms; đã dùng server cutoff
+2026-12-05 14:52:37 | INFO     | scanner_core       | Bắt đầu chu kỳ quét cho 2 symbol
+2026-12-05 14:52:46 | INFO     | data_collector     | Thu thập dữ liệu xong: 2/2 symbol hợp lệ trong 9.09s (OHLCV cache hit=0)
+2026-12-05 14:52:47 | INFO     | scanner_core       | Setup funnel: 0 coin qua gate Total/volume/trend/confluence
+2026-12-05 14:52:47 | INFO     | scanner_core       | Hoàn tất chu kỳ quét: 2 coin đã chấm điểm, 0 lỗi, 0 setup hợp lệ, 0 tín hiệu scalp, thời gian 15.52s
+{
+  "status": "recorded",
+  "cycles": 1,
+  "setups": 0,
+  "candles": 0,
+  "demo_quotes": 2,
+  "paper_states": 0,
+  "issues": [],
+  "input_sha256": "9550b4bca6f6a79b7a3e5ee334ec6ab2ffd5338468214943f12e986945faf7d9",
+  "submitted_to_matching_engine": false,
+  "exchange_fills_verified": false,
+  "independent_performance_validation": false
+}
+2026-12-05 14:53:12 | WARNING  | data_collector     | Đồng hồ local lệch server +2961ms; đã dùng server cutoff
+2026-12-05 14:53:12 | INFO     | scanner_core       | Bắt đầu chu kỳ quét cho 2 symbol
+2026-12-05 14:53:20 | INFO     | data_collector     | Thu thập dữ liệu xong: 2/2 symbol hợp lệ trong 8.39s (OHLCV cache hit=0)
+2026-12-05 14:53:20 | INFO     | scanner_core       | Setup funnel: 0 coin qua gate Total/volume/trend/confluence
+2026-12-05 14:53:20 | INFO     | scanner_core       | Hoàn tất chu kỳ quét: 2 coin đã chấm điểm, 0 lỗi, 0 setup hợp lệ, 0 tín hiệu scalp, thời gian 14.72s
+{
+  "status": "recorded",
+  "cycles": 2,
+  "setups": 0,
+  "candles": 0,
+  "demo_quotes": 4,
+  "paper_states": 0,
+  "issues": [],
+  "input_sha256": "e97a560854003175df7649ab243a2f30d8d63664701544164b9ed5e458c1a543",
+  "submitted_to_matching_engine": false,
+  "exchange_fills_verified": false,
+  "independent_performance_validation": false
+}

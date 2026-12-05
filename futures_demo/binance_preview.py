@@ -38,7 +38,7 @@ def _validate_request(request):
 def _http(request):
     _validate_request(request)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=10) as r:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         try:

@@ -38,8 +38,8 @@ Input là một event `setup` theo schema ví dụ, chứa plan gốc và danh s
 đã đóng kể từ tạo setup. Công cụ kiểm tra confirmation bằng lifecycle gốc,
 đọc tick/lot/minimum hiện tại từ Demo, rồi lấy bid/ask đầu tiên sau khi nhận
 snapshot. Output có setup, rules và quote để replay; đây vẫn chỉ là mô phỏng
-một entry. Không nối tự động scanner vào recorder trong bản này. Cần adapter
-xuất snapshot nến/plan và các exit từ lifecycle đang dùng để thu dataset thật.
+một entry. Entry point opt-in `scanner_recorder` ở dưới nối scanner và native paper lifecycle;
+quote entry khác native entry vẫn cần exit/funding cùng nguồn để chấm net PnL.
 Không dựng nến/signal giả để tính thành tích của chiến lược.
 
 Quote lưu `event_ms`, `sent_ms`, `received_ms`, `request_rtt_ms`, `event_age_ms`,
@@ -119,3 +119,71 @@ chưa đối soát restart/order state hay ghép entry/exit để báo PnL sàn.
 Còn thiếu trước mọi thử nghiệm ký lệnh: phương thức cấp Demo credentials an toàn
 vào secret store của runtime, kiểm tra quyền/tài khoản Demo, SL/TP phía sàn,
 chống trùng/reconcile khi mất phản hồi và restart. Không yêu cầu gửi khóa qua chat.
+
+## Vòng 2: nối scanner / paper lifecycle (opt-in)
+
+```bash
+# Mặc định tắt: không khởi tạo scanner, DB hoặc kết nối mạng
+python -m futures_demo.scanner_recorder
+# Một lần chạy foreground hữu hạn, thư mục hoàn toàn mới
+python -m futures_demo.scanner_recorder --record --symbols BTCUSDT ETHUSDT --output /tmp/demo-research-new --timeout-seconds 150
+# Lần chạy hữu hạn tiếp theo: xác minh hash/contract trước khi tiếp tục đúng DB/tape
+python -m futures_demo.scanner_recorder --record --resume --symbols BTCUSDT ETHUSDT --output /tmp/demo-research-new --timeout-seconds 150
+python -m futures_demo.execution_study replay --events /tmp/demo-research-new/arrival.jsonl
+```
+
+Không tự khởi động entry point này từ `main.py`. Tối đa 3 chu kỳ/lần gọi,
+interval 1–60 giây, timeout scan 5–180 giây; mặc định 1 chu kỳ. Không có daemon,
+service hay lịch mới. Resume không ghi đè, không reset mẫu số, kiểm tra checksum,
+contract và DB riêng, không theo symlink tới DB khác. Nó không tái tạo quote đã
+bỏ lỡ giữa hai lần chạy; receipt thiếu dữ liệu vẫn giữ lỗi cũ để đối soát.
+
+Scanner dùng `public_only=True`, không chuyển exchange credentials vào CCXT,
+tắt learning/AI/push/scalp worker, không gọi nguồn tin tức hoặc market-cap ngoài
+Binance. Context ngoài thị trường để neutral: đây là chế độ quan sát public,
+không được mô tả là tín hiệu đầy đủ của bot live. Collector public-only dùng proxy
+mà môi trường đã cấu hình; chế độ scanner mặc định giữ nguyên. HTTP GET Demo
+có timeout 30 giây, redirect và mọi POST vẫn bị chặn.
+
+Database `paper.db` thuộc thư mục nghiên cứu. Native portfolio allocation tắt;
+ledger replay riêng chịu giới hạn 100 USDT, 1% và một setup active. Recorder giữ
+cả setup mà native tracker chặn và nến sau đó, nên baseline/filter có cùng mẫu số
+và cơ hội quan sát. `scanner_cycle`, `paper_state`, `paper_event`,
+`paper_funding_settlement`, `capture_gap` là bản ghi audit. Native paper entry,
+partial/BE/TP2 và settlement production không tự biến thành exit/funding cho
+entry Demo tại giá khác. Replay không ghép hai nguồn này để tạo lợi nhuận.
+
+Quote vẫn được thu cho hai tài sản khi không có setup, chỉ để kiểm tra feed.
+`clock_skew_ms` là ước tính từ collector production, chịu ảnh hưởng RTT; nó không
+được dùng để sửa lại timestamp Demo hoặc tự xác nhận one-way latency. Một chu kỳ
+0 setup có thể kiểm tra được đường dữ liệu, nhưng không chứng minh khớp sau retest.
+
+## Tái lập baseline lịch sử
+
+```bash
+python -m futures_demo.collect_history --output /tmp/usdm-baseline-data-new
+python -m futures_demo.history_baseline --data /tmp/usdm-baseline-data-new --output /tmp/usdm-baseline-run-new --budget-seconds 900
+# Nếu hết budget: giữ nguyên corpus/source/runtime và tiếp tục từ cursor
+python -m futures_demo.history_baseline --data /tmp/usdm-baseline-data-new --output /tmp/usdm-baseline-run-new --budget-seconds 600 --resume
+```
+
+Downloader chỉ GET `/fapi/v1/klines` và `/fapi/v1/fundingRate` cho BTCUSDT/ETHUSDT,
+không đọc khóa, không cho host override, signature hoặc order path; không theo
+redirect. Cửa sổ khóa: signal 17/04–04/12/2026 UTC, cutoff 05/12 00:00 UTC, thêm
+240 nến warmup cho từng khung 15m/1h/4h/1d. Mỗi giờ tính lại bằng TA/scorer gốc,
+rule-only, `volume-first-retest-v2` / `confirmed-partial-v1`. Input nến chỉ đóng
+trước signal, funding feature chỉ từ settlement đã biết, rate tương lai chỉ
+được dùng tính PnL sau đó. Trong phiên này nguồn trực tiếp có lúc timeout;
+connector Binance public đã cung cấp đủ corpus. Dataset manifest giữ request
+parameters và hash, QA giữ cả hash số liệu để so khi metadata transport khác nhau.
+
+Mô hình dùng next-bar **open proxy**, phí 6 bps và slippage 2 bps mỗi chiều,
+không có bid/ask lịch sử. Một setup active, không DCA, risk dự kiến
+`min(1 USDT, 1% equity)`, notional tối đa 100 USDT. Historical tick/lot/minimum
+không có snapshot nên quantity là proxy hạch toán, chưa xác minh điều kiện sàn.
+Giá/qty partial và thứ tự funding trong nến thoát dùng giả định bảo thủ đã ghi
+trong từng lệnh. Native SL/TP/partial/BE/time-stop giữ nguyên, TP2 chỉ là mức
+tham chiếu; terminal target của policy hiện tại là `take_profit_1`.
+
+Đây là tái dựng **cửa sổ tham chiếu đã dùng**, không phải holdout/forward và không
+được dùng để chấp nhận bộ lọc. Xem [checkpoint vòng 2](reports/ROUND2_CHECKPOINT.md).

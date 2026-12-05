@@ -1,0 +1,13 @@
+{
+  "status": "recorded",
+  "cycles": 2,
+  "setups": 0,
+  "candles": 0,
+  "demo_quotes": 4,
+  "paper_states": 0,
+  "issues": [],
+  "input_sha256": "e97a560854003175df7649ab243a2f30d8d63664701544164b9ed5e458c1a543",
+  "submitted_to_matching_engine": false,
+  "exchange_fills_verified": false,
+  "independent_performance_validation": false
+}

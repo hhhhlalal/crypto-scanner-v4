@@ -91,8 +91,9 @@ class ScanCycleResult:
 
 
 class ScannerCore:
-    def __init__(self, *, learning_config=LEARNING):
-        self.collector = DataCollector()
+    def __init__(self, *, learning_config=LEARNING, public_only=False):
+        self.public_only = bool(public_only)
+        self.collector = DataCollector(public_only=True) if public_only else DataCollector()
         self.sentiment = SentimentAnalyzer()
         self.market_data = MarketDataProvider()
         self.scorer = MultiFactorScorer(
@@ -646,16 +647,24 @@ class ScannerCore:
         # 2. Market data, sentiment và OHLCV chạy đồng thời. Vòng đầu chỉ
         # lấy OHLCV + bulk ticker; derivatives được trì hoãn tới shortlist.
         base_currencies = sorted({s.split("/")[0] for s in symbols})
-        universe, sentiment_by_base, market_by_base = await asyncio.gather(
-            self.collector.fetch_universe(
-                symbols,
-                include_derivatives=False,
-                as_of_ms=result.as_of_ms,
-            ),
-            self.sentiment.bulk_sentiment(base_currencies),
-            self.market_data.bulk_market_data(base_currencies),
-        )
-        result.market_news = self.sentiment.market_news_digest()
+        if getattr(self, "public_only", False):
+            # Optional research entry point: Binance market data only, neutral
+            # external context. Existing scanner defaults remain unchanged.
+            universe = await self.collector.fetch_universe(
+                symbols, include_derivatives=False, as_of_ms=result.as_of_ms)
+            sentiment_by_base, market_by_base = {}, {}
+            result.market_news = MarketNewsDigest()
+        else:
+            universe, sentiment_by_base, market_by_base = await asyncio.gather(
+                self.collector.fetch_universe(
+                    symbols,
+                    include_derivatives=False,
+                    as_of_ms=result.as_of_ms,
+                ),
+                self.sentiment.bulk_sentiment(base_currencies),
+                self.market_data.bulk_market_data(base_currencies),
+            )
+            result.market_news = self.sentiment.market_news_digest()
 
         # 3. Tính TA song song (CPU-bound); cache bỏ qua coin chưa có nến đóng mới.
         ta_by_symbol = await self._compute_ta_pool(universe)

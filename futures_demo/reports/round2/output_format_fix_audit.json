@@ -1,0 +1,12 @@
+{
+  "reason": "Cast NumPy comparison booleans to Python bool in output counts only; calculations/data/outcomes unchanged",
+  "old_source_sha256": "6db010a9f9218c636a55a8b27d59da0dc27da0d4fae86d83a1147c3d3c574037",
+  "new_source_sha256": "9dd5842e8bd871f8a5b4c248c8c1ec55f5dc992b912cea8824c2d7d28e445b85",
+  "old_fingerprint": "2558632d51f838c63d90eead062e5a0325ee1eab5fcb8d2eaca1f50b03eb72f1",
+  "new_fingerprint": "6e8906168da4c9f71be55cee127137e4769f22766980622a96b1da7d1a9592db",
+  "economic_checkpoint_sha256_before_and_after": "eeba57f1b2e828101880f9a74998db48acfeef1cd5d91c81bc77631fcd4ee671",
+  "changed_fields": [
+    "latest_ten.wins output type",
+    "latest_ten.losing_sl output type"
+  ]
+}

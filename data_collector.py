@@ -113,6 +113,7 @@ class DataCollector:
     parse_display_candle = staticmethod(parse_display_candle)
 
     def __init__(self, *, public_only: bool = False):
+        self.public_only = bool(public_only)
         exchange_class = getattr(ccxt_async, EXCHANGE.exchange_id)
         exchange_options = {
                 "enableRateLimit": True,  # cơ chế throttle built-in của ccxt
@@ -120,6 +121,8 @@ class DataCollector:
                 # defaultType='future' để lấy được funding rate / open interest
                 "options": {"defaultType": "future"},
             }
+        if public_only:
+            exchange_options["aiohttp_trust_env"] = True
         if not public_only:
             exchange_options.update(apiKey=EXCHANGE.api_key or None,
                                     secret=EXCHANGE.api_secret or None)
@@ -184,7 +187,8 @@ class DataCollector:
         if self._session is None or self._session.closed:
             trace = aiohttp.TraceConfig()
             trace.on_request_end.append(self._observe_http_response)
-            self._session = aiohttp.ClientSession(trace_configs=[trace])
+            self._session = aiohttp.ClientSession(trace_configs=[trace],
+                trust_env=getattr(self, "public_only", False))
         return self._session
 
     async def close(self) -> None:

@@ -1,0 +1,605 @@
+{
+  "protocol": {
+    "version": "history-baseline-proxy-v1",
+    "strategy": "volume-first-retest-v2",
+    "policy": "confirmed-partial-v1",
+    "policy_values": {
+      "require_retest_confirmation": true,
+      "entry_expiry_bars": 8,
+      "confirmation_max_bars": 2,
+      "partial_tp_r": 0.8,
+      "partial_tp_fraction": 0.5,
+      "break_even_trigger_r": 1.0,
+      "time_stop_bars": 12,
+      "time_stop_min_mfe_r": 0.3
+    },
+    "start_ms": 1776384000000,
+    "end_ms_exclusive": 1796428800000,
+    "scan_stride_ms": 3600000,
+    "initial_equity": 100,
+    "risk_cap_usdt": 1,
+    "risk_pct": 1,
+    "notional_cap": 100,
+    "fees_bps_per_side": 6,
+    "slippage_bps_per_side": 2,
+    "one_active_setup": true,
+    "no_dca": true,
+    "filter_enabled": false,
+    "ohlcv_limit": 250,
+    "warmup": 210,
+    "signal_funding": "last_settled_rate_known_at_signal; no future rates",
+    "missing_signal_inputs": [
+      "historical_order_book",
+      "taker_flow",
+      "sentiment",
+      "open_interest",
+      "historical_exchange_filters"
+    ],
+    "provenance": "retrospective_ohlcv_proxy_used_reference_window_not_forward_or_holdout"
+  },
+  "input_hashes": {
+    "BTCUSDT-15m.packed.json": "68484ee30e79aee59cf1247968b6f942023761408dfaaef37254038412aad4a8",
+    "BTCUSDT-1h.packed.json": "18a7626a85e205c9591e5bd74c74e3f83153dc78a19ec2a3def583298787bfdc",
+    "BTCUSDT-4h.packed.json": "f279d34ee0f446975c4c14cec6b1bbe9bc75f88016ab6c240ccd8d07436ad4bd",
+    "BTCUSDT-1d.packed.json": "de0da298a65c4d18c86f7ce1c726354def6cee527010f147ec990a8f652b70c8",
+    "BTCUSDT.funding.json": "69bc6fd8e6629183c5002d0c47d9dcb08d04cf8057a8c1bd31516eff5bf3be00",
+    "ETHUSDT-15m.packed.json": "f4d43cd8e0e5648a04535cc2c31d6c9ec7b7ef4605d2609800cc5b2a3f4b492e",
+    "ETHUSDT-1h.packed.json": "140c2e2860763f12c7db9625fe26e2790adfc9ef37f7706dd122ba5f0e5a2f3c",
+    "ETHUSDT-4h.packed.json": "2a5b547f8349ba45616fa58b793b88d7ecc06b2cd6d32c35c93e30579a077c41",
+    "ETHUSDT-1d.packed.json": "60564229a9c75c11f9c001fa21e4b211a475baaf4e9633c0163d1742f4b0057c",
+    "ETHUSDT.funding.json": "3167f200a294ecec0504de18324d04134c02f5d0ec433b7c917fd848334a5439"
+  },
+  "sources": {
+    "BTCUSDT-15m.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "BTCUSDT",
+      "interval": "15m",
+      "interval_ms": 900000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1776168000000,
+          "endTime": 1777517999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1777518000000,
+          "endTime": 1778867999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1778868000000,
+          "endTime": 1780217999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1780218000000,
+          "endTime": 1781567999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1781568000000,
+          "endTime": 1782917999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1782918000000,
+          "endTime": 1784267999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1784268000000,
+          "endTime": 1785617999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1785618000000,
+          "endTime": 1786967999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1786968000000,
+          "endTime": 1788317999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1788318000000,
+          "endTime": 1789667999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1789668000000,
+          "endTime": 1791017999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1791018000000,
+          "endTime": 1792367999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1792368000000,
+          "endTime": 1793717999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1793718000000,
+          "endTime": 1795067999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1795068000000,
+          "endTime": 1796417999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "15m",
+          "startTime": 1796418000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 12
+        }
+      ],
+      "start_ms": 1776168000000,
+      "row_count": 22512,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "BTCUSDT-1h.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "BTCUSDT",
+      "interval": "1h",
+      "interval_ms": 3600000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "BTCUSDT",
+          "interval": "1h",
+          "startTime": 1775520000000,
+          "endTime": 1780919999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "1h",
+          "startTime": 1780920000000,
+          "endTime": 1786319999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "1h",
+          "startTime": 1786320000000,
+          "endTime": 1791719999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "1h",
+          "startTime": 1791720000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 1308
+        }
+      ],
+      "start_ms": 1775520000000,
+      "row_count": 5808,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "BTCUSDT-4h.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "BTCUSDT",
+      "interval": "4h",
+      "interval_ms": 14400000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "BTCUSDT",
+          "interval": "4h",
+          "startTime": 1772928000000,
+          "endTime": 1794527999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "BTCUSDT",
+          "interval": "4h",
+          "startTime": 1794528000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 132
+        }
+      ],
+      "start_ms": 1772928000000,
+      "row_count": 1632,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "BTCUSDT-1d.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "BTCUSDT",
+      "interval": "1d",
+      "interval_ms": 86400000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "BTCUSDT",
+          "interval": "1d",
+          "startTime": 1755648000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 472
+        }
+      ],
+      "start_ms": 1755648000000,
+      "row_count": 472,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "BTCUSDT.funding.json": {
+      "source": "Binance connector get_futures_usds_funding_rate_history",
+      "args": {
+        "symbol": "BTCUSDT",
+        "startTime": 1775779200000,
+        "endTime": 1796428800000,
+        "limit": 1000
+      },
+      "rows": 717,
+      "first_ms": 1775779200000,
+      "last_ms": 1796400000002
+    },
+    "ETHUSDT-15m.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "ETHUSDT",
+      "interval": "15m",
+      "interval_ms": 900000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1776168000000,
+          "endTime": 1777517999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1777518000000,
+          "endTime": 1778867999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1778868000000,
+          "endTime": 1780217999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1780218000000,
+          "endTime": 1781567999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1781568000000,
+          "endTime": 1782917999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1782918000000,
+          "endTime": 1784267999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1784268000000,
+          "endTime": 1785617999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1785618000000,
+          "endTime": 1786967999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1786968000000,
+          "endTime": 1788317999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1788318000000,
+          "endTime": 1789667999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1789668000000,
+          "endTime": 1791017999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1791018000000,
+          "endTime": 1792367999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1792368000000,
+          "endTime": 1793717999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1793718000000,
+          "endTime": 1795067999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1795068000000,
+          "endTime": 1796417999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "15m",
+          "startTime": 1796418000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 12
+        }
+      ],
+      "start_ms": 1776168000000,
+      "row_count": 22512,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "ETHUSDT-1h.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "ETHUSDT",
+      "interval": "1h",
+      "interval_ms": 3600000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "ETHUSDT",
+          "interval": "1h",
+          "startTime": 1775520000000,
+          "endTime": 1780919999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "1h",
+          "startTime": 1780920000000,
+          "endTime": 1786319999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "1h",
+          "startTime": 1786320000000,
+          "endTime": 1791719999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "1h",
+          "startTime": 1791720000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 1308
+        }
+      ],
+      "start_ms": 1775520000000,
+      "row_count": 5808,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "ETHUSDT-4h.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "ETHUSDT",
+      "interval": "4h",
+      "interval_ms": 14400000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "ETHUSDT",
+          "interval": "4h",
+          "startTime": 1772928000000,
+          "endTime": 1794527999999,
+          "limit": 1500,
+          "count": 1500
+        },
+        {
+          "symbol": "ETHUSDT",
+          "interval": "4h",
+          "startTime": 1794528000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 132
+        }
+      ],
+      "start_ms": 1772928000000,
+      "row_count": 1632,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "ETHUSDT-1d.packed.json": {
+      "format": "binance-usdm-delta-varint-v1",
+      "symbol": "ETHUSDT",
+      "interval": "1d",
+      "interval_ms": 86400000,
+      "source": "Binance connector get_futures_usds_kline_candlestick_data",
+      "pages": [
+        {
+          "symbol": "ETHUSDT",
+          "interval": "1d",
+          "startTime": 1755648000000,
+          "endTime": 1796428799999,
+          "limit": 1500,
+          "count": 472
+        }
+      ],
+      "start_ms": 1755648000000,
+      "row_count": 472,
+      "scales": [
+        2,
+        2,
+        2,
+        2,
+        3
+      ]
+    },
+    "ETHUSDT.funding.json": {
+      "source": "Binance connector get_futures_usds_funding_rate_history",
+      "args": {
+        "symbol": "ETHUSDT",
+        "startTime": 1775779200000,
+        "endTime": 1796428800000,
+        "limit": 1000
+      },
+      "rows": 717,
+      "first_ms": 1775779200000,
+      "last_ms": 1796400000002
+    }
+  },
+  "engine_hashes": {
+    "ta_engine.py": "7d80a4b0e09c687b458785d68d8767588aff6c4bbf16962c0a10cf7e0eaf30b0",
+    "volume_profile.py": "a30381dcab9cafcc4fe6d630ec21388ff1f5e9c859bf8e24b3d48e051aff7cb5",
+    "price_projection.py": "213107894855d7b7f90d020750de637405020b9a14df32fa9be3cb946469dfcd",
+    "learning/trade_lifecycle.py": "00dad378e0d15a91fbd875e66eb6f7db52ac16ebf1ccd4d1a07583966182a167",
+    "futures_demo/history_baseline.py": "9dd5842e8bd871f8a5b4c248c8c1ec55f5dc992b912cea8824c2d7d28e445b85",
+    "scoring/__init__.py": "63e0f727378d920077618af92c90b38bcc067dfb1bbea8d0d3148e5aea0fcf0f",
+    "scoring/derivatives_scorer.py": "2227b0c9afb1b73b1850a3a85c92da5a723dfbc062125fc266760722127c8c78",
+    "scoring/ml_predictor.py": "e7a98539e71bfbbf817f6c2880b546f22997601d001683e547785188139da84c",
+    "scoring/models.py": "9f573afe8f30f0fd588cbc69fc153c7ff28ba960191e2750f4ae5428cf86b95a",
+    "scoring/orchestrator.py": "d34639adf62918bfee99d8a62b452b87ac552dac17c3c2eeff0d1095b90fedff",
+    "scoring/protocols.py": "a84d049c3e5ff7947a3e94299d4e75b470ec95415c07540e3e6318200f825734",
+    "scoring/setup_finalizer.py": "6a120f6cfe732f15b4312012ad8e0c0d5d3db834c377414507f5d08a2e4abcae",
+    "scoring/trade_planner.py": "942268f04b055ec490a9b972e4862a22dab5591b87bd5b69e174a4ae47d5924d"
+  }
+}

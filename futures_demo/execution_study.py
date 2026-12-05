@@ -40,7 +40,7 @@ def confirmed(event, *, as_of_ms=None, required=True):
     previous = None
     for bar in bars:
         start = integer(bar['event_time_ms'])
-        if (start < created or start + interval > now
+        if (start < created or (previous is None and start != created) or start + interval > now
                 or (previous is not None and start != previous + interval)):
             raise bp.Reject('Confirmation candles must be closed, contiguous and after setup')
         o, h, l, c = (bp.dec(bar[k]) for k in ('open', 'high', 'low', 'close'))
@@ -135,6 +135,7 @@ def metrics(rows, equity, peak_drawdown, mtm_drawdown, rejected, funding_complet
                 ending_cash_equity=equity, realized_max_drawdown_pct=peak_drawdown,
                 mark_to_market_max_drawdown_pct=mtm_drawdown,
                 funding_complete=funding_complete,
+                unmeasured_setups=sum(r['status'] == 'unmeasured_setup' for r in rows),
                 evaluation='preliminary_30_plus' if len(closed) >= 30 else 'insufficient_closed_sample',
                 outcomes=dict(Counter(r['status'] for r in rows)), quote_rejections=dict(rejected),
                 submitted_to_matching_engine=False)
@@ -160,6 +161,14 @@ def replay(events, *, filter_enabled=False, slippage_bps=D('2')):
             active['status'] = 'no_quote_expired' if active['status'] == 'waiting' else 'no_confirmation_expired'
             active = None
         kind = e['type']
+        if kind in {'scanner_cycle', 'paper_state', 'paper_event', 'paper_funding_settlement', 'capture_gap'}:
+            continue  # Native paper observations are never exits for a different entry.
+        if kind == 'unmeasured_setup':
+            if e['id'] in ids:
+                raise bp.Reject('Duplicate setup id')
+            ids.add(e['id'])
+            rows.append(dict(id=e['id'], setup=deepcopy(e), status='unmeasured_setup', net=D(0)))
+            continue
         if kind == 'setup':
             if e['id'] in ids:
                 raise bp.Reject('Duplicate setup id')
