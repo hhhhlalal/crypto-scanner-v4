@@ -1,0 +1,444 @@
+{
+  "dataset_id": "synthetic-mechanics-not-performance",
+  "holdout_status": "input_attestation_not_independently_verified",
+  "filter_default_enabled": false,
+  "comparisons": {
+    "2": {
+      "baseline": {
+        "policy_id": "demo-execution-net-rr-v1",
+        "filter_enabled": false,
+        "minimum_net_rr": "1.0",
+        "slippage_bps_per_side": "2",
+        "metrics": {
+          "setups": 1,
+          "fills": 1,
+          "closed": 1,
+          "open_positions": 0,
+          "pending_setups": 0,
+          "max_planned_risk_usdt": "0.99890998312",
+          "max_entry_notional_usdt": "41.3826",
+          "fill_rate": "1",
+          "net_pnl_usdt": "1.89027622",
+          "net_pnl_per_setup": "1.89027622",
+          "closed_net_pnl_usdt": "1.89027622",
+          "ending_cash_equity": "101.89027622",
+          "realized_max_drawdown_pct": "0.0248295600",
+          "mark_to_market_max_drawdown_pct": "0.18173156895600",
+          "funding_complete": true,
+          "evaluation": "insufficient_closed_sample",
+          "outcomes": {
+            "closed": 1
+          },
+          "quote_rejections": {},
+          "submitted_to_matching_engine": false
+        },
+        "setups": [
+          {
+            "id": "s1",
+            "setup": {
+              "type": "setup",
+              "id": "s1",
+              "symbol": "ETHUSDT",
+              "created_ms": 1000,
+              "received_ms": 2000,
+              "interval_ms": 1000,
+              "expires_ms": 7000,
+              "funding_reserve_pct": ".08",
+              "rules": {
+                "PRICE_FILTER": {
+                  "tickSize": ".1",
+                  "minPrice": ".1",
+                  "maxPrice": "1000000"
+                },
+                "LOT_SIZE": {
+                  "minQty": ".001",
+                  "stepSize": ".001",
+                  "maxQty": "1000"
+                },
+                "MIN_NOTIONAL": {
+                  "notional": "5"
+                }
+              },
+              "plan": {
+                "side": "LONG",
+                "entry_low": 99,
+                "entry_high": 101,
+                "entry_price": 100,
+                "stop_loss": 98,
+                "take_profit_1": 105
+              },
+              "bars": [
+                {
+                  "event_time_ms": 1000,
+                  "open": 99.5,
+                  "high": 101,
+                  "low": 99,
+                  "close": 100
+                }
+              ],
+              "confirmed_received_ms": 2000
+            },
+            "confirmation_ms": 2000,
+            "status": "closed",
+            "net": "1.89027622",
+            "entry": "100.2",
+            "requested": "0.413",
+            "qty": "0.413",
+            "remaining": "0.000",
+            "net_rr": "1.891839701008353258072301805",
+            "estimated_stop_loss": "0.99890998312",
+            "direction": "1",
+            "slip": "0.0002",
+            "tick": "0.1",
+            "side": "LONG",
+            "entry_quote": "100.1",
+            "stop": "98",
+            "tp": "105",
+            "fill_ms": 2100,
+            "last_change_ms": 3000,
+            "last_event_ms": 2100,
+            "confirmation_to_quote_ms": 100,
+            "signal_to_quote_ms": 100,
+            "fill_provenance": "visible_top_of_book_proxy_cancel_remainder",
+            "partially_filled": false,
+            "exits": [
+              {
+                "price": "104.9",
+                "qty": "0.413",
+                "reason": "TP1",
+                "received_ms": 3000
+              }
+            ]
+          }
+        ]
+      },
+      "net_rr_filter": {
+        "policy_id": "demo-execution-net-rr-v1",
+        "filter_enabled": true,
+        "minimum_net_rr": "1.0",
+        "slippage_bps_per_side": "2",
+        "metrics": {
+          "setups": 1,
+          "fills": 1,
+          "closed": 1,
+          "open_positions": 0,
+          "pending_setups": 0,
+          "max_planned_risk_usdt": "0.99890998312",
+          "max_entry_notional_usdt": "41.3826",
+          "fill_rate": "1",
+          "net_pnl_usdt": "1.89027622",
+          "net_pnl_per_setup": "1.89027622",
+          "closed_net_pnl_usdt": "1.89027622",
+          "ending_cash_equity": "101.89027622",
+          "realized_max_drawdown_pct": "0.0248295600",
+          "mark_to_market_max_drawdown_pct": "0.18173156895600",
+          "funding_complete": true,
+          "evaluation": "insufficient_closed_sample",
+          "outcomes": {
+            "closed": 1
+          },
+          "quote_rejections": {},
+          "submitted_to_matching_engine": false
+        },
+        "setups": [
+          {
+            "id": "s1",
+            "setup": {
+              "type": "setup",
+              "id": "s1",
+              "symbol": "ETHUSDT",
+              "created_ms": 1000,
+              "received_ms": 2000,
+              "interval_ms": 1000,
+              "expires_ms": 7000,
+              "funding_reserve_pct": ".08",
+              "rules": {
+                "PRICE_FILTER": {
+                  "tickSize": ".1",
+                  "minPrice": ".1",
+                  "maxPrice": "1000000"
+                },
+                "LOT_SIZE": {
+                  "minQty": ".001",
+                  "stepSize": ".001",
+                  "maxQty": "1000"
+                },
+                "MIN_NOTIONAL": {
+                  "notional": "5"
+                }
+              },
+              "plan": {
+                "side": "LONG",
+                "entry_low": 99,
+                "entry_high": 101,
+                "entry_price": 100,
+                "stop_loss": 98,
+                "take_profit_1": 105
+              },
+              "bars": [
+                {
+                  "event_time_ms": 1000,
+                  "open": 99.5,
+                  "high": 101,
+                  "low": 99,
+                  "close": 100
+                }
+              ],
+              "confirmed_received_ms": 2000
+            },
+            "confirmation_ms": 2000,
+            "status": "closed",
+            "net": "1.89027622",
+            "entry": "100.2",
+            "requested": "0.413",
+            "qty": "0.413",
+            "remaining": "0.000",
+            "net_rr": "1.891839701008353258072301805",
+            "estimated_stop_loss": "0.99890998312",
+            "direction": "1",
+            "slip": "0.0002",
+            "tick": "0.1",
+            "side": "LONG",
+            "entry_quote": "100.1",
+            "stop": "98",
+            "tp": "105",
+            "fill_ms": 2100,
+            "last_change_ms": 3000,
+            "last_event_ms": 2100,
+            "confirmation_to_quote_ms": 100,
+            "signal_to_quote_ms": 100,
+            "fill_provenance": "visible_top_of_book_proxy_cancel_remainder",
+            "partially_filled": false,
+            "exits": [
+              {
+                "price": "104.9",
+                "qty": "0.413",
+                "reason": "TP1",
+                "received_ms": 3000
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "5": {
+      "baseline": {
+        "policy_id": "demo-execution-net-rr-v1",
+        "filter_enabled": false,
+        "minimum_net_rr": "1.0",
+        "slippage_bps_per_side": "5",
+        "metrics": {
+          "setups": 1,
+          "fills": 1,
+          "closed": 1,
+          "open_positions": 0,
+          "pending_setups": 0,
+          "max_planned_risk_usdt": "0.99880464480",
+          "max_entry_notional_usdt": "40.8816",
+          "fill_rate": "1",
+          "net_pnl_usdt": "1.86739152",
+          "net_pnl_per_setup": "1.86739152",
+          "closed_net_pnl_usdt": "1.86739152",
+          "ending_cash_equity": "101.86739152",
+          "realized_max_drawdown_pct": "0.0245289600",
+          "mark_to_market_max_drawdown_pct": "0.1917518522400",
+          "funding_complete": true,
+          "evaluation": "insufficient_closed_sample",
+          "outcomes": {
+            "closed": 1
+          },
+          "quote_rejections": {},
+          "submitted_to_matching_engine": false
+        },
+        "setups": [
+          {
+            "id": "s1",
+            "setup": {
+              "type": "setup",
+              "id": "s1",
+              "symbol": "ETHUSDT",
+              "created_ms": 1000,
+              "received_ms": 2000,
+              "interval_ms": 1000,
+              "expires_ms": 7000,
+              "funding_reserve_pct": ".08",
+              "rules": {
+                "PRICE_FILTER": {
+                  "tickSize": ".1",
+                  "minPrice": ".1",
+                  "maxPrice": "1000000"
+                },
+                "LOT_SIZE": {
+                  "minQty": ".001",
+                  "stepSize": ".001",
+                  "maxQty": "1000"
+                },
+                "MIN_NOTIONAL": {
+                  "notional": "5"
+                }
+              },
+              "plan": {
+                "side": "LONG",
+                "entry_low": 99,
+                "entry_high": 101,
+                "entry_price": 100,
+                "stop_loss": 98,
+                "take_profit_1": 105
+              },
+              "bars": [
+                {
+                  "event_time_ms": 1000,
+                  "open": 99.5,
+                  "high": 101,
+                  "low": 99,
+                  "close": 100
+                }
+              ],
+              "confirmed_received_ms": 2000
+            },
+            "confirmation_ms": 2000,
+            "status": "closed",
+            "net": "1.86739152",
+            "entry": "100.2",
+            "requested": "0.408",
+            "qty": "0.408",
+            "remaining": "0.000",
+            "net_rr": "1.856273518202605779472041959",
+            "estimated_stop_loss": "0.99880464480",
+            "direction": "1",
+            "slip": "0.0005",
+            "tick": "0.1",
+            "side": "LONG",
+            "entry_quote": "100.1",
+            "stop": "98",
+            "tp": "105",
+            "fill_ms": 2100,
+            "last_change_ms": 3000,
+            "last_event_ms": 2100,
+            "confirmation_to_quote_ms": 100,
+            "signal_to_quote_ms": 100,
+            "fill_provenance": "visible_top_of_book_proxy_cancel_remainder",
+            "partially_filled": false,
+            "exits": [
+              {
+                "price": "104.9",
+                "qty": "0.408",
+                "reason": "TP1",
+                "received_ms": 3000
+              }
+            ]
+          }
+        ]
+      },
+      "net_rr_filter": {
+        "policy_id": "demo-execution-net-rr-v1",
+        "filter_enabled": true,
+        "minimum_net_rr": "1.0",
+        "slippage_bps_per_side": "5",
+        "metrics": {
+          "setups": 1,
+          "fills": 1,
+          "closed": 1,
+          "open_positions": 0,
+          "pending_setups": 0,
+          "max_planned_risk_usdt": "0.99880464480",
+          "max_entry_notional_usdt": "40.8816",
+          "fill_rate": "1",
+          "net_pnl_usdt": "1.86739152",
+          "net_pnl_per_setup": "1.86739152",
+          "closed_net_pnl_usdt": "1.86739152",
+          "ending_cash_equity": "101.86739152",
+          "realized_max_drawdown_pct": "0.0245289600",
+          "mark_to_market_max_drawdown_pct": "0.1917518522400",
+          "funding_complete": true,
+          "evaluation": "insufficient_closed_sample",
+          "outcomes": {
+            "closed": 1
+          },
+          "quote_rejections": {},
+          "submitted_to_matching_engine": false
+        },
+        "setups": [
+          {
+            "id": "s1",
+            "setup": {
+              "type": "setup",
+              "id": "s1",
+              "symbol": "ETHUSDT",
+              "created_ms": 1000,
+              "received_ms": 2000,
+              "interval_ms": 1000,
+              "expires_ms": 7000,
+              "funding_reserve_pct": ".08",
+              "rules": {
+                "PRICE_FILTER": {
+                  "tickSize": ".1",
+                  "minPrice": ".1",
+                  "maxPrice": "1000000"
+                },
+                "LOT_SIZE": {
+                  "minQty": ".001",
+                  "stepSize": ".001",
+                  "maxQty": "1000"
+                },
+                "MIN_NOTIONAL": {
+                  "notional": "5"
+                }
+              },
+              "plan": {
+                "side": "LONG",
+                "entry_low": 99,
+                "entry_high": 101,
+                "entry_price": 100,
+                "stop_loss": 98,
+                "take_profit_1": 105
+              },
+              "bars": [
+                {
+                  "event_time_ms": 1000,
+                  "open": 99.5,
+                  "high": 101,
+                  "low": 99,
+                  "close": 100
+                }
+              ],
+              "confirmed_received_ms": 2000
+            },
+            "confirmation_ms": 2000,
+            "status": "closed",
+            "net": "1.86739152",
+            "entry": "100.2",
+            "requested": "0.408",
+            "qty": "0.408",
+            "remaining": "0.000",
+            "net_rr": "1.856273518202605779472041959",
+            "estimated_stop_loss": "0.99880464480",
+            "direction": "1",
+            "slip": "0.0005",
+            "tick": "0.1",
+            "side": "LONG",
+            "entry_quote": "100.1",
+            "stop": "98",
+            "tp": "105",
+            "fill_ms": 2100,
+            "last_change_ms": 3000,
+            "last_event_ms": 2100,
+            "confirmation_to_quote_ms": 100,
+            "signal_to_quote_ms": 100,
+            "fill_provenance": "visible_top_of_book_proxy_cancel_remainder",
+            "partially_filled": false,
+            "exits": [
+              {
+                "price": "104.9",
+                "qty": "0.408",
+                "reason": "TP1",
+                "received_ms": 3000
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "input_sha256": "54ea35fcbcfff9acb5488dd065a29945747878f0d9e3e6bd154a6f03f146e571"
+}

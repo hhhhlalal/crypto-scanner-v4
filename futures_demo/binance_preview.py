@@ -3,10 +3,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 from decimal import Decimal, ROUND_DOWN, ROUND_UP, InvalidOperation
-from hashlib import sha256
-import hmac
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,7 +25,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+def _validate_request(request):
+    url = urllib.parse.urlsplit(request.full_url)
+    if (url.scheme != "https" or url.netloc != "demo-fapi.binance.com"
+            or url.fragment or url.username or url.password):
+        raise Reject("Only the exact Binance Demo HTTPS origin is permitted")
+    allowed = {"GET": {"/fapi/v1/exchangeInfo", "/fapi/v1/ticker/bookTicker", "/fapi/v1/time"}}
+    if url.path not in allowed.get(request.get_method(), set()):
+        raise Reject("Endpoint is not on the non-matching Demo allowlist")
+
+
 def _http(request):
+    _validate_request(request)
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=10) as r:
             return json.load(r)
@@ -43,20 +53,9 @@ def _get(path, **query):
     return _http(urllib.request.Request(HOST + path + "?" + urllib.parse.urlencode(query)))
 
 def signed_test_order(params, key, secret, now_ms):
-    if not key or not secret:
-        raise Reject("Separate Binance Demo API credentials are required")
-    body = urllib.parse.urlencode({**params, "timestamp": now_ms, "recvWindow": 3000})
-    signature = hmac.new(secret.encode(), body.encode(), sha256).hexdigest()
-    req = urllib.request.Request(
-        HOST + "/fapi/v1/order/test",
-        data=f"{body}&signature={signature}".encode(),
-        headers={"X-MBX-APIKEY": key, "Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
-    result = _http(req)
-    if result != {}:
-        raise Reject("Unexpected response to Binance test-order request")
-    return result
+    # Retained as a fail-closed compatibility entry point for this research phase.
+    raise Reject("Signed requests disabled pending secure Demo provisioning and readiness checks")
+
 
 def dec(raw, *, positive=True):
     try:
@@ -131,9 +130,31 @@ def candidate(cycle, symbol):
             return p.side, p.entry, p.stop_loss, p.take_profit_1, p.funding_cost_pct
     return None
 
+def observe_quote(symbol):
+    if symbol not in SYMBOLS:
+        raise Reject("Only BTCUSDT/ETHUSDT")
+    sent_ms, start = time.time_ns() // 1_000_000, time.monotonic_ns()
+    book = _get("/fapi/v1/ticker/bookTicker", symbol=symbol)
+    received_ms = time.time_ns() // 1_000_000
+    rtt_ms = (time.monotonic_ns() - start) / 1_000_000
+    bid, ask = dec(book["bidPrice"]), dec(book["askPrice"])
+    if (book["symbol"] != symbol or bid >= ask
+            or min(dec(book["bidQty"], positive=False), dec(book["askQty"], positive=False)) < 0
+            or int(book["time"]) <= 0 or int(book["lastUpdateId"]) < 0):
+        raise Reject("Invalid Demo quote")
+    event_ms = int(book["time"])
+    return {"type": "quote", "source": HOST, "symbol": symbol,
+            "event_ms": event_ms, "sent_ms": sent_ms, "received_ms": received_ms,
+            "request_rtt_ms": rtt_ms, "event_age_ms": received_ms - event_ms,
+            "bid": fmt(bid), "ask": fmt(ask),
+            "bid_qty": fmt(dec(book["bidQty"], positive=False)),
+            "ask_qty": fmt(dec(book["askQty"], positive=False)),
+            "update_id": int(book["lastUpdateId"])}
+
+
 def run(args):
-    if args.fixture and args.signed_test:
-        raise Reject("Fixtures cannot make signed requests")
+    if args.signed_test:
+        raise Reject("Signed CLI requests disabled pending secure Demo provisioning and readiness checks")
     if not args.fixture:
         cycle = asyncio.run(from_scanner(args.symbol))
         if not cycle.symbols_scanned:
@@ -142,24 +163,21 @@ def run(args):
         if values is None:
             return {"status":"no_eligible_setup", "submitted_to_matching_engine":False}
     rules = rules_for(_get("/fapi/v1/exchangeInfo"), args.symbol)
-    book = _get("/fapi/v1/ticker/bookTicker", symbol=args.symbol)
-    bid, ask = dec(book["bidPrice"]), dec(book["askPrice"])
+    quote = observe_quote(args.symbol)
+    bid, ask = dec(quote["bid"]), dec(quote["ask"])
     if args.fixture:
         mid = (bid + ask) / 2
         values = ("LONG", mid * D(".99"), mid * D(".975"), mid * D("1.02"), ".08")
     result = preview(args.symbol, *values, rules, bid, ask)
+    result["quote_observation"] = quote
     result["status"] = "fixture_preview" if args.fixture else "unsigned_preview"
-    if args.signed_test:
-        signed_test_order(result["entry_test_payload"], os.getenv("BINANCE_DEMO_API_KEY"),
-                          os.getenv("BINANCE_DEMO_API_SECRET"), int(_get("/fapi/v1/time")["serverTime"]))
-        result["status"] = "signed_test_order_validated_no_fill"
     return result
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--symbol", choices=sorted(SYMBOLS), default="BTCUSDT")
     p.add_argument("--fixture", action="store_true", help="Synthetic setup against Demo public data")
-    p.add_argument("--signed-test", action="store_true", help="Validates entry only; never opens a position")
+    p.add_argument("--signed-test", action="store_true", help="Disabled in this research phase; always rejects before network")
     try:
         print(json.dumps(run(p.parse_args()), indent=2))
     except (Reject, KeyError, TypeError, InvalidOperation) as e:

@@ -46,15 +46,11 @@ class PreviewTests(unittest.TestCase):
         p.funding_applied = False
         self.assertIsNone(bp.candidate(c, "ETHUSDT"))
 
-    @patch.object(bp, "_http", return_value={})
-    def test_only_signed_endpoint_is_non_matching_demo(self, http):
-        bp.signed_test_order({"symbol":"ETHUSDT"}, "fake-key", "fake-secret", 123)
-        req = http.call_args.args[0]
-        self.assertEqual(req.full_url, "https://demo-fapi.binance.com/fapi/v1/order/test")
-        self.assertEqual(req.get_method(), "POST")
-        body = urllib.parse.parse_qs(req.data.decode())
-        self.assertEqual(body["timestamp"], ["123"])
-        self.assertEqual(len(body["signature"][0]), 64)
+    @patch.object(bp, "_http")
+    def test_signed_requests_disabled_in_research_phase(self, http):
+        with self.assertRaises(bp.Reject):
+            bp.signed_test_order({"symbol":"ETHUSDT"}, "fake-key", "fake-secret", 123)
+        http.assert_not_called()
 
     @patch.object(bp, "_http")
     def test_fixture_refuses_signing_before_network(self, http):

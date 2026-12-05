@@ -1,26 +1,121 @@
-# Binance USDⓈ-M Demo: kiểm tra trước khi đặt lệnh
+# Binance Futures Demo: đo khớp và chẩn đoán baseline
 
-Tool độc lập, không thay đổi scanner hoặc paper tracker. Không gửi lệnh thật hay
-lệnh có thể khớp trên Testnet. Không có chế độ live. Bản demo này chưa đặt SL/TP;
-hai mức chỉ được in để kiểm tra trước khi xây luồng khớp lệnh.
+Đây là công cụ nghiên cứu một lần trên máy đám mây, không phải bot đang giao dịch.
+Không có live, không đặt lệnh vào bộ khớp, không DCA, không lịch định kỳ.
+Trong giai đoạn này cả CLI và hàm `signed_test_order` đều từ chối ký/gửi;
+lớp HTTP chỉ cho GET ba đường dẫn công khai trên đúng `https://demo-fapi.binance.com`
+và không theo redirect. POST, kể cả `/order/test`, bị chặn trước socket.
+Scanner hiện hữu có thể đọc **dữ liệu thị trường công khai production** khi bỏ
+`--fixture`; transport nghiên cứu không thể gửi lệnh production. Không cài khóa
+production và không gửi bất kỳ khóa nào qua chat.
 
-- Python 3.10+; fixture dùng thư viện chuẩn và API công khai của Binance Demo.
-- Từ thư mục repo: `python -m futures_demo.binance_preview --fixture --symbol BTCUSDT`.
-  Đây là tín hiệu giả định, không phải khuyến nghị giao dịch.
-- Để thử với scanner, cài dependencies của repo rồi bỏ `--fixture`. Chỉ nhận
-  setup retest hạng A có tính funding; không có setup thì không tạo payload.
-  Scanner vẫn dùng dữ liệu công khai production; bộ đọc quy tắc và ký lệnh
-  test chỉ dùng máy chủ Demo. Không cài API key thật vào môi trường này.
-- `--signed-test` cần biến môi trường riêng `BINANCE_DEMO_API_KEY` và
-  `BINANCE_DEMO_API_SECRET` trong kho bí mật của môi trường chạy. Không gửi
-  khóa qua chat, commit hay ghi log. Chỉ xác nhận payload entry tại
-  `/fapi/v1/order/test`, không đưa lệnh vào bộ khớp và không tạo vị thế.
-- Kích thước tham chiếu: vốn 100 USDT, ngân sách lỗ 1 USDT, giá trị vị thế tối đa
-  100 USDT, một entry, không DCA; ước tính phí, trượt giá và funding phải trả.
-  Không làm tròn lên để đạt mức tối thiểu. Đây không phải giới hạn lỗ được
-  bảo đảm khi khớp thực tế.
+Python 3.10+, phần công cụ dùng thư viện chuẩn. Replay tái sử dụng
+`learning/trade_lifecycle.py` của repo để xác nhận nến retest: nến đóng đúng hướng,
+nằm trong vùng và lấy lại midpoint; expiry 8 nến, confirmation tối đa 2 nến.
+Không sửa module lifecycle, SL/TP của plan, partial/BE hoặc time-stop mặc định.
 
-Unit test: `python -m unittest discover -s futures_demo/tests -v`.
+```bash
+python -m unittest discover -s futures_demo/tests -v
+python -m futures_demo.binance_preview --fixture --symbol BTCUSDT
+python -m futures_demo.execution_study capture --symbol ETHUSDT --samples 3 --output /tmp/demo-quotes-new.jsonl
+python -m futures_demo.baseline_report --ledger futures_demo/reports/baseline_10_reference.csv
+python -m futures_demo.execution_study replay --events futures_demo/examples/mechanics.jsonl
+python -m futures_demo.execution_study compare --events futures_demo/examples/mechanics.jsonl
+```
 
-Trước giai đoạn Demo có khớp lệnh: cần kiểm thử khớp một phần, xác nhận
-stop-loss phía sàn, đối soát khi restart/mất phản hồi và chặn lệnh trùng.
+Fixture và `examples/mechanics.jsonl` chỉ kiểm tra cơ chế; không phải tín hiệu,
+lệnh sàn hoặc bằng chứng lợi nhuận. Capture chỉ thu quote, không sinh setup.
+File output phải mới; công cụ không ghi đè, không tự chạy lại khi mất phản hồi.
+Các snapshot `reports/` ghi đúng điều đã quan sát, xem checkpoint để biết giới hạn.
+
+## Đo ngay sau retest
+
+```bash
+python -m futures_demo.execution_study measure --setup /path/confirmed-plan-snapshot.json --output /tmp/one-setup-new.jsonl
+```
+
+Input là một event `setup` theo schema ví dụ, chứa plan gốc và danh sách nến
+đã đóng kể từ tạo setup. Công cụ kiểm tra confirmation bằng lifecycle gốc,
+đọc tick/lot/minimum hiện tại từ Demo, rồi lấy bid/ask đầu tiên sau khi nhận
+snapshot. Output có setup, rules và quote để replay; đây vẫn chỉ là mô phỏng
+một entry. Không nối tự động scanner vào recorder trong bản này. Cần adapter
+xuất snapshot nến/plan và các exit từ lifecycle đang dùng để thu dataset thật.
+Không dựng nến/signal giả để tính thành tích của chiến lược.
+
+Quote lưu `event_ms`, `sent_ms`, `received_ms`, `request_rtt_ms`, `event_age_ms`,
+`bid`, `ask`, `bid_qty`, `ask_qty`, `update_id`, nguồn Demo. Event age chịu ảnh hưởng
+đồng hồ máy/sàn; RTT HTTP không phải one-way latency hay thời gian khớp lệnh.
+Độ trễ từ đóng nến và từ lúc nhận snapshot đến quote được ghi riêng khi replay.
+
+## Schema replay và giới hạn
+
+JSONL giữ nguyên **thứ tự nhận**, không sort theo timestamp sàn. Manifest đầu tiên
+có `type=dataset`, `dataset_id`, `policy_id=demo-execution-net-rr-v1`, partition,
+`unused_for_threshold_selection`, `funding_complete`. Xem ví dụ để biết tên field.
+
+- `setup`: `id`, BTCUSDT/ETHUSDT, `created_ms`, `received_ms`, `expires_ms`,
+  `interval_ms`, `bars` OHLC với `event_time_ms` là lúc mở nến, plan gốc và rules
+  đã snapshot tại thời điểm quyết định; `funding_reserve_pct` là dự phòng biết
+  lúc đó, không được lấy funding tương lai. Nến tương lai/gap bị từ chối.
+- Setup chưa xác nhận vẫn nằm trong mẫu số và giữ slot pending. Gửi thêm event
+  `candle` với `setup_id`, `received_ms`, `bar` OHLC đã đóng để cập nhật confirmation;
+  chưa confirm thì không fill, hết hạn vẫn tính 0 PnL vào net/setup.
+- `quote`: dùng quote hợp lệ đầu tiên nhận sau setup và confirmation. Quote trước
+  tín hiệu, cũ hơn 2 giây, timestamp tương lai, lặp hoặc đảo update ID bị loại.
+  Entry LONG lấy ask, SHORT lấy bid, thêm giả định trượt giá và làm tròn tick
+  bất lợi. Quote đầu tiên hợp lệ ngoài vùng/không đạt sizing thì bỏ setup;
+  không chọn quote tương lai đẹp hơn. Không giả sử khớp tại close confirmation.
+- Khối lượng làm tròn lot xuống; vốn tham chiếu 100 USDT, dự toán rủi ro
+  `min(1 USDT, 1% equity)` gồm phí, slippage và funding reserve, notional tối đa
+  100 USDT. Nếu minimum buộc vượt ngân sách thì bỏ. Chỉ một setup pending/open
+  BTC/ETH, long hoặc short. Không tái nạp entry. Không đảm bảo stop khi gap.
+- Khớp replay bị giới hạn ở lượng top-of-book nhìn thấy, phần dư hủy trong
+  mô hình; đây là **proxy**, không xác nhận queue priority/thanh khoản còn tồn tại
+  khi lệnh đến sàn. Không coi giá/qty này là fill sàn. Khớp một phần nhỏ hơn
+  minimum có thể xảy ra trong mô hình, không có lệnh mới làm tròn lên.
+- `exit`: đầu ra đã đóng băng từ lifecycle gốc, với `policy_id=confirmed-partial-v1`,
+  `setup_id`, `price`, `event_ms`, `received_ms`, `fraction` của lượng entry ban đầu,
+  `reason`. Ghi từng partial rồi phần còn lại; không nhập lại outcome của entry
+  khác nếu entry đó làm thay đổi đường exit. Công cụ không tự tạo exit/time-stop
+  từ nến tương lai, và không xác minh độc lập nguồn exit. Giá exit chịu slippage
+  và tick bất lợi; phí 6 bps mỗi phía là giả định, không phải fee tier tài khoản.
+  Phân số partial trong ledger là hạch toán, chưa mô phỏng mọi quy tắc lot lệnh thoát.
+- `funding`: `symbol`, settlement `event_ms`, `received_ms`, `mark_price`, `rate`
+  dạng thập phân (0.0001 = 1 bps). Tính đúng dấu long/short trên lượng còn lại,
+  không thu trên phần đã thoát. Thiếu funding thì PnL chưa hoàn chỉnh; đến trễ
+  qua biên fill/partial/close thì dừng và yêu cầu đối soát, không âm thầm bỏ.
+
+Báo cáo có net PnL/setup (gồm cả setup bị bỏ), fill rate, số đóng/mở/pending,
+drawdown tiền đã hạch toán và drawdown mark-to-market tại những quote có quan sát.
+Không có quote liên tục thì không thể coi drawdown quan sát là cực đại thực tế.
+Không dùng điểm số chưa đủ exit/funding để chấp nhận bản sửa.
+
+## Một đối chứng, mặc định tắt
+
+Bộ lọc duy nhất bỏ setup có reward/risk đến TP1 sau phí, slippage và funding dự
+phòng **dưới 1.0**, tính tại opening quote; threshold khai báo trước, không tối ưu
+trong công cụ. `replay` mặc định tắt, `compare` chạy baseline/bộ lọc trên cùng
+bytes đầu vào ở 2 và 5 bps mỗi chiều. Ghi SHA-256, policy và từng setup.
+Manifest holdout phải xác nhận chưa dùng chọn ngưỡng; đó là khai báo của đầu vào,
+không phải bằng chứng độc lập. Dataset có sẵn 10 lệnh chỉ dùng chẩn đoán.
+Không tự adopt bộ lọc, không thay cấu hình bot. Chưa có holdout phù hợp thì lưu
+checkpoint. Mốc 30–50 lệnh chỉ đánh giá sơ bộ; mục tiêu 9/10 cần cửa sổ xác minh
+khác và vẫn có độ bất định, không phải đảm bảo lợi nhuận.
+
+## Nhập báo cáo khớp Demo có sẵn
+
+```bash
+python -m futures_demo.execution_study audit-fills --events /path/sanitized-demo-executions.jsonl
+```
+
+Mỗi dòng có `source` đúng host Demo, `received_ms`, Binance `ORDER_TRADE_UPDATE`
+và object `o` của TRADE (`s/i/t/S/T/l/L/q/z/n/N`). Không cần khóa để đọc file.
+Công cụ hạch toán last/cumulative qty, average fill price, partial/full, phí
+USDT và event-to-receive age; dedupe theo symbol/order/trade ID. Thiếu fill,
+cumulative lệch, duplicate mâu thuẫn hoặc phí khác USDT chưa có tỷ giá sẽ dừng.
+Đây chỉ là nhập báo cáo được gắn nhãn Demo; chưa kiểm chứng nguồn bằng tài khoản,
+chưa đối soát restart/order state hay ghép entry/exit để báo PnL sàn.
+
+Còn thiếu trước mọi thử nghiệm ký lệnh: phương thức cấp Demo credentials an toàn
+vào secret store của runtime, kiểm tra quyền/tài khoản Demo, SL/TP phía sàn,
+chống trùng/reconcile khi mất phản hồi và restart. Không yêu cầu gửi khóa qua chat.

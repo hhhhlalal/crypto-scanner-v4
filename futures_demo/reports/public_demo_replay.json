@@ -1,0 +1,29 @@
+{
+  "policy_id": "demo-execution-net-rr-v1",
+  "filter_enabled": false,
+  "minimum_net_rr": "1.0",
+  "slippage_bps_per_side": "2",
+  "metrics": {
+    "setups": 0,
+    "fills": 0,
+    "closed": 0,
+    "open_positions": 0,
+    "pending_setups": 0,
+    "max_planned_risk_usdt": "0",
+    "max_entry_notional_usdt": "0",
+    "fill_rate": null,
+    "net_pnl_usdt": "0",
+    "net_pnl_per_setup": null,
+    "closed_net_pnl_usdt": "0",
+    "ending_cash_equity": "100",
+    "realized_max_drawdown_pct": "0",
+    "mark_to_market_max_drawdown_pct": "0",
+    "funding_complete": false,
+    "evaluation": "insufficient_closed_sample",
+    "outcomes": {},
+    "quote_rejections": {},
+    "submitted_to_matching_engine": false
+  },
+  "setups": [],
+  "input_sha256": "7a350ed120870f5c633bba9d62ed3c2f3ad1a5f60f519269541499ee28842bc3"
+}

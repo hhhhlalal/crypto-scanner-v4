@@ -1,0 +1,31 @@
+{
+  "entry_test_payload": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "type": "LIMIT",
+    "timeInForce": "GTX",
+    "quantity": "0.0012",
+    "price": "44281.30"
+  },
+  "stop_preview": "43610.40",
+  "tp_preview": "45623.20",
+  "notional_usdt": "53.137560",
+  "estimated_stop_loss_usdt": "0.9370383120",
+  "submitted_to_matching_engine": false,
+  "quote_observation": {
+    "type": "quote",
+    "source": "https://demo-fapi.binance.com",
+    "symbol": "BTCUSDT",
+    "event_ms": 1796452518799,
+    "sent_ms": 1796452509092,
+    "received_ms": 1796452518941,
+    "request_rtt_ms": 9848.777574,
+    "event_age_ms": 142,
+    "bid": "44727.20",
+    "ask": "44730.10",
+    "bid_qty": "4.4092",
+    "ask_qty": "0.1500",
+    "update_id": 495147944982
+  },
+  "status": "fixture_preview"
+}
