@@ -1,0 +1,19 @@
+{
+  "capture_kind": "public_demo_feed_fixture_not_exchange_fill",
+  "stream_url": "wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker",
+  "quote": {
+    "type": "quote",
+    "source": "https://demo-fapi.binance.com",
+    "transport": "demo_public_book_websocket",
+    "symbol": "BTCUSDT",
+    "received_ms": 1796458209854,
+    "event_ms": 1796458209779,
+    "update_id": 495211701309,
+    "transaction_ms": 1796458209776,
+    "bid": "44682.00",
+    "ask": "44712.80",
+    "bid_qty": "0.0019",
+    "ask_qty": "0.1463",
+    "event_age_ms": 75
+  }
+}

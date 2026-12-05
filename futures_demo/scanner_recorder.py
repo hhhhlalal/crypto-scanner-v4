@@ -141,7 +141,7 @@ class Recorder:
                     submitted_to_matching_engine=False, exchange_fills_verified=False,
                     independent_performance_validation=False)
 
-    def capture_cycle(self, cycle, scanner, tracker, rules, *, quote_reader=bp.observe_quote):
+    def capture_cycle(self, cycle, scanner, tracker, rules, *, quote_reader=bp.observe_quote, capture_quotes=True):
         from learning._tracker_helpers import ACTIVE_STATUSES
         universe, ta = scanner.last_universe, scanner.last_ta_by_symbol
         tracker.store.record_universe('binance', universe, tail=tracker.config.horizon_bars+8)
@@ -250,6 +250,8 @@ class Recorder:
         symbols = sorted(set(symbols) | {s for s in rules if any(
             score.symbol in {bp.SYMBOLS[s], bp.SYMBOLS[s].split(':')[0]} for score in cycle.trade_setups)})
         symbols = sorted(set(symbols) | set(rules))
+        if not capture_quotes:
+            return
         for symbol in symbols:
             try:
                 self.append(quote_reader(symbol))

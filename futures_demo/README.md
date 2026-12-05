@@ -187,3 +187,28 @@ tham chiếu; terminal target của policy hiện tại là `take_profit_1`.
 
 Đây là tái dựng **cửa sổ tham chiếu đã dùng**, không phải holdout/forward và không
 được dùng để chấp nhận bộ lọc. Xem [checkpoint vòng 2](reports/ROUND2_CHECKPOINT.md).
+
+## Phiên forward hữu hạn, không tạo service
+
+```bash
+python -m futures_demo.forward_session --record --minutes 27 --output /tmp/new-forward-window
+# Chỉ tiếp tục cùng cửa sổ sau khi phiên trước dừng và cursor đã xác minh
+python -m futures_demo.forward_session --record --resume --minutes 27 --output /tmp/new-forward-window
+```
+
+Mặc định tắt; mỗi lần gọi 25–30 phút foreground rồi đóng kết nối. BTC/ETH dùng
+WebSocket bookTicker Demo cố định, handshake GET, không gửi POST hay payload
+đặt lệnh. Scanner/paper vẫn ở chế độ public-only. Không tự thêm cron/service.
+
+Protocol đăng ký trước khi thu: RR 1.0, baseline/filter ở 2 bps mỗi chiều, giữ
+risk/single-entry/SL/TP/partial/BE/time-stop cũ. Chỉ chạy một cặp đối chứng nếu
+có đầy đủ lifecycle và funding cùng entry; native paper state không thay thế
+Demo exit. Quote-path có gap không được tính thành closed trade hợp lệ.
+Khoảng >2 giây không có cập nhật được đánh dấu bảo thủ; không mặc định coi mọi
+khoảng đó là mất kết nối, cũng không dùng nến để lấp quote bị thiếu.
+
+`session-*.json` ghi cửa sổ mới theo thời gian, `forward_checkpoint.json` ghi
+cursor byte/hash và trạng thái feed, `forward_summary.json` ghi số thật và lý
+do không chạy đối chứng nếu thiếu dữ liệu. Resume giữ lịch sử và ghi gap giữa
+hai phiên, không biến chúng thành một chuỗi liên tục. Giữ raw tape/DB tại output;
+không push log lặp lại từ mỗi phiên lên repo.
