@@ -1,0 +1,102 @@
+{
+  "format": "round4-public-demo-capture-audit-v1",
+  "source": "wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker",
+  "started_utc": "2026-12-05T13:20:43.267000+00:00",
+  "ended_utc": "2026-12-05T15:20:43.335000+00:00",
+  "requested_seconds": 7200,
+  "observed_wall_span_seconds": 7200.068,
+  "monotonic_elapsed_seconds": 7200.488602181999,
+  "process_exit": 0,
+  "active_capture_lease": false,
+  "counts": {
+    "cycles": 120,
+    "setups": 7,
+    "candles": 47,
+    "demo_quotes": 85370,
+    "paper_states": 24
+  },
+  "quotes_by_symbol": {
+    "ETHUSDT": 29288,
+    "BTCUSDT": 56082
+  },
+  "observed_entry_proxies": 0,
+  "scoreable_closed": 0,
+  "exchange_fills": 0,
+  "replay_statuses": {
+    "no_confirmation_expired": 1,
+    "busy": 6
+  },
+  "native_latest_statuses": {
+    "OPEN": 1,
+    "NO_CONFIRMATION_EXPIRED": 1
+  },
+  "native_paper_note": "Unallocated candle-paper audit; one OPEN state is not a Demo quote fill or a training label",
+  "gap_reasons": {
+    "no_observed_book_update": 346
+  },
+  "stream_failures": 0,
+  "bad_quotes": {},
+  "coverage": {
+    "scope": "current_segment_only",
+    "maximum_quote_gap_ms": 2000,
+    "by_symbol": {
+      "BTCUSDT": {
+        "window_ms": 7200068,
+        "unobserved_ms": 65570,
+        "observed_fraction": 0.9908931415647741,
+        "last_quote_received_ms": 1796484043263
+      },
+      "ETHUSDT": {
+        "window_ms": 7200068,
+        "unobserved_ms": 948438,
+        "observed_fraction": 0.8682737440813059,
+        "last_quote_received_ms": 1796484042836
+      }
+    }
+  },
+  "quote_event_to_receive_age_ms": {
+    "min": 57,
+    "median": 61,
+    "p95": 84,
+    "max": 660
+  },
+  "age_note": "Uncalibrated exchange-event to local receive age, not order-fill or one-way network latency",
+  "arrival_bytes": 29547648,
+  "arrival_sha256": "c9b890004066b4940343f81fcc955bece6fbd48d81145734ccc3a710c4b4a9db",
+  "cursor_final": true,
+  "capture_source_sha256": "962dd758da4ea8d54dadd4e42f8f75081128ea130de000ceba0708bde24591da",
+  "reporting_source_commit": "f7e9f4160f5aea38922540330b936288d7320d34",
+  "capture_source_note": "Launch source archived/hash-verified on cloud; later changes only scoped/lazy lease and offline coverage reporting, not feed or trading policy",
+  "contract": {
+    "strategy": "volume-first-retest-v2",
+    "policy": "confirmed-partial-v1",
+    "values": {
+      "require_retest_confirmation": true,
+      "entry_expiry_bars": 8,
+      "confirmation_max_bars": 2,
+      "partial_tp_r": 0.8,
+      "partial_tp_fraction": 0.5,
+      "break_even_trigger_r": 1.0,
+      "time_stop_bars": 12,
+      "time_stop_min_mfe_r": 0.3
+    },
+    "reference_equity": 100,
+    "risk_cap": 1,
+    "risk_pct": 1,
+    "max_active": 1,
+    "fee_bps": 6,
+    "slippage_bps": 2
+  },
+  "contract_hash": "4ed1a532391d9dd18bff1aa3be087ec57acba55df30371d0105a002ef6f0d4a7",
+  "comparison_ran": false,
+  "net_pnl_per_setup": null,
+  "minimum_net_rr": "1.0",
+  "filter_enabled": false,
+  "candidate_model_runs": 0,
+  "training_attempts": 0,
+  "train_validation_test_created": false,
+  "historical_proxy_in_realtime_training": 0,
+  "submitted_to_matching_engine": false,
+  "files_retained_on_cloud": "research_runs/forward-realtime-20261205-round4",
+  "no_raw_tape_or_database_uploaded": true
+}

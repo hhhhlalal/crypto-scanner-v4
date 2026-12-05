@@ -1,0 +1,59 @@
+{
+  "format": "demo-realtime-candidate-v1",
+  "ready": false,
+  "blockers": [
+    "minimum_samples",
+    "minimum_new_labels",
+    "minimum_days",
+    "runtime_dependencies"
+  ],
+  "split_error": null,
+  "sample_counts": {
+    "total_setups": 7,
+    "eligible_terminal": 0,
+    "new_eligible": 0,
+    "filled_terminal": 0,
+    "unfilled_terminal": 0,
+    "pending_or_ineligible": 7,
+    "statuses": {
+      "no_confirmation_expired": 1,
+      "busy_expired": 1,
+      "busy": 5
+    },
+    "ineligible_reasons": {
+      "incomplete_quote_path": 2,
+      "not_eligible_terminal": 5
+    },
+    "by_source": {
+      "forward_demo_scanner": 7
+    }
+  },
+  "minimum_samples": 500,
+  "missing_samples": 500,
+  "minimum_new_labels": 100,
+  "minimum_days": 30,
+  "span_days": 0,
+  "fingerprint": "f35d8859f1210b376e99e58dbdb5515cac10d122f5d7629a2fd9e10dba5689c9",
+  "split": null,
+  "promoted": false,
+  "accepted_for_paper": false,
+  "sources": [
+    {
+      "directory": "research_runs/forward-20261205-0809",
+      "quotes": 13712,
+      "setups": 0,
+      "input_sha256": "fca019156761458008ece899e7d75b05311fb084d3a034f3df1a32333f618682"
+    },
+    {
+      "directory": "research_runs/forward-realtime-20261205-round4",
+      "quotes": 85370,
+      "setups": 7,
+      "input_sha256": "c9b890004066b4940343f81fcc955bece6fbd48d81145734ccc3a710c4b4a9db"
+    }
+  ],
+  "runtime_dependencies_missing": [
+    "lightgbm",
+    "xgboost"
+  ],
+  "status": "not_ready"
+}
