@@ -191,12 +191,12 @@ tham chiếu; terminal target của policy hiện tại là `take_profit_1`.
 ## Phiên forward hữu hạn, không tạo service
 
 ```bash
-python -m futures_demo.forward_session --record --minutes 27 --output /tmp/new-forward-window
+python -m futures_demo.forward_session --record --minutes 120 --output /tmp/new-forward-window
 # Chỉ tiếp tục cùng cửa sổ sau khi phiên trước dừng và cursor đã xác minh
-python -m futures_demo.forward_session --record --resume --minutes 27 --output /tmp/new-forward-window
+python -m futures_demo.forward_session --record --resume --minutes 120 --output /tmp/new-forward-window
 ```
 
-Mặc định tắt; mỗi lần gọi 25–30 phút foreground rồi đóng kết nối. BTC/ETH dùng
+Mặc định tắt; mỗi lần gọi 25–120 phút foreground rồi đóng kết nối. BTC/ETH dùng
 WebSocket bookTicker Demo cố định, handshake GET, không gửi POST hay payload
 đặt lệnh. Scanner/paper vẫn ở chế độ public-only. Không tự thêm cron/service.
 
@@ -212,3 +212,51 @@ cursor byte/hash và trạng thái feed, `forward_summary.json` ghi số thật 
 do không chạy đối chứng nếu thiếu dữ liệu. Resume giữ lịch sử và ghi gap giữa
 hai phiên, không biến chúng thành một chuỗi liên tục. Giữ raw tape/DB tại output;
 không push log lặp lại từ mỗi phiên lên repo.
+
+Khóa `flock` theo checkout chặn hai phiên thu chồng nhau dù output khác nhau;
+kernel nhả khóa nếu process chết. Budget đăng ký trước là tối đa 120 phút,
+150.000 quote/segment và 48 MiB cho tape; dừng khi chạm giới hạn đầu tiên.
+Checkpoint mỗi 30 giây. Một checkpoint `final=false` không đủ điều kiện học hoặc
+resume: cần đối soát tape/receipt và trạng thái process sau lỗi, không xóa dấu gap.
+Công cụ foreground này dành cho máy đám mây Linux; không khởi động từ `main.py`.
+
+## Kiểm tra học realtime có điều kiện, candidate-only
+
+```bash
+# Dot gọi lệnh này trong lịch hiện có, sau khi phiên thu đã dừng.
+# Lặp --session cho các cửa sổ forward đã final; cùng state-dir chống train trùng.
+python learning_cli.py demo-realtime-check --state-dir /tmp/demo-realtime-state --session /tmp/new-forward-window --train-candidate
+```
+
+Lệnh không tạo lịch/service, không mở DB ứng dụng và không gọi coordinator tự
+promote. `realtime.db` riêng giữ từng setup pending, unfilled/expired, closed và
+lý do không đủ chất lượng. Quote thô không phải mẫu train. OHLCV lịch sử chỉ
+warmup/kiểm tra cơ chế/benchmark riêng; không import vào ledger hoặc làm đủ quota.
+
+Recorder đóng băng `score.ml_features` ngay lúc quyết định, cùng schema, thời điểm
+feature có sẵn và cutoff nến. Không tái dựng feature bằng dữ liệu tương lai.
+Giá trị thiếu giữ `null`/native missing. Nhãn chỉ đủ điều kiện khi đã terminal,
+đường quote từ quyết định đến terminal đủ coverage và funding đã đối soát nếu
+có vị thế; native candle-paper state không tự thành exit của entry Demo khác.
+Setup hết hạn không fill có PnL 0 và vẫn nằm trong mẫu số. Mẫu thiếu snapshot,
+quote-path hoặc funding vẫn được lưu với lý do, không biến thành nhãn train.
+
+Gate giữ ít nhất 500 nhãn, 30 ngày, 100 nhãn mới và cooldown 24 giờ (cấu hình
+cao hơn vẫn được giữ). Không có `--force`. Fingerprint bao gồm snapshot/nhãn,
+protocol và gate; không chạy lại cùng một fingerprint. Thiếu LightGBM/XGBoost
+hoặc sklearn thì báo trước khi claim train. Attempt thật được lưu trước khi fit;
+lỗi runtime không tự train lặp cùng snapshot.
+
+Train/validation/test chia 70/15/15 theo thời gian, purge theo horizon hiện hành
+và thời điểm nhãn thực sự đã có; mỗi phần ít nhất 20 mẫu. Cửa sổ test đóng băng
+trước fit, không tái dùng cửa sổ test đã thử. Pending/ineligible trong cohort test
+chặn việc chấm thay vì bị bỏ khỏi mẫu số. Ensemble/calibration tái dùng trainer
+hiện hành, ngưỡng meta cố định, không chọn bằng cửa sổ test này.
+
+Kết quả backend chỉ là **candidate nghiên cứu**: screen matched-outcome báo net
+USDT/setup, fill và realized drawdown trên cùng cohort gồm unfilled. Loại setup
+có thể giải phóng slot cho setup khác, nên screen chưa thay thế replay danh mục
+của hai nhánh trên quote-path mới. Chưa có adapter complete quote exit/funding
+và mark-to-market drawdown thì `accepted_for_paper=false`, `promoted=false`.
+Không tải model vào scanner, không thay SL/TP/tín hiệu và không bật lọc RR mới.
+Passing mock/unit tests không xác nhận chất lượng model hay lợi nhuận.

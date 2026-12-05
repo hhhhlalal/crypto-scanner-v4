@@ -171,6 +171,13 @@ class Recorder:
             if ident in self.seen:
                 continue
             received = self.clock()
+            # Freeze only feature values available at this actual decision.
+            from learning.feature_schema import MODEL_FEATURE_ORDER, finite_feature, schema_metadata
+            supplied = getattr(score, 'ml_features', {}) or {}
+            snapshot = dict(features={k: finite_feature(supplied.get(k)) for k in MODEL_FEATURE_ORDER},
+                            feature_contract=schema_metadata(), features_available_ms=received,
+                            features_as_of_ms=created, sample_source='forward_demo_scanner',
+                            research_only=False)
             expires = created + tracker.policy.entry_expiry_bars*INTERVAL + 2000
             original = dict(side=plan.side, entry_low=plan.entry_low, entry_high=plan.entry_high,
                             entry_price=plan.entry, stop_loss=plan.stop_loss,
@@ -180,7 +187,7 @@ class Recorder:
                 # Keep missing/late records, but never manufacture a historical quote.
                 self.append(dict(type='unmeasured_setup', id=ident, symbol=symbol,
                     created_ms=created, plan=original, setup_grade=score.setup_grade,
-                    reason='already_expired' if expires <= received else 'demo_rules_missing'))
+                    reason='already_expired' if expires <= received else 'demo_rules_missing', **snapshot))
                 self.issues.append('unmeasured_setup:'+ident)
                 self.seen.add(ident)
                 continue
@@ -189,7 +196,7 @@ class Recorder:
                 plan=original, original_plan=asdict(plan), setup_grade=score.setup_grade,
                 funding_reserve_pct=str(plan.funding_cost_pct), rules=rules[symbol],
                 scanner_as_of_ms=cycle.as_of_ms,
-                provenance='scanner_selected_retest_plan_not_an_exchange_order'))
+                provenance='scanner_selected_retest_plan_not_an_exchange_order', **snapshot))
             self.seen.add(ident)
             self.last_bar[ident] = created-INTERVAL
             self.setup_context[ident] = dict(symbol=score.symbol,created_ms=created)

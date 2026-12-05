@@ -18,6 +18,29 @@ def quote(stamp,update):
 
 
 class ForwardSessionTests(unittest.TestCase):
+    def setUp(self):
+        # Test locks must never contend with the real foreground capture.
+        self.locks=tempfile.TemporaryDirectory()
+        self.lease_patch=patch.object(fs,'LEASE_DIRECTORY',Path(self.locks.name))
+        self.lease_patch.start()
+
+    def tearDown(self):
+        self.lease_patch.stop();self.locks.cleanup()
+
+    def test_overlap_lease_rejects_second_session_and_releases(self):
+        with fs.session_lease():
+            with self.assertRaises(fs.bp.Reject):
+                with fs.session_lease():pass
+        with fs.session_lease():pass
+
+    def test_duration_cap_rejects_before_output_or_runtime(self):
+        with patch.object(fs, 'Recorder') as recorder:
+            for duration in [-1,7201]:
+                with self.assertRaises(fs.bp.Reject):fs.asyncio.run(fs.run_session('unused',duration_seconds=duration))
+        recorder.assert_not_called()
+        self.assertEqual(fs.MAX_SECONDS,120*60)
+        self.assertGreaterEqual(fs.MAX_EVENTS,150000)
+
     def test_fixed_demo_read_only_stream_and_scoped_parser(self):
         self.assertEqual(fs.validate_stream(fs.STREAM),fs.STREAM)
         for url in ['wss://fstream.binance.com/public/stream','https://demo-fapi.binance.com/fapi/v1/order',fs.STREAM+'&method=order.place']:
@@ -33,6 +56,17 @@ class ForwardSessionTests(unittest.TestCase):
         with self.assertRaises(fs.bp.Reject):fs.quote_from_message(p,1010)
         p=payload();del p['data']['E']
         with self.assertRaises(KeyError):fs.quote_from_message(p,1010)
+
+    def test_coverage_unions_overlap_and_includes_missing_tail(self):
+        quality=fs.Quality(1000)
+        quality.last['BTCUSDT']=quote(4000,1)
+        quality.gaps=[dict(symbol='BTCUSDT',start_ms=0,end_ms=3000),
+                      dict(symbol='ALL',start_ms=2000,end_ms=3500)]
+        result=fs.coverage_statistics(quality,7000)['by_symbol']
+        self.assertEqual(result['BTCUSDT']['window_ms'],6000)
+        self.assertEqual(result['BTCUSDT']['unobserved_ms'],5500)
+        self.assertEqual(result['ETHUSDT']['unobserved_ms'],6000)
+        self.assertAlmostEqual(result['BTCUSDT']['observed_fraction'],500/6000)
 
     def test_continuous_path_and_any_overlap_gap(self):
         points=[quote(1000,1),quote(2000,2),quote(3000,3)]

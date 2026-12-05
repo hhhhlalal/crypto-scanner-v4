@@ -436,6 +436,10 @@ def build_parser() -> argparse.ArgumentParser:
     promote.add_argument("--stage", choices=("canary", "champion", "complete"), required=True)
     rollback = sub.add_parser("policy-rollback", help="Rollback registry shadow, giữ lịch sử và vị thế paper")
     rollback.add_argument("--reason", required=True)
+    realtime = sub.add_parser('demo-realtime-check', help='Realtime-only readiness/candidate job; no scheduler or promotion')
+    realtime.add_argument('--state-dir', required=True, help='Isolated Demo state directory')
+    realtime.add_argument('--session', action='append', default=[], help='Finalized forward session directory; repeatable')
+    realtime.add_argument('--train-candidate', action='store_true', help='Train once only if all unchanged readiness gates pass')
     train = sub.add_parser("train", help="Walk-forward train + promotion gate")
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
     train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
@@ -573,6 +577,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == 'demo-realtime-check':
+        from futures_demo.realtime_learning import daily_check
+        _print(daily_check(args.state_dir,args.session,allow_train=args.train_candidate))
+        return
     if args.command in {'archive-data', 'verify-archive', 'archive-prune'}:
         import sqlite3
         from pathlib import Path

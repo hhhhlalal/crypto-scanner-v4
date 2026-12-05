@@ -45,7 +45,7 @@ class RecorderTests(unittest.TestCase):
         plan = TradePlan('LONG',100,98,105,110,2.5,5.,1.,entry_low=99,entry_high=101,
                          funding_cost_pct=.08,funding_applied=True)
         symbol = 'ETH/USDT:USDT'
-        score = N(symbol=symbol,trade_plan=plan,setup_grade='A')
+        score = N(symbol=symbol,trade_plan=plan,setup_grade='A',ml_features={'trend_score':7.5})
         analysis = N(as_of_ms=created)
         bars = [dict(open=100,high=101,low=99,close=100,volume=10)]*2
         times = [created-2*sr.INTERVAL,created-sr.INTERVAL]
@@ -76,6 +76,10 @@ class RecorderTests(unittest.TestCase):
             events=[json.loads(x) for x in (recorder.directory/'arrival.jsonl').read_text().splitlines()]
             setups=[e for e in events if e['type']=='setup']
             self.assertEqual(len(setups),1)
+            self.assertEqual(setups[0]['features']['trend_score'],7.5)
+            self.assertIsNone(setups[0]['features']['rsi_1h'])
+            self.assertEqual(setups[0]['features_available_ms'],setups[0]['received_ms'])
+            self.assertEqual(setups[0]['sample_source'],'forward_demo_scanner')
             self.assertEqual(setups[0]['original_plan']['take_profit_2'],110)
             states=[e['state'] for e in events if e['type']=='paper_state']
             self.assertEqual(states[-1]['status'],'BREAKEVEN_AFTER_PARTIAL')

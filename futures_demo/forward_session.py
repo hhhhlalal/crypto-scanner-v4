@@ -6,6 +6,9 @@ from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import fcntl
+import tempfile
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import time
@@ -19,7 +22,9 @@ from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CON
 STREAM='wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker'
 SYMBOLS=tuple(sorted(bp.SYMBOLS))
 BASE_COMMIT='cebaec87caddc1c13070349b1a86f2031a514fbd'
-MAX_EVENTS=50000
+MAX_EVENTS=150000
+MAX_SECONDS=7200
+LEASE_DIRECTORY=Path(tempfile.gettempdir())
 
 
 def validate_stream(url):
@@ -82,6 +87,24 @@ class Quality:
             gaps.append(self.gap(q['symbol'],old['received_ms'],q['received_ms'],'unreliable_update_order'))
         self.last[q['symbol']]=q;self.quotes+=1
         return gaps
+
+
+def coverage_statistics(quality,end_ms):
+    """Conservative observed coverage under the registered 2s silence rule."""
+    start=quality.start_ms;duration=max(0,end_ms-start);result={}
+    for symbol in SYMBOLS:
+        intervals=[(max(start,g['start_ms']),min(end_ms,g['end_ms'])) for g in quality.gaps if g['symbol'] in {symbol,'ALL'}]
+        last=quality.last.get(symbol,{}).get('received_ms',start)
+        if end_ms-last>es.MAX_AGE_MS:intervals.append((max(start,last),end_ms))
+        merged=[]
+        for left,right in sorted((a,b) for a,b in intervals if b>a):
+            if merged and left<=merged[-1][1]:merged[-1]=(merged[-1][0],max(right,merged[-1][1]))
+            else:merged.append((left,right))
+        missing=sum(right-left for left,right in merged)
+        result[symbol]=dict(window_ms=duration,unobserved_ms=missing,
+            observed_fraction=(duration-missing)/duration if duration else None,
+            last_quote_received_ms=quality.last.get(symbol,{}).get('received_ms'))
+    return dict(scope='current_segment_only',maximum_quote_gap_ms=es.MAX_AGE_MS,by_symbol=result)
 
 
 def atomic_json(path,value):
@@ -149,7 +172,32 @@ def validate_forward_resume(directory):
         raise bp.Reject('An existing bounded forward checkpoint is required; do not mix prior smoke/research data') from None
 
 
+@contextmanager
+def session_lease(scope=None):
+    """One foreground Demo collector per checkout, even across output paths.
+
+    Kernel releases the advisory lock on crash; never unlink a live lock inode.
+    """
+    identity=sha256((str(Path(__file__).resolve().parents[1])+str(scope or '')).encode()).hexdigest()[:20]
+    path=LEASE_DIRECTORY/f'binance-demo-forward-{identity}.lock'
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise bp.Reject('Another Demo forward session holds this checkout lease') from None
+        os.ftruncate(fd,0);os.write(fd,json.dumps(dict(pid=os.getpid(),started_ms=time.time_ns()//1_000_000)).encode())
+        yield
+    finally:
+        os.close(fd)
+
+
 async def run_session(output,*,duration_seconds=1620,resume=False):
+    if not 0<=duration_seconds<=MAX_SECONDS:
+        raise bp.Reject('Foreground session must be bounded to at most 120 minutes')
+    with session_lease():
+        return await _run_session(output,duration_seconds=duration_seconds,resume=resume)
+
+
+async def _run_session(output,*,duration_seconds=1620,resume=False):
     if es.MIN_NET_RR!=es.D('1.0'):raise bp.Reject('This forward protocol locks net RR at 1.0')
     if resume:validate_forward_resume(output)
     recorder=Recorder(output,resume=resume)
@@ -181,6 +229,7 @@ async def run_session(output,*,duration_seconds=1620,resume=False):
             segment=segment.name,contract_hash=CONTRACT_HASH,last_received_ms=recorder.last_ms,
             arrival_bytes=(root/'arrival.jsonl').stat().st_size,arrival_sha256=receipt['input_sha256'],
             counts=recorder.counts,last_quote=quality.last,gaps=quality.gaps,bad_quotes=dict(quality.bad),
+            coverage=coverage_statistics(quality,time.time_ns()//1_000_000),
             segment_elapsed_seconds=time.monotonic()-began,final=final))
         print(json.dumps(dict(elapsed_seconds=round(time.monotonic()-began),**recorder.counts,
                               gap_count=len(quality.gaps),bad_quotes=dict(quality.bad))),flush=True)
@@ -264,6 +313,7 @@ async def run_session(output,*,duration_seconds=1620,resume=False):
         atomic_json(segment,registration)
     summary=summarize(root,quality)
     summary['session']=registration
+    summary['coverage']=coverage_statistics(quality,registration['ended_ms'])
     atomic_json(root/'forward_summary.json',summary)
     return summary
 
@@ -277,7 +327,7 @@ def main():
     args=parser.parse_args()
     if not args.record:
         print(json.dumps(dict(status='disabled',submitted_to_matching_engine=False)));return 0
-    if not args.output or not 25<=args.minutes<=30:parser.error('Explicit --record, --output and duration 25..30 minutes required')
+    if not args.output or not 25<=args.minutes<=120:parser.error('Explicit --record, --output and duration 25..120 minutes required')
     print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume)),default=str,indent=2))
     return 0
 
