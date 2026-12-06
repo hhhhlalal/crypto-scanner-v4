@@ -11,6 +11,7 @@ import time
 
 from futures_demo import binance_preview as bp
 from futures_demo.execution_study import DEFAULT_POLICY, POLICY_ID
+from futures_demo.demo_market_data import DemoPublicCollector, VERSION as MARKET_ADAPTER
 
 STRATEGY = 'volume-first-retest-v2'
 INTERVAL = 900_000
@@ -51,7 +52,9 @@ def build_runtime(directory):
                         hard_max_leverage=1., fallback_max_leverage=1., leverage_overrides={})
     tracker = PaperTradeTracker(LearningStore(learning.database_path), tracker_config,
                                policy, learning, portfolio)
-    scanner = ScannerCore(learning_config=learning, public_only=True)
+    # EXCHANGE.testnet above is only a configuration-isolation guard. This
+    # injected collector has its own exact Demo origin and no CCXT routes.
+    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector())
     scanner.collector.exchange.options['fetchMarkets'] = {'types':['linear']}
     scanner.collector.exchange.timeout = 30000
     return scanner, tracker
@@ -77,6 +80,7 @@ class Recorder:
             policy_id=POLICY_ID, unused_for_threshold_selection=False, funding_complete=False,
             strategy_version=STRATEGY, lifecycle_policy='confirmed-partial-v1',
             provenance='scanner_public_market_and_isolated_paper_tracker',
+            market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
             external_context='neutral; external news/market-cap providers not called',
             paper_portfolio_allocation_enabled=False, idle_quotes_are_health_observations=True,
             submitted_to_matching_engine=False), timestamp=False)
@@ -93,7 +97,8 @@ class Recorder:
             raise bp.Reject('Recording hash mismatch; reconcile before resume')
         events=[json.loads(line) for line in raw.splitlines() if line.strip()]
         if (not events or events[0].get('contract_hash')!=CONTRACT_HASH
-                or events[0].get('type')!='dataset' or not (self.directory/'paper.db').is_file()):
+                or events[0].get('type')!='dataset' or events[0].get('market_data_origin')!=bp.HOST
+                or events[0].get('market_data_adapter')!=MARKET_ADAPTER or not (self.directory/'paper.db').is_file()):
             raise bp.Reject('Only this isolated recorder contract/database may resume')
         for event in events[1:]:
             stamp=event['received_ms']
@@ -153,7 +158,8 @@ class Recorder:
         self.append(dict(type='scanner_cycle', as_of_ms=cycle.as_of_ms,
                          symbols_scanned=cycle.symbols_scanned, symbols_failed=cycle.symbols_failed,
                          clock_skew_ms=getattr(cycle,'clock_skew_ms',None),
-                         clock_skew_source='production_clock_estimate_not_Demo_quote_correction',
+                         clock_skew_source='Demo_clock_estimate_not_quote_timestamp_correction',
+                         market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
                          registration=registration, paper_update=update,
                          provenance='paper_simulation_not_exchange_execution'))
         # Every scanner-selected setup enters the denominator, including those
@@ -196,7 +202,8 @@ class Recorder:
                 plan=original, original_plan=asdict(plan), setup_grade=score.setup_grade,
                 funding_reserve_pct=str(plan.funding_cost_pct), rules=rules[symbol],
                 scanner_as_of_ms=cycle.as_of_ms,
-                provenance='scanner_selected_retest_plan_not_an_exchange_order', **snapshot))
+                provenance='scanner_selected_retest_plan_not_an_exchange_order',
+                market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER, **snapshot))
             self.seen.add(ident)
             self.last_bar[ident] = created-INTERVAL
             self.setup_context[ident] = dict(symbol=score.symbol,created_ms=created)
@@ -301,6 +308,8 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
                 recorder.issues.append('cleanup:'+type(error).__name__)
         recorder.close()
     receipt = recorder.receipt()
+    audit=getattr(getattr(scanner,'collector',None),'audit',None)
+    if audit is not None:receipt['market_data']=audit()
     (recorder.directory/'receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     return receipt
 

@@ -1,0 +1,313 @@
+{
+  "format": "demo-only-adapter-smoke-v1",
+  "base_commit": "77325342ed22734b5db40c497c4b1d31e872e451",
+  "command": ".venv/bin/python -m futures_demo.scanner_recorder --record --output research_runs/demo-only-adapter-smoke-20261206 --cycles 1 --timeout-seconds 90",
+  "process_exit": 2,
+  "expected_fail_closed_guard_passed": true,
+  "full_real_input_cohort_verified": false,
+  "fixture_full_scanner_cycle_verified": true,
+  "source": "https://demo-fapi.binance.com",
+  "websocket_source": "wss://demo-fstream.binance.com",
+  "requests": 19,
+  "additional_demo_exchange_rules_requests": 1,
+  "observed_http_window_ms": 42152,
+  "ready": false,
+  "missing_inputs": [
+    "('BTCUSDT', 'oi'): /futures/data/openInterestHist: Demo JSONDecodeError; no fallback",
+    "('BTCUSDT', 'ls'): /futures/data/globalLongShortAccountRatio: Demo JSONDecodeError; no fallback",
+    "('BTCUSDT', 'taker'): /futures/data/takerlongshortRatio: Demo JSONDecodeError; no fallback",
+    "('ETHUSDT', 'oi'): /futures/data/openInterestHist: Demo JSONDecodeError; no fallback",
+    "('ETHUSDT', 'ls'): /futures/data/globalLongShortAccountRatio: Demo JSONDecodeError; no fallback",
+    "('ETHUSDT', 'taker'): /futures/data/takerlongshortRatio: Demo JSONDecodeError; no fallback"
+  ],
+  "cycles_scored": 0,
+  "setups": 0,
+  "non_json_body_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+  "non_json_body_matches_literal": "ok",
+  "successful_json_routes": [
+    "/fapi/v1/exchangeInfo",
+    "/fapi/v1/fundingInfo",
+    "/fapi/v1/fundingRate",
+    "/fapi/v1/klines",
+    "/fapi/v1/time"
+  ],
+  "failed_required_routes": [
+    "/futures/data/globalLongShortAccountRatio",
+    "/futures/data/openInterestHist",
+    "/futures/data/takerlongshortRatio"
+  ],
+  "input_receipt_sha256": "fbcada2b2b14c0cd8195c4f970c0a2fbac457018ef3750aaf6034416c2b281b0",
+  "request_evidence": [
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/time",
+      "query": {},
+      "sent_ms": 1796540540499,
+      "status": 200,
+      "response_sha256": "6e1fcf8bd91effcd9ef33d5d21ce88e3ec6c932e8fdc5a34b1288f7917b87f5a",
+      "received_ms": 1796540546589
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/fundingInfo",
+      "query": {},
+      "sent_ms": 1796540546590,
+      "status": 200,
+      "response_sha256": "f754224569cfa1fddbe960a6d5fe08b7409e284671d34fdb6eb304c2708fa775",
+      "received_ms": 1796540552588
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/exchangeInfo",
+      "query": {},
+      "sent_ms": 1796540546590,
+      "status": 200,
+      "response_sha256": "5568f3cc16e61a4d09274918637e51d850b01be6593d3da0c8ecfb0188db46e1",
+      "received_ms": 1796540552791
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "BTCUSDT",
+        "interval": "15m",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540546591,
+      "status": 200,
+      "response_sha256": "3920cdb5cef24f87d138be274d48a63c792cc45811b0cf4ca99b568d6283f9f6",
+      "received_ms": 1796540552909
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "BTCUSDT",
+        "interval": "1h",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540552589,
+      "status": 200,
+      "response_sha256": "344ea3024b034901803c48377619172da478dd3c6393fa9a2ec93238224e37dc",
+      "received_ms": 1796540558471
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "BTCUSDT",
+        "interval": "4h",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540552791,
+      "status": 200,
+      "response_sha256": "af7fbded0aaea72b8ee7e645d5ac7605307da6610bc78f3cca8109f3c175d549",
+      "received_ms": 1796540558515
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "BTCUSDT",
+        "interval": "1d",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540552909,
+      "status": 200,
+      "response_sha256": "7d232fdd713bb9d91c91587051fb2a76dc1e316e189f4095b022af24633fd035",
+      "received_ms": 1796540558572
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/globalLongShortAccountRatio",
+      "query": {
+        "symbol": "BTCUSDT",
+        "period": "1h",
+        "limit": 1,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540558572,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540564447
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/openInterestHist",
+      "query": {
+        "symbol": "BTCUSDT",
+        "period": "5m",
+        "limit": 6,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540558515,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540564448
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/fundingRate",
+      "query": {
+        "symbol": "BTCUSDT",
+        "limit": 6,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540558472,
+      "status": 200,
+      "response_sha256": "7795e18c1de840cdd0f5ed3e3ef95581dc6632bf9dd31d38c6f5d8db867d4e9c",
+      "received_ms": 1796540564450
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/takerlongshortRatio",
+      "query": {
+        "symbol": "BTCUSDT",
+        "period": "15m",
+        "limit": 5,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540564447,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540570516
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "ETHUSDT",
+        "interval": "1h",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540564450,
+      "status": 200,
+      "response_sha256": "13183b0f5fb21806c145d9a2db749679b355b0c15eecf8c9808b9401e914bf4c",
+      "received_ms": 1796540570559
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "ETHUSDT",
+        "interval": "15m",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540564449,
+      "status": 200,
+      "response_sha256": "048294937ecaeb63a8dd621fce5d381dfa41780316bc24dccbddf166d463ad4e",
+      "received_ms": 1796540570567
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/fundingRate",
+      "query": {
+        "symbol": "ETHUSDT",
+        "limit": 6,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540570567,
+      "status": 200,
+      "response_sha256": "9b62c4b398801b039f060422bdf5df01004eb63f434d4ed07f156066714463fe",
+      "received_ms": 1796540576354
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "ETHUSDT",
+        "interval": "1d",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540570560,
+      "status": 200,
+      "response_sha256": "2b1fd4305a35bd43c6d9e8f1af644c61ac8122a85cbbfbea13783535e6cd9f7d",
+      "received_ms": 1796540576396
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/fapi/v1/klines",
+      "query": {
+        "symbol": "ETHUSDT",
+        "interval": "4h",
+        "limit": 250,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540570516,
+      "status": 200,
+      "response_sha256": "618c7497bbcbb7f583ef7ab064134184fce89dabc42a1a60dc6b3c2216a89ee2",
+      "received_ms": 1796540576397
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/openInterestHist",
+      "query": {
+        "symbol": "ETHUSDT",
+        "period": "5m",
+        "limit": 6,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540576354,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540582547
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/takerlongshortRatio",
+      "query": {
+        "symbol": "ETHUSDT",
+        "period": "15m",
+        "limit": 5,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540576398,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540582548
+    },
+    {
+      "source": "https://demo-fapi.binance.com",
+      "path": "/futures/data/globalLongShortAccountRatio",
+      "query": {
+        "symbol": "ETHUSDT",
+        "period": "1h",
+        "limit": 1,
+        "endTime": 1796540546522
+      },
+      "sent_ms": 1796540576396,
+      "status": 200,
+      "response_sha256": "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df",
+      "error": "JSONDecodeError",
+      "received_ms": 1796540582651
+    }
+  ],
+  "ccxt_exchange_constructed": false,
+  "production_requests": 0,
+  "production_fallback": false,
+  "proxy_override": false,
+  "strategy_parameters_changed": false,
+  "training_attempts": 0,
+  "orders": 0,
+  "new_120_minute_sessions": 0,
+  "earlier_interrupted_tape_used": false,
+  "validation": {
+    "demo_tests": 131,
+    "original_targeted_regressions": 75,
+    "full_pinned_ci": false
+  },
+  "post_smoke_changes": "Audit body-size/content-type, final-request RTT clock measurement, strict source timestamp/scope/freshness validation and shared adapter version constant. Mocked tests cover these paths; no additional runtime request.",
+  "limitation": "No valid Demo OI/LS/taker aggregates were supplied at this runtime. Complete real scanning is blocked until those mandatory inputs are available; not a zero-signal strategy result."
+}

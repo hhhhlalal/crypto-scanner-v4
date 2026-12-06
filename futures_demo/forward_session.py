@@ -17,7 +17,7 @@ import urllib.parse
 import aiohttp
 from futures_demo import binance_preview as bp
 from futures_demo import execution_study as es
-from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CONTRACT_HASH
+from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CONTRACT_HASH, MARKET_ADAPTER
 
 STREAM='wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker'
 SYMBOLS=tuple(sorted(bp.SYMBOLS))
@@ -164,6 +164,9 @@ def validate_forward_resume(directory):
                 or session.get('unused_for_threshold_selection') is not True):
             raise bp.Reject('Resume cannot mix another dataset or threshold')
         raw=(root/'arrival.jsonl').read_bytes()
+        header=json.loads(raw.splitlines()[0])
+        if header.get('market_data_origin')!=bp.HOST or header.get('market_data_adapter')!=MARKET_ADAPTER:
+            raise bp.Reject('Resume cannot mix production or unassigned scanner inputs with Demo-only inputs')
         receipt=json.loads((root/'receipt.json').read_text())
         if (len(raw)!=cp['arrival_bytes'] or sha256(raw).hexdigest()!=cp['arrival_sha256']
                 or receipt['input_sha256']!=cp['arrival_sha256']):
@@ -207,6 +210,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False):
     registration=dict(format='bounded-forward-demo-v1',base_commit=BASE_COMMIT,
         tool_source_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
         contract_hash=CONTRACT_HASH,contract=CONTRACT,source=STREAM,symbols=SYMBOLS,
+        market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
         requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
         monotonic_elapsed_seconds=0,maximum_quote_gap_ms=es.MAX_AGE_MS,max_quote_events=MAX_EVENTS,
         threshold_registered_before_observation='1.0',unused_for_threshold_selection=True,
@@ -273,7 +277,8 @@ async def _run_session(output,*,duration_seconds=1620,resume=False):
                 recorder.capture_cycle(cycle,scanner,tracker,rules,capture_quotes=False)
             except asyncio.CancelledError:raise
             except Exception as error:
-                recorder.issues.append('forward_scan:'+type(error).__name__)
+                recorder.issues.append('forward_scan:'+(str(error) if isinstance(error,bp.Reject) else type(error).__name__))
+                if isinstance(error,bp.Reject):stop.set()
             next_scan+=60
             await asyncio.sleep(min(remaining(),max(0.,next_scan-time.monotonic())))
 
@@ -312,6 +317,8 @@ async def _run_session(output,*,duration_seconds=1620,resume=False):
                             counts=recorder.counts,gaps=len(quality.gaps),bad_quotes=dict(quality.bad))
         atomic_json(segment,registration)
     summary=summarize(root,quality)
+    audit=getattr(getattr(scanner,'collector',None),'audit',None)
+    if audit is not None:summary['market_data']=audit()
     summary['session']=registration
     summary['coverage']=coverage_statistics(quality,registration['ended_ms'])
     atomic_json(root/'forward_summary.json',summary)

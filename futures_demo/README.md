@@ -154,7 +154,7 @@ partial/BE/TP2 và settlement production không tự biến thành exit/funding 
 entry Demo tại giá khác. Replay không ghép hai nguồn này để tạo lợi nhuận.
 
 Quote vẫn được thu cho hai tài sản khi không có setup, chỉ để kiểm tra feed.
-`clock_skew_ms` là ước tính từ collector production, chịu ảnh hưởng RTT; nó không
+`clock_skew_ms` ở adapter mới là ước tính từ Demo `/time`, chịu ảnh hưởng RTT; nó không
 được dùng để sửa lại timestamp Demo hoặc tự xác nhận one-way latency. Một chu kỳ
 0 setup có thể kiểm tra được đường dữ liệu, nhưng không chứng minh khớp sau retest.
 
@@ -319,3 +319,41 @@ Funding đọc sau phiên chỉ dùng reconcile outcome; label availability gi�
 điểm evidence đã nhận. Không dùng credit/cost chưa biết để size entry tiếp theo:
 slot capital vẫn khóa sau close đến khi có proof quan sát được. Không có nhãn
 hoặc train tự động từ CLI này. Xem [checkpoint vòng 5](reports/ROUND5_CHECKPOINT.md).
+
+
+## Vòng 6: nguồn market-data Demo biệt lập cho recorder
+
+`--record` của `scanner_recorder` / `forward_session` là opt-in cho nguồn Demo
+mới. `ScannerCore()` mặc định và collector dùng ngoài recorder giữ nguyên.
+Factory recorder inject `DemoPublicCollector`, không dựng CCXT collector rồi
+đổi URL hoặc patch biến toàn cục. Mọi request của adapter chỉ là HTTPS GET đến
+`https://demo-fapi.binance.com`, BTC/ETH, allowlist public và query hữu hạn;
+không credentials/body/order, redirect, production fallback hay proxy override.
+
+```bash
+python -m futures_demo.scanner_recorder
+# Smoke đúng một cycle, tối đa 90 giây scanner, output mới; không phải phiên 120 phút.
+python -m futures_demo.scanner_recorder --record --output /tmp/demo-source-smoke-new --cycles 1 --timeout-seconds 90
+```
+
+Adapter thu đủ input trước scoring: bốn khung OHLCV, ticker, funding/mark/history,
+OI history, long/short, taker flow và book. Dùng normalizer/quality gate hiện có.
+Candle chỉ được đóng theo Demo cutoff **trước** request; nến đang mở không thành
+input hợp lệ chỉ vì prefetch mất thời gian. Taker chỉ các interval đã đóng, rate
+history không vượt cutoff, source timestamp phải là integer. Clock Demo lỗi
+thì dừng, không fallback local. Thiếu input khiến toàn cohort không ready, không
+thay bằng neutral/zero và không dùng cache cũ. Trong forward run, lỗi required
+input dừng phiên sớm và lưu lý do, không lặp scan 120 phút với đầu vào thiếu.
+
+Header/setup/cycle/receipt ghi `market_data_origin`/adapter version. Resume không
+trộn nguồn cũ production/unassigned với nguồn Demo mới; không nối tape daily bị
+ngắt trước đó. Giá trị financial policy/CONTRACT giữ nguyên, nhưng dữ liệu nguồn
+khác nhau phải được nghiên cứu riêng. Đường import paper→training chưa được bật.
+
+Smoke thực ngày 06/12 xác nhận chỉ gọi host Demo, nhưng ba route statistics
+`openInterestHist`, `globalLongShortAccountRatio`, `takerlongshortRatio` trả body
+không JSON (SHA-256 khớp literal `ok`) cho cả BTC/ETH. CLI exit 2 đúng fail-closed,
+0 cycle được chấm; không được mô tả là bot quét xong mà không có tín hiệu.
+Chưa chứng minh được full scanner cycle với dữ liệu Demo thật. Full cycle có
+input đủ chỉ được kiểm thử qua fixture riêng, không phải nhãn thị trường.
+Xem [checkpoint nguồn Demo](reports/ROUND6_DEMO_SOURCE.md).

@@ -91,9 +91,11 @@ class ScanCycleResult:
 
 
 class ScannerCore:
-    def __init__(self, *, learning_config=LEARNING, public_only=False):
+    def __init__(self, *, learning_config=LEARNING, public_only=False, market_collector=None):
         self.public_only = bool(public_only)
-        self.collector = DataCollector(public_only=True) if public_only else DataCollector()
+        if market_collector is not None and (not public_only or not getattr(market_collector,'public_only',False)):
+            raise ValueError('An injected market collector requires explicit public-only mode')
+        self.collector = market_collector if market_collector is not None else (DataCollector(public_only=True) if public_only else DataCollector())
         self.sentiment = SentimentAnalyzer()
         self.market_data = MarketDataProvider()
         self.scorer = MultiFactorScorer(

@@ -1,0 +1,253 @@
+"""Explicit public-only Demo collector for opt-in recorder research.
+
+No CCXT exchange, global URL patch, credential, production fallback, order API,
+proxy override or redirect. Every required input is checked before scoring.
+"""
+from __future__ import annotations
+import asyncio
+from copy import deepcopy
+from hashlib import sha256
+import json
+import math
+import time
+from types import SimpleNamespace
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from futures_demo import binance_preview as bp
+from futures_demo.execution_study import integer
+
+VERSION='demo-public-scanner-v1'
+TF={'15m','1h','4h','1d'}
+PATHS={
+ '/fapi/v1/time':set(), '/fapi/v1/exchangeInfo':set(), '/fapi/v1/fundingInfo':set(),
+ '/fapi/v1/klines':{'symbol','interval','limit','endTime'},
+ '/fapi/v1/ticker/24hr':{'symbol'}, '/fapi/v1/premiumIndex':{'symbol'},
+ '/fapi/v1/fundingRate':{'symbol','limit','endTime'},
+ '/fapi/v1/depth':{'symbol','limit'},
+ '/futures/data/openInterestHist':{'symbol','period','limit','endTime'},
+ '/futures/data/globalLongShortAccountRatio':{'symbol','period','limit','endTime'},
+ '/futures/data/takerlongshortRatio':{'symbol','period','limit','endTime'},
+}
+
+
+class MissingInput(bp.Reject):
+    pass
+
+
+def number(value,*,positive=False):
+    if isinstance(value,bool):raise MissingInput('Boolean is not market data')
+    result=float(value)
+    if not math.isfinite(result) or (positive and result<=0):raise MissingInput('Invalid market number')
+    return result
+
+
+def validate_request(request):
+    url=urllib.parse.urlsplit(request.full_url)
+    if (url.scheme!='https' or url.netloc!='demo-fapi.binance.com' or url.fragment
+            or url.username or url.password or request.get_method()!='GET' or request.data is not None):
+        raise bp.Reject('Demo scanner permits only exact-origin public HTTPS GET')
+    if any(k.lower() in {'x-mbx-apikey','authorization','cookie'} for k in request.headers):
+        raise bp.Reject('Demo scanner cannot send credentials')
+    q=urllib.parse.parse_qs(url.query,strict_parsing=True)
+    if url.path not in PATHS or set(q)!=PATHS[url.path] or any(len(v)!=1 for v in q.values()):
+        raise bp.Reject('Demo scanner endpoint/query is outside its fixed allowlist')
+    if 'symbol' in q and q['symbol'][0] not in bp.SYMBOLS:raise bp.Reject('Demo scanner is BTC/ETH only')
+    if 'interval' in q and q['interval'][0] not in TF:raise bp.Reject('Unsupported Demo timeframe')
+    if 'period' in q and q['period'][0] not in {'5m','15m','30m','1h','2h','4h','6h','12h','1d'}:raise bp.Reject('Unsupported Demo period')
+    if 'limit' in q and not 1<=int(q['limit'][0])<=1000:raise bp.Reject('Demo request exceeds bounded limit')
+    if 'endTime' in q and int(q['endTime'][0])<0:raise bp.Reject('Invalid Demo cutoff')
+    return url
+
+
+class PublicClient:
+    def __init__(self):self.requests=[]
+    def get(self,path,**params):
+        query=urllib.parse.urlencode(params)
+        request=urllib.request.Request(bp.HOST+path+('?' +query if query else ''),method='GET')
+        validate_request(request)
+        item=dict(source=bp.HOST,path=path,query=params,sent_ms=time.time_ns()//1000000)
+        try:
+            # Uses the approved environment transport as-is. No proxy selection,
+            # Host rewrite or alternate route is provided by this adapter.
+            with urllib.request.build_opener(bp.NoRedirect()).open(request,timeout=8) as response:
+                raw=response.read(4*1024*1024+1)
+                if len(raw)>4*1024*1024:raise MissingInput('Demo response exceeds bound')
+                item.update(status=response.status,response_sha256=sha256(raw).hexdigest(),response_bytes=len(raw),
+                            content_type=response.headers.get('Content-Type'))
+                return json.loads(raw)
+        except urllib.error.HTTPError as error:
+            item['status']=error.code
+            raise MissingInput(f'{path}: Demo HTTP {error.code}; no fallback') from None
+        except (OSError,ValueError) as error:
+            item['error']=type(error).__name__
+            raise MissingInput(f'{path}: Demo {type(error).__name__}; no fallback') from None
+        finally:
+            item['received_ms']=time.time_ns()//1000000;self.requests.append(item)
+
+
+class DemoPublicCollector:
+    public_only=True
+    market_data_origin=bp.HOST
+    adapter_version=VERSION
+
+    def __init__(self,client=None):
+        self.client=client or PublicClient();self._semaphore=asyncio.Semaphore(3)
+        self._lock=asyncio.Lock();self._snapshot=None;self._missing=[]
+        # Compatibility metadata only, deliberately no exchange HTTP methods.
+        self.exchange=SimpleNamespace(options={},timeout=8000,apiKey=None,secret=None)
+        self.clock_skew_ms=None
+
+    async def close(self):pass
+
+    def audit(self):
+        return dict(origin=bp.HOST,adapter=VERSION,ready=self._snapshot is not None,
+            missing_inputs=list(self._missing),requests=deepcopy(self.client.requests),
+            ccxt_exchange_constructed=False,production_fallback=False)
+
+    async def _get(self,path,**params):
+        async with self._semaphore:return await asyncio.to_thread(self.client.get,path,**params)
+
+    async def get_server_time_ms(self,*,force=False):
+        # One atomic input cohort before scoring. Later methods use only this
+        # cohort, never a newly fetched future candle or a stale prior cohort.
+        async with self._lock:
+            self._snapshot=None;self._missing=[]
+            try:return await self._prepare()
+            except Exception as error:
+                self._snapshot=None
+                if not self._missing:self._missing=[str(error)]
+                raise MissingInput('Demo inputs unavailable: '+'; '.join(self._missing)) from None
+
+    async def _prepare(self):
+        import pandas as pd
+        from config import TIMEFRAMES,FUNDING,LIQUIDITY,DATA_QUALITY,INDICATORS
+        from learning.data_quality import sanitize_closed_ohlcv
+        from _collector_models import SymbolMarketData
+        from _collector_metadata import market_execution_rules
+        from _collector_derivatives import funding_context
+        from derivative_observer import normalize_oi_history
+        from taker_flow import normalize_taker_flow
+        if set(TIMEFRAMES.timeframes)!=TF:raise MissingInput('Demo adapter requires the unchanged four timeframe configuration')
+        initial=integer((await self._get('/fapi/v1/time'))['serverTime'])
+        volatile=[]
+        specs=[('info','/fapi/v1/exchangeInfo',{}),('funding_info','/fapi/v1/fundingInfo',{})]
+        for raw in sorted(bp.SYMBOLS):
+            for tf in TIMEFRAMES.timeframes:
+                specs.append(((raw,'bar',tf),'/fapi/v1/klines',dict(symbol=raw,interval=tf,limit=TIMEFRAMES.ohlcv_limit,endTime=initial)))
+            volatile += [((raw,'ticker'),'/fapi/v1/ticker/24hr',dict(symbol=raw)),
+                         ((raw,'premium'),'/fapi/v1/premiumIndex',dict(symbol=raw)),
+                         ((raw,'book'),'/fapi/v1/depth',dict(symbol=raw,limit=LIQUIDITY.order_book_limit))]
+            specs += [((raw,'funding'),'/fapi/v1/fundingRate',dict(symbol=raw,limit=FUNDING.history_limit,endTime=initial)),
+                      ((raw,'oi'),'/futures/data/openInterestHist',dict(symbol=raw,period='5m',limit=6,endTime=initial)),
+                      ((raw,'ls'),'/futures/data/globalLongShortAccountRatio',dict(symbol=raw,period='1h',limit=1,endTime=initial)),
+                      ((raw,'taker'),'/futures/data/takerlongshortRatio',dict(symbol=raw,period=LIQUIDITY.taker_flow_period,limit=LIQUIDITY.taker_flow_limit+1,endTime=initial))]
+        responses=await asyncio.gather(*(self._get(path,**q) for _,path,q in specs),return_exceptions=True)
+        data={}
+        for (key,path,_),value in zip(specs,responses):
+            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
+            else:data[key]=value
+        if self._missing:raise MissingInput('Required endpoint unavailable')
+        current=await asyncio.gather(*(self._get(path,**q) for _,path,q in volatile),return_exceptions=True)
+        for (key,path,_),value in zip(volatile,current):
+            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
+            else:data[key]=value
+        if self._missing:raise MissingInput('Required current Demo input unavailable')
+        # Read a fresh Demo cutoff after every response, never local fallback.
+        clock_before=time.time_ns()//1000000
+        cutoff=integer((await self._get('/fapi/v1/time'))['serverTime'])
+        clock_after=time.time_ns()//1000000
+        if cutoff<initial:raise MissingInput('Demo server time moved backwards')
+        self.clock_skew_ms=cutoff-(clock_before+clock_after)//2
+        if self._missing:raise MissingInput('Required endpoint unavailable')
+        funding_info={row['symbol']:row for row in data['funding_info']}
+        market_info={row['symbol']:row for row in data['info']['symbols']}
+        bundles={};derivatives={};books={};flows={}
+        for raw,canonical in bp.SYMBOLS.items():
+            try:
+                info=market_info[raw]
+                if info['status']!='TRADING' or info['contractType']!='PERPETUAL' or info['quoteAsset']!='USDT':raise MissingInput('Missing active USDT perpetual')
+                bundle=SymbolMarketData(symbol=canonical,as_of_ms=initial,clock_skew_ms=self.clock_skew_ms)
+                for tf in TIMEFRAMES.timeframes:
+                    rows=data[(raw,'bar',tf)]
+                    if not isinstance(rows,list) or not rows:raise MissingInput('Missing candles '+tf)
+                    for row in rows:integer(row[0])
+                    frame=pd.DataFrame([r[:6] for r in rows],columns=['timestamp','open','high','low','close','volume'])
+                    frame['timestamp']=pd.to_datetime(frame['timestamp'],unit='ms',utc=True);frame.set_index('timestamp',inplace=True)
+                    frame=frame.astype(float)
+                    clean,quality=sanitize_closed_ohlcv(frame,tf,now_ms=initial,grace_ms=DATA_QUALITY.candle_close_grace_ms,
+                        min_rows=max(60,INDICATORS.ema_slow+5),stale_after_intervals=DATA_QUALITY.stale_after_intervals,
+                        max_missing_ratio=DATA_QUALITY.max_missing_ratio,max_gap_intervals=DATA_QUALITY.max_gap_intervals,
+                        alignment_tolerance_ms=DATA_QUALITY.alignment_tolerance_ms,clock_skew_ms=self.clock_skew_ms)
+                    if clean is None or not quality.valid:raise MissingInput('Invalid/insufficient closed candles '+tf+': '+str(quality.issues))
+                    bundle.ohlcv[tf]=clean;bundle.quality_reports[tf]=quality
+                ticker=data[(raw,'ticker')]
+                if ticker['symbol']!=raw or not 0<integer(ticker['closeTime'])<=cutoff or cutoff-integer(ticker['closeTime'])>60000:raise MissingInput('Ticker source timestamp invalid')
+                bundle.last_price=number(ticker['lastPrice'],positive=True)
+                bundle.quote_volume_24h=number(ticker['quoteVolume'])
+                bundle.price_change_pct_24h=number(ticker['priceChangePercent']);bundle.last_price_source_ms=integer(ticker['closeTime'])
+                if bundle.quote_volume_24h<0:raise MissingInput('Negative ticker volume')
+                metadata=SimpleNamespace(market=lambda symbol:dict(info=info,contractSize=1,limits={}))
+                bundle.execution_rules=market_execution_rules(metadata,canonical)
+                premium=data[(raw,'premium')]
+                if premium['symbol']!=raw or not 0<integer(premium['time'])<=cutoff or cutoff-integer(premium['time'])>60000:raise MissingInput('Premium/funding source time missing/stale')
+                for field in ['markPrice','indexPrice']:number(premium[field],positive=True)
+                number(premium['lastFundingRate'])
+                if integer(premium['nextFundingTime'])<=cutoff:raise MissingInput('Next funding time unavailable')
+                history=[]
+                for row in data[(raw,'funding')]:
+                    if row['symbol']!=raw or not 0<integer(row['fundingTime'])<=initial:raise MissingInput('Funding history is future/unscoped')
+                    history.append(dict(funding_time_ms=integer(row['fundingTime']),funding_rate=number(row['fundingRate']),mark_price=number(row['markPrice'],positive=True)))
+                if len(history)<2 or any(b['funding_time_ms']<=a['funding_time_ms'] for a,b in zip(history,history[1:])):raise MissingInput('Funding history missing/invalid; no assumed interval')
+                context=funding_context(None,premium,funding_info.get(raw),history)
+                if context['funding_interval_source']=='default' or number(context['funding_interval_hours'])<=0:raise MissingInput('Funding interval has no Demo evidence')
+                if initial-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
+                if any(r.get('symbol',raw)!=raw for r in data[(raw,'oi')]):raise MissingInput('OI symbol mismatch')
+                oi=normalize_oi_history([dict(timestamp=r['timestamp'],openInterestAmount=r['sumOpenInterest'],openInterestValue=r['sumOpenInterestValue']) for r in data[(raw,'oi')]],now_ms=cutoff)
+                if oi['quality']!='valid' or cutoff-oi['source_time_ms']>360000:raise MissingInput('OI history missing/incomplete/stale')
+                ls=data[(raw,'ls')]
+                if not ls or not 0<integer(ls[-1]['timestamp'])<=initial or initial-integer(ls[-1]['timestamp'])>7200000:raise MissingInput('Long/short ratio timestamp missing/stale')
+                if any(r.get('symbol',raw)!=raw for r in ls):raise MissingInput('Long/short symbol mismatch')
+                ratio=number(ls[-1]['longShortRatio'])
+                if ratio<0:raise MissingInput('Invalid long/short ratio')
+                if any(r.get('symbol',raw)!=raw for r in data[(raw,'taker')]):raise MissingInput('Taker symbol mismatch')
+                flow=normalize_taker_flow(canonical,data[(raw,'taker')],LIQUIDITY.taker_flow_period,LIQUIDITY.taker_flow_limit,initial)
+                if flow is None:raise MissingInput('Missing complete closed taker flow; no neutral substitute')
+                book=data[(raw,'book')]
+                if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput('Book source timestamp missing/stale')
+                bids=[[number(p,positive=True),number(q,positive=True)] for p,q in book['bids']]
+                asks=[[number(p,positive=True),number(q,positive=True)] for p,q in book['asks']]
+                if not bids or not asks or bids[0][0]>=asks[0][0]:raise MissingInput('Missing/crossed Demo order book')
+                books[canonical]=dict(bids=bids,asks=asks,timestamp=integer(book['E']),nonce=integer(book['lastUpdateId']))
+                derivatives[canonical]=dict(**context,open_interest=oi['oi'],open_interest_change_pct=oi['oi_change_pct'],oi_observation=oi,long_short_ratio=ratio)
+                bundles[canonical]=bundle;flows[canonical]=flow
+            except (ValueError,TypeError,KeyError,IndexError) as error:
+                self._missing.append(f'{raw}: {error}')
+        if self._missing:raise MissingInput('Required Demo input invalid')
+        self._snapshot=dict(as_of_ms=cutoff,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        return cutoff
+
+    def _check(self,symbols):
+        if self._snapshot is None:raise MissingInput('Demo input cohort is not ready')
+        if any(s not in bp.SYMBOLS.values() for s in symbols):raise MissingInput('Demo collector is BTC/ETH only')
+        return self._snapshot
+
+    async def fetch_universe(self,symbols,include_derivatives=True,*,as_of_ms=None):
+        cohort=self._check(symbols)
+        if as_of_ms!=cohort['as_of_ms']:raise MissingInput('Unmatched Demo cutoff; no future or stale cohort reuse')
+        result={s:deepcopy(cohort['bundles'][s]) for s in symbols}
+        if include_derivatives:
+            for symbol,bundle in result.items():
+                for key,value in cohort['derivatives'][symbol].items():
+                    if hasattr(bundle,key):setattr(bundle,key,deepcopy(value))
+        return result
+
+    async def fetch_derivatives(self,symbols):
+        return {s:deepcopy(self._check(symbols)['derivatives'][s]) for s in symbols}
+
+    async def fetch_order_books(self,symbols,limit=100):
+        return {s:deepcopy(self._check(symbols)['books'][s]) for s in symbols}
+
+    async def fetch_taker_volume_flows(self,symbols):
+        return {s:deepcopy(self._check(symbols)['flows'][s]) for s in symbols}
