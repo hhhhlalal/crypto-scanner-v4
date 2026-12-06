@@ -260,3 +260,62 @@ của hai nhánh trên quote-path mới. Chưa có adapter complete quote exit/f
 và mark-to-market drawdown thì `accepted_for_paper=false`, `promoted=false`.
 Không tải model vào scanner, không thay SL/TP/tín hiệu và không bật lọc RR mới.
 Passing mock/unit tests không xác nhận chất lượng model hay lợi nhuận.
+
+## Vòng 5: lifecycle paper theo quote và funding có bằng chứng
+
+Dùng sau khi `forward_session` đã dừng và cursor final/hash hợp lệ:
+
+```bash
+# Một lần GET public Demo BTC/ETH, tự thêm padding 15 giây mỗi đầu.
+python -m futures_demo.execution_study capture-funding --start-ms 1796476843267 --end-ms 1796484043335 --output /tmp/demo-funding-new.json
+python -m futures_demo.execution_study paper-replay --events research_runs/forward-realtime-20261205-round4/arrival.jsonl --funding /tmp/demo-funding-new.json
+# Thiếu sidecar vẫn chạy audit; net PnL của vị thế chưa reconcile sẽ là null.
+python -m futures_demo.execution_study paper-replay --events research_runs/forward-realtime-20261205-round4/arrival.jsonl
+```
+
+`paper-replay` là engine lifecycle mới, offline và research-only. Lệnh `replay`
+cũ giữ cho audit fixture có exit khai báo; nó không tự tạo TP/SL từ quote và
+không phải bằng chứng khớp hoàn chỉnh. Không tự thay summary/learning pipeline
+bằng engine mới hoặc tải model từ output này.
+
+Engine mới dùng xác nhận retest gốc; entry mua tại ask, bán tại bid, trượt giá
+2 bps mỗi chiều và tick làm tròn bất lợi, phí giả định 6 bps mỗi fill. Risk
+budget/lot/notional/single-entry giữ nguyên. Partial ở 0,8R, 50% qty hạ theo lot;
+SL về actual entry sau 1R, có hiệu lực từ nến kế tiếp. Terminal TP là
+`take_profit_1` của policy hiện tại; TP2 không tự trở thành lệnh thoát. Time-stop
+12 nến/MFE <0,3R giữ nguyên; quote-clock sau mốc đóng nến hoặc candle đã đóng
+chỉ chứng minh mốc thời gian, không cung cấp giá khớp. Exit luôn dùng bid (long)
+hoặc ask (short) quan sát được; không dùng candle high/low/close để tặng fill.
+
+Một quote chỉ cung cấp một lượng liquidity. Jump qua partial và TP terminal
+chia các slice cùng giá quan sát được, không đếm lại size. Thiếu size giữ phần
+còn lại pending; exit intent đã trigger không đợi một giá tương lai đẹp hơn.
+Gap, stale/order lỗi hoặc thiếu dữ liệu giữ inventory/portfolio slot ở trạng
+thái không xác định; không gán closed/PnL từ giá sau gap. Input arrival order
+không được sort lại. Native candle-paper audit không thay entry Demo khác.
+
+Fill paper giả định dispatch latency bằng 0 sau lúc nhận quote, không giả định
+đã khớp ở timestamp book cũ. Giữ cả timestamp book/receive; interval bất định
+này được cộng vào funding boundary gate. Đây là mô phỏng top-of-book, chưa
+chứng minh queue, market impact, hidden liquidity, độ trễ order hay fill sàn.
+
+Funding chỉ từ GET Demo `/fapi/v1/fundingRate` với symbol BTC/ETH, range hữu hạn,
+limit 1000, pagination đủ và server-time đã qua cửa sổ. Không host override,
+credential header, signature, POST hoặc redirect. Qty tại settlement, markPrice
+và rate quyết định chi phí có dấu: long dương trả, short dương nhận. Mark/range
+thiếu hoặc history mâu thuẫn => `net_usdt=null`, không mặc định funding 0. Empty
+response chỉ là bằng chứng không có settlement trong đúng range đã truy vấn.
+
+[FAQ Binance](https://www.binance.com/en/support/faq/detail/360033525031) nêu
+transaction time có thể lệch khoảng 15 giây. Do public history không cho biết
+thứ tự account fills/charges, engine chặn nhãn nếu entry/partial/exit nằm trong
+±15 giây quanh funding, cộng uncertainty book→receive. Range proof phải phủ cả
+padding. Test fixture tính danh nghĩa có marker riêng để kiểm tra phép toán;
+không được dùng funding fixture trên tape realtime. Khi có cost nhưng thời điểm
+transaction thật chưa biết, chỉ xuất DD theo fundingTime danh nghĩa; DD xác định
+và `evaluation_complete` vẫn chưa đạt. Không dùng nó để chấp nhận ứng viên.
+
+Funding đọc sau phiên chỉ dùng reconcile outcome; label availability giữ thời
+điểm evidence đã nhận. Không dùng credit/cost chưa biết để size entry tiếp theo:
+slot capital vẫn khóa sau close đến khi có proof quan sát được. Không có nhãn
+hoặc train tự động từ CLI này. Xem [checkpoint vòng 5](reports/ROUND5_CHECKPOINT.md).

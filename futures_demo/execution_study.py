@@ -371,12 +371,39 @@ def main():
     measure = commands.add_parser('measure')
     measure.add_argument('--setup', required=True, help='Plan + closed candle evidence JSON')
     measure.add_argument('--output', required=True, help='New recording; never overwrite')
+    paper=commands.add_parser('paper-replay',help='Offline complete quote lifecycle; never sends orders or trains')
+    paper.add_argument('--events',required=True)
+    paper.add_argument('--funding',help='Separate public Demo funding evidence JSON; missing evidence means unknown net PnL')
+    settlement=commands.add_parser('capture-funding',help='Bounded unsigned public Demo history only')
+    settlement.add_argument('--start-ms',required=True,type=int)
+    settlement.add_argument('--end-ms',required=True,type=int)
+    settlement.add_argument('--output',required=True)
     for name in ('replay', 'compare', 'audit-fills'):
         cmd = commands.add_parser(name)
         cmd.add_argument('--events', required=True)
     args = parser.parse_args()
     try:
-        if args.command == 'capture':
+        if args.command == 'paper-replay':
+            from futures_demo.paper_lifecycle import read_tape,replay as paper_replay
+            events,input_hash=read_tape(args.events)
+            funding_raw=None
+            if args.funding:
+                path=Path(args.funding)
+                if path.is_symlink() or path.stat().st_size>8*1024*1024:raise bp.Reject('Funding evidence must be bounded and not a symlink')
+                funding_raw=path.read_bytes()
+            funding=json.loads(funding_raw) if funding_raw is not None else None
+            result=paper_replay(events,funding=funding)
+            result['input_sha256']=input_hash
+            result['funding_input_sha256']=sha256(funding_raw).hexdigest() if funding_raw is not None else None
+        elif args.command == 'capture-funding':
+            from futures_demo.funding_history import collect
+            if Path(args.output).exists():raise bp.Reject('Funding output must be a new file')
+            result=collect(args.start_ms,args.end_ms)
+            with Path(args.output).open('x',encoding='utf-8') as out:
+                json.dump(result,out,indent=2)
+            result=dict(status='captured_public_Demo_settlement_evidence',output=args.output,
+                        windows=len(result['windows']),submitted_to_matching_engine=False)
+        elif args.command == 'capture':
             if not 1 <= args.samples <= 10:
                 raise bp.Reject('One-shot capture supports 1..10 samples')
             # Exclusive creation before any request prevents overwriting recordings.

@@ -1,0 +1,45 @@
+{
+  "format": "demo-public-funding-history-v1",
+  "source": "https://demo-fapi.binance.com/fapi/v1/fundingRate",
+  "server_time_ms": 1796538166074,
+  "requested_start_ms": 1796476843267,
+  "requested_end_ms": 1796484043335,
+  "boundary_uncertainty_ms": 15000,
+  "windows": [
+    {
+      "symbol": "BTCUSDT",
+      "start_ms": 1796476828267,
+      "end_ms": 1796484058335,
+      "received_ms": 1796538172019,
+      "pages": [
+        {
+          "query": {
+            "symbol": "BTCUSDT",
+            "startTime": 1796476828267,
+            "endTime": 1796484058335,
+            "limit": 1000
+          },
+          "rows": []
+        }
+      ]
+    },
+    {
+      "symbol": "ETHUSDT",
+      "start_ms": 1796476828267,
+      "end_ms": 1796484058335,
+      "received_ms": 1796538178364,
+      "pages": [
+        {
+          "query": {
+            "symbol": "ETHUSDT",
+            "startTime": 1796476828267,
+            "endTime": 1796484058335,
+            "limit": 1000
+          },
+          "rows": []
+        }
+      ]
+    }
+  ],
+  "submitted_to_matching_engine": false
+}

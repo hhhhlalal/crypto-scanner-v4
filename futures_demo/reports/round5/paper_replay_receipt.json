@@ -1,0 +1,105 @@
+{
+  "format": "round5-paper-lifecycle-checkpoint-v1",
+  "base_commit": "88a236e167c44b3be2230a7882493d6286f568bb",
+  "strategy_modified": false,
+  "training_attempts": 0,
+  "results": [
+    {
+      "engine": "demo-quote-paper-lifecycle-v1",
+      "metrics": {
+        "setups": 7,
+        "entry_proxies": 0,
+        "closed_price_paths": 0,
+        "qualifying_closed": 0,
+        "pending_or_incomplete": 0,
+        "outcomes": {
+          "no_confirmation_expired": 1,
+          "busy": 6
+        },
+        "quote_rejections": {},
+        "max_planned_risk_usdt": "0",
+        "max_entry_notional_usdt": "0",
+        "net_pnl_usdt": null,
+        "net_pnl_per_setup": null,
+        "realized_drawdown_pct": null,
+        "nominal_funding_time_realized_drawdown_pct": null,
+        "mark_to_market_drawdown_pct": null,
+        "nominal_funding_time_mark_to_market_drawdown_pct": null,
+        "funding_transaction_time_unverified": false,
+        "evaluation_complete": false
+      },
+      "input_sha256": "c9b890004066b4940343f81fcc955bece6fbd48d81145734ccc3a710c4b4a9db",
+      "funding_input_sha256": "f96019bd6f0f25a026f505867819d0aa880c3d3c1a4dd0b9b9095e422d7f186f",
+      "research_only": true,
+      "eligible_for_training": false,
+      "submitted_to_matching_engine": false,
+      "exchange_fills": 0,
+      "filter_enabled": false,
+      "promoted": false
+    },
+    {
+      "engine": "demo-quote-paper-lifecycle-v1",
+      "metrics": {
+        "setups": 0,
+        "entry_proxies": 0,
+        "closed_price_paths": 0,
+        "qualifying_closed": 0,
+        "pending_or_incomplete": 0,
+        "outcomes": {},
+        "quote_rejections": {},
+        "max_planned_risk_usdt": "0",
+        "max_entry_notional_usdt": "0",
+        "net_pnl_usdt": null,
+        "net_pnl_per_setup": null,
+        "realized_drawdown_pct": null,
+        "nominal_funding_time_realized_drawdown_pct": null,
+        "mark_to_market_drawdown_pct": null,
+        "nominal_funding_time_mark_to_market_drawdown_pct": null,
+        "funding_transaction_time_unverified": false,
+        "evaluation_complete": false
+      },
+      "input_sha256": "fca019156761458008ece899e7d75b05311fb084d3a034f3df1a32333f618682",
+      "funding_input_sha256": null,
+      "research_only": true,
+      "eligible_for_training": false,
+      "submitted_to_matching_engine": false,
+      "exchange_fills": 0,
+      "filter_enabled": false,
+      "promoted": false
+    }
+  ],
+  "public_funding": {
+    "source": "https://demo-fapi.binance.com/fapi/v1/fundingRate",
+    "input_sha256": "f96019bd6f0f25a026f505867819d0aa880c3d3c1a4dd0b9b9095e422d7f186f",
+    "requested_start_ms": 1796476843267,
+    "requested_end_ms": 1796484043335,
+    "boundary_uncertainty_ms": 15000,
+    "windows": [
+      {
+        "symbol": "BTCUSDT",
+        "start_ms": 1796476828267,
+        "end_ms": 1796484058335,
+        "received_ms": 1796538172019,
+        "pages": 1,
+        "settlements": 0
+      },
+      {
+        "symbol": "ETHUSDT",
+        "start_ms": 1796476828267,
+        "end_ms": 1796484058335,
+        "received_ms": 1796538178364,
+        "pages": 1,
+        "settlements": 0
+      }
+    ]
+  },
+  "validation": {
+    "demo_paper_tests": 116,
+    "original_targeted_regressions": 75,
+    "full_pinned_ci": false,
+    "synthetic_tests_not_market_labels": true,
+    "nonempty_real_settlement_accounting_verified": false,
+    "real_closed_position_verified": false
+  },
+  "raw_tapes_not_uploaded": true
+}

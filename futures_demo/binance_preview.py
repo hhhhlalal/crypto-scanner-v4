@@ -30,9 +30,22 @@ def _validate_request(request):
     if (url.scheme != "https" or url.netloc != "demo-fapi.binance.com"
             or url.fragment or url.username or url.password):
         raise Reject("Only the exact Binance Demo HTTPS origin is permitted")
-    allowed = {"GET": {"/fapi/v1/exchangeInfo", "/fapi/v1/ticker/bookTicker", "/fapi/v1/time"}}
+    query=urllib.parse.parse_qs(url.query)
+    if (request.data is not None or any(k.lower() in {'x-mbx-apikey','authorization'} for k in request.headers)
+            or any(k.lower() in {'signature','apikey','api_key','secret','recvwindow'} for k in query)):
+        raise Reject('Only unsigned credential-free public requests are permitted')
+    allowed = {"GET": {"/fapi/v1/exchangeInfo", "/fapi/v1/ticker/bookTicker", "/fapi/v1/time", "/fapi/v1/fundingRate"}}
     if url.path not in allowed.get(request.get_method(), set()):
         raise Reject("Endpoint is not on the non-matching Demo allowlist")
+    if url.path == '/fapi/v1/fundingRate':
+        query=urllib.parse.parse_qs(url.query,strict_parsing=True)
+        if set(query)!={'symbol','startTime','endTime','limit'} or any(len(v)!=1 for v in query.values()):
+            raise Reject('Only scoped unsigned funding queries are permitted')
+        start,end=int(query['startTime'][0]),int(query['endTime'][0])
+        if (query['symbol'][0] not in SYMBOLS or query['limit']!=['1000']
+                or not 0<=start<=end or end-start>7*86400000 or request.data is not None):
+            raise Reject('Funding query exceeds the public Demo scope')
+
 
 
 def _http(request):
