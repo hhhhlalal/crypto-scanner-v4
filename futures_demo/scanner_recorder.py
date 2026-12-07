@@ -11,7 +11,7 @@ import time
 
 from futures_demo import binance_preview as bp
 from futures_demo.execution_study import DEFAULT_POLICY, POLICY_ID
-from futures_demo.demo_market_data import DemoPublicCollector, VERSION as MARKET_ADAPTER
+from futures_demo.demo_market_data import DemoPublicCollector, VERSION as MARKET_ADAPTER, PUBLIC_STATS_ORIGIN
 
 STRATEGY = 'volume-first-retest-v2'
 INTERVAL = 900_000
@@ -28,7 +28,7 @@ def isolate_environment():
         MARKET_ROUTER_ENABLED='false', TRADING_MODE='SWING_ONLY')
 
 
-def build_runtime(directory):
+def build_runtime(directory, *, public_stats=False):
     """Lazy imports: running without --record never constructs these objects."""
     isolate_environment()
     from config import EXCHANGE, LEARNING, PAPER_TRACKER, PAPER_PORTFOLIO, TRADE_LIFECYCLE
@@ -54,14 +54,15 @@ def build_runtime(directory):
                                policy, learning, portfolio)
     # EXCHANGE.testnet above is only a configuration-isolation guard. This
     # injected collector has its own exact Demo origin and no CCXT routes.
-    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector())
+    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector(public_stats=True) if public_stats else DemoPublicCollector())
     scanner.collector.exchange.options['fetchMarkets'] = {'types':['linear']}
     scanner.collector.exchange.timeout = 30000
     return scanner, tracker
 
 
 class Recorder:
-    def __init__(self, directory, *, clock=None, resume=False):
+    def __init__(self, directory, *, clock=None, resume=False, public_stats=False):
+        self.statistics_origin=PUBLIC_STATS_ORIGIN if public_stats else bp.HOST
         self.directory = Path(directory)
         if not resume:
             self.directory.mkdir(parents=True, exist_ok=False)
@@ -80,7 +81,7 @@ class Recorder:
             policy_id=POLICY_ID, unused_for_threshold_selection=False, funding_complete=False,
             strategy_version=STRATEGY, lifecycle_policy='confirmed-partial-v1',
             provenance='scanner_public_market_and_isolated_paper_tracker',
-            market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
+            market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=self.statistics_origin,
             external_context='neutral; external news/market-cap providers not called',
             paper_portfolio_allocation_enabled=False, idle_quotes_are_health_observations=True,
             submitted_to_matching_engine=False), timestamp=False)
@@ -98,7 +99,7 @@ class Recorder:
         events=[json.loads(line) for line in raw.splitlines() if line.strip()]
         if (not events or events[0].get('contract_hash')!=CONTRACT_HASH
                 or events[0].get('type')!='dataset' or events[0].get('market_data_origin')!=bp.HOST
-                or events[0].get('market_data_adapter')!=MARKET_ADAPTER or not (self.directory/'paper.db').is_file()):
+                or events[0].get('market_data_adapter')!=MARKET_ADAPTER or events[0].get('statistics_origin')!=self.statistics_origin or not (self.directory/'paper.db').is_file()):
             raise bp.Reject('Only this isolated recorder contract/database may resume')
         for event in events[1:]:
             stamp=event['received_ms']
@@ -150,6 +151,8 @@ class Recorder:
         from learning._tracker_helpers import ACTIVE_STATUSES
         universe, ta = scanner.last_universe, scanner.last_ta_by_symbol
         tracker.store.record_universe('binance', universe, tail=tracker.config.horizon_bars+8)
+        provenance=getattr(getattr(scanner,'collector',None),'cohort_provenance',None)
+        market_inputs=provenance() if provenance else None
         registration = tracker.register_setups(exchange='binance', setups=cycle.trade_setups,
             ta_by_symbol=ta, strategy_version=STRATEGY, timeframe='15m', universe=universe)
         tracker.sync_active_bars(exchange='binance', universe=universe)
@@ -158,8 +161,8 @@ class Recorder:
         self.append(dict(type='scanner_cycle', as_of_ms=cycle.as_of_ms,
                          symbols_scanned=cycle.symbols_scanned, symbols_failed=cycle.symbols_failed,
                          clock_skew_ms=getattr(cycle,'clock_skew_ms',None),
-                         clock_skew_source='Demo_clock_estimate_not_quote_timestamp_correction',
-                         market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
+                         clock_skew_source='Demo_clock_estimate_not_quote_timestamp_correction',market_data_inputs=market_inputs,
+                         market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=self.statistics_origin,
                          registration=registration, paper_update=update,
                          provenance='paper_simulation_not_exchange_execution'))
         # Every scanner-selected setup enters the denominator, including those
@@ -202,8 +205,8 @@ class Recorder:
                 plan=original, original_plan=asdict(plan), setup_grade=score.setup_grade,
                 funding_reserve_pct=str(plan.funding_cost_pct), rules=rules[symbol],
                 scanner_as_of_ms=cycle.as_of_ms,
-                provenance='scanner_selected_retest_plan_not_an_exchange_order',
-                market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER, **snapshot))
+                provenance='scanner_selected_retest_plan_not_an_exchange_order',market_data_inputs=market_inputs,
+                market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=self.statistics_origin, **snapshot))
             self.seen.add(ident)
             self.last_bar[ident] = created-INTERVAL
             self.setup_context[ident] = dict(symbol=score.symbol,created_ms=created)
@@ -275,11 +278,11 @@ class Recorder:
 
 
 async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.observe_quote, info_reader=None):
-    recorder = Recorder(args.output,resume=getattr(args,'resume',False))
+    recorder = Recorder(args.output,resume=getattr(args,'resume',False),public_stats=getattr(args,'public_stats',False))
     scanner = None
     stage = 'initialization'
     try:
-        scanner, tracker = runtime_factory(recorder.directory)
+        scanner, tracker = runtime_factory(recorder.directory,public_stats=True) if getattr(args,'public_stats',False) else runtime_factory(recorder.directory)
         stage = 'demo_rules'
         rules = {}
         try:
@@ -316,6 +319,7 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--public-stats',action='store_true',help='Explicitly opt in to only the three approved unsigned BTC/ETH public statistics routes')
     parser.add_argument('--resume',action='store_true',help='Continue this recorder DB/tape only after hash/contract verification')
     parser.add_argument('--record', action='store_true', help='Explicit opt-in; disabled by default')
     parser.add_argument('--output', help='New isolated directory; never existing DB')

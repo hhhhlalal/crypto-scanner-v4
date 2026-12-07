@@ -1,0 +1,1225 @@
+{
+  "format": "public-stats-adapter-probe-v1",
+  "base_commit": "8bd11145208b74317c6981dcd37c841279d6ed7d",
+  "date_utc": "2026-12-07",
+  "smoke_passed": false,
+  "real_complete_scanner_cycles": 0,
+  "bounded_forward_session_started": false,
+  "new_terminal_labels": 0,
+  "new_train_attempts": 0,
+  "net_pnl": null,
+  "submitted_to_matching_engine": false,
+  "orders_sent": 0,
+  "tests": {
+    "demo": 143,
+    "original_regressions": 75,
+    "compile": true,
+    "default_off": true,
+    "full_pinned_multiplatform_ci": false
+  },
+  "smokes": [
+    {
+      "phase": "initial",
+      "workspace_directory": "research_runs/public-stats-scanner-smoke-20261207",
+      "cli_exit_code": 2,
+      "status": "incomplete_recording",
+      "cycles": 0,
+      "setups": 0,
+      "candles": 0,
+      "demo_quotes": 0,
+      "paper_states": 0,
+      "issues": [
+        "scanner_cycle:Demo inputs unavailable: BTCUSDT: Book source timestamp missing/stale; ETHUSDT: Book source timestamp missing/stale"
+      ],
+      "input_sha256": "15e44145303b2810c497a424ef984727ed94f1faf024dd400063ffd697b551f9",
+      "submitted_to_matching_engine": false,
+      "exchange_fills_verified": false,
+      "independent_performance_validation": false,
+      "missing_inputs": [
+        "BTCUSDT: Book source timestamp missing/stale",
+        "ETHUSDT: Book source timestamp missing/stale"
+      ],
+      "source_request_counts": {
+        "https://fapi.binance.com": 6,
+        "https://demo-fapi.binance.com": 20
+      },
+      "public_stats_pairs": [
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623530382,
+          "received_ms": 1796623533117,
+          "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e",
+          "row_observations": [
+            {
+              "source_ms": 1796618700000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "04c69dbd5865a9015db5da6ca355c8ff3ada09d42858d6abc5936d4b9b36e809"
+            },
+            {
+              "source_ms": 1796619600000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "3243cfd3c4b74512050b7672d0823116f89a137d6c844eaa075ebeeef87ff350"
+            },
+            {
+              "source_ms": 1796620500000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "72de37cfd1b245d374278c167cc9e5bcd209f4b7ff2ae3ac35490677e7da7820"
+            },
+            {
+              "source_ms": 1796621400000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "46ef96205d2692cf19bb2b925cb3e41fe5aed47c702ce9dac559cc5273194700"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "0f85c56a4d76b7f1235853fa5a7f59835219d2bcce527c0f23444ba1e16229ff"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623525960,
+          "received_ms": 1796623533117,
+          "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9",
+          "row_observations": [
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623533117,
+              "row_sha256": "06a9fc31cb2253f9f53bbe45d7dbd09eeccbbe7de52c5bebb3f113b8fc6a920e"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623525849,
+          "received_ms": 1796623533118,
+          "response_sha256": "481b22315919e075504d45e262db2f124e195d091e5a7063bab978180408ff50",
+          "row_observations": [
+            {
+              "source_ms": 1796622000000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "6c7d36ee79ef4997ddcf8b2f1d39c96a70e07ec2325f17923b83856783196347"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "940fa8f9d1f64f2d3c109f66843e76b650c9caec569d84d0e25b3aedf57004e7"
+            },
+            {
+              "source_ms": 1796622600000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "ed5dc346153239dfaf5f2cfac7255f5052a7bbf3613d719d5fe2e8ebc87cfb7b"
+            },
+            {
+              "source_ms": 1796622900000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "e259533b141492e4ad06e17a1e24904ef14cccb0005bd769317cdfad1ae31d0f"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "aa605d4f6046420a15795f874e6b4741455f2306745fb93c36605c99d64b8e50"
+            },
+            {
+              "source_ms": 1796623500000,
+              "first_observed_ms": 1796623533118,
+              "row_sha256": "a7c34ba033195215caa77fb34a44e6811682623c5334ac05c19bb90f0a72cb2a"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623538983,
+          "received_ms": 1796623542806,
+          "response_sha256": "2524d6f9145177ddfc45c80dc5f18f8c4cf05fbdd211c90c27e442f281fbdeff",
+          "row_observations": [
+            {
+              "source_ms": 1796622000000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "a362bdaa409636f026e6b216c60747ac2fbdd13a88ff9d18062cdb57c855fbac"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "946c4c37d031b1801c221510e29632f8b1827771223d9c58efe06c38df4d0dcb"
+            },
+            {
+              "source_ms": 1796622600000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "f7165b4004d56669f9a5e676bfe18d4aaa731d6dd870ef850661bc178d0e959c"
+            },
+            {
+              "source_ms": 1796622900000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "a42046199c98fcffbcd4eb0379e2a0b865cae6df58708afeae6b582ea32a36f2"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "6fdfe5cb0ff3b6a8f056a839a1bc210f4a6bc1e128615ffd9cb4bc49147fb7f1"
+            },
+            {
+              "source_ms": 1796623500000,
+              "first_observed_ms": 1796623542806,
+              "row_sha256": "96bb8e3ec26674a773e1df8f25f80eb8f8f0245128d52a224f839d02cec7d742"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623542806,
+          "received_ms": 1796623546631,
+          "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c",
+          "row_observations": [
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623546631,
+              "row_sha256": "90983b011a070388b4dd8f93040638dcc100d00a33fb40ad57ad8fd05d8b1fa2"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796623512993
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623545208,
+          "received_ms": 1796623546708,
+          "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb",
+          "row_observations": [
+            {
+              "source_ms": 1796618700000,
+              "first_observed_ms": 1796623546708,
+              "row_sha256": "fd4f85fc9048bc7d8923d7479386d13fc1ed9dc29b2074a2025f7133a1e5355d"
+            },
+            {
+              "source_ms": 1796619600000,
+              "first_observed_ms": 1796623546708,
+              "row_sha256": "48d58419b073eaac75663d8ead4e841e5598656738772d8611a749f3df36894c"
+            },
+            {
+              "source_ms": 1796620500000,
+              "first_observed_ms": 1796623546708,
+              "row_sha256": "5f609886041e52bc2a200dbff55902fb035c6d361d55683319b784a2e167fee1"
+            },
+            {
+              "source_ms": 1796621400000,
+              "first_observed_ms": 1796623546708,
+              "row_sha256": "3b34618f7b06df8099f56710d81efbf10899c47c6976abd429512020a115fcca"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623546708,
+              "row_sha256": "b765fd2626198d28ed75ed97e4fa1bf736dd034409a26c96fcd2f49c86951887"
+            }
+          ]
+        }
+      ],
+      "demo_books_and_clock": [
+        {
+          "source": "https://demo-fapi.binance.com",
+          "path": "/fapi/v1/time",
+          "query": {},
+          "sent_ms": 1796623507058,
+          "status": 200,
+          "response_sha256": "6231ba08f1086124e0922fe1ea911de5ea66e81fbf66d21c7c1c5ab281b2da38",
+          "response_bytes": 28,
+          "content_type": "application/json",
+          "received_ms": 1796623513071,
+          "row_observations": []
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "path": "/fapi/v1/depth",
+          "query": {
+            "symbol": "BTCUSDT",
+            "limit": 100
+          },
+          "sent_ms": 1796623546710,
+          "status": 200,
+          "response_sha256": "7d29a447feae2f6dee7d279067bb2293884c237fa06330244bd6a07e08d97e23",
+          "response_bytes": 4655,
+          "content_type": "application/json",
+          "received_ms": 1796623552868,
+          "row_observations": []
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "path": "/fapi/v1/depth",
+          "query": {
+            "symbol": "ETHUSDT",
+            "limit": 100
+          },
+          "sent_ms": 1796623552918,
+          "status": 200,
+          "response_sha256": "14f52b82219ad4b449658162c731712090cbadb3a9c633088db6cd381237af74",
+          "response_bytes": 4515,
+          "content_type": "application/json",
+          "received_ms": 1796623559723,
+          "row_observations": []
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "path": "/fapi/v1/time",
+          "query": {},
+          "sent_ms": 1796623559727,
+          "status": 200,
+          "response_sha256": "470ce9a8f36fd7a81f73b924d4631ff4f4d107b7057b7ff28ff04193c0a8cef7",
+          "response_bytes": 28,
+          "content_type": "application/json",
+          "received_ms": 1796623565709,
+          "row_observations": []
+        }
+      ],
+      "receipt_sha256": "cf2868631fa5437b133c1fe5c3c1ef25ad52804269c452eedbe803f1cba129b6"
+    },
+    {
+      "phase": "source_timestamp_diagnostic",
+      "workspace_directory": "research_runs/public-stats-scanner-diagnostic-20261207",
+      "cli_exit_code": 2,
+      "status": "incomplete_recording",
+      "cycles": 0,
+      "setups": 0,
+      "candles": 0,
+      "demo_quotes": 0,
+      "paper_states": 0,
+      "issues": [
+        "scanner_cycle:Demo inputs unavailable: BTCUSDT: Book source timestamp missing/stale (source_ms=1796623984762, cutoff_ms=1796623997462, age_ms=12700, maximum_ms=2000); ETHUSDT: Book source timestamp missing/stale (source_ms=1796623991238, cutoff_ms=1796623997462, age_ms=6224, maximum_ms=2000)"
+      ],
+      "input_sha256": "7c7ba9644136b64804b5625ee4bff2ae84c6f8713bc2315c047f1facabf8c6ad",
+      "submitted_to_matching_engine": false,
+      "exchange_fills_verified": false,
+      "independent_performance_validation": false,
+      "missing_inputs": [
+        "BTCUSDT: Book source timestamp missing/stale (source_ms=1796623984762, cutoff_ms=1796623997462, age_ms=12700, maximum_ms=2000)",
+        "ETHUSDT: Book source timestamp missing/stale (source_ms=1796623991238, cutoff_ms=1796623997462, age_ms=6224, maximum_ms=2000)"
+      ],
+      "source_request_counts": {
+        "https://fapi.binance.com": 6,
+        "https://demo-fapi.binance.com": 20
+      },
+      "public_stats_pairs": [
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623957493,
+          "received_ms": 1796623961547,
+          "response_sha256": "71896ce609ca550481e8d46f2ff2698d72f77b437fc12bf58d72ac52cf00669d",
+          "row_observations": [
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "940fa8f9d1f64f2d3c109f66843e76b650c9caec569d84d0e25b3aedf57004e7"
+            },
+            {
+              "source_ms": 1796622600000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "ed5dc346153239dfaf5f2cfac7255f5052a7bbf3613d719d5fe2e8ebc87cfb7b"
+            },
+            {
+              "source_ms": 1796622900000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "e259533b141492e4ad06e17a1e24904ef14cccb0005bd769317cdfad1ae31d0f"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "aa605d4f6046420a15795f874e6b4741455f2306745fb93c36605c99d64b8e50"
+            },
+            {
+              "source_ms": 1796623500000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "a7c34ba033195215caa77fb34a44e6811682623c5334ac05c19bb90f0a72cb2a"
+            },
+            {
+              "source_ms": 1796623800000,
+              "first_observed_ms": 1796623961547,
+              "row_sha256": "8a709314d128f9df68cf9f9036c0bd2a56314263a89d0878cbec2d5ff3d26dfe"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623957493,
+          "received_ms": 1796623961553,
+          "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9",
+          "row_observations": [
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623961553,
+              "row_sha256": "06a9fc31cb2253f9f53bbe45d7dbd09eeccbbe7de52c5bebb3f113b8fc6a920e"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623961548,
+          "received_ms": 1796623967206,
+          "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e",
+          "row_observations": [
+            {
+              "source_ms": 1796618700000,
+              "first_observed_ms": 1796623967206,
+              "row_sha256": "04c69dbd5865a9015db5da6ca355c8ff3ada09d42858d6abc5936d4b9b36e809"
+            },
+            {
+              "source_ms": 1796619600000,
+              "first_observed_ms": 1796623967206,
+              "row_sha256": "3243cfd3c4b74512050b7672d0823116f89a137d6c844eaa075ebeeef87ff350"
+            },
+            {
+              "source_ms": 1796620500000,
+              "first_observed_ms": 1796623967206,
+              "row_sha256": "72de37cfd1b245d374278c167cc9e5bcd209f4b7ff2ae3ac35490677e7da7820"
+            },
+            {
+              "source_ms": 1796621400000,
+              "first_observed_ms": 1796623967206,
+              "row_sha256": "46ef96205d2692cf19bb2b925cb3e41fe5aed47c702ce9dac559cc5273194700"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623967206,
+              "row_sha256": "0f85c56a4d76b7f1235853fa5a7f59835219d2bcce527c0f23444ba1e16229ff"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623971372,
+          "received_ms": 1796623978050,
+          "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c",
+          "row_observations": [
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623978050,
+              "row_sha256": "90983b011a070388b4dd8f93040638dcc100d00a33fb40ad57ad8fd05d8b1fa2"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623971266,
+          "received_ms": 1796623978093,
+          "response_sha256": "c47a5f30e9435bab1c9e2c72700fad811e72727c94692ecd12419a8f9006568a",
+          "row_observations": [
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "946c4c37d031b1801c221510e29632f8b1827771223d9c58efe06c38df4d0dcb"
+            },
+            {
+              "source_ms": 1796622600000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "f7165b4004d56669f9a5e676bfe18d4aaa731d6dd870ef850661bc178d0e959c"
+            },
+            {
+              "source_ms": 1796622900000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "a42046199c98fcffbcd4eb0379e2a0b865cae6df58708afeae6b582ea32a36f2"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "6fdfe5cb0ff3b6a8f056a839a1bc210f4a6bc1e128615ffd9cb4bc49147fb7f1"
+            },
+            {
+              "source_ms": 1796623500000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "96bb8e3ec26674a773e1df8f25f80eb8f8f0245128d52a224f839d02cec7d742"
+            },
+            {
+              "source_ms": 1796623800000,
+              "first_observed_ms": 1796623978093,
+              "row_sha256": "da860a4fa928ea77c2dc654da217bf5395bf5d6f4a557fb08e074e9e6ac4bb3d"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796623944872
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796623974949,
+          "received_ms": 1796623978094,
+          "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb",
+          "row_observations": [
+            {
+              "source_ms": 1796618700000,
+              "first_observed_ms": 1796623978094,
+              "row_sha256": "fd4f85fc9048bc7d8923d7479386d13fc1ed9dc29b2074a2025f7133a1e5355d"
+            },
+            {
+              "source_ms": 1796619600000,
+              "first_observed_ms": 1796623978094,
+              "row_sha256": "48d58419b073eaac75663d8ead4e841e5598656738772d8611a749f3df36894c"
+            },
+            {
+              "source_ms": 1796620500000,
+              "first_observed_ms": 1796623978094,
+              "row_sha256": "5f609886041e52bc2a200dbff55902fb035c6d361d55683319b784a2e167fee1"
+            },
+            {
+              "source_ms": 1796621400000,
+              "first_observed_ms": 1796623978094,
+              "row_sha256": "3b34618f7b06df8099f56710d81efbf10899c47c6976abd429512020a115fcca"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796623978094,
+              "row_sha256": "b765fd2626198d28ed75ed97e4fa1bf736dd034409a26c96fcd2f49c86951887"
+            }
+          ]
+        }
+      ],
+      "demo_books_and_clock": [
+        {
+          "source": "https://demo-fapi.binance.com",
+          "method": "GET",
+          "credentials_sent": false,
+          "path": "/fapi/v1/time",
+          "query": {},
+          "sent_ms": 1796623938402,
+          "status": 200,
+          "response_sha256": "90b8247cb15a555b6c30b08ea8d0832b825c99e83caa62eb0ddf608766ab996b",
+          "response_bytes": 28,
+          "content_type": "application/json",
+          "received_ms": 1796623944943,
+          "row_observations": [],
+          "source_ms": 1796623944872,
+          "source_timestamp_field": "serverTime",
+          "event_to_receive_ms_uncalibrated": 71
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "method": "GET",
+          "credentials_sent": false,
+          "path": "/fapi/v1/depth",
+          "query": {
+            "symbol": "BTCUSDT",
+            "limit": 100
+          },
+          "sent_ms": 1796623978096,
+          "status": 200,
+          "response_sha256": "93935644e51720c974a8715d6731a1dc7e77668c32d65800e28a19ab266d5d6c",
+          "response_bytes": 4678,
+          "content_type": "application/json",
+          "received_ms": 1796623984976,
+          "row_observations": [],
+          "source_ms": 1796623984762,
+          "source_timestamp_field": "E",
+          "event_to_receive_ms_uncalibrated": 214
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "method": "GET",
+          "credentials_sent": false,
+          "path": "/fapi/v1/depth",
+          "query": {
+            "symbol": "ETHUSDT",
+            "limit": 100
+          },
+          "sent_ms": 1796623984977,
+          "status": 200,
+          "response_sha256": "c8aef2e8291359940be5948a620a635b1a5032db8f2bb4a9532a571c16fb3c7e",
+          "response_bytes": 4445,
+          "content_type": "application/json",
+          "received_ms": 1796623991482,
+          "row_observations": [],
+          "source_ms": 1796623991238,
+          "source_timestamp_field": "E",
+          "event_to_receive_ms_uncalibrated": 244
+        },
+        {
+          "source": "https://demo-fapi.binance.com",
+          "method": "GET",
+          "credentials_sent": false,
+          "path": "/fapi/v1/time",
+          "query": {},
+          "sent_ms": 1796623991484,
+          "status": 200,
+          "response_sha256": "ac779ab225bd7f314c45067de37610be04faef112f6a250561e455b51162f1cf",
+          "response_bytes": 28,
+          "content_type": "application/json",
+          "received_ms": 1796623997534,
+          "row_observations": [],
+          "source_ms": 1796623997462,
+          "source_timestamp_field": "serverTime",
+          "event_to_receive_ms_uncalibrated": 72
+        }
+      ],
+      "receipt_sha256": "1a999015db620c44ca920c4471b974044dcfa1e00ae46b78adb53dcb955b1b36"
+    },
+    {
+      "phase": "after_concurrent_book_fix",
+      "workspace_directory": "research_runs/public-stats-concurrent-smoke-20261207",
+      "cli_exit_code": 2,
+      "status": "incomplete_recording",
+      "cycles": 0,
+      "setups": 0,
+      "candles": 0,
+      "demo_quotes": 0,
+      "paper_states": 0,
+      "issues": [
+        "scanner_cycle:Demo inputs unavailable: ('ETHUSDT', 'bar', '1h'): /fapi/v1/klines: Demo URLError; no fallback; ('ETHUSDT', 'bar', '4h'): /fapi/v1/klines: Demo URLError; no fallback; ('ETHUSDT', 'bar', '1d'): /fapi/v1/klines: Demo URLError; no fallback; ('ETHUSDT', 'funding'): /fapi/v1/fundingRate: Demo URLError; no fallback; ('ETHUSDT', 'oi'): /futures/data/openInterestHist: Demo URLError; no fallback; ('ETHUSDT', 'ls'): /futures/data/globalLongShortAccountRatio: Demo URLError; no fallback; ('ETHUSDT', 'taker'): /futures/data/takerlongshortRatio: Demo URLError; no fallback"
+      ],
+      "input_sha256": "ea0992bb9eb59999c12aa6a73d3607b96dcbf614528dd930029eaa7703820633",
+      "submitted_to_matching_engine": false,
+      "exchange_fills_verified": false,
+      "independent_performance_validation": false,
+      "missing_inputs": [
+        "('ETHUSDT', 'bar', '1h'): /fapi/v1/klines: Demo URLError; no fallback",
+        "('ETHUSDT', 'bar', '4h'): /fapi/v1/klines: Demo URLError; no fallback",
+        "('ETHUSDT', 'bar', '1d'): /fapi/v1/klines: Demo URLError; no fallback",
+        "('ETHUSDT', 'funding'): /fapi/v1/fundingRate: Demo URLError; no fallback",
+        "('ETHUSDT', 'oi'): /futures/data/openInterestHist: Demo URLError; no fallback",
+        "('ETHUSDT', 'ls'): /futures/data/globalLongShortAccountRatio: Demo URLError; no fallback",
+        "('ETHUSDT', 'taker'): /futures/data/takerlongshortRatio: Demo URLError; no fallback"
+      ],
+      "source_request_counts": {
+        "https://fapi.binance.com": 6,
+        "https://demo-fapi.binance.com": 13
+      },
+      "public_stats_pairs": [
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796624139212,
+          "received_ms": 1796624143023,
+          "response_sha256": "db31206e610f6463d52f28e3ad28e1bfe586e436528cfdd9da8064542b390fbd",
+          "row_observations": [
+            {
+              "source_ms": 1796622600000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "ed5dc346153239dfaf5f2cfac7255f5052a7bbf3613d719d5fe2e8ebc87cfb7b"
+            },
+            {
+              "source_ms": 1796622900000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "e259533b141492e4ad06e17a1e24904ef14cccb0005bd769317cdfad1ae31d0f"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "aa605d4f6046420a15795f874e6b4741455f2306745fb93c36605c99d64b8e50"
+            },
+            {
+              "source_ms": 1796623500000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "a7c34ba033195215caa77fb34a44e6811682623c5334ac05c19bb90f0a72cb2a"
+            },
+            {
+              "source_ms": 1796623800000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "8a709314d128f9df68cf9f9036c0bd2a56314263a89d0878cbec2d5ff3d26dfe"
+            },
+            {
+              "source_ms": 1796624100000,
+              "first_observed_ms": 1796624143023,
+              "row_sha256": "e2fbf587aa7ce818009a1e12294a276f682f58986690a14eadd1ba34f99a8415"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796624139320,
+          "received_ms": 1796624143027,
+          "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9",
+          "row_observations": [
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796624143027,
+              "row_sha256": "06a9fc31cb2253f9f53bbe45d7dbd09eeccbbe7de52c5bebb3f113b8fc6a920e"
+            }
+          ]
+        },
+        {
+          "symbol": "BTCUSDT",
+          "query": {
+            "symbol": "BTCUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": 200,
+          "error": null,
+          "sent_ms": 1796624143024,
+          "received_ms": 1796624147799,
+          "response_sha256": "b05629c87d3f6dd83a210bed058c79c49b3ea76bd8d0cdd5f5d0de1d42e5fe4b",
+          "row_observations": [
+            {
+              "source_ms": 1796619600000,
+              "first_observed_ms": 1796624147799,
+              "row_sha256": "3243cfd3c4b74512050b7672d0823116f89a137d6c844eaa075ebeeef87ff350"
+            },
+            {
+              "source_ms": 1796620500000,
+              "first_observed_ms": 1796624147799,
+              "row_sha256": "72de37cfd1b245d374278c167cc9e5bcd209f4b7ff2ae3ac35490677e7da7820"
+            },
+            {
+              "source_ms": 1796621400000,
+              "first_observed_ms": 1796624147799,
+              "row_sha256": "46ef96205d2692cf19bb2b925cb3e41fe5aed47c702ce9dac559cc5273194700"
+            },
+            {
+              "source_ms": 1796622300000,
+              "first_observed_ms": 1796624147799,
+              "row_sha256": "0f85c56a4d76b7f1235853fa5a7f59835219d2bcce527c0f23444ba1e16229ff"
+            },
+            {
+              "source_ms": 1796623200000,
+              "first_observed_ms": 1796624147799,
+              "row_sha256": "70db84aa1f37aca510f4db5290f74ae6247547c6cc99ebaa8158f7d2dd5d434d"
+            }
+          ]
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "5m",
+            "limit": 6,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/openInterestHist",
+          "source": "https://fapi.binance.com",
+          "status": null,
+          "error": "URLError",
+          "sent_ms": 1796624153574,
+          "received_ms": 1796624161583,
+          "response_sha256": null,
+          "row_observations": null
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "1h",
+            "limit": 1,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/globalLongShortAccountRatio",
+          "source": "https://fapi.binance.com",
+          "status": null,
+          "error": "URLError",
+          "sent_ms": 1796624155806,
+          "received_ms": 1796624163817,
+          "response_sha256": null,
+          "row_observations": null
+        },
+        {
+          "symbol": "ETHUSDT",
+          "query": {
+            "symbol": "ETHUSDT",
+            "period": "15m",
+            "limit": 5,
+            "endTime": 1796624125370
+          },
+          "path": "/futures/data/takerlongshortRatio",
+          "source": "https://fapi.binance.com",
+          "status": null,
+          "error": "URLError",
+          "sent_ms": 1796624161552,
+          "received_ms": 1796624169564,
+          "response_sha256": null,
+          "row_observations": null
+        }
+      ],
+      "demo_books_and_clock": [
+        {
+          "source": "https://demo-fapi.binance.com",
+          "method": "GET",
+          "credentials_sent": false,
+          "path": "/fapi/v1/time",
+          "query": {},
+          "sent_ms": 1796624118738,
+          "status": 200,
+          "response_sha256": "ff426cd225cd757d86c52fc8422360e1b3513284c6ffba94f56de618cba4f5bb",
+          "response_bytes": 28,
+          "content_type": "application/json",
+          "received_ms": 1796624125446,
+          "row_observations": [],
+          "source_ms": 1796624125370,
+          "source_timestamp_field": "serverTime",
+          "event_to_receive_ms_uncalibrated": 76
+        }
+      ],
+      "receipt_sha256": "2d57dbdded3a4903e85a3188ecb23f1c713b7e1ff7e669d552ff52a7e7aa6471"
+    }
+  ],
+  "boundary_probe": {
+    "boundary_ms": 1796623500000,
+    "status": "complete",
+    "pre_boundary_observed": false,
+    "first_observed_upper_bound_ms": {
+      "BTCUSDT": 9092,
+      "ETHUSDT": 9127
+    },
+    "samples": [
+      {
+        "cutoff_ms": 1796623503678,
+        "actual_cutoff_offset_ms": 3678,
+        "pairs": [
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 3678,
+            "sent_ms": 1796623503760,
+            "received_ms": 1796623509092,
+            "response_sha256": "481b22315919e075504d45e262db2f124e195d091e5a7063bab978180408ff50"
+          },
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 3678,
+            "sent_ms": 1796623503762,
+            "received_ms": 1796623509127,
+            "response_sha256": "2524d6f9145177ddfc45c80dc5f18f8c4cf05fbdd211c90c27e442f281fbdeff"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 303678,
+            "sent_ms": 1796623503764,
+            "received_ms": 1796623509096,
+            "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 303678,
+            "sent_ms": 1796623509095,
+            "received_ms": 1796623513645,
+            "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1203678,
+            "sent_ms": 1796623509097,
+            "received_ms": 1796623513645,
+            "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1203678,
+            "sent_ms": 1796623509128,
+            "received_ms": 1796623513646,
+            "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb"
+          }
+        ]
+      },
+      {
+        "cutoff_ms": 1796623517942,
+        "actual_cutoff_offset_ms": 17942,
+        "pairs": [
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 17942,
+            "sent_ms": 1796623518016,
+            "received_ms": 1796623523439,
+            "response_sha256": "481b22315919e075504d45e262db2f124e195d091e5a7063bab978180408ff50"
+          },
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 17942,
+            "sent_ms": 1796623518016,
+            "received_ms": 1796623523388,
+            "response_sha256": "2524d6f9145177ddfc45c80dc5f18f8c4cf05fbdd211c90c27e442f281fbdeff"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 317942,
+            "sent_ms": 1796623518017,
+            "received_ms": 1796623523503,
+            "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 317942,
+            "sent_ms": 1796623523389,
+            "received_ms": 1796623528140,
+            "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1217942,
+            "sent_ms": 1796623523439,
+            "received_ms": 1796623528186,
+            "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1217942,
+            "sent_ms": 1796623523503,
+            "received_ms": 1796623528227,
+            "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb"
+          }
+        ]
+      },
+      {
+        "cutoff_ms": 1796623533501,
+        "actual_cutoff_offset_ms": 33501,
+        "pairs": [
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 33501,
+            "sent_ms": 1796623533575,
+            "received_ms": 1796623537409,
+            "response_sha256": "481b22315919e075504d45e262db2f124e195d091e5a7063bab978180408ff50"
+          },
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 33501,
+            "sent_ms": 1796623533575,
+            "received_ms": 1796623537407,
+            "response_sha256": "2524d6f9145177ddfc45c80dc5f18f8c4cf05fbdd211c90c27e442f281fbdeff"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 333501,
+            "sent_ms": 1796623533576,
+            "received_ms": 1796623537407,
+            "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 333501,
+            "sent_ms": 1796623537408,
+            "received_ms": 1796623542212,
+            "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1233501,
+            "sent_ms": 1796623537409,
+            "received_ms": 1796623542220,
+            "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1233501,
+            "sent_ms": 1796623537410,
+            "received_ms": 1796623542211,
+            "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb"
+          }
+        ]
+      },
+      {
+        "cutoff_ms": 1796623564406,
+        "actual_cutoff_offset_ms": 64406,
+        "pairs": [
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 64406,
+            "sent_ms": 1796623564482,
+            "received_ms": 1796623571817,
+            "response_sha256": "481b22315919e075504d45e262db2f124e195d091e5a7063bab978180408ff50"
+          },
+          {
+            "path": "/futures/data/openInterestHist",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623500000,
+            "source_age_ms": 64406,
+            "sent_ms": 1796623564482,
+            "received_ms": 1796623571815,
+            "response_sha256": "2524d6f9145177ddfc45c80dc5f18f8c4cf05fbdd211c90c27e442f281fbdeff"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 364406,
+            "sent_ms": 1796623564482,
+            "received_ms": 1796623571818,
+            "response_sha256": "cd4212f6b4da5bd74529234fefeabc5fea1ba8a44d79209a89a44a4c717f7cc9"
+          },
+          {
+            "path": "/futures/data/globalLongShortAccountRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796623200000,
+            "source_age_ms": 364406,
+            "sent_ms": 1796623571815,
+            "received_ms": 1796623578436,
+            "response_sha256": "16b6dc32d3d4b3dfb28e96c359c9795091e2ea40bae2ec0941687f4e02a7f99c"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "BTCUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1264406,
+            "sent_ms": 1796623571818,
+            "received_ms": 1796623578436,
+            "response_sha256": "e11ac6076116a03271afc65f48b17dfc883b93bd048a246e9129769e22be350e"
+          },
+          {
+            "path": "/futures/data/takerlongshortRatio",
+            "symbol": "ETHUSDT",
+            "source": "https://fapi.binance.com",
+            "source_ms": 1796622300000,
+            "source_age_ms": 1264406,
+            "sent_ms": 1796623571818,
+            "received_ms": 1796623578437,
+            "response_sha256": "c733dd4cb609a714bc2e6de5c73a5c4546693ba6e6f9007a54009ef4e6df72eb"
+          }
+        ]
+      }
+    ],
+    "receipt_sha256": "ff9df0a3207f4ca015379b5e5eb592021eede4ecffe5a8548ddb8d4a70630b37",
+    "requests_sha256": "86847b62b9f8e3f561e628a8cce0c7a84e4f07e93b6fc181c850072438fa927a",
+    "note": "Upper bounds only; pre-boundary target missed through transport delay. Not a precise publication delay or trading replay."
+  },
+  "readiness": {
+    "format": "demo-realtime-candidate-v1",
+    "ready": false,
+    "blockers": [
+      "minimum_samples",
+      "minimum_new_labels",
+      "minimum_days",
+      "runtime_dependencies"
+    ],
+    "split_error": null,
+    "sample_counts": {
+      "total_setups": 7,
+      "eligible_terminal": 0,
+      "new_eligible": 0,
+      "filled_terminal": 0,
+      "unfilled_terminal": 0,
+      "pending_or_ineligible": 7,
+      "statuses": {
+        "no_confirmation_expired": 1,
+        "busy_expired": 1,
+        "busy": 5
+      },
+      "ineligible_reasons": {
+        "incomplete_quote_path": 2,
+        "not_eligible_terminal": 5
+      },
+      "by_source": {
+        "forward_demo_scanner": 7
+      }
+    },
+    "minimum_samples": 500,
+    "missing_samples": 500,
+    "minimum_new_labels": 100,
+    "minimum_days": 30,
+    "span_days": 0,
+    "fingerprint": "f35d8859f1210b376e99e58dbdb5515cac10d122f5d7629a2fd9e10dba5689c9",
+    "split": null,
+    "promoted": false,
+    "accepted_for_paper": false,
+    "sources": [],
+    "runtime_dependencies_missing": [
+      "lightgbm",
+      "xgboost"
+    ],
+    "status": "not_ready"
+  },
+  "code_sha256": {
+    "demo_market_data.py": "cc700f97edfccac3191cd851a716470b5a1ab6288c8775d13afae0dd9b755f35",
+    "scanner_recorder.py": "02a40b5f2fd69d2c8b88728b3be336a064da1de9d695430ea2ac6e1a148db8f9",
+    "forward_session.py": "18af50c61a8dcc48345df16a142e0a7f950fa7b2224976188dbc8e952efe5f63",
+    "realtime_learning.py": "1145f31a1bf288f634ee9f23209c5e34e5b365638bf567ab1bdfee1f60258422",
+    "stats_probe.py": "dbe5987b74878eb3f2b927e3dc4b557f8cac768f7f0ae4d62e75bf61b69d377e",
+    "tests/test_public_stats.py": "a9f2556bf63694854a6a8b721326674415b88ea070dd0a5d73b7be76aa6fe8d4"
+  },
+  "raw_artifacts_uploaded": false,
+  "public_stats_opt_in_default": false,
+  "limitations": [
+    "Full real scanner cycle still blocked; concurrent-book fix only verified offline because final retest failed during static preflight.",
+    "No continuous new quote tape, paper exits, funding reconciliation or PnL to assess.",
+    "Legacy learner rejects the new statistics origin; full quote-lifecycle provenance/dedupe importer remains pending."
+  ]
+}

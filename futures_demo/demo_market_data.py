@@ -1,7 +1,8 @@
 """Explicit public-only Demo collector for opt-in recorder research.
 
-No CCXT exchange, global URL patch, credential, production fallback, order API,
-proxy override or redirect. Every required input is checked before scoring.
+Default Demo-only. The explicit public-stats profile permits exactly three
+unsigned BTC/ETH statistics routes at fapi.binance.com. No CCXT exchange, global
+URL patch, credential, fallback, order API, proxy override or redirect.
 """
 from __future__ import annotations
 import asyncio
@@ -18,7 +19,16 @@ import urllib.request
 from futures_demo import binance_preview as bp
 from futures_demo.execution_study import integer
 
-VERSION='demo-public-scanner-v1'
+VERSION='demo-public-scanner-v2'
+PUBLIC_STATS_ORIGIN='https://fapi.binance.com'
+PUBLIC_STATS={
+ '/futures/data/openInterestHist':('5m',6),
+ '/futures/data/globalLongShortAccountRatio':('1h',1),
+ '/futures/data/takerlongshortRatio':('15m',5),
+}
+
+def origin_for(path,public_stats=False):
+    return PUBLIC_STATS_ORIGIN if public_stats and path in PUBLIC_STATS else bp.HOST
 TF={'15m','1h','4h','1d'}
 PATHS={
  '/fapi/v1/time':set(), '/fapi/v1/exchangeInfo':set(), '/fapi/v1/fundingInfo':set(),
@@ -43,16 +53,19 @@ def number(value,*,positive=False):
     return result
 
 
-def validate_request(request):
+def validate_request(request,*,public_stats=False):
     url=urllib.parse.urlsplit(request.full_url)
-    if (url.scheme!='https' or url.netloc!='demo-fapi.binance.com' or url.fragment
+    if (url.scheme!='https' or url.netloc!=urllib.parse.urlsplit(origin_for(url.path,public_stats)).netloc or url.fragment
             or url.username or url.password or request.get_method()!='GET' or request.data is not None):
         raise bp.Reject('Demo scanner permits only exact-origin public HTTPS GET')
-    if any(k.lower() in {'x-mbx-apikey','authorization','cookie'} for k in request.headers):
-        raise bp.Reject('Demo scanner cannot send credentials')
+    if request.header_items():
+        raise bp.Reject('Scanner requests cannot carry caller headers or credentials')
     q=urllib.parse.parse_qs(url.query,strict_parsing=True)
     if url.path not in PATHS or set(q)!=PATHS[url.path] or any(len(v)!=1 for v in q.values()):
         raise bp.Reject('Demo scanner endpoint/query is outside its fixed allowlist')
+    if public_stats and url.path in PUBLIC_STATS:
+        period,limit=PUBLIC_STATS[url.path]
+        if q.get('period')!=[period] or q.get('limit')!=[str(limit)]:raise bp.Reject('Public statistics query differs from the approved baseline scope')
     if 'symbol' in q and q['symbol'][0] not in bp.SYMBOLS:raise bp.Reject('Demo scanner is BTC/ETH only')
     if 'interval' in q and q['interval'][0] not in TF:raise bp.Reject('Unsupported Demo timeframe')
     if 'period' in q and q['period'][0] not in {'5m','15m','30m','1h','2h','4h','6h','12h','1d'}:raise bp.Reject('Unsupported Demo period')
@@ -62,12 +75,14 @@ def validate_request(request):
 
 
 class PublicClient:
-    def __init__(self):self.requests=[]
+    def __init__(self,*,public_stats=False):
+        self.public_stats=bool(public_stats);self.requests=[];self.first_observed={};self.latest={}
     def get(self,path,**params):
         query=urllib.parse.urlencode(params)
-        request=urllib.request.Request(bp.HOST+path+('?' +query if query else ''),method='GET')
-        validate_request(request)
-        item=dict(source=bp.HOST,path=path,query=params,sent_ms=time.time_ns()//1000000)
+        origin=origin_for(path,self.public_stats)
+        request=urllib.request.Request(origin+path+('?' +query if query else ''),method='GET')
+        validate_request(request,public_stats=self.public_stats)
+        item=dict(source=origin,method='GET',credentials_sent=False,path=path,query=params,sent_ms=time.time_ns()//1000000)
         try:
             # Uses the approved environment transport as-is. No proxy selection,
             # Host rewrite or alternate route is provided by this adapter.
@@ -76,7 +91,23 @@ class PublicClient:
                 if len(raw)>4*1024*1024:raise MissingInput('Demo response exceeds bound')
                 item.update(status=response.status,response_sha256=sha256(raw).hexdigest(),response_bytes=len(raw),
                             content_type=response.headers.get('Content-Type'))
-                return json.loads(raw)
+                payload=json.loads(raw)
+                item['received_ms']=time.time_ns()//1000000
+                observations=[]
+                if path in PUBLIC_STATS and isinstance(payload,list):
+                    for row in payload:
+                        stamp=integer(row['timestamp']);fingerprint=sha256(json.dumps(row,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+                        key=(origin,path,params['symbol'],stamp,fingerprint)
+                        first=self.first_observed.setdefault(key,item['received_ms'])
+                        observations.append(dict(source_ms=stamp,first_observed_ms=first,row_sha256=fingerprint))
+                item['row_observations']=observations
+                if isinstance(payload,dict):
+                    stamp_key={'/fapi/v1/time':'serverTime','/fapi/v1/depth':'E','/fapi/v1/ticker/24hr':'closeTime','/fapi/v1/premiumIndex':'time'}.get(path)
+                    if stamp_key:
+                        item['source_ms']=integer(payload[stamp_key]);item['source_timestamp_field']=stamp_key
+                        item['event_to_receive_ms_uncalibrated']=item['received_ms']-item['source_ms']
+                self.latest[(path,params.get('symbol'))]=deepcopy(item)
+                return payload
         except urllib.error.HTTPError as error:
             item['status']=error.code
             raise MissingInput(f'{path}: Demo HTTP {error.code}; no fallback') from None
@@ -84,7 +115,7 @@ class PublicClient:
             item['error']=type(error).__name__
             raise MissingInput(f'{path}: Demo {type(error).__name__}; no fallback') from None
         finally:
-            item['received_ms']=time.time_ns()//1000000;self.requests.append(item)
+            item.setdefault('received_ms',time.time_ns()//1000000);self.requests.append(item)
 
 
 class DemoPublicCollector:
@@ -92,8 +123,10 @@ class DemoPublicCollector:
     market_data_origin=bp.HOST
     adapter_version=VERSION
 
-    def __init__(self,client=None):
-        self.client=client or PublicClient();self._semaphore=asyncio.Semaphore(3)
+    def __init__(self,client=None,*,public_stats=False):
+        self.public_stats=bool(public_stats)
+        self.statistics_origin=PUBLIC_STATS_ORIGIN if self.public_stats else bp.HOST
+        self.client=client or PublicClient(public_stats=self.public_stats);self._semaphore=asyncio.Semaphore(3)
         self._lock=asyncio.Lock();self._snapshot=None;self._missing=[]
         # Compatibility metadata only, deliberately no exchange HTTP methods.
         self.exchange=SimpleNamespace(options={},timeout=8000,apiKey=None,secret=None)
@@ -102,7 +135,7 @@ class DemoPublicCollector:
     async def close(self):pass
 
     def audit(self):
-        return dict(origin=bp.HOST,adapter=VERSION,ready=self._snapshot is not None,
+        return dict(origin=bp.HOST,statistics_origin=self.statistics_origin,public_stats_opt_in=self.public_stats,adapter=VERSION,ready=self._snapshot is not None,
             missing_inputs=list(self._missing),requests=deepcopy(self.client.requests),
             ccxt_exchange_constructed=False,production_fallback=False)
 
@@ -131,14 +164,14 @@ class DemoPublicCollector:
         from taker_flow import normalize_taker_flow
         if set(TIMEFRAMES.timeframes)!=TF:raise MissingInput('Demo adapter requires the unchanged four timeframe configuration')
         initial=integer((await self._get('/fapi/v1/time'))['serverTime'])
-        volatile=[]
+        volatile=[];book_specs=[]
         specs=[('info','/fapi/v1/exchangeInfo',{}),('funding_info','/fapi/v1/fundingInfo',{})]
         for raw in sorted(bp.SYMBOLS):
             for tf in TIMEFRAMES.timeframes:
                 specs.append(((raw,'bar',tf),'/fapi/v1/klines',dict(symbol=raw,interval=tf,limit=TIMEFRAMES.ohlcv_limit,endTime=initial)))
             volatile += [((raw,'ticker'),'/fapi/v1/ticker/24hr',dict(symbol=raw)),
-                         ((raw,'premium'),'/fapi/v1/premiumIndex',dict(symbol=raw)),
-                         ((raw,'book'),'/fapi/v1/depth',dict(symbol=raw,limit=LIQUIDITY.order_book_limit))]
+                         ((raw,'premium'),'/fapi/v1/premiumIndex',dict(symbol=raw))]
+            book_specs.append(((raw,'book'),'/fapi/v1/depth',dict(symbol=raw,limit=LIQUIDITY.order_book_limit)))
             specs += [((raw,'funding'),'/fapi/v1/fundingRate',dict(symbol=raw,limit=FUNDING.history_limit,endTime=initial)),
                       ((raw,'oi'),'/futures/data/openInterestHist',dict(symbol=raw,period='5m',limit=6,endTime=initial)),
                       ((raw,'ls'),'/futures/data/globalLongShortAccountRatio',dict(symbol=raw,period='1h',limit=1,endTime=initial)),
@@ -154,10 +187,21 @@ class DemoPublicCollector:
             if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
             else:data[key]=value
         if self._missing:raise MissingInput('Required current Demo input unavailable')
-        # Read a fresh Demo cutoff after every response, never local fallback.
+        # Keep depth 100 unchanged. Fetch both books and the final clock in
+        # the same bounded batch AFTER slower inputs, avoiding a whole REST
+        # clock round-trip after the books. No age gate or timestamp is relaxed.
+        final_specs=book_specs+[('clock','/fapi/v1/time',{})]
         clock_before=time.time_ns()//1000000
-        cutoff=integer((await self._get('/fapi/v1/time'))['serverTime'])
+        final=await asyncio.gather(*(self._get(path,**q) for _,path,q in final_specs),return_exceptions=True)
         clock_after=time.time_ns()//1000000
+        for (key,path,_),value in zip(final_specs,final):
+            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
+            else:data[key]=value
+        if self._missing:raise MissingInput('Required final Demo input unavailable')
+        cutoff=integer(data['clock']['serverTime'])
+        clock_request=getattr(self.client,'latest',{}).get(('/fapi/v1/time',None),{})
+        clock_before=clock_request.get('sent_ms',clock_before)
+        clock_after=clock_request.get('received_ms',clock_after)
         if cutoff<initial:raise MissingInput('Demo server time moved backwards')
         self.clock_skew_ms=cutoff-(clock_before+clock_after)//2
         if self._missing:raise MissingInput('Required endpoint unavailable')
@@ -204,6 +248,7 @@ class DemoPublicCollector:
                 if context['funding_interval_source']=='default' or number(context['funding_interval_hours'])<=0:raise MissingInput('Funding interval has no Demo evidence')
                 if initial-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'oi')]):raise MissingInput('OI symbol mismatch')
+                if any(integer(r['timestamp'])>initial for r in data[(raw,'oi')]):raise MissingInput('OI is future relative to frozen request cutoff')
                 oi=normalize_oi_history([dict(timestamp=r['timestamp'],openInterestAmount=r['sumOpenInterest'],openInterestValue=r['sumOpenInterestValue']) for r in data[(raw,'oi')]],now_ms=cutoff)
                 if oi['quality']!='valid' or cutoff-oi['source_time_ms']>360000:raise MissingInput('OI history missing/incomplete/stale')
                 ls=data[(raw,'ls')]
@@ -215,7 +260,7 @@ class DemoPublicCollector:
                 flow=normalize_taker_flow(canonical,data[(raw,'taker')],LIQUIDITY.taker_flow_period,LIQUIDITY.taker_flow_limit,initial)
                 if flow is None:raise MissingInput('Missing complete closed taker flow; no neutral substitute')
                 book=data[(raw,'book')]
-                if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput('Book source timestamp missing/stale')
+                if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput(f"Book source timestamp missing/stale (source_ms={integer(book['E'])}, cutoff_ms={cutoff}, age_ms={cutoff-integer(book['E'])}, maximum_ms=2000)")
                 bids=[[number(p,positive=True),number(q,positive=True)] for p,q in book['bids']]
                 asks=[[number(p,positive=True),number(q,positive=True)] for p,q in book['asks']]
                 if not bids or not asks or bids[0][0]>=asks[0][0]:raise MissingInput('Missing/crossed Demo order book')
@@ -225,13 +270,26 @@ class DemoPublicCollector:
             except (ValueError,TypeError,KeyError,IndexError) as error:
                 self._missing.append(f'{raw}: {error}')
         if self._missing:raise MissingInput('Required Demo input invalid')
-        self._snapshot=dict(as_of_ms=cutoff,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        self._snapshot=dict(as_of_ms=cutoff,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
         return cutoff
 
     def _check(self,symbols):
         if self._snapshot is None:raise MissingInput('Demo input cohort is not ready')
         if any(s not in bp.SYMBOLS.values() for s in symbols):raise MissingInput('Demo collector is BTC/ETH only')
         return self._snapshot
+
+    def cohort_provenance(self):
+        if self._snapshot is None:return dict(ready=False,statistics_origin=self.statistics_origin)
+        initial=self._snapshot['input_cutoff_ms'];rows=[]
+        for raw in bp.SYMBOLS:
+            for path,(period,_) in PUBLIC_STATS.items():
+                item=getattr(self.client,'latest',{}).get((path,raw),{})
+                selected=[o for o in item.get('row_observations',[]) if o['source_ms']<=initial
+                    and (path!='/futures/data/takerlongshortRatio' or o['source_ms']+900000<=initial)]
+                rows.append(dict(symbol=raw,path=path,source=origin_for(path,self.public_stats),request_cutoff_ms=initial,
+                    response_received_ms=item.get('received_ms'),source_age_ms=initial-max((r['source_ms'] for r in selected),default=initial),
+                    selected_rows=deepcopy(selected)))
+        return dict(ready=True,input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows)
 
     async def fetch_universe(self,symbols,include_derivatives=True,*,as_of_ms=None):
         cohort=self._check(symbols)

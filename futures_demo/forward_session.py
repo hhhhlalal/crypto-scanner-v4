@@ -17,11 +17,11 @@ import urllib.parse
 import aiohttp
 from futures_demo import binance_preview as bp
 from futures_demo import execution_study as es
-from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CONTRACT_HASH, MARKET_ADAPTER
+from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CONTRACT_HASH, MARKET_ADAPTER, PUBLIC_STATS_ORIGIN
 
 STREAM='wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker'
 SYMBOLS=tuple(sorted(bp.SYMBOLS))
-BASE_COMMIT='cebaec87caddc1c13070349b1a86f2031a514fbd'
+BASE_COMMIT='8bd11145208b74317c6981dcd37c841279d6ed7d'
 MAX_EVENTS=150000
 MAX_SECONDS=7200
 LEASE_DIRECTORY=None
@@ -145,7 +145,7 @@ def summarize(directory,quality):
         native_paper_states=sum(e['type']=='paper_state' for e in events),submitted_to_matching_engine=False)
 
 
-def validate_forward_resume(directory):
+def validate_forward_resume(directory, *, public_stats=False):
     root=Path(directory)
     try:
         cp=json.loads((root/'forward_checkpoint.json').read_text())
@@ -165,7 +165,7 @@ def validate_forward_resume(directory):
             raise bp.Reject('Resume cannot mix another dataset or threshold')
         raw=(root/'arrival.jsonl').read_bytes()
         header=json.loads(raw.splitlines()[0])
-        if header.get('market_data_origin')!=bp.HOST or header.get('market_data_adapter')!=MARKET_ADAPTER:
+        if header.get('market_data_origin')!=bp.HOST or header.get('market_data_adapter')!=MARKET_ADAPTER or header.get('statistics_origin')!=(PUBLIC_STATS_ORIGIN if public_stats else bp.HOST):
             raise bp.Reject('Resume cannot mix production or unassigned scanner inputs with Demo-only inputs')
         receipt=json.loads((root/'receipt.json').read_text())
         if (len(raw)!=cp['arrival_bytes'] or sha256(raw).hexdigest()!=cp['arrival_sha256']
@@ -193,24 +193,24 @@ def session_lease(scope=None):
         os.close(fd)
 
 
-async def run_session(output,*,duration_seconds=1620,resume=False):
+async def run_session(output,*,duration_seconds=1620,resume=False,public_stats=False):
     if not 0<=duration_seconds<=MAX_SECONDS:
         raise bp.Reject('Foreground session must be bounded to at most 120 minutes')
     with session_lease():
-        return await _run_session(output,duration_seconds=duration_seconds,resume=resume)
+        return await _run_session(output,duration_seconds=duration_seconds,resume=resume,public_stats=public_stats)
 
 
-async def _run_session(output,*,duration_seconds=1620,resume=False):
+async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=False):
     if es.MIN_NET_RR!=es.D('1.0'):raise bp.Reject('This forward protocol locks net RR at 1.0')
-    if resume:validate_forward_resume(output)
-    recorder=Recorder(output,resume=resume)
+    if resume:validate_forward_resume(output,public_stats=public_stats)
+    recorder=Recorder(output,resume=resume,public_stats=public_stats)
     root=recorder.directory
     began=time.monotonic();start=time.time_ns()//1_000_000;deadline=began+duration_seconds
     quality=Quality(start);scanner=None;stop=asyncio.Event();tasks=[]
     registration=dict(format='bounded-forward-demo-v1',base_commit=BASE_COMMIT,
         tool_source_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
         contract_hash=CONTRACT_HASH,contract=CONTRACT,source=STREAM,symbols=SYMBOLS,
-        market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,
+        market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=PUBLIC_STATS_ORIGIN if public_stats else bp.HOST,
         requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
         monotonic_elapsed_seconds=0,maximum_quote_gap_ms=es.MAX_AGE_MS,max_quote_events=MAX_EVENTS,
         threshold_registered_before_observation='1.0',unused_for_threshold_selection=True,
@@ -283,7 +283,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False):
             await asyncio.sleep(min(remaining(),max(0.,next_scan-time.monotonic())))
 
     try:
-        scanner,tracker=build_runtime(root)
+        scanner,tracker=build_runtime(root,public_stats=True) if public_stats else build_runtime(root)
         tasks.append(asyncio.create_task(feed()))
         rules={}
         try:
@@ -330,12 +330,13 @@ def main():
     parser.add_argument('--record',action='store_true')
     parser.add_argument('--output')
     parser.add_argument('--minutes',type=int,default=27)
+    parser.add_argument('--public-stats',action='store_true')
     parser.add_argument('--resume',action='store_true')
     args=parser.parse_args()
     if not args.record:
         print(json.dumps(dict(status='disabled',submitted_to_matching_engine=False)));return 0
     if not args.output or not 25<=args.minutes<=120:parser.error('Explicit --record, --output and duration 25..120 minutes required')
-    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume)),default=str,indent=2))
+    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume,public_stats=args.public_stats)),default=str,indent=2))
     return 0
 
 

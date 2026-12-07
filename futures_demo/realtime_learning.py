@@ -47,6 +47,12 @@ def read_session(directory):
         raise bp.Reject('Tape/checkpoint/receipt mismatch')
     events=[json.loads(line) for line in raw.splitlines()]
     if events[0].get('contract_hash')!=CONTRACT_HASH:raise bp.Reject('Dataset contract mismatch')
+    # The legacy replay/importer cannot preserve a new mixed-origin feature
+    # cohort or full quote-lifecycle funding provenance. Never silently merge
+    # this profile into the older Demo ledger, even when a tape is finalized.
+    if (events[0].get('statistics_origin',bp.HOST)!=bp.HOST
+            or registration.get('statistics_origin',bp.HOST)!=bp.HOST):
+        raise bp.Reject('Public-statistics cohort requires a provenance-aware quote-lifecycle importer; do not mix sources')
     replay=es.replay(events)
     quotes=[e for e in events if e['type']=='quote']
     gaps=[dict(symbol=e.get('symbol','ALL'),start_ms=e.get('start_ms',e.get('expected_ms',e['received_ms'])),
