@@ -106,15 +106,15 @@ def load_records(store):
 def frame_for(rows):
     import pandas as pd
     return pd.DataFrame([dict(sample_id=r['id'],event_time_ms=r['event_time_ms'],outcome_time_ms=r['outcome_time_ms'],
-        label_available_at_ms=r['outcome_time_ms'],label=int(float(r['net_usdt'])>0),sample_weight=1.,
+        label_available_at_ms=r.get('label_available_at_ms',r['outcome_time_ms']),label=int(float(r['net_usdt'])>0),sample_weight=1.,
         net_usdt=float(r['net_usdt']),filled=r['filled'],
         **{k:float('nan') if finite_feature(r['snapshot']['features'].get(k)) is None else float(r['snapshot']['features'][k]) for k in MODEL_FEATURE_ORDER}) for r in rows])
 
 
 def readiness(rows,previous,config,now_ms):
     from learning.trainer import AdaptiveTrainer
-    eligible=sorted([r for r in rows if r['eligible'] and r['outcome_time_ms']<=now_ms],key=lambda r:(r['event_time_ms'],r['id']))
-    fingerprints={r['id']:digest({k:r[k] for k in ['snapshot_hash','status','net_usdt','outcome_time_ms']}) for r in eligible}
+    eligible=sorted([r for r in rows if r['eligible'] and r['outcome_time_ms']<=now_ms and r.get('label_available_at_ms',r['outcome_time_ms'])<=now_ms],key=lambda r:(r['event_time_ms'],r['id']))
+    fingerprints={r['id']:digest(dict(**{k:r[k] for k in ['snapshot_hash','status','net_usdt','outcome_time_ms']},label_available_at_ms=r.get('label_available_at_ms',r['outcome_time_ms']))) for r in eligible}
     new=[k for k,v in fingerprints.items() if previous.get('trained_labels',{}).get(k)!=v]
     fingerprint=digest(dict(format=FORMAT,rows=fingerprints,gates=dict(minimum=config.min_training_samples,
         new=config.min_new_labels,days=config.min_training_days,purge_bars=config.label_horizon_bars,
@@ -216,6 +216,8 @@ def daily_check(state_directory,sessions,*,allow_train=False,now_ms=None,config=
     with session_lease(scope='learning:'+str(state)):
         state.mkdir(parents=True,exist_ok=True)
         store=LearningStore(str(state/'realtime.db'))
+        cohort=json.loads(store.get_metadata('demo_quote_label_cohort') or 'null')
+        if cohort and sessions:raise bp.Reject('Bound quote-paper cohort cannot ingest legacy sessions')
         sources=[]
         for directory in sessions:
             records,source=read_session(directory);ingest(store,records);sources.append(source)
@@ -223,6 +225,10 @@ def daily_check(state_directory,sessions,*,allow_train=False,now_ms=None,config=
         rows=load_records(store)
         previous=json.loads(store.get_metadata(KEY) or '{}')
         report,parts=readiness(rows,previous,config,now_ms)
+        if cohort:
+            report['cohort']=cohort['profile']
+            if cohort['profile']['fixture']:
+                report['ready']=False;report['blockers'].append('fixture_cohort_not_training')
         report['sources']=sources
         report['runtime_dependencies_missing']=missing_dependencies()
         if report['runtime_dependencies_missing']:

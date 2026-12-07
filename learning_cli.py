@@ -436,6 +436,13 @@ def build_parser() -> argparse.ArgumentParser:
     promote.add_argument("--stage", choices=("canary", "champion", "complete"), required=True)
     rollback = sub.add_parser("policy-rollback", help="Rollback registry shadow, giữ lịch sử và vị thế paper")
     rollback.add_argument("--reason", required=True)
+    labels = sub.add_parser('demo-import-labels', help='Offline opt-in quote-paper labels into a separate cohort; never trains')
+    labels.add_argument('--import-labels', action='store_true', help='Explicit write opt-in; disabled by default')
+    labels.add_argument('--session')
+    labels.add_argument('--funding')
+    labels.add_argument('--cohort-dir')
+    labels.add_argument('--cohort-id')
+    labels.add_argument('--mechanism-fixture', action='store_true', help='Separate fixture cohort; rows NEVER eligible for realtime training')
     realtime = sub.add_parser('demo-realtime-check', help='Realtime-only readiness/candidate job; no scheduler or promotion')
     realtime.add_argument('--state-dir', required=True, help='Isolated Demo state directory')
     realtime.add_argument('--session', action='append', default=[], help='Finalized forward session directory; repeatable')
@@ -577,6 +584,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == 'demo-import-labels':
+        if not args.import_labels:
+            _print(dict(status='disabled', training_attempted=False));return
+        if not args.session or not args.cohort_dir or not args.cohort_id:
+            parser.error('Explicit --session, --cohort-dir and --cohort-id required')
+        from futures_demo.label_import import import_cohort
+        import sqlite3
+        try:
+            _print(import_cohort(args.session,args.cohort_dir,args.cohort_id,args.funding,fixture=args.mechanism_fixture))
+        except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as error:
+            parser.exit(2,'Label import rejected: '+str(error)+'\n')
+        return
     if args.command == 'demo-realtime-check':
         from futures_demo.realtime_learning import daily_check
         _print(daily_check(args.state_dir,args.session,allow_train=args.train_candidate))
