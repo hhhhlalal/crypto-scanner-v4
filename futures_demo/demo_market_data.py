@@ -83,14 +83,19 @@ class PublicClient:
         request=urllib.request.Request(origin+path+('?' +query if query else ''),method='GET')
         validate_request(request,public_stats=self.public_stats)
         item=dict(source=origin,method='GET',credentials_sent=False,path=path,query=params,sent_ms=time.time_ns()//1000000)
+        timeout = 15 if path == "/fapi/v1/time" else 8
+        started = time.monotonic()
+        stage = "open"
         try:
             # Uses the approved environment transport as-is. No proxy selection,
             # Host rewrite or alternate route is provided by this adapter.
-            with urllib.request.build_opener(bp.NoRedirect()).open(request,timeout=8) as response:
+            with urllib.request.build_opener(bp.NoRedirect()).open(request,timeout=timeout) as response:
+                stage = "read"
                 raw=response.read(4*1024*1024+1)
                 if len(raw)>4*1024*1024:raise MissingInput('Demo response exceeds bound')
                 item.update(status=response.status,response_sha256=sha256(raw).hexdigest(),response_bytes=len(raw),
                             content_type=response.headers.get('Content-Type'))
+                stage = "decode"
                 payload=json.loads(raw)
                 item['received_ms']=time.time_ns()//1000000
                 observations=[]
@@ -112,7 +117,12 @@ class PublicClient:
             item['status']=error.code
             raise MissingInput(f'{path}: Demo HTTP {error.code}; no fallback') from None
         except (OSError,ValueError) as error:
-            item['error']=type(error).__name__
+            reason = getattr(error, "reason", error)
+            elapsed = round((time.monotonic() - started) * 1000)
+            item.update(error=type(error).__name__, reason_class=type(reason).__name__,
+                        stage=stage, elapsed_ms=elapsed)
+            if isinstance(reason, TimeoutError):
+                raise MissingInput(f'{path}: Demo timeout during {stage} after {elapsed} ms; no fallback') from None
             raise MissingInput(f'{path}: Demo {type(error).__name__}; no fallback') from None
         finally:
             item.setdefault('received_ms',time.time_ns()//1000000);self.requests.append(item)
@@ -199,6 +209,18 @@ class DemoPublicCollector:
             else:data[key]=value
         if self._missing:raise MissingInput('Required final Demo input unavailable')
         cutoff=integer(data['clock']['serverTime'])
+        if cutoff < initial:
+            raise MissingInput('Demo server time moved backwards')
+        book_times = [integer(data[key]['E']) for key, _, _ in book_specs]
+        # If concurrently sampled books straddle the clock, obtain a causal
+        # upper bound once. A slow clock response still fails the 2s age gate.
+        if max(book_times) > cutoff and min(book_times) >= cutoff - 2000:
+            clock_before = time.time_ns() // 1000000
+            refreshed = integer((await self._get('/fapi/v1/time'))['serverTime'])
+            clock_after = time.time_ns() // 1000000
+            if refreshed < cutoff:
+                raise MissingInput('Demo server time moved backwards')
+            cutoff = refreshed
         clock_request=getattr(self.client,'latest',{}).get(('/fapi/v1/time',None),{})
         clock_before=clock_request.get('sent_ms',clock_before)
         clock_after=clock_request.get('received_ms',clock_after)

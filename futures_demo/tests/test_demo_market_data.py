@@ -66,6 +66,17 @@ class DemoTransportTests(unittest.TestCase):
             with self.assertRaises(bp.Reject):client.get('/fapi/v1/order',symbol='BTCUSDT')
             socket.assert_not_called()
 
+    def test_clock_timeout_is_scoped_and_reports_observed_stage(self):
+        for path, timeout in [('/fapi/v1/time', 15), ('/fapi/v1/exchangeInfo', 8)]:
+            client = dm.PublicClient()
+            with patch.object(dm.urllib.request, 'build_opener') as opener:
+                opener.return_value.open.side_effect = dm.urllib.error.URLError(TimeoutError())
+                with self.assertRaisesRegex(dm.MissingInput, 'timeout during open'):
+                    client.get(path)
+                self.assertEqual(opener.return_value.open.call_count, 1)
+                self.assertEqual(opener.return_value.open.call_args.kwargs['timeout'], timeout)
+                self.assertEqual(client.requests[0]['reason_class'], 'TimeoutError')
+
     def test_http_failure_has_no_retry_or_other_destination(self):
         client=dm.PublicClient()
         error=dm.urllib.error.HTTPError(bp.HOST+'/fapi/v1/time',404,'missing',{},None)
@@ -78,6 +89,29 @@ class DemoTransportTests(unittest.TestCase):
 
 
 class DemoCollectorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_book_after_concurrent_clock_requires_one_fresh_exchange_time(self):
+        for fresh, valid in [(NOW + 150, True), (NOW + 2200, False), (NOW, False), (NOW - 1, False)]:
+            client = FixtureClient()
+            original = client.get
+            clocks = []
+            def get(path, **query):
+                row = original(path, **query)
+                if path == '/fapi/v1/time':
+                    clocks.append(path)
+                    return dict(serverTime=fresh if len(clocks) == 3 else NOW)
+                if path == '/fapi/v1/depth' and query['symbol'] == 'ETHUSDT':
+                    row['E'] += 113
+                return row
+            client.get = get
+            collector = dm.DemoPublicCollector(client)
+            if valid:
+                self.assertEqual(await collector.get_server_time_ms(), fresh)
+                self.assertEqual(collector._snapshot['input_cutoff_ms'], NOW)
+            else:
+                with self.assertRaises(dm.MissingInput):
+                    await collector.get_server_time_ms()
+            self.assertEqual(len(clocks), 3)
+
     async def test_complete_cohort_uses_native_normalizers_and_only_closed_bars(self):
         client=FixtureClient();c=dm.DemoPublicCollector(client)
         cutoff=await c.get_server_time_ms()
