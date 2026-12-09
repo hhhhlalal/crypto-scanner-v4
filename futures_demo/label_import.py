@@ -141,7 +141,7 @@ def prepare(directory,funding_path=None,*,fixture=False,now_ms=None):
         except bp.Reject:
             invalid.append(dict(symbol=e['symbol'],start_ms=e['received_ms']-1,end_ms=e['received_ms']+1));continue
         orders[e['symbol']]=q[4];quotes.append(e)
-    gaps=[dict(symbol=e.get('symbol','ALL'),start_ms=e.get('start_ms',e.get('expected_ms',e['received_ms'])),end_ms=e.get('end_ms',e.get('actual_ms',e['received_ms']))) for e in events if e['type']=='capture_gap']
+    gaps=[dict(setup_id=e.get('setup_id'),symbol=e.get('symbol','ALL'),start_ms=e.get('start_ms',e.get('expected_ms',e['received_ms'])),end_ms=e.get('end_ms',e.get('actual_ms',e['received_ms']))) for e in events if e['type']=='capture_gap']
     gaps+=invalid
     rows=[]
     unresolved=min((r['setup']['received_ms'] for r in result['setups'] if r['status']=='incomplete_quote_path'),default=None)
@@ -169,7 +169,8 @@ def prepare(directory,funding_path=None,*,fixture=False,now_ms=None):
                     funding_for_row=dict(complete=True,cost_usdt='0',settlements=[],blockers=[],source=fh.SOURCE,position_never_opened=True,label_available_at_ms=available,coverage_start_ms=max(0,s['received_ms']-fh.BOUNDARY_MS),coverage_end_ms=expiry+fh.BOUNDARY_MS)
             else:reasons.append('not_terminal')
         else:reasons.append('not_terminal_or_unmeasured')
-        if terminal is None or not covered_path(s['symbol'],s['received_ms'],terminal,quotes,gaps):reasons.append('incomplete_quote_path')
+        setup_gaps = [g for g in gaps if g.get('setup_id') in {None, s['id']}]
+        if terminal is None or not covered_path(s['symbol'],s['received_ms'],terminal,quotes,setup_gaps):reasons.append('incomplete_quote_path')
         if unresolved is not None and s['received_ms']>unresolved:reasons.append('allocation_after_unresolved_gap')
         if status.startswith('capital_unreconciled'):reasons.append('capital_unreconciled')
         if net is not None:bp.dec(net,positive=False)

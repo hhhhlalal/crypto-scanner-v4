@@ -38,8 +38,21 @@ class Replay:
         self.accounting_unknown=True
         # Unknown inventory must retain the sole portfolio slot.
 
-    def path_gap(self,symbol,start,end):
-        return any(g['symbol'] in {symbol,'ALL'} and g['start_ms']<end and g['end_ms']>start for g in self.gaps)
+    def register_gap(self, event):
+        received = es.integer(event['received_ms'])
+        start = es.integer(event.get('start_ms', event.get('expected_ms', received)))
+        end = es.integer(event.get('end_ms', event.get('actual_ms', received)))
+        symbol = event.get('symbol', 'ALL')
+        if symbol not in {*bp.SYMBOLS, 'ALL'} or not 0 <= start <= end <= received:
+            raise bp.Reject('Invalid gap time or symbol evidence')
+        self.gaps.append((symbol, event.get('setup_id'), start, end))
+
+    def first_gap(self, setup):
+        # Final-tape quality veto only. A late report can invalidate an
+        # observation, but can never create a signal or release a slot.
+        return min((start for symbol, ident, start, end in self.gaps
+                    if symbol in {setup['symbol'], 'ALL'} and ident in {None, setup['id']}
+                    and end > setup['received_ms']), default=None)
 
     def step(self,event):
         e=deepcopy(event);now=es.integer(e['received_ms'])
@@ -50,20 +63,14 @@ class Replay:
             if known['complete']:
                 self.cash-=known['cost_usdt'];row['capital_locked_for_funding']=False
                 self.active=None;row=None
+        if row and row['status'] in {'waiting_confirmation', 'waiting', 'open'}:
+            through = now if row['status'] == 'open' else min(now, row['setup']['expires_ms'])
+            if self.active_gap_ms is not None and self.active_gap_ms <= through:
+                self.freeze(row, 'recorded_quote_or_candle_gap')
         if row and row['status'] in {'waiting','waiting_confirmation'} and now>row['setup']['expires_ms']:
             row['status']='no_quote_expired' if row['status']=='waiting' else 'no_confirmation_expired'
             row['terminal_received_ms']=now;self.active=None;row=None
         if kind=='capture_gap':
-            gap=dict(symbol=e.get('symbol','ALL'),start_ms=e.get('start_ms',e.get('expected_ms',now)),
-                     end_ms=e.get('end_ms',e.get('actual_ms',now)))
-            if gap['end_ms']<gap['start_ms'] or gap['end_ms']>now:raise bp.Reject('Invalid gap time evidence')
-            self.gaps.append(gap)
-            if row and row['status'] in {'open','waiting'}:
-                start=row.get('confirmation_received_ms',row['setup']['received_ms'])
-                if (e.get('setup_id') in {None,row['id']} and self.path_gap(row['setup']['symbol'],start,now)):
-                    self.freeze(row,'recorded_quote_or_candle_gap')
-            elif row and e.get('setup_id')==row['id']:
-                self.freeze(row,'confirmation_candle_gap')
             return
         if kind in AUDIT:return
         if kind in {'exit','funding'}:
@@ -80,6 +87,7 @@ class Replay:
             r['status']='busy' if self.active else 'capital_unreconciled' if self.accounting_unknown else 'waiting' if confirmation is not None else 'waiting_confirmation'
             if self.active or self.accounting_unknown:return
             self.active=r
+            self.active_gap_ms = self.first_gap(e)
             if confirmation is not None:r['confirmation_received_ms']=now
             return
         if kind=='candle':
@@ -120,7 +128,7 @@ class Replay:
         self.quotes[symbol]=dict(received_ms=now,order=q[4])
         if not row or row['setup']['symbol']!=symbol or row['status'] not in {'waiting','open'}:return
         path_start=row['confirmation_received_ms']
-        if self.path_gap(symbol,path_start,now) or now-max(path_start,previous['received_ms'] if previous else path_start)>es.MAX_AGE_MS:
+        if now-max(path_start,previous['received_ms'] if previous else path_start)>es.MAX_AGE_MS:
             self.freeze(row,'unobserved_quote_interval');return
         if e['event_ms']<path_start:
             self.freeze(row,'pre_confirmation_exchange_quote');return
@@ -227,8 +235,6 @@ class Replay:
             if row['status']=='open':
                 last=self.quotes.get(row['setup']['symbol'],{}).get('received_ms',row['fill_ms'])
                 if self.now-last>es.MAX_AGE_MS:self.freeze(row,'unobserved_tape_tail')
-            if row['status']=='closed_price_path' and self.path_gap(row['setup']['symbol'],row['confirmation_received_ms'],row['terminal_received_ms']):
-                self.freeze(row,'late_recorded_gap')
             if row['status']=='closed_price_path':
                 funding=fh.reconcile(row,self.funding);row['funding']=funding
                 row['blockers'].extend(funding['blockers'])
@@ -299,6 +305,9 @@ def economic_drawdowns(rows):
 def replay(events,*,funding=None,slippage_bps=D('2')):
     if not events:raise bp.Reject('Missing tape')
     engine=Replay(events[0],funding,slippage_bps)
+    for event in events[1:]:
+        if event['type'] == 'capture_gap':
+            engine.register_gap(event)
     for event in events[1:]:engine.step(event)
     return engine.finish()
 
