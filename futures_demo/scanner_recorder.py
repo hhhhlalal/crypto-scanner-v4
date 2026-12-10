@@ -330,31 +330,42 @@ class Recorder:
                 self.issues.append('demo_quote:'+symbol+':'+str(error))
 
 
-def check_quote_pair(recorder, symbols, quote_reader):
+def check_quote_pair(recorder, symbols, quote_reader, *, scoring_cutoff_ms):
     quotes, checks = [], []
     previous_ms = recorder.last_ms
+    if type(scoring_cutoff_ms) is not int or not 0 < scoring_cutoff_ms < 2**53:
+        scoring_cutoff_ms = None
     for symbol in symbols:
-        check = dict(source=bp.HOST, path='/fapi/v1/ticker/bookTicker', symbol=symbol)
+        check = dict(source=bp.HOST, path='/fapi/v1/ticker/bookTicker', symbol=symbol,
+                     scoring_cutoff_ms=scoring_cutoff_ms, **bp.quote_times(None, None, None))
+        reason_code = 'invalid_quote'
         try:
             quote = quote_reader(symbol)
+            if not isinstance(quote, dict):
+                reason_code = 'missing_quote'
+                raise bp.Reject('Missing Demo quote')
+            check.update(bp.quote_times(quote.get('event_ms'), quote.get('sent_ms'), quote.get('received_ms')))
             if quote['type'] != 'quote' or quote['symbol'] != symbol:
                 raise bp.Reject('Mismatched Demo quote identity')
             executable(quote, dict(received_ms=0), None)
             if quote['received_ms'] < previous_ms:
+                check['previous_received_ms'] = previous_ms
+                reason_code = 'arrival_clock_reversed'
                 raise bp.Reject('Quote arrival clock moved backwards')
         except bp.PublicReadError as error:
             check.update(error.diagnostics)
+            check.setdefault('reason_code', error.diagnostics['category'])
             recorder.issues.append(f'demo_quote:{symbol}:{error}')
         except (ValueError, KeyError, TypeError) as error:
-            check.update(category='validation', stage='preflight', exception_class=type(error).__name__)
+            check.update(category='validation', stage='preflight', reason_code=reason_code, exception_class=type(error).__name__)
             recorder.issues.append(f'demo_quote:{symbol}:Demo quote validation failed')
         except Exception as error:
-            check.update(category='unknown', stage='preflight', exception_class=type(error).__name__)
+            check.update(category='unknown', stage='preflight', reason_code='unknown', exception_class=type(error).__name__)
             recorder.issues.append(f'demo_quote:{symbol}:Unclassified quote failure')
         else:
             previous_ms = quote['received_ms']
             quotes.append(quote)
-            check.update(category='accepted', event_ms=quote['event_ms'], received_ms=quote['received_ms'])
+            check.update(category='accepted', reason_code='accepted')
         checks.append(check)
     return quotes, checks
 
@@ -384,7 +395,7 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
                 break
             stage = 'quote_preflight'
             started = recorder.clock()
-            quotes, checks = check_quote_pair(recorder, args.symbols, quote_reader)
+            quotes, checks = check_quote_pair(recorder, args.symbols, quote_reader, scoring_cutoff_ms=cycle.as_of_ms)
             quote_checks.extend(checks)
             if len(quotes) != len(args.symbols):
                 ended = recorder.clock()

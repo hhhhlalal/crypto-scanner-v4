@@ -67,8 +67,56 @@ class QuoteSmokeTests(unittest.TestCase):
                 bp.time, 'time_ns', return_value=NOW*1000000):
             self.assertEqual(bp.observe_quote('ETHUSDT')['event_age_ms'], 2000)
 
+    def test_signed_age_rejection_uses_receive_time_and_never_copies_invalid_payload(self):
+        cases = [
+            (NOW-2001, NOW-100, NOW, 'event_too_old', 2001),
+            (NOW+1, NOW-100, NOW, 'event_after_receive', -1),
+            (NOW-1, NOW+5, NOW, 'receive_clock_reversed', 1),
+            ('private invalid timestamp fixture', NOW-100, NOW, 'invalid_event_timestamp', None),
+        ]
+        for event_ms, sent, received, code, age in cases:
+            with self.subTest(reason=code), patch.object(bp, '_get', return_value=book('ETHUSDT', time=event_ms)), patch.object(
+                    bp.time, 'time_ns', side_effect=[sent*1000000,received*1000000]), patch.object(
+                    bp.time, 'monotonic_ns', side_effect=[0,6463000000]):
+                with self.assertRaises(bp.PublicReadError) as caught:
+                    bp.observe_quote('ETHUSDT')
+                diag = caught.exception.diagnostics
+                self.assertEqual(diag['reason_code'], code)
+                self.assertEqual(diag['reference_ms'], received)
+                self.assertEqual(diag['event_age_ms'], age)
+                self.assertEqual(diag['event_ms'], event_ms if type(event_ms) is int else None)
+                self.assertEqual(diag['elapsed_ms'],6463)
+                self.assertNotIn('private invalid timestamp fixture',json.dumps(diag))
+
+    def test_serial_quotes_observed_after_scoring_have_separate_receive_references(self):
+        # Both quote events are future relative to the earlier scoring cutoff.
+        # ETH comes much later than BTC but both ages are within 2s at receipt.
+        cutoff, btc_receive, eth_receive = NOW-1000, NOW, NOW+6500
+        first = book('BTCUSDT', time=btc_receive-100)
+        second = book('ETHUSDT', time=eth_receive-2000)
+        for response, received, category in [(second,eth_receive,'accepted'),
+                                              (book('ETHUSDT', time=eth_receive-2001),eth_receive,'freshness'),
+                                              (book('ETHUSDT', time=eth_receive+1),eth_receive,'freshness'),
+                                              (book('ETHUSDT', time=NOW-2),NOW-1,'validation')]:
+            with self.subTest(category=category, received=received), patch.object(
+                    bp, '_get', side_effect=[first,response]) as fetch, patch.object(
+                    bp.time,'time_ns',side_effect=[(NOW-10)*1000000,NOW*1000000,
+                                                 (received-5)*1000000,received*1000000]):
+                recorder = SimpleNamespace(last_ms=0, issues=[])
+                quotes, checks = sr.check_quote_pair(recorder,list(bp.SYMBOLS),bp.observe_quote,
+                                                      scoring_cutoff_ms=cutoff)
+                self.assertEqual(checks[0]['category'],'accepted')
+                self.assertGreater(checks[0]['event_ms'],cutoff)
+                self.assertEqual(checks[1]['category'],category)
+                self.assertEqual([c['scoring_cutoff_ms'] for c in checks],[cutoff,cutoff])
+                self.assertEqual([c['reference_ms'] for c in checks],[btc_receive,received])
+                self.assertEqual(len(quotes),2 if category=='accepted' else 1)
+                if category=='validation':
+                    self.assertEqual(checks[1]['reason_code'],'arrival_clock_reversed')
+                self.assertEqual(fetch.call_count,2)
+
     def test_cli_one_quote_never_publishes_scored_setup_or_tracker_state(self):
-        cycle = SimpleNamespace(symbols_scanned=2, symbols_failed=0, trade_setups=[object()])
+        cycle = SimpleNamespace(symbols_scanned=2, symbols_failed=0, trade_setups=[object()], as_of_ms=NOW-1000)
         scanner = SimpleNamespace(run_cycle=AsyncMock(return_value=cycle), close=AsyncMock())
         tracker = Mock()
         info = FixtureClient().get('/fapi/v1/exchangeInfo')
@@ -90,5 +138,10 @@ class QuoteSmokeTests(unittest.TestCase):
             self.assertEqual(events[-1]['symbol'], 'ALL')
             self.assertEqual((receipt['cycles'],receipt['demo_quotes'],receipt['setups'],receipt['paper_states']), (0,0,0,0))
             self.assertEqual([check['category'] for check in receipt['quote_checks']], ['accepted','timeout'])
+            missing = receipt['quote_checks'][1]
+            self.assertEqual(missing['reason_code'],'timeout')
+            self.assertIsNone(missing['event_ms'])
+            self.assertIsNone(missing['reference_ms'])
+            self.assertIsNone(missing['event_age_ms'])
             self.assertEqual(tracker.mock_calls, [])
             self.assertEqual(opener.return_value.open.call_count, 2)

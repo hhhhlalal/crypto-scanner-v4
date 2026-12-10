@@ -177,25 +177,54 @@ def candidate(cycle, symbol):
             return p.side, p.entry, p.stop_loss, p.take_profit_1, p.funding_cost_pct
     return None
 
+def quote_times(event_ms, sent_ms, received_ms):
+    # Only numeric epoch milliseconds may enter a receipt. Invalid payload
+    # fields and strings are never copied out of the response.
+    event_ms = event_ms if type(event_ms) is int and 0 < event_ms < 2**53 else None
+    sent_ms = sent_ms if type(sent_ms) is int and 0 < sent_ms < 2**53 else None
+    received_ms = received_ms if type(received_ms) is int and 0 < received_ms < 2**53 else None
+    return dict(event_ms=event_ms, sent_ms=sent_ms, received_ms=received_ms,
+                freshness_reference='local_receive_time', reference_ms=received_ms,
+                event_age_ms=received_ms-event_ms if received_ms is not None and event_ms is not None else None,
+                maximum_age_ms=MAX_QUOTE_AGE_MS)
+
+
 def observe_quote(symbol):
     if symbol not in SYMBOLS:
         raise Reject("Only BTCUSDT/ETHUSDT")
     sent_ms, start = time.time_ns() // 1_000_000, time.monotonic_ns()
-    book = _get("/fapi/v1/ticker/bookTicker", symbol=symbol)
+    try:
+        book = _get("/fapi/v1/ticker/bookTicker", symbol=symbol)
+    except PublicReadError as error:
+        error.diagnostics.update(quote_times(None, sent_ms, None), reason_code=error.diagnostics['category'])
+        raise
     received_ms = time.time_ns() // 1_000_000
     rtt_ms = (time.monotonic_ns() - start) / 1_000_000
+    observed_time = book.get('time') if isinstance(book, dict) else None
+    times = quote_times(observed_time, sent_ms, received_ms)
+
+    def reject_quote(category, reason_code, error=None):
+        rejected = PublicReadError(category, 'normalize', status=200, elapsed_ms=round(rtt_ms), error=error)
+        rejected.diagnostics.update(times, reason_code=reason_code)
+        return rejected
+
     try:
         bid, ask = dec(book["bidPrice"]), dec(book["askPrice"])
         bid_qty, ask_qty = (dec(book[k], positive=False) for k in ('bidQty', 'askQty'))
         event_ms, update = book['time'], book['lastUpdateId']
         if (book['symbol'] != symbol or bid >= ask or min(bid_qty, ask_qty) < 0
-                or type(event_ms) is not int or event_ms <= 0
+                or times['event_ms'] is None
                 or type(update) is not int or update < 0):
             raise Reject('Invalid Demo quote')
     except (KeyError, ValueError, TypeError) as error:
-        raise PublicReadError('schema', 'normalize', status=200, elapsed_ms=round(rtt_ms), error=error) from None
-    if received_ms < sent_ms or not 0 <= received_ms - event_ms <= MAX_QUOTE_AGE_MS:
-        raise PublicReadError('freshness', 'normalize', status=200, elapsed_ms=round(rtt_ms))
+        code = 'invalid_event_timestamp' if times['event_ms'] is None else 'invalid_quote_schema'
+        raise reject_quote('schema', code, error) from None
+    if received_ms < sent_ms:
+        raise reject_quote('freshness', 'receive_clock_reversed')
+    if event_ms > received_ms:
+        raise reject_quote('freshness', 'event_after_receive')
+    if received_ms - event_ms > MAX_QUOTE_AGE_MS:
+        raise reject_quote('freshness', 'event_too_old')
     return {"type": "quote", "source": HOST, "symbol": symbol,
             "event_ms": event_ms, "sent_ms": sent_ms, "received_ms": received_ms,
             "request_rtt_ms": rtt_ms, "event_age_ms": received_ms - event_ms,
