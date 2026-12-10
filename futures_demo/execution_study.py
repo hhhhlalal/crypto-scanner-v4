@@ -19,7 +19,7 @@ POLICY_ID = 'demo-execution-net-rr-v1'
 DEFAULT_POLICY = dict(require_retest_confirmation=True, entry_expiry_bars=8,
                       confirmation_max_bars=2, partial_tp_r=.8, partial_tp_fraction=.5,
                       break_even_trigger_r=1., time_stop_bars=12, time_stop_min_mfe_r=.3)
-MAX_AGE_MS = 2000
+MAX_AGE_MS = bp.MAX_QUOTE_AGE_MS
 
 
 def integer(value):

@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 from decimal import Decimal, ROUND_DOWN, ROUND_UP, InvalidOperation
+import http.client
 import json
+import socket
+import ssl
 import os
 import time
 import urllib.error
@@ -12,6 +15,7 @@ import urllib.request
 
 HOST = "https://demo-fapi.binance.com"
 SYMBOLS = {"BTCUSDT": "BTC/USDT:USDT", "ETHUSDT": "ETH/USDT:USDT"}
+MAX_QUOTE_AGE_MS = 2000
 D = Decimal
 BUDGET = D("1")  # 1% of reference paper equity 100 USDT
 NOTIONAL_CAP = D("100")
@@ -20,6 +24,16 @@ SLIPPAGE = D("0.0005")  # estimate on stop fill, not a loss guarantee
 
 class Reject(ValueError):
     """Input or market constraints forbid a preview."""
+
+class PublicReadError(Reject):
+    def __init__(self, category, stage, *, elapsed_ms=None, status=None, error=None):
+        self.diagnostics = dict(category=category, stage=stage, http_status=status, elapsed_ms=elapsed_ms)
+        if error is not None:
+            reason = getattr(error, 'reason', error)
+            self.diagnostics.update(exception_class=type(error).__name__, reason_class=type(reason).__name__)
+        detail = f' (HTTP {status})' if status is not None else ''
+        super().__init__(f'Binance Demo {category} during {stage}{detail}')
+
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -37,6 +51,10 @@ def _validate_request(request):
     allowed = {"GET": {"/fapi/v1/exchangeInfo", "/fapi/v1/ticker/bookTicker", "/fapi/v1/time", "/fapi/v1/fundingRate"}}
     if url.path not in allowed.get(request.get_method(), set()):
         raise Reject("Endpoint is not on the non-matching Demo allowlist")
+    if url.path == '/fapi/v1/ticker/bookTicker':
+        query = urllib.parse.parse_qs(url.query, strict_parsing=True)
+        if set(query) != {'symbol'} or len(query['symbol']) != 1 or query['symbol'][0] not in SYMBOLS:
+            raise Reject('Book ticker requires one scoped BTC/ETH symbol')
     if url.path == '/fapi/v1/fundingRate':
         query=urllib.parse.parse_qs(url.query,strict_parsing=True)
         if set(query)!={'symbol','startTime','endTime','limit'} or any(len(v)!=1 for v in query.values()):
@@ -50,17 +68,33 @@ def _validate_request(request):
 
 def _http(request):
     _validate_request(request)
+    started = time.monotonic()
+    stage, status = 'open', None
+    def elapsed():
+        return round((time.monotonic() - started) * 1000)
     try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        try:
-            code = int(json.loads(e.read(8192))["code"])
-        except (ValueError, TypeError, KeyError, OverflowError):
-            code = "unknown"
-        raise Reject(f"Binance Demo HTTP {e.code}, error={code}") from None
-    except (OSError, ValueError):
-        raise Reject("Binance Demo network or response error") from None
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+            status = response.status
+            if status != 200:
+                raise PublicReadError('http', stage, status=status, elapsed_ms=elapsed())
+            stage = 'read'
+            raw = response.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                raise PublicReadError('response_size', stage, status=status, elapsed_ms=elapsed())
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise PublicReadError('http', stage, status=error.code, elapsed_ms=elapsed()) from None
+    except (OSError, http.client.HTTPException) as error:
+        reason = getattr(error, 'reason', error)
+        category = ('timeout' if isinstance(reason, TimeoutError) else
+                    'dns' if isinstance(reason, socket.gaierror) else
+                    'tls' if isinstance(reason, ssl.SSLError) else 'transport_unknown')
+        raise PublicReadError(category, stage, elapsed_ms=elapsed(), status=status, error=error) from None
+    try:
+        return json.loads(raw)
+    except ValueError as error:
+        raise PublicReadError('parse', 'decode', elapsed_ms=elapsed(), status=status, error=error) from None
+
 
 def _get(path, **query):
     return _http(urllib.request.Request(HOST + path + "?" + urllib.parse.urlencode(query)))
@@ -150,19 +184,25 @@ def observe_quote(symbol):
     book = _get("/fapi/v1/ticker/bookTicker", symbol=symbol)
     received_ms = time.time_ns() // 1_000_000
     rtt_ms = (time.monotonic_ns() - start) / 1_000_000
-    bid, ask = dec(book["bidPrice"]), dec(book["askPrice"])
-    if (book["symbol"] != symbol or bid >= ask
-            or min(dec(book["bidQty"], positive=False), dec(book["askQty"], positive=False)) < 0
-            or int(book["time"]) <= 0 or int(book["lastUpdateId"]) < 0):
-        raise Reject("Invalid Demo quote")
-    event_ms = int(book["time"])
+    try:
+        bid, ask = dec(book["bidPrice"]), dec(book["askPrice"])
+        bid_qty, ask_qty = (dec(book[k], positive=False) for k in ('bidQty', 'askQty'))
+        event_ms, update = book['time'], book['lastUpdateId']
+        if (book['symbol'] != symbol or bid >= ask or min(bid_qty, ask_qty) < 0
+                or type(event_ms) is not int or event_ms <= 0
+                or type(update) is not int or update < 0):
+            raise Reject('Invalid Demo quote')
+    except (KeyError, ValueError, TypeError) as error:
+        raise PublicReadError('schema', 'normalize', status=200, elapsed_ms=round(rtt_ms), error=error) from None
+    if received_ms < sent_ms or not 0 <= received_ms - event_ms <= MAX_QUOTE_AGE_MS:
+        raise PublicReadError('freshness', 'normalize', status=200, elapsed_ms=round(rtt_ms))
     return {"type": "quote", "source": HOST, "symbol": symbol,
             "event_ms": event_ms, "sent_ms": sent_ms, "received_ms": received_ms,
             "request_rtt_ms": rtt_ms, "event_age_ms": received_ms - event_ms,
             "bid": fmt(bid), "ask": fmt(ask),
-            "bid_qty": fmt(dec(book["bidQty"], positive=False)),
-            "ask_qty": fmt(dec(book["askQty"], positive=False)),
-            "update_id": int(book["lastUpdateId"])}
+            "bid_qty": fmt(bid_qty),
+            "ask_qty": fmt(ask_qty),
+            "update_id": update}
 
 
 def run(args):

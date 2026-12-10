@@ -10,7 +10,7 @@ from pathlib import Path
 import time
 
 from futures_demo import binance_preview as bp
-from futures_demo.execution_study import DEFAULT_POLICY, POLICY_ID
+from futures_demo.execution_study import DEFAULT_POLICY, POLICY_ID, SCAN_INPUT_GAP, executable
 from futures_demo.demo_market_data import DemoPublicCollector, VERSION as MARKET_ADAPTER, PUBLIC_STATS_ORIGIN
 
 STRATEGY = 'volume-first-retest-v2'
@@ -277,10 +277,40 @@ class Recorder:
                 self.issues.append('demo_quote:'+symbol+':'+str(error))
 
 
+def check_quote_pair(recorder, symbols, quote_reader):
+    quotes, checks = [], []
+    previous_ms = recorder.last_ms
+    for symbol in symbols:
+        check = dict(source=bp.HOST, path='/fapi/v1/ticker/bookTicker', symbol=symbol)
+        try:
+            quote = quote_reader(symbol)
+            if quote['type'] != 'quote' or quote['symbol'] != symbol:
+                raise bp.Reject('Mismatched Demo quote identity')
+            executable(quote, dict(received_ms=0), None)
+            if quote['received_ms'] < previous_ms:
+                raise bp.Reject('Quote arrival clock moved backwards')
+        except bp.PublicReadError as error:
+            check.update(error.diagnostics)
+            recorder.issues.append(f'demo_quote:{symbol}:{error}')
+        except (ValueError, KeyError, TypeError) as error:
+            check.update(category='validation', stage='preflight', exception_class=type(error).__name__)
+            recorder.issues.append(f'demo_quote:{symbol}:Demo quote validation failed')
+        except Exception as error:
+            check.update(category='unknown', stage='preflight', exception_class=type(error).__name__)
+            recorder.issues.append(f'demo_quote:{symbol}:Unclassified quote failure')
+        else:
+            previous_ms = quote['received_ms']
+            quotes.append(quote)
+            check.update(category='accepted', event_ms=quote['event_ms'], received_ms=quote['received_ms'])
+        checks.append(check)
+    return quotes, checks
+
+
 async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.observe_quote, info_reader=None):
     recorder = Recorder(args.output,resume=getattr(args,'resume',False),public_stats=getattr(args,'public_stats',False))
     scanner = None
     stage = 'initialization'
+    quote_checks = []
     try:
         options = {k: True for k in ('public_stats', 'refill_inputs') if getattr(args, k, False)}
         scanner, tracker = runtime_factory(recorder.directory, **options)
@@ -296,10 +326,25 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
             cycle = await asyncio.wait_for(scanner.run_cycle(
                 symbols=[bp.SYMBOLS[s] for s in args.symbols], record_learning=False),
                 timeout=args.timeout_seconds)
-            if not cycle.symbols_scanned:
-                recorder.issues.append('scanner_did_not_evaluate_any_symbol')
+            if cycle.symbols_scanned != len(args.symbols) or cycle.symbols_failed or len(rules) != len(args.symbols):
+                recorder.issues.append('scanner_cycle:Incomplete requested market cohort')
+                break
+            stage = 'quote_preflight'
+            started = recorder.clock()
+            quotes, checks = check_quote_pair(recorder, args.symbols, quote_reader)
+            quote_checks.extend(checks)
+            if len(quotes) != len(args.symbols):
+                ended = recorder.clock()
+                recorder.append(dict(type='capture_gap', symbol='ALL', start_ms=started,
+                    end_ms=ended, received_ms=ended, reason=SCAN_INPUT_GAP))
+                break
+            # Probes arrived before committing the scanner decision. Preserve
+            # that ordering so they cannot serve as post-setup entry quotes.
+            for quote in quotes:
+                recorder.append(quote)
+                recorder.counts['demo_quotes'] += 1
             stage = 'capture_cycle'
-            recorder.capture_cycle(cycle, scanner, tracker, rules, quote_reader=quote_reader)
+            recorder.capture_cycle(cycle, scanner, tracker, rules, capture_quotes=False)
             if index+1 < args.cycles:
                 await asyncio.sleep(args.interval_seconds)
     except Exception as error:
@@ -312,6 +357,7 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
                 recorder.issues.append('cleanup:'+type(error).__name__)
         recorder.close()
     receipt = recorder.receipt()
+    receipt['quote_checks'] = quote_checks
     audit=getattr(getattr(scanner,'collector',None),'audit',None)
     if audit is not None:receipt['market_data']=audit()
     (recorder.directory/'receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')

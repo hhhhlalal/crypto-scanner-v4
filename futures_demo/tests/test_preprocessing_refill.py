@@ -63,7 +63,8 @@ class RefillTests(unittest.TestCase):
             dest = Path(d)/'fixture'
             runner = partial(sr.run_recording,
                 info_reader=lambda:native.get('/fapi/v1/exchangeInfo'),
-                quote_reader=lambda symbol:dict(type='quote',symbol=symbol,received_ms=NOW+150))
+                quote_reader=lambda symbol:dict(type='quote',source=dm.bp.HOST,symbol=symbol,
+                    received_ms=NOW+150,event_ms=NOW+100,update_id=1,bid='99',ask='101',bid_qty='1',ask_qty='1'))
             args = ['--record','--public-stats','--cycles','1','--output',str(dest)]
             if enabled:
                 args.append('--refill-inputs')
