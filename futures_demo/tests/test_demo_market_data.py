@@ -277,6 +277,12 @@ class DemoCollectorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(cycle.symbols_scanned,2)
                 self.assertEqual(cycle.symbols_failed,0)
                 self.assertEqual(cycle.as_of_ms,NOW)
+                self.assertTrue(cycle.setup_pipeline_complete)
+                with patch.object(scanner, '_finalize_trade_setups', side_effect=dm.MissingInput('fixture finalizer')):
+                    failed = await scanner.run_cycle(symbols=list(bp.SYMBOLS.values()), record_learning=False)
+                self.assertEqual(failed.symbols_scanned, 2)
+                self.assertEqual(failed.symbols_failed, 0)
+                self.assertFalse(failed.setup_pipeline_complete)
             finally:await scanner.close()
         self.assertTrue(all(r['source']==bp.HOST for r in client.requests))
 

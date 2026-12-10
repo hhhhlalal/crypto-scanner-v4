@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import asyncio
+from collections import deque
 from dataclasses import asdict, replace
 from hashlib import sha256
 import json
@@ -18,6 +19,40 @@ INTERVAL = 900_000
 CONTRACT = dict(strategy=STRATEGY,policy='confirmed-partial-v1',values=DEFAULT_POLICY,
                 reference_equity=100,risk_cap=1,risk_pct=1,max_active=1,fee_bps=6,slippage_bps=2)
 CONTRACT_HASH = sha256(json.dumps(CONTRACT,sort_keys=True).encode()).hexdigest()
+
+
+CANDIDATE_RECEIPT_LIMIT = 120
+# Accept only public scorer enum values and reason codes. Never serialize a
+# score, plan, model feature vector, or arbitrary error/free-form string.
+OTHER_VERDICTS = frozenset({'NEUTRAL', 'WEAK_BULLISH', 'WEAK_BEARISH'})
+SETUP_REASON_CODES = frozenset({
+    'verdict', 'setup_score', 'volume_direction', 'timeframe_alignment',
+    'relative_volume', 'taker_flow', 'funding_adjusted_rr', 'market_quality', 'top_setups_cap',
+})
+PLAN_UNOBSERVED = object()
+
+
+def candidate_observations(scores):
+    from scoring.models import SETUP_QUALIFYING_VERDICTS
+    scores = scores if isinstance(scores, dict) else {}
+    seen = []
+    for symbol, canonical in sorted(bp.SYMBOLS.items()):
+        score = scores.get(canonical)
+        if getattr(score, 'symbol', None) != canonical:
+            score = None
+        verdict = getattr(score, 'verdict', None)
+        if not isinstance(verdict, str) or verdict not in SETUP_QUALIFYING_VERDICTS | OTHER_VERDICTS:
+            verdict = None
+        plan = getattr(score, 'trade_plan', PLAN_UNOBSERVED)
+        codes = getattr(score, 'setup_rejection_reasons', None)
+        if not isinstance(codes, (list, tuple)):
+            codes = ()
+        reasons = sorted({code for code in codes if isinstance(code, str) and code in SETUP_REASON_CODES})
+        seen.append(dict(symbol=symbol, verdict=verdict,
+            verdict_qualifies=verdict in SETUP_QUALIFYING_VERDICTS if verdict is not None else None,
+            trade_plan='unknown' if plan is PLAN_UNOBSERVED else 'missing' if plan is None else 'present',
+            reported_reason_codes=reasons))
+    return seen
 
 
 def isolate_environment():
@@ -72,6 +107,8 @@ class Recorder:
         self.setup_context, self.seen_funding = {}, set()
         self.counts = dict(cycles=0, setups=0, candles=0, demo_quotes=0, paper_states=0)
         self.issues = []
+        self.candidate_diagnostics = deque(maxlen=CANDIDATE_RECEIPT_LIMIT)
+        self.diagnostics_total = 0
         if resume:
             self._restore()
             self.stream = (self.directory/'arrival.jsonl').open('a',encoding='utf-8')
@@ -144,11 +181,15 @@ class Recorder:
         raw = (self.directory/'arrival.jsonl').read_bytes()
         return dict(status='recorded' if not self.issues else 'incomplete_recording',
                     **self.counts, issues=self.issues, input_sha256=sha256(raw).hexdigest(),
+                    candidate_diagnostics=dict(limit=CANDIDATE_RECEIPT_LIMIT,
+                        omitted=self.diagnostics_total-len(self.candidate_diagnostics),
+                        cycles=list(self.candidate_diagnostics)),
                     submitted_to_matching_engine=False, exchange_fills_verified=False,
                     independent_performance_validation=False)
 
     def capture_cycle(self, cycle, scanner, tracker, rules, *, quote_reader=bp.observe_quote, capture_quotes=True):
         from learning._tracker_helpers import ACTIVE_STATUSES
+        issues_before = len(self.issues)
         universe, ta = scanner.last_universe, scanner.last_ta_by_symbol
         tracker.store.record_universe('binance', universe, tail=tracker.config.horizon_bars+8)
         provenance=getattr(getattr(scanner,'collector',None),'cohort_provenance',None)
@@ -165,6 +206,7 @@ class Recorder:
                          market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=self.statistics_origin,
                          registration=registration, paper_update=update,
                          provenance='paper_simulation_not_exchange_execution'))
+        cycle_recorded_ms = self.last_ms
         # Every scanner-selected setup enters the denominator, including those
         # rejected by the tracker because an earlier setup is still active.
         for score in cycle.trade_setups:
@@ -261,14 +303,25 @@ class Recorder:
                 self.append(dict(type='paper_funding_settlement',settlement=settlement,
                     provenance='production_paper_funding_not_Demo_account_funding'))
                 self.seen_funding.add(key)
+        if not capture_quotes:
+            cutoff = cycle.as_of_ms
+            input_cutoff = (market_inputs or {}).get('input_cutoff_ms')
+            if (set(rules) == set(bp.SYMBOLS) and cycle.symbols_scanned == len(bp.SYMBOLS)
+                    and not cycle.symbols_failed and getattr(cycle, 'setup_pipeline_complete', False) is True
+                    and len(self.issues) == issues_before and (market_inputs or {}).get('ready') is True
+                    and type(input_cutoff) is int and type(cutoff) is int
+                    and 0 < input_cutoff <= cutoff <= cycle_recorded_ms):
+                self.candidate_diagnostics.append(dict(cycle=self.counts['cycles'],
+                    received_ms=cycle_recorded_ms, as_of_ms=cutoff, input_cutoff_ms=input_cutoff,
+                    candidates=candidate_observations(getattr(cycle, 'scores', {}))))
+                self.diagnostics_total += 1
+            return
         symbols = sorted({trade['symbol'].split('/')[0]+'USDT' for trade in trades
                           if trade['status'] in ACTIVE_STATUSES})
         # Include selected setups that the native per-symbol gate did not register.
         symbols = sorted(set(symbols) | {s for s in rules if any(
             score.symbol in {bp.SYMBOLS[s], bp.SYMBOLS[s].split(':')[0]} for score in cycle.trade_setups)})
         symbols = sorted(set(symbols) | set(rules))
-        if not capture_quotes:
-            return
         for symbol in symbols:
             try:
                 self.append(quote_reader(symbol))

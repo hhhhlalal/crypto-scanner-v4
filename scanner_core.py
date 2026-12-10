@@ -46,6 +46,7 @@ from predictor_model import (
     ScoreResult,
     finalize_setup_score,
 )
+from scoring.models import SETUP_QUALIFYING_VERDICTS
 from scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
 from sentiment_analyzer import MarketNewsDigest, SentimentAnalyzer
 from ta_engine import TAResult, analyze_symbol
@@ -88,6 +89,7 @@ class ScanCycleResult:
     learning_summary: Dict[str, object] = field(default_factory=dict)
     paper_board: Dict[str, object] = field(default_factory=dict)
     paper_events: List[Dict[str, object]] = field(default_factory=list)
+    setup_pipeline_complete: bool = False
 
 
 class ScannerCore:
@@ -456,12 +458,7 @@ class ScannerCore:
         candidates = [
             score for score in scores.values()
             if score.trade_plan is not None
-            and score.verdict in {
-                "STRONG_BULLISH",
-                "QUALIFIED_BULLISH",
-                "STRONG_BEARISH",
-                "QUALIFIED_BEARISH",
-            }
+            and score.verdict in SETUP_QUALIFYING_VERDICTS
         ]
         candidates.sort(
             key=lambda s: (
@@ -728,10 +725,12 @@ class ScannerCore:
 
         # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
         # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
+        derivatives_complete = True
         derivative_symbols = self._select_derivatives_candidates(result.scores)
         if derivative_symbols:
             try:
                 derivative_data = await self.collector.fetch_derivatives(derivative_symbols)
+                derivatives_complete = set(derivative_data) == set(derivative_symbols)
                 for symbol, payload in derivative_data.items():
                     bundle = universe.get(symbol)
                     if bundle is None:
@@ -760,6 +759,7 @@ class ScannerCore:
                         if not isinstance(outcome, Exception):
                             result.scores[symbol] = outcome
                         else:
+                            derivatives_complete = False
                             log.error(f"[{symbol}] Lỗi khi re-score sau derivatives: {outcome}")
 
                 log.info(
@@ -767,6 +767,7 @@ class ScannerCore:
                     f"{len(derivative_symbols)} coin tiềm năng"
                 )
             except Exception as e:  # fail-open: giữ score sơ bộ trung lập
+                derivatives_complete = False
                 log.warning(f"Không enrich được derivatives shortlist: {e}")
 
         # 6. Xếp hạng sơ bộ hai phía trước vòng xác nhận order book
@@ -796,6 +797,7 @@ class ScannerCore:
         try:
             result.trade_setups = await self._finalize_trade_setups(
                 result.scores, **({"record_learning": False} if not record_learning else {}))
+            result.setup_pipeline_complete = derivatives_complete
         except Exception as e:  # noqa: BLE001
             log.error(f"Không thể hoàn thiện setup bằng order book: {e}")
             result.trade_setups = []

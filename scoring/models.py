@@ -4,6 +4,11 @@ from typing import Any, Dict, List, Optional
 from liquidity_engine import OrderBookLiquidity
 from price_projection import PriceProjection
 
+SETUP_QUALIFYING_VERDICTS = frozenset({
+    "STRONG_BULLISH", "QUALIFIED_BULLISH", "STRONG_BEARISH", "QUALIFIED_BEARISH",
+})
+
+
 @dataclass
 class DerivativesSignal:
     """Dữ liệu phái sinh thô của một symbol, lấy từ data_collector.SymbolMarketData."""
