@@ -324,6 +324,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
                     failures.append(dict(start_ms=scan_start, end_ms=end, consecutive=consecutive,
                         inputs=[asdict(f) for f in error.failures] if typed else [],
                         unchecked_responses=error.unchecked_responses if typed else None,
+                        checked_responses=error.checked_responses if typed else None,
                         error_type=type(error).__name__))
                     checkpoint()
                     if not typed or not error.only_transport_timeouts or consecutive >= MAX_CONSECUTIVE_TIMEOUTS:
@@ -344,6 +345,8 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         options = dict(public_stats=True) if public_stats else {}
         if refill_inputs:
             options["refill_inputs"] = True
+        if recover_timeouts:
+            options["verify_premium_timeout"] = True
         scanner,tracker=build_runtime(root, **options)
         tasks.append(asyncio.create_task(feed()))
         rules={}

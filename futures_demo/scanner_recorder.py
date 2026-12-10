@@ -28,7 +28,7 @@ def isolate_environment():
         MARKET_ROUTER_ENABLED='false', TRADING_MODE='SWING_ONLY')
 
 
-def build_runtime(directory, *, public_stats=False, refill_inputs=False):
+def build_runtime(directory, *, public_stats=False, refill_inputs=False, verify_premium_timeout=False):
     """Lazy imports: running without --record never constructs these objects."""
     isolate_environment()
     from config import EXCHANGE, LEARNING, PAPER_TRACKER, PAPER_PORTFOLIO, TRADE_LIFECYCLE
@@ -54,7 +54,7 @@ def build_runtime(directory, *, public_stats=False, refill_inputs=False):
                                policy, learning, portfolio)
     # EXCHANGE.testnet above is only a configuration-isolation guard. This
     # injected collector has its own exact Demo origin and no CCXT routes.
-    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector(public_stats=public_stats, refill_inputs=refill_inputs))
+    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector(public_stats=public_stats, refill_inputs=refill_inputs, verify_premium_timeout=verify_premium_timeout))
     scanner.collector.exchange.options['fetchMarkets'] = {'types':['linear']}
     scanner.collector.exchange.timeout = 30000
     return scanner, tracker

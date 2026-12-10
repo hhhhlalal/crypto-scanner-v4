@@ -61,10 +61,11 @@ class InputFailure:
 
 
 class InputBatchError(MissingInput):
-    def __init__(self, failures, message, *, unchecked_responses=0):
+    def __init__(self, failures, message, *, unchecked_responses=0, checked_responses=0):
         super().__init__(message)
         self.failures = tuple(failures)
         self.unchecked_responses = unchecked_responses
+        self.checked_responses = checked_responses
 
     @property
     def only_transport_timeouts(self):
@@ -195,7 +196,8 @@ class DemoPublicCollector:
     market_data_origin=bp.HOST
     adapter_version=VERSION
 
-    def __init__(self,client=None,*,public_stats=False,refill_inputs=False):
+    def __init__(self,client=None,*,public_stats=False,refill_inputs=False,verify_premium_timeout=False):
+        self.verify_premium_timeout = verify_premium_timeout
         self.refill_inputs = refill_inputs
         self.refilled = []
         self.public_stats=bool(public_stats)
@@ -246,7 +248,7 @@ class DemoPublicCollector:
         self.client._record(receipt)
         return value
 
-    async def _batch(self, specs, *, refill=False):
+    async def _batch(self, specs, *, refill=False, partial=None):
         results = await asyncio.gather(*(self._get(path, **query) for _, path, query in specs),
                                        return_exceptions=True)
         data, failures, messages, missing = {}, [], [], []
@@ -281,12 +283,14 @@ class DemoPublicCollector:
                     raise MissingInput('Preprocessing refill exhausted: ' + str(error)) from error
             return data
         if failures:
+            if partial is not None:
+                partial.update(data)
             # Normalization occurs after all required responses arrive. A
             # returned sibling may still contain invalid market data.
             raise InputBatchError(failures, '; '.join(messages), unchecked_responses=len(data))
         return data
 
-    def _refill_evidence(self, specs, start, initial):
+    def _response_evidence(self, specs, start, initial):
         # Only completed GETs issued by this cycle. Key on the entire query:
         # four kline timeframes share a path and symbol.
         def key(path, query):
@@ -331,14 +335,7 @@ class DemoPublicCollector:
                 raise MissingInput('Demo inputs unavailable: '+'; '.join(self._missing)) from None
 
     async def _prepare(self):
-        import pandas as pd
-        from config import TIMEFRAMES,FUNDING,LIQUIDITY,DATA_QUALITY,INDICATORS
-        from learning.data_quality import sanitize_closed_ohlcv
-        from _collector_models import SymbolMarketData
-        from _collector_metadata import market_execution_rules
-        from _collector_derivatives import funding_context
-        from derivative_observer import normalize_oi_history
-        from taker_flow import normalize_taker_flow
+        from config import TIMEFRAMES,FUNDING,LIQUIDITY
         if set(TIMEFRAMES.timeframes)!=TF:raise MissingInput('Demo adapter requires the unchanged four timeframe configuration')
         initial=integer((await self._get('/fapi/v1/time'))['serverTime'])
         volatile=[];book_specs=[]
@@ -355,8 +352,16 @@ class DemoPublicCollector:
                       ((raw,'taker'),'/futures/data/takerlongshortRatio',dict(symbol=raw,period=LIQUIDITY.taker_flow_period,limit=LIQUIDITY.taker_flow_limit+1,endTime=initial))]
         receipt_start = len(self.client.requests)
         data = await self._batch(specs, refill=self.refill_inputs)
-        evidence = self._refill_evidence(specs, receipt_start, initial) if self.refilled else []
-        data.update(await self._batch(volatile))
+        evidence = self._response_evidence(specs, receipt_start, initial) if self.refilled else []
+        if self.verify_premium_timeout:
+            partial = {}
+            try:
+                data.update(await self._batch(volatile, partial=partial))
+            except InputBatchError as error:
+                await self._inspect_premium_timeout(error, data, partial, specs + volatile, receipt_start, initial)
+                raise
+        else:
+            data.update(await self._batch(volatile))
         # Keep depth 100 unchanged. Fetch both books and the final clock in
         # the same bounded batch AFTER slower inputs, avoiding a whole REST
         # clock round-trip after the books. No age gate or timestamp is relaxed.
@@ -388,9 +393,57 @@ class DemoPublicCollector:
         if cutoff<initial:raise MissingInput('Demo server time moved backwards')
         self.clock_skew_ms=cutoff-(clock_before+clock_after)//2
         if self._missing:raise MissingInput('Required endpoint unavailable')
-        # A refill must not cross a 5m input boundary or rely on funding,
-        # ratio or taker data whose admissible age expired during the refill.
-        freshness_time = cutoff if self.refilled else initial
+        bundles, derivatives, books, flows = self._normalize(data, initial, cutoff, self.clock_skew_ms)
+        self._snapshot=dict(refill_evidence=evidence,as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        return cutoff
+
+    async def _inspect_premium_timeout(self, error, data, partial, specs, start, initial):
+        if not error.failures or any(
+                f.category != 'transport_timeout' or f.origin != bp.HOST
+                or f.path != '/fapi/v1/premiumIndex' or f.symbol not in bp.SYMBOLS
+                for f in error.failures):
+            return
+        omitted = {f.symbol for f in error.failures}
+        if len(omitted) != len(error.failures) or set(partial) != {
+                key for key, path, query in specs if path in {
+                    '/fapi/v1/ticker/24hr', '/fapi/v1/premiumIndex'}
+                and not (path == '/fapi/v1/premiumIndex' and query['symbol'] in omitted)}:
+            return
+        completed = {**data, **partial}
+        try:
+            checked = [spec for spec in specs if spec[0] in completed]
+            self._response_evidence(checked, start, initial)
+            # A distinct Demo clock read certifies data ages for this rejected
+            # cycle. No marks, books, or normalized state are carried forward.
+            before = time.time_ns() // 1_000_000
+            cutoff = integer((await self._get('/fapi/v1/time'))['serverTime'])
+            after = time.time_ns() // 1_000_000
+            if cutoff < initial:
+                raise MissingInput('Demo verification clock moved backwards')
+            clock_skew = cutoff - (before + after) // 2
+            self._normalize(completed, initial, cutoff, clock_skew, missing_premiums=omitted)
+        except InputBatchError as invalid:
+            raise InputBatchError([*error.failures, *invalid.failures], str(error) + '; ' + str(invalid),
+                                  unchecked_responses=len(completed)) from None
+        except Exception as invalid:
+            failure = InputFailure(None, None, None, None, 'unclassified', 'verify_premium_timeout')
+            raise InputBatchError([*error.failures, failure], str(error) + '; ' + str(invalid),
+                                  unchecked_responses=len(completed)) from None
+        raise InputBatchError(error.failures, str(error) + '; received inputs passed verification',
+                              checked_responses=len(completed))
+
+    def _normalize(self, data, initial, cutoff, clock_skew, *, missing_premiums=frozenset()):
+        import pandas as pd
+        from config import TIMEFRAMES,LIQUIDITY,DATA_QUALITY,INDICATORS
+        from learning.data_quality import sanitize_closed_ohlcv
+        from _collector_models import SymbolMarketData
+        from _collector_metadata import market_execution_rules
+        from _collector_derivatives import funding_context
+        from derivative_observer import normalize_oi_history
+        from taker_flow import normalize_taker_flow
+
+        verify_only = bool(missing_premiums)
+        freshness_time = cutoff if self.refilled or verify_only else initial
         funding_info={row['symbol']:row for row in data['funding_info']}
         market_info={row['symbol']:row for row in data['info']['symbols']}
         bundles={};derivatives={};books={};flows={}
@@ -400,7 +453,7 @@ class DemoPublicCollector:
             try:
                 info=market_info[raw]
                 if info['status']!='TRADING' or info['contractType']!='PERPETUAL' or info['quoteAsset']!='USDT':raise MissingInput('Missing active USDT perpetual')
-                bundle=SymbolMarketData(symbol=canonical,as_of_ms=initial,clock_skew_ms=self.clock_skew_ms)
+                bundle=SymbolMarketData(symbol=canonical,as_of_ms=initial,clock_skew_ms=clock_skew)
                 for tf in TIMEFRAMES.timeframes:
                     path, interval = '/fapi/v1/klines', tf
                     rows=data[(raw,'bar',tf)]
@@ -412,7 +465,7 @@ class DemoPublicCollector:
                     clean,quality=sanitize_closed_ohlcv(frame,tf,now_ms=initial,grace_ms=DATA_QUALITY.candle_close_grace_ms,
                         min_rows=max(60,INDICATORS.ema_slow+5),stale_after_intervals=DATA_QUALITY.stale_after_intervals,
                         max_missing_ratio=DATA_QUALITY.max_missing_ratio,max_gap_intervals=DATA_QUALITY.max_gap_intervals,
-                        alignment_tolerance_ms=DATA_QUALITY.alignment_tolerance_ms,clock_skew_ms=self.clock_skew_ms)
+                        alignment_tolerance_ms=DATA_QUALITY.alignment_tolerance_ms,clock_skew_ms=clock_skew)
                     if clean is None or not quality.valid:raise MissingInput('Invalid/insufficient closed candles '+tf+': '+str(quality.issues))
                     bundle.ohlcv[tf]=clean;bundle.quality_reports[tf]=quality
                 path, interval = '/fapi/v1/ticker/24hr', None
@@ -426,11 +479,13 @@ class DemoPublicCollector:
                 metadata=SimpleNamespace(market=lambda symbol:dict(info=info,contractSize=1,limits={}))
                 bundle.execution_rules=market_execution_rules(metadata,canonical)
                 path = '/fapi/v1/premiumIndex'
-                premium=data[(raw,'premium')]
-                if premium['symbol']!=raw or not 0<integer(premium['time'])<=cutoff or cutoff-integer(premium['time'])>60000:raise MissingInput('Premium/funding source time missing/stale')
-                for field in ['markPrice','indexPrice']:number(premium[field],positive=True)
-                number(premium['lastFundingRate'])
-                if integer(premium['nextFundingTime'])<=cutoff:raise MissingInput('Next funding time unavailable')
+                premium = None
+                if raw not in missing_premiums:
+                    premium=data[(raw,'premium')]
+                    if premium['symbol']!=raw or not 0<integer(premium['time'])<=cutoff or cutoff-integer(premium['time'])>60000:raise MissingInput('Premium/funding source time missing/stale')
+                    for field in ['markPrice','indexPrice']:number(premium[field],positive=True)
+                    number(premium['lastFundingRate'])
+                    if integer(premium['nextFundingTime'])<=cutoff:raise MissingInput('Next funding time unavailable')
                 path = '/fapi/v1/fundingRate'
                 history=[]
                 for row in data[(raw,'funding')]:
@@ -438,9 +493,16 @@ class DemoPublicCollector:
                     history.append(dict(funding_time_ms=integer(row['fundingTime']),funding_rate=number(row['fundingRate']),mark_price=number(row['markPrice'],positive=True)))
                 if len(history)<2 or any(b['funding_time_ms']<=a['funding_time_ms'] for a,b in zip(history,history[1:])):raise MissingInput('Funding history missing/invalid; no assumed interval')
                 path = None  # Funding validation combines several responses.
-                context=funding_context(None,premium,funding_info.get(raw),history)
+                funding_metadata = funding_info.get(raw)
+                if verify_only and funding_metadata is not None:
+                    number(funding_metadata['fundingIntervalHours'], positive=True)
+                context=funding_context(None,premium,funding_metadata,history)
                 if context['funding_interval_source']=='default' or number(context['funding_interval_hours'])<=0:raise MissingInput('Funding interval has no Demo evidence')
-                if freshness_time-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
+                expected_settlement = history[-1]['funding_time_ms'] + context['funding_interval_hours']*3600000
+                if freshness_time > expected_settlement + 15000:
+                    raise MissingInput('Settled funding history is stale')
+                if raw in missing_premiums and cutoff >= expected_settlement:
+                    raise MissingInput('Funding boundary cannot be verified without the current premium')
                 path = '/futures/data/openInterestHist'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'oi')]):raise MissingInput('OI symbol mismatch')
                 if any(integer(r['timestamp'])>initial for r in data[(raw,'oi')]):raise MissingInput('OI is future relative to frozen request cutoff')
@@ -455,13 +517,14 @@ class DemoPublicCollector:
                 path = '/futures/data/takerlongshortRatio'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'taker')]):raise MissingInput('Taker symbol mismatch')
                 flow=normalize_taker_flow(canonical,data[(raw,'taker')],LIQUIDITY.taker_flow_period,LIQUIDITY.taker_flow_limit,initial)
-                if self.refilled and flow is not None and cutoff-flow.window_end_ms > 900000+60000:
+                if (self.refilled or verify_only) and flow is not None and cutoff-flow.window_end_ms > 900000+60000:
                     raise MissingInput('Taker flow expired during refill')
                 if flow is None:raise MissingInput('Missing complete closed taker flow; no neutral substitute')
-                path = '/fapi/v1/depth'
-                book=data[(raw,'book')]
-                if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput(f"Book source timestamp missing/stale (source_ms={integer(book['E'])}, cutoff_ms={cutoff}, age_ms={cutoff-integer(book['E'])}, maximum_ms=2000)")
-                books[canonical] = normalize_book(book)
+                if not verify_only:
+                    path = '/fapi/v1/depth'
+                    book=data[(raw,'book')]
+                    if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput(f"Book source timestamp missing/stale (source_ms={integer(book['E'])}, cutoff_ms={cutoff}, age_ms={cutoff-integer(book['E'])}, maximum_ms=2000)")
+                    books[canonical] = normalize_book(book)
                 derivatives[canonical]=dict(**context,open_interest=oi['oi'],open_interest_change_pct=oi['oi_change_pct'],oi_observation=oi,long_short_ratio=ratio)
                 bundles[canonical]=bundle;flows[canonical]=flow
             except (ValueError,TypeError,KeyError,IndexError) as error:
@@ -470,8 +533,7 @@ class DemoPublicCollector:
                 self._missing.append(f'{raw}: {error}')
         if validation_failures:
             raise InputBatchError(validation_failures, '; '.join(self._missing))
-        self._snapshot=dict(refill_evidence=evidence,as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
-        return cutoff
+        return bundles, derivatives, books, flows
 
     def _check(self,symbols):
         if self._snapshot is None:raise MissingInput('Demo input cohort is not ready')
