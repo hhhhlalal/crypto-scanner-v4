@@ -205,16 +205,18 @@ def session_lease(scope=None):
         os.close(fd)
 
 
-async def run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False,refill_inputs=False):
+async def run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False,refill_inputs=False,metadata_first=False):
+    if metadata_first and not recover_timeouts:
+        raise bp.Reject('Metadata staging requires explicit timeout recovery')
     if (recover_timeouts or refill_inputs) and resume:
         raise bp.Reject("Timeout recovery requires a fresh segment")
     if not 0<=duration_seconds<=MAX_SECONDS:
         raise bp.Reject('Foreground session must be bounded to at most 120 minutes')
     with session_lease():
-        return await _run_session(output,duration_seconds=duration_seconds,resume=resume,public_stats=public_stats,recover_timeouts=recover_timeouts,refill_inputs=refill_inputs)
+        return await _run_session(output,duration_seconds=duration_seconds,resume=resume,public_stats=public_stats,recover_timeouts=recover_timeouts,refill_inputs=refill_inputs,metadata_first=metadata_first)
 
 
-async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False,refill_inputs=False):
+async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False,refill_inputs=False,metadata_first=False):
     if es.MIN_NET_RR!=es.D('1.0'):raise bp.Reject('This forward protocol locks net RR at 1.0')
     if resume:validate_forward_resume(output,public_stats=public_stats)
     recorder=Recorder(output,resume=resume,public_stats=public_stats)
@@ -225,7 +227,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         tool_source_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
         contract_hash=CONTRACT_HASH,contract=CONTRACT,source=STREAM,symbols=SYMBOLS,
         market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=PUBLIC_STATS_ORIGIN if public_stats else bp.HOST,
-        refill_inputs=refill_inputs,recover_timeouts=recover_timeouts,requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
+        refill_inputs=refill_inputs,recover_timeouts=recover_timeouts,metadata_first=metadata_first,requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
         monotonic_elapsed_seconds=0,maximum_quote_gap_ms=es.MAX_AGE_MS,max_quote_events=MAX_EVENTS,
         threshold_registered_before_observation='1.0',unused_for_threshold_selection=True,
         partition='new_forward_observation',resumed=resume,submitted_to_matching_engine=False)
@@ -305,9 +307,10 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
                     raise bp.Reject('Incomplete BTC/ETH cycle')
                 if not cycle.symbols_scanned:
                     recorder.issues.append('scanner_no_symbols')
+                cycle_rules = scanner.collector.capture_rules(as_of_ms=cycle.as_of_ms) if metadata_first else rules
                 extend_gap(time.time_ns() // 1_000_000)
                 pending_gap = None
-                recorder.capture_cycle(cycle, scanner, tracker, rules, capture_quotes=False)
+                recorder.capture_cycle(cycle, scanner, tracker, cycle_rules, capture_quotes=False)
                 consecutive = 0
             except asyncio.CancelledError:
                 if recover_timeouts and pending_gap is None:
@@ -347,16 +350,19 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
             options["refill_inputs"] = True
         if recover_timeouts:
             options["verify_premium_timeout"] = True
+        if metadata_first:
+            options["metadata_first"] = True
         scanner,tracker=build_runtime(root, **options)
         tasks.append(asyncio.create_task(feed()))
         rules={}
-        try:
-            info=await asyncio.to_thread(bp._get,'/fapi/v1/exchangeInfo')
-            rules={s:bp.rules_for(info,s) for s in SYMBOLS}
-        except bp.Reject:
-            recorder.issues.append('demo_rules_unavailable')
-            if recover_timeouts:
-                stop.set()
+        if not metadata_first:
+            try:
+                info=await asyncio.to_thread(bp._get,'/fapi/v1/exchangeInfo')
+                rules={s:bp.rules_for(info,s) for s in SYMBOLS}
+            except bp.Reject:
+                recorder.issues.append('demo_rules_unavailable')
+                if recover_timeouts:
+                    stop.set()
         tasks.append(asyncio.create_task(scan(rules)))
         checkpoint()
         while remaining()>0 and not stop.is_set():
@@ -403,6 +409,7 @@ def main():
     parser.add_argument('--output')
     parser.add_argument('--refill-inputs', action='store_true', help='Complete timed-out preprocessing GETs once per cycle')
     parser.add_argument('--recover-timeouts', action='store_true', help='Skip only certified transport timeout cycles; stop on the third consecutive failure')
+    parser.add_argument('--metadata-first', action='store_true', help='Complete both metadata reads before the rest of each fresh scan')
     parser.add_argument('--minutes',type=int,default=27)
     parser.add_argument('--public-stats',action='store_true')
     parser.add_argument('--resume',action='store_true')
@@ -410,7 +417,7 @@ def main():
     if not args.record:
         print(json.dumps(dict(status='disabled',submitted_to_matching_engine=False)));return 0
     if not args.output or not 25<=args.minutes<=120:parser.error('Explicit --record, --output and duration 25..120 minutes required')
-    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume,public_stats=args.public_stats,recover_timeouts=args.recover_timeouts,refill_inputs=args.refill_inputs)),default=str,indent=2))
+    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume,public_stats=args.public_stats,recover_timeouts=args.recover_timeouts,refill_inputs=args.refill_inputs,metadata_first=args.metadata_first)),default=str,indent=2))
     return 0
 
 

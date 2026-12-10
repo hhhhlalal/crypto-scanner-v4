@@ -196,7 +196,8 @@ class DemoPublicCollector:
     market_data_origin=bp.HOST
     adapter_version=VERSION
 
-    def __init__(self,client=None,*,public_stats=False,refill_inputs=False,verify_premium_timeout=False):
+    def __init__(self,client=None,*,public_stats=False,refill_inputs=False,verify_premium_timeout=False,metadata_first=False):
+        self.metadata_first = metadata_first
         self.verify_premium_timeout = verify_premium_timeout
         self.refill_inputs = refill_inputs
         self.refilled = []
@@ -212,7 +213,7 @@ class DemoPublicCollector:
 
     def audit(self):
         return dict(origin=bp.HOST,statistics_origin=self.statistics_origin,public_stats_opt_in=self.public_stats,adapter=VERSION,ready=self._snapshot is not None,
-            preprocessing_refill=deepcopy(self.refilled),missing_inputs=list(self._missing),input_failures=[asdict(f) for f in self._failures],requests=deepcopy(self.client.requests),
+            preprocessing_refill=deepcopy(self.refilled),metadata_first=self.metadata_first,missing_inputs=list(self._missing),input_failures=[asdict(f) for f in self._failures],requests=deepcopy(self.client.requests),
             ccxt_exchange_constructed=False,production_fallback=False)
 
     async def _get(self, path, **params):
@@ -248,7 +249,7 @@ class DemoPublicCollector:
         self.client._record(receipt)
         return value
 
-    async def _batch(self, specs, *, refill=False, partial=None):
+    async def _batch(self, specs, *, refill=False, partial=None, prior_unchecked=0):
         results = await asyncio.gather(*(self._get(path, **query) for _, path, query in specs),
                                        return_exceptions=True)
         data, failures, messages, missing = {}, [], [], []
@@ -268,7 +269,7 @@ class DemoPublicCollector:
         if refill and failures and all(f.category == 'transport_timeout' for f in failures):
             if any('endTime' not in query for _, _, query in missing):
                 raise InputBatchError(failures, 'Preprocessing refill requires a frozen cutoff: ' + '; '.join(messages),
-                                      unchecked_responses=len(data))
+                                      unchecked_responses=prior_unchecked+len(data))
             if len(missing) > MAX_PREPROCESSING_REFILLS:
                 raise MissingInput('Preprocessing refill budget exceeded: ' + '; '.join(messages))
             # Only the one pre-processing batch per cycle enables this path.
@@ -287,7 +288,7 @@ class DemoPublicCollector:
                 partial.update(data)
             # Normalization occurs after all required responses arrive. A
             # returned sibling may still contain invalid market data.
-            raise InputBatchError(failures, '; '.join(messages), unchecked_responses=len(data))
+            raise InputBatchError(failures, '; '.join(messages), unchecked_responses=prior_unchecked+len(data))
         return data
 
     def _response_evidence(self, specs, start, initial):
@@ -338,8 +339,11 @@ class DemoPublicCollector:
         from config import TIMEFRAMES,FUNDING,LIQUIDITY
         if set(TIMEFRAMES.timeframes)!=TF:raise MissingInput('Demo adapter requires the unchanged four timeframe configuration')
         initial=integer((await self._get('/fapi/v1/time'))['serverTime'])
+        if self.metadata_first and initial <= 0:
+            raise MissingInput('Invalid Demo server time before metadata')
         volatile=[];book_specs=[]
-        specs=[('info','/fapi/v1/exchangeInfo',{}),('funding_info','/fapi/v1/fundingInfo',{})]
+        metadata_specs = [('info','/fapi/v1/exchangeInfo',{}),('funding_info','/fapi/v1/fundingInfo',{})]
+        specs = []
         for raw in sorted(bp.SYMBOLS):
             for tf in TIMEFRAMES.timeframes:
                 specs.append(((raw,'bar',tf),'/fapi/v1/klines',dict(symbol=raw,interval=tf,limit=TIMEFRAMES.ohlcv_limit,endTime=initial)))
@@ -351,23 +355,50 @@ class DemoPublicCollector:
                       ((raw,'ls'),'/futures/data/globalLongShortAccountRatio',dict(symbol=raw,period='1h',limit=1,endTime=initial)),
                       ((raw,'taker'),'/futures/data/takerlongshortRatio',dict(symbol=raw,period=LIQUIDITY.taker_flow_period,limit=LIQUIDITY.taker_flow_limit+1,endTime=initial))]
         receipt_start = len(self.client.requests)
-        data = await self._batch(specs, refill=self.refill_inputs)
-        evidence = self._response_evidence(specs, receipt_start, initial) if self.refilled else []
+        preprocessing = metadata_specs + specs
+        data, metadata_evidence, capture_rules = {}, [], None
+        if self.metadata_first:
+            # Both metadata requests precede the rest of the cohort. A failure
+            # with a received sibling is still unverified, so it cannot recover.
+            data = await self._batch(metadata_specs)
+            metadata_evidence = self._response_evidence(metadata_specs, receipt_start, initial)
+            capture_rules = {symbol: bp.rules_for(data['info'], symbol) for symbol in bp.SYMBOLS}
+            for rules in capture_rules.values():
+                for name, fields in [('PRICE_FILTER', ('minPrice', 'maxPrice', 'tickSize')),
+                                     ('LOT_SIZE', ('minQty', 'maxQty', 'stepSize')),
+                                     ('MIN_NOTIONAL', ('notional',))]:
+                    for field in fields:
+                        bp.dec(rules[name][field])
+            funding_rows = data['funding_info']
+            if not isinstance(funding_rows, list):
+                raise MissingInput('Invalid Demo funding metadata')
+            seen_symbols = set()
+            for row in funding_rows:
+                symbol = row['symbol']
+                if not isinstance(symbol, str) or symbol in seen_symbols:
+                    raise MissingInput('Invalid or repeated Demo funding metadata symbol')
+                seen_symbols.add(symbol)
+                if symbol in bp.SYMBOLS:
+                    number(row['fundingIntervalHours'], positive=True)
+        data.update(await self._batch(specs if self.metadata_first else preprocessing,
+                                     refill=self.refill_inputs, prior_unchecked=len(data)))
+        evidence = self._response_evidence(preprocessing, receipt_start, initial) if self.refilled else []
         if self.verify_premium_timeout:
             partial = {}
             try:
-                data.update(await self._batch(volatile, partial=partial))
+                data.update(await self._batch(volatile, partial=partial,
+                                              prior_unchecked=len(data) if self.metadata_first else 0))
             except InputBatchError as error:
-                await self._inspect_premium_timeout(error, data, partial, specs + volatile, receipt_start, initial)
+                await self._inspect_premium_timeout(error, data, partial, preprocessing + volatile, receipt_start, initial)
                 raise
         else:
-            data.update(await self._batch(volatile))
+            data.update(await self._batch(volatile, prior_unchecked=len(data) if self.metadata_first else 0))
         # Keep depth 100 unchanged. Fetch both books and the final clock in
         # the same bounded batch AFTER slower inputs, avoiding a whole REST
         # clock round-trip after the books. No age gate or timestamp is relaxed.
         final_specs=book_specs+[('clock','/fapi/v1/time',{})]
         clock_before=time.time_ns()//1000000
-        data.update(await self._batch(final_specs))
+        data.update(await self._batch(final_specs, prior_unchecked=len(data) if self.metadata_first else 0))
         clock_after=time.time_ns()//1000000
         cutoff=integer(data['clock']['serverTime'])
         if cutoff < initial:
@@ -379,7 +410,7 @@ class DemoPublicCollector:
             for key, _, _ in book_specs:
                 normalize_book(data[key])
             clock_before = time.time_ns() // 1000000
-            replacement = await self._batch(final_specs)
+            replacement = await self._batch(final_specs, prior_unchecked=len(data) if self.metadata_first else 0)
             clock_after = time.time_ns() // 1000000
             refreshed = integer(replacement['clock']['serverTime'])
             if refreshed < cutoff:
@@ -394,7 +425,7 @@ class DemoPublicCollector:
         self.clock_skew_ms=cutoff-(clock_before+clock_after)//2
         if self._missing:raise MissingInput('Required endpoint unavailable')
         bundles, derivatives, books, flows = self._normalize(data, initial, cutoff, self.clock_skew_ms)
-        self._snapshot=dict(refill_evidence=evidence,as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        self._snapshot=dict(capture_rules=capture_rules,metadata_evidence=metadata_evidence,refill_evidence=evidence,as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
         return cutoff
 
     async def _inspect_premium_timeout(self, error, data, partial, specs, start, initial):
@@ -556,8 +587,17 @@ class DemoPublicCollector:
             item = getattr(self.client, 'latest', {}).get((path, symbol), {})
             final_inputs.append(dict(path=path, symbol=symbol, source=bp.HOST,
                 **{key: item.get(key) for key in ('sent_ms', 'received_ms', 'source_ms', 'response_sha256')}))
-        return dict(ready=True,refill_evidence=deepcopy(self._snapshot.get('refill_evidence', [])),preprocessing_refill=deepcopy(self.refilled),input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows,
-                    final_batch_attempt=self._snapshot['final_batch_attempt'], final_inputs=final_inputs)
+        provenance = dict(ready=True,refill_evidence=deepcopy(self._snapshot.get('refill_evidence', [])),preprocessing_refill=deepcopy(self.refilled),input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows,
+                          final_batch_attempt=self._snapshot['final_batch_attempt'], final_inputs=final_inputs)
+        if self.metadata_first:
+            provenance['metadata_evidence'] = deepcopy(self._snapshot['metadata_evidence'])
+        return provenance
+
+    def capture_rules(self, *, as_of_ms):
+        cohort = self._check(bp.SYMBOLS.values())
+        if as_of_ms != cohort['as_of_ms'] or cohort['capture_rules'] is None:
+            raise MissingInput('Capture rules require the current metadata cohort')
+        return deepcopy(cohort['capture_rules'])
 
     async def fetch_universe(self,symbols,include_derivatives=True,*,as_of_ms=None):
         cohort=self._check(symbols)
