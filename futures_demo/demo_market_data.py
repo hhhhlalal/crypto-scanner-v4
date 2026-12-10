@@ -30,6 +30,7 @@ PUBLIC_STATS={
 
 def origin_for(path,public_stats=False):
     return PUBLIC_STATS_ORIGIN if public_stats and path in PUBLIC_STATS else bp.HOST
+MAX_PREPROCESSING_REFILLS = 9
 TF={'15m','1h','4h','1d'}
 PATHS={
  '/fapi/v1/time':set(), '/fapi/v1/exchangeInfo':set(), '/fapi/v1/fundingInfo':set(),
@@ -110,7 +111,26 @@ def validate_request(request,*,public_stats=False):
 class PublicClient:
     def __init__(self,*,public_stats=False):
         self.public_stats=bool(public_stats);self.requests=[];self.first_observed={};self.latest={}
-    def get(self,path,**params):
+    def get(self, path, **params):
+        receipt = {}
+        try:
+            return self._read(path, params, receipt)
+        finally:
+            self._record(receipt)
+
+    def _record(self, item):
+        if not item:
+            return
+        self.requests.append(item)
+        if item.get('status') != 200 or 'error' in item:
+            return
+        origin, path, symbol = item['source'], item['path'], item['query'].get('symbol')
+        for row in item['row_observations']:
+            key = (origin, path, symbol, row['source_ms'], row['row_sha256'])
+            row['first_observed_ms'] = self.first_observed.setdefault(key, item['received_ms'])
+        self.latest[(path, symbol)] = deepcopy(item)
+
+    def _read(self, path, params, item):
         query=urllib.parse.urlencode(params)
         origin=origin_for(path,self.public_stats)
         request=urllib.request.Request(origin+path+('?' +query if query else ''),method='GET')
@@ -122,7 +142,7 @@ class PublicClient:
             validate_request(request,public_stats=self.public_stats)
         except (ValueError, TypeError) as error:
             raise InputBatchError([failure('scope', 'validate_request')], str(error)) from None
-        item=dict(source=origin,method='GET',credentials_sent=False,path=path,query=params,sent_ms=time.time_ns()//1000000)
+        item.update(source=origin,method='GET',credentials_sent=False,path=path,query=params,sent_ms=time.time_ns()//1000000)
         timeout = 15 if path == "/fapi/v1/time" else 8
         started = time.monotonic()
         stage = "open"
@@ -130,6 +150,10 @@ class PublicClient:
             # Uses the approved environment transport as-is. No proxy selection,
             # Host rewrite or alternate route is provided by this adapter.
             with urllib.request.build_opener(bp.NoRedirect()).open(request,timeout=timeout) as response:
+                if response.status != 200:
+                    item['status'] = response.status
+                    raise InputBatchError([failure('http', stage, status=response.status)],
+                                          f'{path}: unexpected HTTP {response.status}')
                 stage = "read"
                 raw=response.read(4*1024*1024+1)
                 if len(raw)>4*1024*1024:raise MissingInput('Demo response exceeds bound')
@@ -142,21 +166,18 @@ class PublicClient:
                 if path in PUBLIC_STATS and isinstance(payload,list):
                     for row in payload:
                         stamp=integer(row['timestamp']);fingerprint=sha256(json.dumps(row,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
-                        key=(origin,path,params['symbol'],stamp,fingerprint)
-                        first=self.first_observed.setdefault(key,item['received_ms'])
-                        observations.append(dict(source_ms=stamp,first_observed_ms=first,row_sha256=fingerprint))
+                        observations.append(dict(source_ms=stamp,row_sha256=fingerprint))
                 item['row_observations']=observations
                 if isinstance(payload,dict):
                     stamp_key={'/fapi/v1/time':'serverTime','/fapi/v1/depth':'E','/fapi/v1/ticker/24hr':'closeTime','/fapi/v1/premiumIndex':'time'}.get(path)
                     if stamp_key:
                         item['source_ms']=integer(payload[stamp_key]);item['source_timestamp_field']=stamp_key
                         item['event_to_receive_ms_uncalibrated']=item['received_ms']-item['source_ms']
-                self.latest[(path,params.get('symbol'))]=deepcopy(item)
                 return payload
         except urllib.error.HTTPError as error:
             item['status']=error.code
             raise InputBatchError([failure('http', stage, status=error.code)], f'{path}: Demo HTTP {error.code}; no fallback') from None
-        except (OSError,ValueError) as error:
+        except (OSError,ValueError,KeyError,TypeError) as error:
             reason = getattr(error, "reason", error)
             elapsed = round((time.monotonic() - started) * 1000)
             item.update(error=type(error).__name__, reason_class=type(reason).__name__,
@@ -166,7 +187,7 @@ class PublicClient:
             category = 'transport_other' if isinstance(error, OSError) else 'validation'
             raise InputBatchError([failure(category, stage, elapsed)], f'{path}: Demo {type(error).__name__}; no fallback') from None
         finally:
-            item.setdefault('received_ms',time.time_ns()//1000000);self.requests.append(item)
+            item.setdefault('received_ms',time.time_ns()//1000000)
 
 
 class DemoPublicCollector:
@@ -174,7 +195,9 @@ class DemoPublicCollector:
     market_data_origin=bp.HOST
     adapter_version=VERSION
 
-    def __init__(self,client=None,*,public_stats=False):
+    def __init__(self,client=None,*,public_stats=False,refill_inputs=False):
+        self.refill_inputs = refill_inputs
+        self.refilled = []
         self.public_stats=bool(public_stats)
         self.statistics_origin=PUBLIC_STATS_ORIGIN if self.public_stats else bp.HOST
         self.client=client or PublicClient(public_stats=self.public_stats);self._semaphore=asyncio.Semaphore(3)
@@ -187,20 +210,51 @@ class DemoPublicCollector:
 
     def audit(self):
         return dict(origin=bp.HOST,statistics_origin=self.statistics_origin,public_stats_opt_in=self.public_stats,adapter=VERSION,ready=self._snapshot is not None,
-            missing_inputs=list(self._missing),input_failures=[asdict(f) for f in self._failures],requests=deepcopy(self.client.requests),
+            preprocessing_refill=deepcopy(self.refilled),missing_inputs=list(self._missing),input_failures=[asdict(f) for f in self._failures],requests=deepcopy(self.client.requests),
             ccxt_exchange_constructed=False,production_fallback=False)
 
-    async def _get(self,path,**params):
-        async with self._semaphore:return await asyncio.to_thread(self.client.get,path,**params)
+    async def _get(self, path, **params):
+        if not isinstance(self.client, PublicClient):
+            # Offline injected collectors keep their existing adapter interface.
+            async with self._semaphore:
+                return await asyncio.to_thread(self.client.get, path, **params)
 
-    async def _batch(self, specs):
+        # The synchronous worker owns only this receipt. Cancellation discards
+        # it, and the slot stays reserved until the actual worker finishes.
+        receipt = {}
+        await self._semaphore.acquire()
+        try:
+            worker = asyncio.get_running_loop().run_in_executor(
+                None, self.client._read, path, params, receipt)
+        except BaseException:
+            self._semaphore.release()
+            raise
+
+        def release(completed):
+            self._semaphore.release()
+            if not completed.cancelled():
+                completed.exception()
+
+        worker.add_done_callback(release)
+        try:
+            value = await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.client._record(receipt)
+            raise
+        self.client._record(receipt)
+        return value
+
+    async def _batch(self, specs, *, refill=False):
         results = await asyncio.gather(*(self._get(path, **query) for _, path, query in specs),
                                        return_exceptions=True)
-        data, failures, messages = {}, [], []
+        data, failures, messages, missing = {}, [], [], []
         for (key, path, query), value in zip(specs, results):
             if isinstance(value, asyncio.CancelledError):
                 raise value
             if isinstance(value, Exception):
+                missing.append((key, path, query))
                 messages.append(f'{key}: {value}')
                 if isinstance(value, InputBatchError):
                     failures.extend(value.failures)
@@ -209,17 +263,63 @@ class DemoPublicCollector:
                         query.get('symbol'), query.get('interval'), 'unclassified', 'collect'))
             else:
                 data[key] = value
+        if refill and failures and all(f.category == 'transport_timeout' for f in failures):
+            if any('endTime' not in query for _, _, query in missing):
+                raise InputBatchError(failures, 'Preprocessing refill requires a frozen cutoff: ' + '; '.join(messages),
+                                      unchecked_responses=len(data))
+            if len(missing) > MAX_PREPROCESSING_REFILLS:
+                raise MissingInput('Preprocessing refill budget exceeded: ' + '; '.join(messages))
+            # Only the one pre-processing batch per cycle enables this path.
+            # Preserve its typed failures and exact request identities for audit.
+            for index in range(0, len(missing), 3):
+                wave = missing[index:index+3]
+                self.refilled.extend(dict(path=path, query=dict(query), source=origin_for(path, self.public_stats))
+                                     for _, path, query in wave)
+                try:
+                    data.update(await self._batch(wave))
+                except InputBatchError as error:
+                    raise MissingInput('Preprocessing refill exhausted: ' + str(error)) from error
+            return data
         if failures:
             # Normalization occurs after all required responses arrive. A
             # returned sibling may still contain invalid market data.
             raise InputBatchError(failures, '; '.join(messages), unchecked_responses=len(data))
         return data
 
+    def _refill_evidence(self, specs, start, initial):
+        # Only completed GETs issued by this cycle. Key on the entire query:
+        # four kline timeframes share a path and symbol.
+        def key(path, query):
+            return path, tuple(sorted(query.items()))
+        expected = {key(path, query) for _, path, query in specs}
+        evidence = {}
+        for item in self.client.requests[start:]:
+            if item.get('status') != 200 or 'error' in item:
+                continue
+            path, query = item['path'], item['query']
+            identity = key(path, query)
+            if (identity not in expected or identity in evidence
+                    or item['source'] != origin_for(path, self.public_stats)
+                    or item['method'] != 'GET' or item['credentials_sent'] is not False
+                    or not item.get('response_sha256')
+                    or not item['sent_ms'] <= item['received_ms'] <= time.time_ns() // 1000000):
+                raise MissingInput('Invalid preprocessing response provenance')
+            for row in item['row_observations']:
+                close = row['source_ms'] + (900000 if path.endswith('takerlongshortRatio') else 0)
+                if close <= initial and not close <= row['first_observed_ms'] <= item['received_ms']:
+                    raise MissingInput('Invalid first-observed time for selected statistics')
+            evidence[identity] = {field: deepcopy(item[field]) for field in (
+                'source', 'path', 'query', 'sent_ms', 'received_ms', 'response_sha256', 'row_observations')}
+        if evidence.keys() != expected:
+            raise MissingInput('Incomplete preprocessing response provenance')
+        return list(evidence.values())
+
     async def get_server_time_ms(self,*,force=False):
         # One atomic input cohort before scoring. Later methods use only this
         # cohort, never a newly fetched future candle or a stale prior cohort.
         async with self._lock:
             self._snapshot=None;self._missing=[];self._failures=()
+            self.refilled = []
             try:return await self._prepare()
             except InputBatchError as error:
                 self._failures = error.failures
@@ -253,7 +353,9 @@ class DemoPublicCollector:
                       ((raw,'oi'),'/futures/data/openInterestHist',dict(symbol=raw,period='5m',limit=6,endTime=initial)),
                       ((raw,'ls'),'/futures/data/globalLongShortAccountRatio',dict(symbol=raw,period='1h',limit=1,endTime=initial)),
                       ((raw,'taker'),'/futures/data/takerlongshortRatio',dict(symbol=raw,period=LIQUIDITY.taker_flow_period,limit=LIQUIDITY.taker_flow_limit+1,endTime=initial))]
-        data = await self._batch(specs)
+        receipt_start = len(self.client.requests)
+        data = await self._batch(specs, refill=self.refill_inputs)
+        evidence = self._refill_evidence(specs, receipt_start, initial) if self.refilled else []
         data.update(await self._batch(volatile))
         # Keep depth 100 unchanged. Fetch both books and the final clock in
         # the same bounded batch AFTER slower inputs, avoiding a whole REST
@@ -286,6 +388,9 @@ class DemoPublicCollector:
         if cutoff<initial:raise MissingInput('Demo server time moved backwards')
         self.clock_skew_ms=cutoff-(clock_before+clock_after)//2
         if self._missing:raise MissingInput('Required endpoint unavailable')
+        # A refill must not cross a 5m input boundary or rely on funding,
+        # ratio or taker data whose admissible age expired during the refill.
+        freshness_time = cutoff if self.refilled else initial
         funding_info={row['symbol']:row for row in data['funding_info']}
         market_info={row['symbol']:row for row in data['info']['symbols']}
         bundles={};derivatives={};books={};flows={}
@@ -335,7 +440,7 @@ class DemoPublicCollector:
                 path = None  # Funding validation combines several responses.
                 context=funding_context(None,premium,funding_info.get(raw),history)
                 if context['funding_interval_source']=='default' or number(context['funding_interval_hours'])<=0:raise MissingInput('Funding interval has no Demo evidence')
-                if initial-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
+                if freshness_time-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
                 path = '/futures/data/openInterestHist'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'oi')]):raise MissingInput('OI symbol mismatch')
                 if any(integer(r['timestamp'])>initial for r in data[(raw,'oi')]):raise MissingInput('OI is future relative to frozen request cutoff')
@@ -343,13 +448,15 @@ class DemoPublicCollector:
                 if oi['quality']!='valid' or cutoff-oi['source_time_ms']>360000:raise MissingInput('OI history missing/incomplete/stale')
                 path = '/futures/data/globalLongShortAccountRatio'
                 ls=data[(raw,'ls')]
-                if not ls or not 0<integer(ls[-1]['timestamp'])<=initial or initial-integer(ls[-1]['timestamp'])>7200000:raise MissingInput('Long/short ratio timestamp missing/stale')
+                if not ls or not 0<integer(ls[-1]['timestamp'])<=initial or freshness_time-integer(ls[-1]['timestamp'])>7200000:raise MissingInput('Long/short ratio timestamp missing/stale')
                 if any(r.get('symbol',raw)!=raw for r in ls):raise MissingInput('Long/short symbol mismatch')
                 ratio=number(ls[-1]['longShortRatio'])
                 if ratio<0:raise MissingInput('Invalid long/short ratio')
                 path = '/futures/data/takerlongshortRatio'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'taker')]):raise MissingInput('Taker symbol mismatch')
                 flow=normalize_taker_flow(canonical,data[(raw,'taker')],LIQUIDITY.taker_flow_period,LIQUIDITY.taker_flow_limit,initial)
+                if self.refilled and flow is not None and cutoff-flow.window_end_ms > 900000+60000:
+                    raise MissingInput('Taker flow expired during refill')
                 if flow is None:raise MissingInput('Missing complete closed taker flow; no neutral substitute')
                 path = '/fapi/v1/depth'
                 book=data[(raw,'book')]
@@ -363,7 +470,7 @@ class DemoPublicCollector:
                 self._missing.append(f'{raw}: {error}')
         if validation_failures:
             raise InputBatchError(validation_failures, '; '.join(self._missing))
-        self._snapshot=dict(as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        self._snapshot=dict(refill_evidence=evidence,as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
         return cutoff
 
     def _check(self,symbols):
@@ -387,7 +494,7 @@ class DemoPublicCollector:
             item = getattr(self.client, 'latest', {}).get((path, symbol), {})
             final_inputs.append(dict(path=path, symbol=symbol, source=bp.HOST,
                 **{key: item.get(key) for key in ('sent_ms', 'received_ms', 'source_ms', 'response_sha256')}))
-        return dict(ready=True,input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows,
+        return dict(ready=True,refill_evidence=deepcopy(self._snapshot.get('refill_evidence', [])),preprocessing_refill=deepcopy(self.refilled),input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows,
                     final_batch_attempt=self._snapshot['final_batch_attempt'], final_inputs=final_inputs)
 
     async def fetch_universe(self,symbols,include_derivatives=True,*,as_of_ms=None):

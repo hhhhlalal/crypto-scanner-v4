@@ -28,7 +28,7 @@ def isolate_environment():
         MARKET_ROUTER_ENABLED='false', TRADING_MODE='SWING_ONLY')
 
 
-def build_runtime(directory, *, public_stats=False):
+def build_runtime(directory, *, public_stats=False, refill_inputs=False):
     """Lazy imports: running without --record never constructs these objects."""
     isolate_environment()
     from config import EXCHANGE, LEARNING, PAPER_TRACKER, PAPER_PORTFOLIO, TRADE_LIFECYCLE
@@ -54,7 +54,7 @@ def build_runtime(directory, *, public_stats=False):
                                policy, learning, portfolio)
     # EXCHANGE.testnet above is only a configuration-isolation guard. This
     # injected collector has its own exact Demo origin and no CCXT routes.
-    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector(public_stats=True) if public_stats else DemoPublicCollector())
+    scanner = ScannerCore(learning_config=learning, public_only=True, market_collector=DemoPublicCollector(public_stats=public_stats, refill_inputs=refill_inputs))
     scanner.collector.exchange.options['fetchMarkets'] = {'types':['linear']}
     scanner.collector.exchange.timeout = 30000
     return scanner, tracker
@@ -282,7 +282,8 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
     scanner = None
     stage = 'initialization'
     try:
-        scanner, tracker = runtime_factory(recorder.directory,public_stats=True) if getattr(args,'public_stats',False) else runtime_factory(recorder.directory)
+        options = {k: True for k in ('public_stats', 'refill_inputs') if getattr(args, k, False)}
+        scanner, tracker = runtime_factory(recorder.directory, **options)
         stage = 'demo_rules'
         rules = {}
         try:
@@ -320,6 +321,7 @@ async def run_recording(args, *, runtime_factory=build_runtime, quote_reader=bp.
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--public-stats',action='store_true',help='Explicitly opt in to only the three approved unsigned BTC/ETH public statistics routes')
+    parser.add_argument('--refill-inputs', action='store_true', help='Once per cycle, refill at most nine timed-out preprocessing GETs')
     parser.add_argument('--resume',action='store_true',help='Continue this recorder DB/tape only after hash/contract verification')
     parser.add_argument('--record', action='store_true', help='Explicit opt-in; disabled by default')
     parser.add_argument('--output', help='New isolated directory; never existing DB')
@@ -333,6 +335,8 @@ def main(argv=None):
         return 0
     if not args.output or not 1 <= args.cycles <= 3 or not 1 <= args.interval_seconds <= 60 or not 5 <= args.timeout_seconds <= 180:
         parser.error('--record requires a new --output, 1..3 cycles and interval 1..60 seconds and timeout 5..180 seconds')
+    if args.refill_inputs and args.resume:
+        parser.error('Refill requires a fresh segment')
     try:
         result = asyncio.run(run_recording(args))
         print(json.dumps(result, indent=2))

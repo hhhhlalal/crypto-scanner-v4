@@ -54,6 +54,7 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
                         raise HTTPError(req.full_url, 401, 'timeout', {}, None)
                     if category == 'validation':
                         reply = MagicMock()
+                        reply.__enter__.return_value.status = 200
                         reply.__enter__.return_value.read.return_value = b'not-json'
                         return reply
                 raise URLError(TimeoutError())
