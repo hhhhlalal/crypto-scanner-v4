@@ -77,6 +77,17 @@ class BatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(collector.audit()['ready'])
             with self.assertRaises(dm.MissingInput):
                 await collector.fetch_universe(list(fs.SYMBOLS), as_of_ms=NOW)
+        def stale_books(path, **query):
+            value = original(path, **query)
+            if path == '/fapi/v1/depth':
+                value['E'] = NOW - 5913
+            return value
+        client.get = stale_books
+        with self.assertRaises(dm.InputBatchError) as caught:
+            await collector.get_server_time_ms()
+        self.assertFalse(caught.exception.only_transport_timeouts)
+        self.assertEqual({(f.path, f.symbol, f.stage) for f in caught.exception.failures},
+                         {('/fapi/v1/depth', symbol, 'normalize') for symbol in fs.SYMBOLS})
         client.get = original
         self.assertEqual(await collector.get_server_time_ms(), NOW)
         self.assertEqual(collector.audit()['input_failures'], [])

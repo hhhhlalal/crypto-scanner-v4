@@ -49,8 +49,8 @@ class MissingInput(bp.Reject):
 
 @dataclass(frozen=True)
 class InputFailure:
-    origin: str
-    path: str
+    origin: str | None
+    path: str | None
     symbol: str | None
     interval: str | None
     category: str
@@ -276,12 +276,15 @@ class DemoPublicCollector:
         funding_info={row['symbol']:row for row in data['funding_info']}
         market_info={row['symbol']:row for row in data['info']['symbols']}
         bundles={};derivatives={};books={};flows={}
+        validation_failures = []
         for raw,canonical in bp.SYMBOLS.items():
+            path, interval = '/fapi/v1/exchangeInfo', None
             try:
                 info=market_info[raw]
                 if info['status']!='TRADING' or info['contractType']!='PERPETUAL' or info['quoteAsset']!='USDT':raise MissingInput('Missing active USDT perpetual')
                 bundle=SymbolMarketData(symbol=canonical,as_of_ms=initial,clock_skew_ms=self.clock_skew_ms)
                 for tf in TIMEFRAMES.timeframes:
+                    path, interval = '/fapi/v1/klines', tf
                     rows=data[(raw,'bar',tf)]
                     if not isinstance(rows,list) or not rows:raise MissingInput('Missing candles '+tf)
                     for row in rows:integer(row[0])
@@ -294,39 +297,48 @@ class DemoPublicCollector:
                         alignment_tolerance_ms=DATA_QUALITY.alignment_tolerance_ms,clock_skew_ms=self.clock_skew_ms)
                     if clean is None or not quality.valid:raise MissingInput('Invalid/insufficient closed candles '+tf+': '+str(quality.issues))
                     bundle.ohlcv[tf]=clean;bundle.quality_reports[tf]=quality
+                path, interval = '/fapi/v1/ticker/24hr', None
                 ticker=data[(raw,'ticker')]
                 if ticker['symbol']!=raw or not 0<integer(ticker['closeTime'])<=cutoff or cutoff-integer(ticker['closeTime'])>60000:raise MissingInput('Ticker source timestamp invalid')
                 bundle.last_price=number(ticker['lastPrice'],positive=True)
                 bundle.quote_volume_24h=number(ticker['quoteVolume'])
                 bundle.price_change_pct_24h=number(ticker['priceChangePercent']);bundle.last_price_source_ms=integer(ticker['closeTime'])
                 if bundle.quote_volume_24h<0:raise MissingInput('Negative ticker volume')
+                path = '/fapi/v1/exchangeInfo'
                 metadata=SimpleNamespace(market=lambda symbol:dict(info=info,contractSize=1,limits={}))
                 bundle.execution_rules=market_execution_rules(metadata,canonical)
+                path = '/fapi/v1/premiumIndex'
                 premium=data[(raw,'premium')]
                 if premium['symbol']!=raw or not 0<integer(premium['time'])<=cutoff or cutoff-integer(premium['time'])>60000:raise MissingInput('Premium/funding source time missing/stale')
                 for field in ['markPrice','indexPrice']:number(premium[field],positive=True)
                 number(premium['lastFundingRate'])
                 if integer(premium['nextFundingTime'])<=cutoff:raise MissingInput('Next funding time unavailable')
+                path = '/fapi/v1/fundingRate'
                 history=[]
                 for row in data[(raw,'funding')]:
                     if row['symbol']!=raw or not 0<integer(row['fundingTime'])<=initial:raise MissingInput('Funding history is future/unscoped')
                     history.append(dict(funding_time_ms=integer(row['fundingTime']),funding_rate=number(row['fundingRate']),mark_price=number(row['markPrice'],positive=True)))
                 if len(history)<2 or any(b['funding_time_ms']<=a['funding_time_ms'] for a,b in zip(history,history[1:])):raise MissingInput('Funding history missing/invalid; no assumed interval')
+                path = None  # Funding validation combines several responses.
                 context=funding_context(None,premium,funding_info.get(raw),history)
                 if context['funding_interval_source']=='default' or number(context['funding_interval_hours'])<=0:raise MissingInput('Funding interval has no Demo evidence')
                 if initial-history[-1]['funding_time_ms']>context['funding_interval_hours']*3600000+15000:raise MissingInput('Settled funding history is stale')
+                path = '/futures/data/openInterestHist'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'oi')]):raise MissingInput('OI symbol mismatch')
                 if any(integer(r['timestamp'])>initial for r in data[(raw,'oi')]):raise MissingInput('OI is future relative to frozen request cutoff')
                 oi=normalize_oi_history([dict(timestamp=r['timestamp'],openInterestAmount=r['sumOpenInterest'],openInterestValue=r['sumOpenInterestValue']) for r in data[(raw,'oi')]],now_ms=cutoff)
                 if oi['quality']!='valid' or cutoff-oi['source_time_ms']>360000:raise MissingInput('OI history missing/incomplete/stale')
+                path = '/futures/data/globalLongShortAccountRatio'
                 ls=data[(raw,'ls')]
                 if not ls or not 0<integer(ls[-1]['timestamp'])<=initial or initial-integer(ls[-1]['timestamp'])>7200000:raise MissingInput('Long/short ratio timestamp missing/stale')
                 if any(r.get('symbol',raw)!=raw for r in ls):raise MissingInput('Long/short symbol mismatch')
                 ratio=number(ls[-1]['longShortRatio'])
                 if ratio<0:raise MissingInput('Invalid long/short ratio')
+                path = '/futures/data/takerlongshortRatio'
                 if any(r.get('symbol',raw)!=raw for r in data[(raw,'taker')]):raise MissingInput('Taker symbol mismatch')
                 flow=normalize_taker_flow(canonical,data[(raw,'taker')],LIQUIDITY.taker_flow_period,LIQUIDITY.taker_flow_limit,initial)
                 if flow is None:raise MissingInput('Missing complete closed taker flow; no neutral substitute')
+                path = '/fapi/v1/depth'
                 book=data[(raw,'book')]
                 if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput(f"Book source timestamp missing/stale (source_ms={integer(book['E'])}, cutoff_ms={cutoff}, age_ms={cutoff-integer(book['E'])}, maximum_ms=2000)")
                 bids=[[number(p,positive=True),number(q,positive=True)] for p,q in book['bids']]
@@ -336,8 +348,11 @@ class DemoPublicCollector:
                 derivatives[canonical]=dict(**context,open_interest=oi['oi'],open_interest_change_pct=oi['oi_change_pct'],oi_observation=oi,long_short_ratio=ratio)
                 bundles[canonical]=bundle;flows[canonical]=flow
             except (ValueError,TypeError,KeyError,IndexError) as error:
+                validation_failures.append(InputFailure(origin_for(path, self.public_stats) if path else None,
+                    path, raw, interval, 'validation', 'normalize'))
                 self._missing.append(f'{raw}: {error}')
-        if self._missing:raise MissingInput('Required Demo input invalid')
+        if validation_failures:
+            raise InputBatchError(validation_failures, '; '.join(self._missing))
         self._snapshot=dict(as_of_ms=cutoff,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
         return cutoff
 
