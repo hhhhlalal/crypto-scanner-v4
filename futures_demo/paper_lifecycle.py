@@ -15,6 +15,8 @@ from futures_demo import binance_preview as bp, execution_study as es
 from futures_demo import funding_history as fh
 
 ENGINE='demo-quote-paper-lifecycle-v1'
+REFERENCE_EQUITY_USDT = D(100)
+RECORDER_PROVENANCE = 'scanner_public_market_and_isolated_paper_tracker'
 AUDIT={'scanner_cycle','paper_state','paper_event','paper_funding_settlement'}
 
 
@@ -28,7 +30,7 @@ class Replay:
         self.slip=bp.dec(slippage_bps,positive=False)
         if not 0<=self.slip<=100:raise bp.Reject('Invalid slippage assumption')
         self.rows=[];self.by_id={};self.active=None;self.quotes={};self.gaps=[]
-        self.now=0;self.cash=D(100);self.peak=D(100);self.dd=D(0)
+        self.now=0;self.cash=REFERENCE_EQUITY_USDT;self.peak=REFERENCE_EQUITY_USDT;self.dd=D(0)
         self.mtm_peak=D(100);self.mtm_dd=D(0);self.rejects=Counter()
         self.accounting_unknown=False
 
@@ -312,13 +314,77 @@ def replay(events,*,funding=None,slippage_bps=D('2')):
     return engine.finish()
 
 
+def closed_trade_report(result, manifest):
+    """Present one verified replay, without changing lifecycle or label eligibility."""
+    rows = result['setups']
+    eligible = [row for row in rows if row['status'] == 'closed_price_path'
+                and row['eligible_label'] and row['net_usdt'] is not None]
+    recent = sorted(eligible, key=lambda row: (row['terminal_received_ms'], row['fill_ms']),
+                    reverse=True)[:10]
+    trades = []
+    for row in recent:
+        setup = row['setup']
+        plan = setup['plan']
+        original = setup.get('original_plan')
+        terminal = row['exits'][-1]['reason']
+        net = row['net_usdt']
+        slip_and_tick_cost = row['direction'] * (
+            (row['entry'] - row['entry_quote']) * row['qty']
+            + sum((leg['quote_price'] - leg['price']) * leg['qty'] for leg in row['exits'])
+        )
+        trades.append(dict(setup_id=row['id'], symbol=setup['symbol'], side=plan['side'],
+            signal_received_ms=setup['received_ms'], confirmation_ms=row['confirmation_ms'],
+            fill_received_ms=row['fill_ms'], fill_quote_event_ms=row['fill_quote_event_ms'],
+            planned_entry_price=plan.get('entry_price'), entry_quote_price=row['entry_quote'],
+            paper_entry_price=row['entry'], entry_qty=row['qty'], requested_qty=row['requested'],
+            planned_initial_stop=plan['stop_loss'], initial_stop=row['stop'],
+            break_even_stop=row['entry'] if row['break_even_armed'] else None,
+            break_even_effective_ms=row['be_effective_ms'] if row['break_even_armed'] else None,
+            partial_tp_target=row['partial_target'] if row['partial_requested'] else None,
+            planned_tp1=plan['take_profit_1'], terminal_tp_target=row['tp'],
+            tp2_reference=original.get('take_profit_2') if isinstance(original, dict) else None,
+            exit_legs=row['exits'], terminal_reason=terminal, closed_received_ms=row['terminal_received_ms'],
+            partial_then_break_even=terminal == 'BREAKEVEN_AFTER_PARTIAL',
+            slip_and_tick_cost_usdt=slip_and_tick_cost, fees_usdt=row['fees_usdt'],
+            funding_cost_usdt=row['funding']['cost_usdt'], net_pnl_usdt=net,
+            outcome='win' if net > 0 else 'loss' if net < 0 else 'flat'))
+
+    metrics = result['metrics']
+    source = 'unverified_quote_tape'
+    if manifest.get('partition') == 'synthetic_fixture':
+        source = 'synthetic_fixture'
+    elif manifest.get('provenance') == RECORDER_PROVENANCE:
+        # The CLI calls this only after read_tape checked the final cursor.
+        source = 'finalized_demo_quote_paper'
+    portfolio_net = metrics['net_pnl_usdt']
+    wins = sum(t['outcome'] == 'win' for t in trades)
+    setups, entries = metrics['setups'], metrics['entry_proxies']
+    return dict(source_kind=source, starting_equity_usdt=REFERENCE_EQUITY_USDT,
+        portfolio_net_pnl_usdt=portfolio_net,
+        portfolio_return_pct=portfolio_net / REFERENCE_EQUITY_USDT * 100 if portfolio_net is not None else None,
+        funding_transaction_time_unverified=metrics['funding_transaction_time_unverified'],
+        fill_rate=dict(observed_paper_entries=entries, recorded_setups=setups,
+                       ratio=D(entries) / setups if setups else None),
+        terminal_target_field=result['terminal_target_field'],
+        evaluable_closed=len(eligible),
+        observed_entries_without_evaluable_close=entries-len(eligible),
+        latest_ten=dict(count=len(trades), wins=wins,
+            win_rate=D(wins) / len(trades) if trades else None,
+            net_pnl_usdt=sum(t['net_pnl_usdt'] for t in trades) if trades else None,
+            losses=sum(t['outcome']=='loss' for t in trades), flats=sum(t['outcome']=='flat' for t in trades),
+            losing_sl=sum(t['outcome']=='loss' and t['terminal_reason'] in {'SL','SL_AFTER_PARTIAL'} for t in trades),
+            partial_tp=sum(any(leg['reason']=='PARTIAL_TP' for leg in t['exit_legs']) for t in trades),
+            terminal_tp=sum(t['terminal_reason']=='TP_TERMINAL' for t in trades),
+            partial_then_be=sum(t['partial_then_break_even'] for t in trades), trades=trades))
+
+
 def read_tape(path):
     path=Path(path)
     if path.is_symlink() or path.stat().st_size>64*1024*1024:raise bp.Reject('Only bounded local tapes are permitted')
     raw=path.read_bytes();events=[json.loads(line) for line in raw.splitlines() if line.strip()]
     if not events or events[0].get('type')!='dataset':raise bp.Reject('Dataset manifest required')
     # Real recorder tapes must have a finalized, matching cursor/receipt.
-    if events[0].get('provenance')=='scanner_public_market_and_isolated_paper_tracker':
+    if events[0].get('provenance') == RECORDER_PROVENANCE:
         root=path.parent;cp=json.loads((root/'forward_checkpoint.json').read_text());receipt=json.loads((root/'receipt.json').read_text())
         from futures_demo.scanner_recorder import CONTRACT_HASH
         if (cp.get('format')!='bounded-forward-checkpoint-v1' or cp.get('contract_hash')!=CONTRACT_HASH

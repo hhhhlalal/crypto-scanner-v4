@@ -389,7 +389,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'paper-replay':
-            from futures_demo.paper_lifecycle import read_tape,replay as paper_replay
+            from futures_demo.paper_lifecycle import closed_trade_report, read_tape, replay as paper_replay
             events,input_hash=read_tape(args.events)
             funding_raw=None
             if args.funding:
@@ -398,6 +398,7 @@ def main():
                 funding_raw=path.read_bytes()
             funding=json.loads(funding_raw) if funding_raw is not None else None
             result=paper_replay(events,funding=funding)
+            result['trade_report'] = closed_trade_report(result, events[0])
             result['input_sha256']=input_hash
             result['funding_input_sha256']=sha256(funding_raw).hexdigest() if funding_raw is not None else None
         elif args.command == 'capture-funding':
