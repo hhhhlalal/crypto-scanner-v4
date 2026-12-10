@@ -141,12 +141,17 @@ def metrics(rows, equity, peak_drawdown, mtm_drawdown, rejected, funding_complet
                 submitted_to_matching_engine=False)
 
 
+SCAN_INPUT_GAP = 'scanner_inputs_unavailable'
+
+
 def replay(events, *, filter_enabled=False, slippage_bps=D('2')):
     slippage_bps = bp.dec(slippage_bps, positive=False)
     if not 0 <= slippage_bps <= 100:
         raise bp.Reject('Invalid slippage stress')
     if not events or events[0]['type'] != 'dataset':
         raise bp.Reject('Dataset manifest required')
+    if any(e.get("reason") == SCAN_INPUT_GAP for e in events):
+        raise bp.Reject("Scanner input gaps require paper-replay")
     manifest = events[0]
     rows, ids, last_quotes, rejected = [], set(), {}, Counter()
     active = None

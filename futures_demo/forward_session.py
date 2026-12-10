@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import math
 import fcntl
 import tempfile
 from contextlib import contextmanager
@@ -17,6 +18,7 @@ import urllib.parse
 import aiohttp
 from futures_demo import binance_preview as bp
 from futures_demo import execution_study as es
+from futures_demo.demo_market_data import InputBatchError
 from futures_demo.scanner_recorder import Recorder, build_runtime, CONTRACT, CONTRACT_HASH, MARKET_ADAPTER, PUBLIC_STATS_ORIGIN
 
 STREAM='wss://demo-fstream.binance.com/public/stream?streams=btcusdt@bookTicker/ethusdt@bookTicker'
@@ -25,6 +27,8 @@ BASE_COMMIT='8bd11145208b74317c6981dcd37c841279d6ed7d'
 MAX_EVENTS=150000
 MAX_SECONDS=7200
 LEASE_DIRECTORY=None
+SCAN_PERIOD = 60
+MAX_CONSECUTIVE_TIMEOUTS = 3
 
 
 def validate_stream(url):
@@ -116,6 +120,14 @@ def atomic_json(path,value):
 def summarize(directory,quality):
     raw=(directory/'arrival.jsonl').read_bytes()
     events=[json.loads(line) for line in raw.splitlines() if line.strip()]
+    if any(e.get('reason') == es.SCAN_INPUT_GAP for e in events):
+        from futures_demo.paper_lifecycle import replay
+        metrics = replay(events)['metrics']
+        return dict(input_sha256=sha256(raw).hexdigest(), setups=metrics['setups'],
+                    observed_entry_proxies=metrics['entry_proxies'], scoreable_closed=0,
+                    comparison_ran=False, comparison=None, net_pnl_per_setup=None,
+                    comparison_blockers=['Scanner input gap; use paper-replay with funding evidence'],
+                    submitted_to_matching_engine=False)
     replay=es.replay(events)
     closed=[r for r in replay['setups'] if r['status']=='closed']
     gaps=[dict(symbol=e.get('symbol','ALL'),start_ms=e.get('start_ms',e.get('expected_ms',e['received_ms'])),
@@ -193,14 +205,16 @@ def session_lease(scope=None):
         os.close(fd)
 
 
-async def run_session(output,*,duration_seconds=1620,resume=False,public_stats=False):
+async def run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False):
+    if recover_timeouts and resume:
+        raise bp.Reject("Timeout recovery requires a fresh segment")
     if not 0<=duration_seconds<=MAX_SECONDS:
         raise bp.Reject('Foreground session must be bounded to at most 120 minutes')
     with session_lease():
-        return await _run_session(output,duration_seconds=duration_seconds,resume=resume,public_stats=public_stats)
+        return await _run_session(output,duration_seconds=duration_seconds,resume=resume,public_stats=public_stats,recover_timeouts=recover_timeouts)
 
 
-async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=False):
+async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=False,recover_timeouts=False):
     if es.MIN_NET_RR!=es.D('1.0'):raise bp.Reject('This forward protocol locks net RR at 1.0')
     if resume:validate_forward_resume(output,public_stats=public_stats)
     recorder=Recorder(output,resume=resume,public_stats=public_stats)
@@ -211,7 +225,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         tool_source_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
         contract_hash=CONTRACT_HASH,contract=CONTRACT,source=STREAM,symbols=SYMBOLS,
         market_data_origin=bp.HOST,market_data_adapter=MARKET_ADAPTER,statistics_origin=PUBLIC_STATS_ORIGIN if public_stats else bp.HOST,
-        requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
+        recover_timeouts=recover_timeouts,requested_seconds=duration_seconds,started_ms=start,ended_ms=None,
         monotonic_elapsed_seconds=0,maximum_quote_gap_ms=es.MAX_AGE_MS,max_quote_events=MAX_EVENTS,
         threshold_registered_before_observation='1.0',unused_for_threshold_selection=True,
         partition='new_forward_observation',resumed=resume,submitted_to_matching_engine=False)
@@ -232,7 +246,7 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         atomic_json(root/'forward_checkpoint.json',dict(format='bounded-forward-checkpoint-v1',
             segment=segment.name,contract_hash=CONTRACT_HASH,last_received_ms=recorder.last_ms,
             arrival_bytes=(root/'arrival.jsonl').stat().st_size,arrival_sha256=receipt['input_sha256'],
-            counts=recorder.counts,last_quote=quality.last,gaps=quality.gaps,bad_quotes=dict(quality.bad),
+            scan_failures=list(failures),pending_scan_gap_ms=pending_gap,counts=recorder.counts,last_quote=quality.last,gaps=quality.gaps,bad_quotes=dict(quality.bad),
             coverage=coverage_statistics(quality,time.time_ns()//1_000_000),
             segment_elapsed_seconds=time.monotonic()-began,final=final))
         print(json.dumps(dict(elapsed_seconds=round(time.monotonic()-began),**recorder.counts,
@@ -268,19 +282,63 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
                 reconnects+=1
                 await asyncio.sleep(min(remaining(),min(10,2**min(reconnects,3))))
 
+    pending_gap = None
+    failures = []
+
+    def extend_gap(end):
+        nonlocal pending_gap
+        if pending_gap is not None and end > pending_gap:
+            record_gap(quality.gap('ALL', pending_gap, end, es.SCAN_INPUT_GAP), end)
+            pending_gap = end
+
     async def scan(rules):
-        next_scan=time.monotonic()
-        while remaining()>0 and not stop.is_set():
+        nonlocal pending_gap
+        next_scan = time.monotonic()
+        consecutive = 0
+        while remaining() > 0 and not stop.is_set():
+            scan_start = time.time_ns() // 1_000_000
             try:
-                cycle=await asyncio.wait_for(scanner.run_cycle(symbols=[bp.SYMBOLS[s] for s in SYMBOLS],record_learning=False),timeout=min(120,remaining()))
-                if not cycle.symbols_scanned:recorder.issues.append('scanner_no_symbols')
-                recorder.capture_cycle(cycle,scanner,tracker,rules,capture_quotes=False)
-            except asyncio.CancelledError:raise
+                cycle = await asyncio.wait_for(scanner.run_cycle(
+                    symbols=[bp.SYMBOLS[s] for s in SYMBOLS], record_learning=False),
+                    timeout=min(120, remaining()))
+                if recover_timeouts and (cycle.symbols_scanned != len(SYMBOLS) or cycle.symbols_failed):
+                    raise bp.Reject('Incomplete BTC/ETH cycle')
+                if not cycle.symbols_scanned:
+                    recorder.issues.append('scanner_no_symbols')
+                extend_gap(time.time_ns() // 1_000_000)
+                pending_gap = None
+                recorder.capture_cycle(cycle, scanner, tracker, rules, capture_quotes=False)
+                consecutive = 0
+            except asyncio.CancelledError:
+                if recover_timeouts and pending_gap is None:
+                    pending_gap = scan_start
+                raise
             except Exception as error:
-                recorder.issues.append('forward_scan:'+(str(error) if isinstance(error,bp.Reject) else type(error).__name__))
-                if isinstance(error,bp.Reject):stop.set()
-            next_scan+=60
-            await asyncio.sleep(min(remaining(),max(0.,next_scan-time.monotonic())))
+                recorder.issues.append('forward_scan:' + (str(error) if isinstance(error, bp.Reject) else type(error).__name__))
+                if recover_timeouts:
+                    pending_gap = scan_start if pending_gap is None else pending_gap
+                    end = time.time_ns() // 1_000_000
+                    extend_gap(end)
+                    consecutive += 1
+                    typed = isinstance(error, InputBatchError)
+                    failures.append(dict(start_ms=scan_start, end_ms=end, consecutive=consecutive,
+                        inputs=[asdict(f) for f in error.failures] if typed else [],
+                        unchecked_responses=error.unchecked_responses if typed else None,
+                        error_type=type(error).__name__))
+                    checkpoint()
+                    if not typed or not error.only_transport_timeouts or consecutive >= MAX_CONSECUTIVE_TIMEOUTS:
+                        stop.set()
+                        return
+                else:
+                    stop.set()
+                    return
+            next_scan += SCAN_PERIOD
+            if recover_timeouts:
+                # Skip missed slots. A timeout never triggers an immediate catch-up.
+                earliest = time.monotonic() + (min(consecutive * 5, SCAN_PERIOD) if consecutive else 0)
+                if next_scan < earliest:
+                    next_scan += math.ceil((earliest - next_scan) / SCAN_PERIOD) * SCAN_PERIOD
+            await asyncio.sleep(min(remaining(), max(0., next_scan - time.monotonic())))
 
     try:
         scanner,tracker=build_runtime(root,public_stats=True) if public_stats else build_runtime(root)
@@ -289,11 +347,17 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         try:
             info=await asyncio.to_thread(bp._get,'/fapi/v1/exchangeInfo')
             rules={s:bp.rules_for(info,s) for s in SYMBOLS}
-        except bp.Reject:recorder.issues.append('demo_rules_unavailable')
+        except bp.Reject:
+            recorder.issues.append('demo_rules_unavailable')
+            if recover_timeouts:
+                stop.set()
         tasks.append(asyncio.create_task(scan(rules)))
         checkpoint()
         while remaining()>0 and not stop.is_set():
-            await asyncio.sleep(min(30,remaining()))
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=min(30,remaining()))
+            except asyncio.TimeoutError:
+                pass
             checkpoint()
             for task in tasks:
                 if task.done() and not task.cancelled() and task.exception() is not None:
@@ -303,6 +367,8 @@ async def _run_session(output,*,duration_seconds=1620,resume=False,public_stats=
         for task in tasks:task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         end=time.time_ns()//1_000_000
+        extend_gap(end)
+        pending_gap = None
         for symbol in SYMBOLS:
             previous=quality.last.get(symbol,{}).get('received_ms',start)
             if end-previous>es.MAX_AGE_MS:record_gap(quality.gap(symbol,previous,end,'unobserved_session_tail'),end)
@@ -329,6 +395,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--record',action='store_true')
     parser.add_argument('--output')
+    parser.add_argument('--recover-timeouts', action='store_true', help='Skip only certified transport timeout cycles; stop on the third consecutive failure')
     parser.add_argument('--minutes',type=int,default=27)
     parser.add_argument('--public-stats',action='store_true')
     parser.add_argument('--resume',action='store_true')
@@ -336,7 +403,7 @@ def main():
     if not args.record:
         print(json.dumps(dict(status='disabled',submitted_to_matching_engine=False)));return 0
     if not args.output or not 25<=args.minutes<=120:parser.error('Explicit --record, --output and duration 25..120 minutes required')
-    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume,public_stats=args.public_stats)),default=str,indent=2))
+    print(json.dumps(asyncio.run(run_session(args.output,duration_seconds=args.minutes*60,resume=args.resume,public_stats=args.public_stats,recover_timeouts=args.recover_timeouts)),default=str,indent=2))
     return 0
 
 

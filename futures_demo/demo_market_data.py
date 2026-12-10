@@ -7,6 +7,7 @@ URL patch, credential, fallback, order API, proxy override or redirect.
 from __future__ import annotations
 import asyncio
 from copy import deepcopy
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 import math
@@ -46,6 +47,30 @@ class MissingInput(bp.Reject):
     pass
 
 
+@dataclass(frozen=True)
+class InputFailure:
+    origin: str
+    path: str
+    symbol: str | None
+    interval: str | None
+    category: str
+    stage: str
+    elapsed_ms: int | None = None
+    http_status: int | None = None
+
+
+class InputBatchError(MissingInput):
+    def __init__(self, failures, message, *, unchecked_responses=0):
+        super().__init__(message)
+        self.failures = tuple(failures)
+        self.unchecked_responses = unchecked_responses
+
+    @property
+    def only_transport_timeouts(self):
+        return (bool(self.failures) and self.unchecked_responses == 0
+                and all(f.category == 'transport_timeout' for f in self.failures))
+
+
 def number(value,*,positive=False):
     if isinstance(value,bool):raise MissingInput('Boolean is not market data')
     result=float(value)
@@ -81,7 +106,14 @@ class PublicClient:
         query=urllib.parse.urlencode(params)
         origin=origin_for(path,self.public_stats)
         request=urllib.request.Request(origin+path+('?' +query if query else ''),method='GET')
-        validate_request(request,public_stats=self.public_stats)
+        def failure(category, stage, elapsed=None, status=None):
+            return InputFailure(origin, path, params.get('symbol'), params.get('interval'),
+                                category, stage, elapsed, status)
+
+        try:
+            validate_request(request,public_stats=self.public_stats)
+        except (ValueError, TypeError) as error:
+            raise InputBatchError([failure('scope', 'validate_request')], str(error)) from None
         item=dict(source=origin,method='GET',credentials_sent=False,path=path,query=params,sent_ms=time.time_ns()//1000000)
         timeout = 15 if path == "/fapi/v1/time" else 8
         started = time.monotonic()
@@ -115,15 +147,16 @@ class PublicClient:
                 return payload
         except urllib.error.HTTPError as error:
             item['status']=error.code
-            raise MissingInput(f'{path}: Demo HTTP {error.code}; no fallback') from None
+            raise InputBatchError([failure('http', stage, status=error.code)], f'{path}: Demo HTTP {error.code}; no fallback') from None
         except (OSError,ValueError) as error:
             reason = getattr(error, "reason", error)
             elapsed = round((time.monotonic() - started) * 1000)
             item.update(error=type(error).__name__, reason_class=type(reason).__name__,
                         stage=stage, elapsed_ms=elapsed)
-            if isinstance(reason, TimeoutError):
-                raise MissingInput(f'{path}: Demo timeout during {stage} after {elapsed} ms; no fallback') from None
-            raise MissingInput(f'{path}: Demo {type(error).__name__}; no fallback') from None
+            if stage in {"open", "read"} and isinstance(reason, TimeoutError):
+                raise InputBatchError([failure('transport_timeout', stage, elapsed)], f'{path}: Demo timeout during {stage} after {elapsed} ms; no fallback') from None
+            category = 'transport_other' if isinstance(error, OSError) else 'validation'
+            raise InputBatchError([failure(category, stage, elapsed)], f'{path}: Demo {type(error).__name__}; no fallback') from None
         finally:
             item.setdefault('received_ms',time.time_ns()//1000000);self.requests.append(item)
 
@@ -137,7 +170,7 @@ class DemoPublicCollector:
         self.public_stats=bool(public_stats)
         self.statistics_origin=PUBLIC_STATS_ORIGIN if self.public_stats else bp.HOST
         self.client=client or PublicClient(public_stats=self.public_stats);self._semaphore=asyncio.Semaphore(3)
-        self._lock=asyncio.Lock();self._snapshot=None;self._missing=[]
+        self._lock=asyncio.Lock();self._snapshot=None;self._missing=[];self._failures=()
         # Compatibility metadata only, deliberately no exchange HTTP methods.
         self.exchange=SimpleNamespace(options={},timeout=8000,apiKey=None,secret=None)
         self.clock_skew_ms=None
@@ -146,18 +179,44 @@ class DemoPublicCollector:
 
     def audit(self):
         return dict(origin=bp.HOST,statistics_origin=self.statistics_origin,public_stats_opt_in=self.public_stats,adapter=VERSION,ready=self._snapshot is not None,
-            missing_inputs=list(self._missing),requests=deepcopy(self.client.requests),
+            missing_inputs=list(self._missing),input_failures=[asdict(f) for f in self._failures],requests=deepcopy(self.client.requests),
             ccxt_exchange_constructed=False,production_fallback=False)
 
     async def _get(self,path,**params):
         async with self._semaphore:return await asyncio.to_thread(self.client.get,path,**params)
 
+    async def _batch(self, specs):
+        results = await asyncio.gather(*(self._get(path, **query) for _, path, query in specs),
+                                       return_exceptions=True)
+        data, failures, messages = {}, [], []
+        for (key, path, query), value in zip(specs, results):
+            if isinstance(value, asyncio.CancelledError):
+                raise value
+            if isinstance(value, Exception):
+                messages.append(f'{key}: {value}')
+                if isinstance(value, InputBatchError):
+                    failures.extend(value.failures)
+                else:
+                    failures.append(InputFailure(origin_for(path, self.public_stats), path,
+                        query.get('symbol'), query.get('interval'), 'unclassified', 'collect'))
+            else:
+                data[key] = value
+        if failures:
+            # Normalization occurs after all required responses arrive. A
+            # returned sibling may still contain invalid market data.
+            raise InputBatchError(failures, '; '.join(messages), unchecked_responses=len(data))
+        return data
+
     async def get_server_time_ms(self,*,force=False):
         # One atomic input cohort before scoring. Later methods use only this
         # cohort, never a newly fetched future candle or a stale prior cohort.
         async with self._lock:
-            self._snapshot=None;self._missing=[]
+            self._snapshot=None;self._missing=[];self._failures=()
             try:return await self._prepare()
+            except InputBatchError as error:
+                self._failures = error.failures
+                self._missing = [str(error)]
+                raise
             except Exception as error:
                 self._snapshot=None
                 if not self._missing:self._missing=[str(error)]
@@ -186,28 +245,15 @@ class DemoPublicCollector:
                       ((raw,'oi'),'/futures/data/openInterestHist',dict(symbol=raw,period='5m',limit=6,endTime=initial)),
                       ((raw,'ls'),'/futures/data/globalLongShortAccountRatio',dict(symbol=raw,period='1h',limit=1,endTime=initial)),
                       ((raw,'taker'),'/futures/data/takerlongshortRatio',dict(symbol=raw,period=LIQUIDITY.taker_flow_period,limit=LIQUIDITY.taker_flow_limit+1,endTime=initial))]
-        responses=await asyncio.gather(*(self._get(path,**q) for _,path,q in specs),return_exceptions=True)
-        data={}
-        for (key,path,_),value in zip(specs,responses):
-            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
-            else:data[key]=value
-        if self._missing:raise MissingInput('Required endpoint unavailable')
-        current=await asyncio.gather(*(self._get(path,**q) for _,path,q in volatile),return_exceptions=True)
-        for (key,path,_),value in zip(volatile,current):
-            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
-            else:data[key]=value
-        if self._missing:raise MissingInput('Required current Demo input unavailable')
+        data = await self._batch(specs)
+        data.update(await self._batch(volatile))
         # Keep depth 100 unchanged. Fetch both books and the final clock in
         # the same bounded batch AFTER slower inputs, avoiding a whole REST
         # clock round-trip after the books. No age gate or timestamp is relaxed.
         final_specs=book_specs+[('clock','/fapi/v1/time',{})]
         clock_before=time.time_ns()//1000000
-        final=await asyncio.gather(*(self._get(path,**q) for _,path,q in final_specs),return_exceptions=True)
+        data.update(await self._batch(final_specs))
         clock_after=time.time_ns()//1000000
-        for (key,path,_),value in zip(final_specs,final):
-            if isinstance(value,BaseException):self._missing.append(f'{key}: {value}')
-            else:data[key]=value
-        if self._missing:raise MissingInput('Required final Demo input unavailable')
         cutoff=integer(data['clock']['serverTime'])
         if cutoff < initial:
             raise MissingInput('Demo server time moved backwards')
