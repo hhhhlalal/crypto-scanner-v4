@@ -78,6 +78,14 @@ def number(value,*,positive=False):
     return result
 
 
+def normalize_book(book):
+    bids = [[number(p, positive=True), number(q, positive=True)] for p, q in book['bids']]
+    asks = [[number(p, positive=True), number(q, positive=True)] for p, q in book['asks']]
+    if not bids or not asks or bids[0][0] >= asks[0][0]:
+        raise MissingInput('Missing/crossed Demo order book')
+    return dict(bids=bids, asks=asks, timestamp=integer(book['E']), nonce=integer(book['lastUpdateId']))
+
+
 def validate_request(request,*,public_stats=False):
     url=urllib.parse.urlsplit(request.full_url)
     if (url.scheme!='https' or url.netloc!=urllib.parse.urlsplit(origin_for(url.path,public_stats)).netloc or url.fragment
@@ -258,15 +266,20 @@ class DemoPublicCollector:
         if cutoff < initial:
             raise MissingInput('Demo server time moved backwards')
         book_times = [integer(data[key]['E']) for key, _, _ in book_specs]
-        # If concurrently sampled books straddle the clock, obtain a causal
-        # upper bound once. A slow clock response still fails the 2s age gate.
+        final_attempt = 1
         if max(book_times) > cutoff and min(book_times) >= cutoff - 2000:
+            # Reject malformed first responses even when their clocks straddle.
+            for key, _, _ in book_specs:
+                normalize_book(data[key])
             clock_before = time.time_ns() // 1000000
-            refreshed = integer((await self._get('/fapi/v1/time'))['serverTime'])
+            replacement = await self._batch(final_specs)
             clock_after = time.time_ns() // 1000000
+            refreshed = integer(replacement['clock']['serverTime'])
             if refreshed < cutoff:
                 raise MissingInput('Demo server time moved backwards')
+            data.update(replacement)
             cutoff = refreshed
+            final_attempt = 2
         clock_request=getattr(self.client,'latest',{}).get(('/fapi/v1/time',None),{})
         clock_before=clock_request.get('sent_ms',clock_before)
         clock_after=clock_request.get('received_ms',clock_after)
@@ -341,10 +354,7 @@ class DemoPublicCollector:
                 path = '/fapi/v1/depth'
                 book=data[(raw,'book')]
                 if not 0<integer(book['E'])<=cutoff or cutoff-integer(book['E'])>2000:raise MissingInput(f"Book source timestamp missing/stale (source_ms={integer(book['E'])}, cutoff_ms={cutoff}, age_ms={cutoff-integer(book['E'])}, maximum_ms=2000)")
-                bids=[[number(p,positive=True),number(q,positive=True)] for p,q in book['bids']]
-                asks=[[number(p,positive=True),number(q,positive=True)] for p,q in book['asks']]
-                if not bids or not asks or bids[0][0]>=asks[0][0]:raise MissingInput('Missing/crossed Demo order book')
-                books[canonical]=dict(bids=bids,asks=asks,timestamp=integer(book['E']),nonce=integer(book['lastUpdateId']))
+                books[canonical] = normalize_book(book)
                 derivatives[canonical]=dict(**context,open_interest=oi['oi'],open_interest_change_pct=oi['oi_change_pct'],oi_observation=oi,long_short_ratio=ratio)
                 bundles[canonical]=bundle;flows[canonical]=flow
             except (ValueError,TypeError,KeyError,IndexError) as error:
@@ -353,7 +363,7 @@ class DemoPublicCollector:
                 self._missing.append(f'{raw}: {error}')
         if validation_failures:
             raise InputBatchError(validation_failures, '; '.join(self._missing))
-        self._snapshot=dict(as_of_ms=cutoff,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
+        self._snapshot=dict(as_of_ms=cutoff,final_batch_attempt=final_attempt,input_cutoff_ms=initial,bundles=bundles,derivatives=derivatives,books=books,flows=flows)
         return cutoff
 
     def _check(self,symbols):
@@ -372,7 +382,13 @@ class DemoPublicCollector:
                 rows.append(dict(symbol=raw,path=path,source=origin_for(path,self.public_stats),request_cutoff_ms=initial,
                     response_received_ms=item.get('received_ms'),source_age_ms=initial-max((r['source_ms'] for r in selected),default=initial),
                     selected_rows=deepcopy(selected)))
-        return dict(ready=True,input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows)
+        final_inputs = []
+        for path, symbol in [('/fapi/v1/time', None), *(('/fapi/v1/depth', s) for s in bp.SYMBOLS)]:
+            item = getattr(self.client, 'latest', {}).get((path, symbol), {})
+            final_inputs.append(dict(path=path, symbol=symbol, source=bp.HOST,
+                **{key: item.get(key) for key in ('sent_ms', 'received_ms', 'source_ms', 'response_sha256')}))
+        return dict(ready=True,input_cutoff_ms=initial,statistics_origin=self.statistics_origin,inputs=rows,
+                    final_batch_attempt=self._snapshot['final_batch_attempt'], final_inputs=final_inputs)
 
     async def fetch_universe(self,symbols,include_derivatives=True,*,as_of_ms=None):
         cohort=self._check(symbols)

@@ -112,6 +112,54 @@ class DemoCollectorTests(unittest.IsolatedAsyncioTestCase):
                     await collector.get_server_time_ms()
             self.assertEqual(len(clocks), 3)
 
+    async def test_atomic_replacement_has_new_books_or_no_snapshot(self):
+        for mode in ['fresh', 'stale', 'future', 'mixed', 'crossed', 'first_crossed']:
+            client = FixtureClient()
+            original = client.get
+            counts = {}
+            def get(path, **query):
+                row = original(path, **query)
+                key = (path, query.get('symbol'))
+                counts[key] = counts.get(key, 0) + 1
+                if path == '/fapi/v1/time' and counts[key] == 3:
+                    return dict(serverTime=NOW + 6000)
+                if path == '/fapi/v1/depth':
+                    if counts[key] == 1:
+                        row['E'] += 45
+                        if mode == 'first_crossed':
+                            row['asks'] = row['bids']
+                    else:
+                        row.update(E=NOW + 5900, lastUpdateId=88)
+                        if mode == 'mixed':
+                            if query['symbol'] == 'BTCUSDT':
+                                f = dm.InputFailure(bp.HOST,path,'BTCUSDT',None,'transport_timeout','read')
+                                raise dm.InputBatchError([f], 'fixture timeout')
+                            raise dm.MissingInput('invalid fixture response')
+                        if mode == 'crossed':
+                            row['asks'] = row['bids']
+                        if mode == 'stale':
+                            row['E'] = NOW
+                        if mode == 'future':
+                            row['E'] = NOW + 6001
+                return row
+            client.get = get
+            collector = dm.DemoPublicCollector(client)
+            if mode == 'fresh':
+                self.assertEqual(await collector.get_server_time_ms(), NOW + 6000)
+                books = await collector.fetch_order_books(list(bp.SYMBOLS.values()))
+                self.assertTrue(all(b['nonce'] == 88 for b in books.values()))
+                self.assertEqual(collector.cohort_provenance()['final_batch_attempt'], 2)
+            else:
+                with self.assertRaises(dm.MissingInput) as caught:
+                    await collector.get_server_time_ms()
+                self.assertFalse(collector.audit()['ready'])
+                if mode == 'mixed':
+                    self.assertFalse(caught.exception.only_transport_timeouts)
+            attempts = 1 if mode == 'first_crossed' else 2
+            self.assertEqual(counts[('/fapi/v1/time',None)], attempts + 1)
+            for raw in bp.SYMBOLS:
+                self.assertEqual(counts[('/fapi/v1/depth',raw)], attempts)
+
     async def test_complete_cohort_uses_native_normalizers_and_only_closed_bars(self):
         client=FixtureClient();c=dm.DemoPublicCollector(client)
         cutoff=await c.get_server_time_ms()
