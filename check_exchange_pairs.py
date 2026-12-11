@@ -6,7 +6,7 @@ from data_collector import DataCollector
 
 
 async def main():
-    collector = DataCollector()
+    collector = DataCollector(public_only=True)
     try:
         pairs = await collector.get_top_n_usdt_pairs(SCANNER.top_n_symbols)
         print(f"✅ Discover thành công: {len(pairs)} pairs")

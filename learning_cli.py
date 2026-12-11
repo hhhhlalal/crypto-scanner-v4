@@ -782,7 +782,7 @@ def main() -> None:
         else:
             async def repair():
                 from data_collector import DataCollector
-                collector = DataCollector()
+                collector = DataCollector(public_only=True)
                 tracker = PaperTradeTracker(store)
                 try:
                     result = await PaperRecovery(tracker).run(collector)

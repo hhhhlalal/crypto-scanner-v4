@@ -92,7 +92,7 @@ class ScanCycleResult:
 
 class ScannerCore:
     def __init__(self, *, learning_config=LEARNING):
-        self.collector = DataCollector()
+        self.collector = DataCollector(public_only=True)
         self.sentiment = SentimentAnalyzer()
         self.market_data = MarketDataProvider()
         self.scorer = MultiFactorScorer(
