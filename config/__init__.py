@@ -69,6 +69,8 @@ from .labs import (
     SessionBreakoutLabConfig,
 )
 
+from .kronos import KronosFeatureConfig
+
 from .governance import (
     EconomicLearningConfig,
     PolicyGovernanceConfig,
@@ -165,6 +167,7 @@ PAPER_PORTFOLIO = PaperPortfolioConfig()
 TRAINING_APP = TrainingAppConfig()
 MACRO_CORRELATION = MacroCorrelationConfig()
 SESSION_BREAKOUT_LAB = SessionBreakoutLabConfig()
+KRONOS_FEATURES = KronosFeatureConfig()
 SCANNER_HEALTH = ScannerHealthConfig()
 SAFETY = SafetyConfig()
 
@@ -189,6 +192,7 @@ PAPER_PORTFOLIO.validate()
 TRAINING_APP.validate()
 MACRO_CORRELATION.validate()
 SESSION_BREAKOUT_LAB.validate()
+KRONOS_FEATURES.validate()
 SCANNER_HEALTH.validate()
 SAFETY.validate()
 
