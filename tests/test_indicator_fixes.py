@@ -81,3 +81,12 @@ def test_fvg_pick_prefers_nearest_valid_gap_and_right_side():
     short_fvgs = [_fvg("BEARISH", 101.0, 102.0, 2), _fvg("BEARISH", 100.4, 100.8, 8)]
     assert scalp_engine._pick_fvg_stop("SHORT", 100.0, atr, short_fvgs) == pytest.approx(100.9)
     assert scalp_engine._pick_fvg_stop("SHORT", 100.0, atr, [_fvg("BEARISH", 98.0, 99.0, 1)]) is None
+
+
+def test_feature_schema_bumped_so_v2_models_are_refused():
+    from learning.feature_schema import FEATURE_SCHEMA_VERSION, schema_metadata, validate_schema
+
+    assert FEATURE_SCHEMA_VERSION == "direction-native-missing-v3"
+    old = {**schema_metadata(), "feature_schema_version": "direction-native-missing-v2"}
+    with pytest.raises(ValueError):
+        validate_schema(old)
