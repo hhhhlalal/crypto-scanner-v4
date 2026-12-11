@@ -1,6 +1,7 @@
 """Optional Kronos features: off by default, and testable without torch/Kronos."""
 
 import dataclasses
+from contextlib import closing
 import json
 import sqlite3
 import sys
@@ -323,7 +324,9 @@ class HistoricalBackfillTests(unittest.TestCase):
         self.store.append_bars("binanceusdm", "BTC/USDT", "1h", frame)
 
     def _features(self):
-        with sqlite3.connect(self.db) as conn:
+        # closing(): sqlite3's own context manager only commits; an open handle
+        # would keep Windows from deleting the temporary database.
+        with closing(sqlite3.connect(self.db)) as conn:
             rows = conn.execute("SELECT feature_json FROM signal_samples").fetchall()
         return [json.loads(row[0]) for row in rows]
 
