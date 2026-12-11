@@ -71,6 +71,9 @@ def reference(rows, item):
     gap = max(2.0, (_finite(item["funding_interval_hours"], 8.0) or 8.0) * 1.5) * HOUR
     if not history or history[0][0] - int(start) > gap:
         return None
+    inside = [stamp for stamp, _ in history if stamp <= int(end)]
+    if int(end) - int(start) > gap and (not inside or int(end) - inside[-1] > gap):
+        return None
     return sum(rate for stamp, rate in history if stamp <= int(end))
 
 

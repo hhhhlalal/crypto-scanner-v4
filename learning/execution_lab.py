@@ -10,7 +10,7 @@ from typing import Any
 
 from config import EXECUTION_LAB, LEARNING, TRADE_LIFECYCLE
 from learning.execution_replay import (
-    BOOK_WALK_FILL_MODEL, FLAT_FILL_MODEL, ExecutionScenario, load_paths,
+    BOOK_WALK_FILL_MODEL, FLAT_FILL_MODEL, ExecutionScenario, funding_lookup_for, load_paths,
     load_plan_batch, policy_snapshot, replay_execution, summarize,
 )
 
@@ -31,13 +31,14 @@ class ExecutionLab:
                   "assumptions": ["signal_book_capacity_proxy_not_fill_book",
                       "latency_in_whole_bars_not_measured_milliseconds",
                       "taker_fees_and_adverse_exit_slippage",
-                      "signed_signal_funding_estimate_on_full_notional",
+                      "realized_funding_settlements_else_signal_estimate_on_full_notional",
                       "no_queue_or_intrabar_tick_path", "fixed_planned_risk_utility"],
                   "scenarios": {}, "status": "disabled"}
         if self.config.enabled:
             plans = load_plan_batch(self.store, self.learning.strategy_version,
                                     self.lifecycle.policy_version, cap)
             paths = load_paths(self.store, plans, now)
+            funding_lookup = funding_lookup_for(self.store)
             base = ExecutionScenario(notional_usdt=self.config.requested_notional_usdt,
                 max_snapshot_age_ms=self.config.max_snapshot_age_ms,
                 fee_bps_per_side=self.learning.fee_bps_per_side,
@@ -60,7 +61,8 @@ class ExecutionLab:
                         rows.append({"plan_status": "UNSUPPORTED_POLICY", "terminal": False})
                         continue
                     rows.append(replay_execution(plan, paths[plan["paper_trade_id"]],
-                        policy, scenario, now_ms=now, fill_model=fill_models[scenario.name]))
+                        policy, scenario, now_ms=now, fill_model=fill_models[scenario.name],
+                        funding_lookup=funding_lookup))
                 outputs[scenario.name] = rows
                 version = scenario.version
                 if fill_models[scenario.name] != FLAT_FILL_MODEL:

@@ -10,7 +10,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from learning.backtest import CostModel
 from learning.book_fill import FULL, walk_book
@@ -203,13 +203,34 @@ def book_walk_slippage(plan: Dict[str, Any], scenario: "ExecutionScenario") -> D
             "entry_levels_used": entry.levels_used, "exit_levels_used": exit_.levels_used}
 
 
+def funding_lookup_for(store: Any) -> Callable[[Dict[str, Any], int, int], Optional[float]]:
+    """Tra funding settlement thật trong đúng cửa sổ giữ lệnh mô phỏng (có cache)."""
+    from learning._store_datasets import realized_funding_between
+
+    cache: Dict[tuple, Optional[float]] = {}
+
+    def lookup(plan: Dict[str, Any], start_ms: int, end_ms: int) -> Optional[float]:
+        key = (plan["exchange"], plan["symbol"], int(start_ms), int(end_ms),
+               plan.get("funding_interval_hours"))
+        if key not in cache:
+            cache[key] = realized_funding_between(store, plan["exchange"], plan["symbol"],
+                int(start_ms), int(end_ms), plan.get("funding_interval_hours"))
+        return cache[key]
+
+    return lookup
+
+
 def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
                      scenario: ExecutionScenario, *, now_ms: int,
-                     fill_model: str = FLAT_FILL_MODEL) -> Dict[str, Any]:
+                     fill_model: str = FLAT_FILL_MODEL,
+                     funding_lookup: Optional[Callable[[Dict[str, Any], int, int], Optional[float]]] = None,
+                     ) -> Dict[str, Any]:
     """Independent simulated outcome in fixed planned-risk units.
 
-    Funding is a signed signal-snapshot estimate on full notional; no realized
-    funding from a different observed holding window is reused.
+    Funding uses the real settlements inside the simulated holding window when
+    ``funding_lookup`` finds full coverage; otherwise a signed signal-snapshot
+    estimate, or the flat fallback when the plan has no funding rate. Funding
+    from the paper trade's own (different) holding window is never reused.
 
     ``fill_model="flat"`` (mặc định) giữ nguyên mô hình trượt giá cũ.
     ``"book_walk"`` lấy trượt giá vào/ra từ việc đi qua sổ lệnh lúc tín hiệu.
@@ -310,12 +331,18 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
         return {**result, "plan_status": "INVALID_PLAN"}
     exit_ms = int(simulated["outcome_time_ms"]) + interval
     hours = max(0.0, (exit_ms - simulated["fill_time_ms"]) / 3_600_000.0)
+    realized_funding = (funding_lookup(plan, int(simulated["fill_time_ms"]), exit_ms)
+                        if funding_lookup is not None else None)
+    funding_source = ("realized_settlements" if realized_funding is not None
+                      else "signal_snapshot_estimate" if finite(plan.get("funding_rate")) is not None
+                      else "flat_fallback")
     funding = CostModel(funding_bps_per_8h=scenario.funding_bps_per_8h).funding_cost_pct(
         hours, side=plan["side"], funding_rate=plan.get("funding_rate"),
         funding_rate_mean=plan.get("funding_rate_mean"),
         funding_interval_hours=plan.get("funding_interval_hours"),
         next_funding_time_ms=plan.get("next_funding_time_ms"),
-        entry_time_ms=simulated["fill_time_ms"], exit_time_ms=exit_ms)
+        entry_time_ms=simulated["fill_time_ms"], exit_time_ms=exit_ms,
+        realized_funding_rate_sum_long=realized_funding)
     # Entry slippage is already in the fill price. Exit slip is charged once;
     # fee uses aggregate exit proceeds, including partial exits.
     direction = 1.0 if plan["side"] == "LONG" else -1.0
@@ -327,7 +354,7 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     return {**result, "terminal": True, "filled": True,
             "net_pnl_usdt": pnl, "utility_r": pnl / intended_risk,
             "net_r_after_fill": (gross_per_base - cost_per_base) / risk,
-            "funding_cost_pct": funding, "funding_source": "signal_snapshot_estimate",
+            "funding_cost_pct": funding, "funding_source": funding_source,
             "book_age_at_simulated_fill_ms": simulated["fill_time_ms"] - int(observed)}
 
 
@@ -341,4 +368,7 @@ def summarize(rows: list) -> Dict[str, Any]:
             "partial_fills": sum(0 < row["fill_fraction"] < 0.999999 for row in filled),
             "rejections": sum(row["plan_status"] == "EXECUTION_REJECTED" for row in rows),
             "missing_execution_data": sum(row["plan_status"] == "MISSING_EXECUTION_DATA" for row in rows),
-            "data_gaps": sum(row["plan_status"] == "DATA_GAP" for row in rows)}
+            "data_gaps": sum(row["plan_status"] == "DATA_GAP" for row in rows),
+            "funding_sources": {source: sum(row.get("funding_source") == source for row in filled)
+                                for source in ("realized_settlements", "signal_snapshot_estimate",
+                                               "flat_fallback")}}

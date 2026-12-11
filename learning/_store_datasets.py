@@ -91,9 +91,32 @@ def attach_realized_funding(
         if timestamps[first_index] - int(start) > max_coverage_gap_ms:
             continue
         last_index = bisect_right(timestamps, int(end))
+        # Lịch sử funding dừng giữa chừng thì tổng sẽ thiếu: với lệnh giữ lâu
+        # hơn một khoảng cho phép, phải có settlement gần thời điểm thoát.
+        if (
+            int(end) - int(start) > max_coverage_gap_ms
+            and (last_index <= first_index
+                 or int(end) - timestamps[last_index - 1] > max_coverage_gap_ms)
+        ):
+            continue
         record["realized_funding_rate_sum_long"] = (
             cumulative[last_index] - cumulative[first_index]
         )
+
+
+def realized_funding_between(
+    store: Any,
+    exchange: str,
+    symbol: str,
+    start_ms: int,
+    end_ms: int,
+    funding_interval_hours: Any = None,
+) -> Optional[float]:
+    """Tổng funding LONG thật trong (start, end]; None nếu lịch sử không phủ đủ."""
+    record = {"exchange": exchange, "symbol": symbol, "start": int(start_ms),
+              "end": int(end_ms), "funding_interval_hours": funding_interval_hours}
+    attach_realized_funding(store, [record], "start", "end")
+    return record["realized_funding_rate_sum_long"]
 
 
 def load_training_frame(
