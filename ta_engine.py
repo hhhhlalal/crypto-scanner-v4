@@ -329,14 +329,21 @@ def compute_indicator_frame(df: pd.DataFrame) -> pd.DataFrame:
     )
     tenkan = (df["high"].rolling(tenkan_n).max() + df["low"].rolling(tenkan_n).min()) / 2
     kijun = (df["high"].rolling(kijun_n).max() + df["low"].rolling(kijun_n).min()) / 2
-    senkou_a = (tenkan + kijun) / 2
-    senkou_b = (df["high"].rolling(senkou_b_n).max() + df["low"].rolling(senkou_b_n).min()) / 2
+    # Senkou A/B được vẽ dịch về phía trước kijun_n nến, nên mây "hiện tại"
+    # tại nến t là giá trị tính ở nến t - kijun_n. So giá với giá trị chưa
+    # dịch là so với mây của tương lai, không phải mây đang hiện trên chart.
+    senkou_a = ((tenkan + kijun) / 2).shift(kijun_n)
+    senkou_b = (
+        (df["high"].rolling(senkou_b_n).max() + df["low"].rolling(senkou_b_n).min()) / 2
+    ).shift(kijun_n)
     df["ichimoku_tenkan"] = tenkan
     df["ichimoku_kijun"] = kijun
     df["ichimoku_senkou_a"] = senkou_a
     df["ichimoku_senkou_b"] = senkou_b
-    cloud_top = pd.concat([senkou_a, senkou_b], axis=1).max(axis=1)
-    cloud_bottom = pd.concat([senkou_a, senkou_b], axis=1).min(axis=1)
+    # Cần đủ cả hai đường mây; thiếu một đường thì vị trí là trung lập thay
+    # vì so với một đường duy nhất.
+    cloud_top = pd.concat([senkou_a, senkou_b], axis=1).max(axis=1, skipna=False)
+    cloud_bottom = pd.concat([senkou_a, senkou_b], axis=1).min(axis=1, skipna=False)
     df["ichimoku_cloud_pos"] = np.where(
         df["close"] > cloud_top, 1, np.where(df["close"] < cloud_bottom, -1, 0)
     )
@@ -471,6 +478,11 @@ _VOTE_FAMILY = {
 }
 
 
+def _cmp(left: float, right: float) -> int:
+    """+1 nếu left > right, -1 nếu nhỏ hơn, 0 nếu bằng nhau."""
+    return 1 if left > right else (-1 if left < right else 0)
+
+
 def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
     """
     Mỗi phương pháp trả +1 (bullish), -1 (bearish) hoặc 0 (trung lập).
@@ -498,25 +510,31 @@ def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
         votes["ema_ribbon"] = 1
     elif sig.ema20 < sig.ema50 < sig.ema200:
         votes["ema_ribbon"] = -1
+    elif sig.ema20 == sig.ema50 == sig.ema200:
+        votes["ema_ribbon"] = 0
     else:
         bullish_pairs = int(sig.ema20 > sig.ema50) + int(sig.ema50 > sig.ema200) + int(sig.ema20 > sig.ema200)
         votes["ema_ribbon"] = 1 if bullish_pairs >= 2 else -1
 
     # 2. Giá so với EMA200
-    votes["price_vs_ema200"] = 1 if sig.close > sig.ema200 else -1
+    # Bằng nhau (kể cả khi EMA200 chưa đủ dữ liệu và rơi về giá close) là
+    # trung lập, không mặc định bearish.
+    votes["price_vs_ema200"] = _cmp(sig.close, sig.ema200)
 
     # 3. Động lượng MACD histogram
     votes["macd_momentum"] = 1 if sig.macd_hist > 0 else (-1 if sig.macd_hist < 0 else 0)
 
     # 4. MACD line vs signal line
-    votes["macd_cross"] = 1 if sig.macd > sig.macd_signal else -1
+    votes["macd_cross"] = _cmp(sig.macd, sig.macd_signal)
 
     # 5. RSI so với mốc 50 (bản thân mức quá mua/quá bán được xử lý riêng
     # trong build_trade_plan/verdict, ở đây chỉ lấy HƯỚNG)
     votes["rsi"] = 1 if sig.rsi > 50 else (-1 if sig.rsi < 50 else 0)
 
     # 6. Stochastic RSI cross state
-    votes["stoch_rsi"] = 1 if sig.stoch_rsi_k > sig.stoch_rsi_d else -1
+    # K = D (thường gặp khi Stoch RSI bão hòa ở 0 hoặc 100, hoặc khi thiếu
+    # dữ liệu cả hai rơi về 50) là trung lập.
+    votes["stoch_rsi"] = _cmp(sig.stoch_rsi_k, sig.stoch_rsi_d)
 
     # 7. SuperTrend direction
     votes["supertrend"] = sig.supertrend_dir
