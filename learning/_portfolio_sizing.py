@@ -68,5 +68,8 @@ def calculate_sizing(config, costs, trade, snapshot, *, is_preview=False,
         budget_multiplier=multiplier, exchange_rules=rules,
         visible_depth_notional=trade.get('ask_depth_notional_at_signal' if side == 'LONG' else 'bid_depth_notional_at_signal'),
         max_depth_participation_pct=getattr(config, 'max_depth_participation_pct', 1.0),
-        is_preview=is_preview)
+        is_preview=is_preview,
+        maintenance_margin_rate_pct=(getattr(config, 'maintenance_margin_rate_pct', 1.0)
+                                     if getattr(config, 'liquidation_guard_enabled', False) else None),
+        liquidation_buffer_bps=getattr(config, 'liquidation_buffer_bps', 0.0))
     return result, source

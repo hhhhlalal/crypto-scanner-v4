@@ -1046,6 +1046,18 @@ class PaperPortfolioConfig:
     max_depth_participation_pct: float = float(
         os.getenv("PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT", "1")
     )
+    # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
+    # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
+    # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).
+    liquidation_guard_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_LIQUIDATION_GUARD", "true"
+    ).lower() == "true"
+    maintenance_margin_rate_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAINTENANCE_MARGIN_PCT", "1.0")
+    )
+    liquidation_buffer_bps: float = float(
+        os.getenv("PAPER_ACCOUNT_LIQUIDATION_BUFFER_BPS", "10")
+    )
     # Circuit breakers của tài khoản PAPER. Các ngưỡng chặn cấp vốn mới nhưng
     # tracker vẫn tiếp tục ghi outcome để dataset không bị selection bias.
     circuit_breakers_enabled: bool = os.getenv(
@@ -1140,6 +1152,10 @@ class PaperPortfolioConfig:
             raise ValueError(
                 "PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT phải nằm trong (0, 100]"
             )
+        if not 0 <= self.maintenance_margin_rate_pct < 50:
+            raise ValueError("PAPER_ACCOUNT_MAINTENANCE_MARGIN_PCT phải nằm trong [0, 50)")
+        if not 0 <= self.liquidation_buffer_bps <= 1000:
+            raise ValueError("PAPER_ACCOUNT_LIQUIDATION_BUFFER_BPS phải nằm trong [0, 1000]")
         if not 0 < self.max_daily_realized_loss_pct <= 100:
             raise ValueError("PAPER_ACCOUNT_MAX_DAILY_LOSS_PCT phải nằm trong (0, 100]")
         if not 0 < self.max_equity_drawdown_pct <= 100:

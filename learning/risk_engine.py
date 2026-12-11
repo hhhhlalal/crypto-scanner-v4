@@ -26,6 +26,11 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
+from learning.perpetual_risk import (
+    isolated_liquidation_price,
+    min_margin_fraction_for_stop,
+    stop_before_liquidation,
+)
 from learning.execution_simulator import (
     ExecutionDecision,
     normalize_execution_rules,
@@ -80,6 +85,9 @@ class RiskCalculationResult:
     reasons: List[str] = field(default_factory=list)
     execution: Dict[str, Any] = field(default_factory=dict)
     sizing_version: str = "single-entry-risk-v2"
+    # Giá thanh lý isolated ước tính và tỉ lệ maintenance đã dùng (None nếu tắt).
+    liquidation_price: Optional[float] = None
+    maintenance_margin_rate: Optional[float] = None
     limitations: str = (
         "Stop loss budget is an estimate based on continuous market assumptions. "
         "It does not guarantee protection against overnight gaps, exchange downtime, "
@@ -113,6 +121,7 @@ class RiskEngine:
         spread_bps_at_signal=0.0, execution_model="bid-ask-single-entry-v1",
         budget_multiplier=1.0, exchange_rules=None, visible_depth_notional=None,
         max_depth_participation_pct=1.0, is_preview=False,
+        maintenance_margin_rate_pct=None, liquidation_buffer_bps=0.0,
     ) -> RiskCalculationResult:
         """Reserve exit fees at stop, horizon funding and legacy spread.
 
@@ -180,6 +189,21 @@ class RiskEngine:
         unit_stop = abs(entry-stop)
         desired = budget/(unit_stop+unit_cost)*entry
         requested = min(desired, margin_budget*leverage)
+        # Isolated margin phải đủ để giá thanh lý nằm sau stop; nếu không, vị
+        # thế bị thanh lý trước khi SL được tính tới.
+        liq_rate = None
+        min_margin_fraction = 0.0
+        if maintenance_margin_rate_pct is not None:
+            try:
+                liq_rate = _finite(maintenance_margin_rate_pct)/100
+                buffer = _finite(liquidation_buffer_bps)/10000
+                if not 0 <= liq_rate < 1 or buffer < 0:
+                    raise ValueError
+                min_margin_fraction = min_margin_fraction_for_stop(unit_stop/entry, liq_rate, buffer)
+            except (TypeError, ValueError, OverflowError):
+                return reject("REJECTED_INVALID_INPUT", "Invalid maintenance margin input")
+            if min_margin_fraction > 0:
+                requested = min(requested, margin_budget/min_margin_fraction)
         if not all(math.isfinite(v) for v in (unit_cost, desired, requested)) or per_side >= 1:
             return reject("REJECTED_INVALID_INPUT", "Unsupported cost magnitude")
         rules = normalize_execution_rules(exchange_rules)
@@ -198,7 +222,14 @@ class RiskEngine:
                 or stop_risk+costs > budget+1e-9 or notional > margin_budget*leverage+1e-9):
             return reject("REJECTED_RISK_OVERFLOW", "Rounded size exceeds a financial cap", decision)
         effective = max(1.0, notional/margin_budget)
+        if min_margin_fraction > 0:
+            effective = max(1.0, min(effective, 1.0/min_margin_fraction))
         margin = notional/effective
+        liquidation_price = (isolated_liquidation_price(side, entry, quantity, margin, liq_rate)
+                             if liq_rate is not None and quantity > 0 else None)
+        if liq_rate is not None and not stop_before_liquidation(side, stop, liquidation_price):
+            return reject("REJECTED_LIQUIDATION_BEFORE_STOP",
+                          "Isolated margin would liquidate before the stop", decision)
         net_be = (entry*(1+per_side+extra)/(1-per_side) if side == "LONG"
                   else entry*(1-per_side-extra)/(1+per_side))
         if not math.isfinite(net_be) or net_be <= 0:
@@ -206,6 +237,8 @@ class RiskEngine:
         reasons = []
         if budget < base_budget: reasons.append("Portfolio risk budget reduced")
         if requested < desired: reasons.append("Sizing constrained by margin/leverage cap")
+        if min_margin_fraction > 0 and margin_budget/min_margin_fraction < desired:
+            reasons.append("Sizing constrained so liquidation stays beyond the stop")
         return RiskCalculationResult(status="APPROVED", symbol=symbol, side=side,
             entry_price=entry, stop_loss=stop, realized_balance_usdt=realized,
             equity_usdt=equity, risk_equity_usdt=risk_equity,
@@ -220,7 +253,9 @@ class RiskEngine:
             risk_pct_of_equity=(stop_risk+costs)/risk_equity*100,
             gross_breakeven_price=entry, net_breakeven_price=net_be,
             execution_status=decision.status, execution_reason=decision.reason,
-            is_preview=is_preview, reasons=reasons, execution=decision.to_dict())
+            is_preview=is_preview, reasons=reasons, execution=decision.to_dict(),
+            liquidation_price=liquidation_price,
+            maintenance_margin_rate=liq_rate)
 
     @staticmethod
     def _rejected(status, symbol, side, entry, stop, account_snapshot, reason_msg,
