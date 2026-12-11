@@ -885,7 +885,7 @@ class LearningConfig:
 
     # Chi phí dùng cho backtest. Đây là round-trip model theo từng phía;
     # người dùng có thể chỉnh đúng tier phí tài khoản/sàn của mình qua .env.
-    fee_bps_per_side: float = float(os.getenv("BACKTEST_FEE_BPS_PER_SIDE", "4"))
+    fee_bps_per_side: float = float(os.getenv("BACKTEST_FEE_BPS_PER_SIDE", "5"))
     slippage_bps_per_side: float = float(os.getenv("BACKTEST_SLIPPAGE_BPS_PER_SIDE", "2"))
     funding_bps_per_8h: float = float(os.getenv("BACKTEST_FUNDING_BPS_PER_8H", "1"))
     probability_long_threshold: float = float(os.getenv("ML_LONG_THRESHOLD", "0.58"))

@@ -13,7 +13,7 @@ from learning.data_quality import timeframe_to_milliseconds
 
 @dataclass(frozen=True)
 class CostModel:
-    fee_bps_per_side: float = 4.0
+    fee_bps_per_side: float = 5.0
     slippage_bps_per_side: float = 2.0
     funding_bps_per_8h: float = 1.0
 
@@ -317,6 +317,12 @@ def evaluate_probability_signals(
         else "future_return_pct"
     )
     gross = side[selected] * selected_frame[return_column].to_numpy(dtype=float)
+    ambiguous = np.zeros(len(selected_frame), dtype=bool)
+    if "ambiguous_loss_pct" in selected_frame.columns:
+        # Both barriers in one bar: the stop is assumed first for either side.
+        loss = selected_frame["ambiguous_loss_pct"].to_numpy(dtype=float)
+        ambiguous = np.isfinite(loss)
+        gross = np.where(ambiguous, -np.abs(np.nan_to_num(loss)), gross)
     holding = (
         selected_frame["holding_hours"].to_numpy(dtype=float)
         if "holding_hours" in selected_frame.columns
@@ -359,7 +365,11 @@ def evaluate_probability_signals(
         "metrics": metrics.to_dict(),
         "portfolio_metrics": portfolio_metrics,
         "coverage": float(selected.mean()),
-        "direction_accuracy": float((predicted_label == labels).mean()) if selected.any() else 0.0,
+        "direction_accuracy": (
+            float((predicted_label[~ambiguous] == labels[~ambiguous]).mean())
+            if (~ambiguous).any() else 0.0
+        ),
+        "ambiguous_trades": int(ambiguous.sum()),
         "long_trades": int((side[selected] > 0).sum()),
         "short_trades": int((side[selected] < 0).sum()),
     }

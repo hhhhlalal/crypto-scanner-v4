@@ -266,9 +266,13 @@ class AdaptiveTrainer:
                 self._apply_calibration(probability, coef, intercept),
                 test["sample_weight"].to_numpy(dtype=float),
             )
+            economic_test, economic_probability = self._with_ambiguous(
+                test, self._apply_calibration(probability, coef, intercept),
+                lambda X: self._apply_calibration(booster.predict(X, as_2d=True), coef, intercept),
+            )
             economic = evaluate_probability_signals(
-                test,
-                self._apply_calibration(probability, coef, intercept),
+                economic_test,
+                economic_probability,
                 long_threshold=self.config.probability_long_threshold,
                 short_threshold=self.config.probability_short_threshold,
                 cost_model=self.cost_model,
@@ -320,18 +324,20 @@ class AdaptiveTrainer:
             if not isinstance(coef_val, list):
                 coef_val = float(coef_val)
                 
-            probability = self._apply_calibration(
-                booster.predict(model_matrix(test[self.feature_order].to_numpy(dtype=float), metadata), as_2d=is_2d) if is_2d else booster.predict(model_matrix(test[self.feature_order].to_numpy(dtype=float), metadata)),
-                coef_val,
-                float(calibration.get("intercept", 0.0)),
-            )
+            def incumbent_predict(X):
+                matrix = model_matrix(X, metadata)
+                raw = booster.predict(matrix, as_2d=True) if is_2d else booster.predict(matrix)
+                return self._apply_calibration(raw, coef_val, float(calibration.get("intercept", 0.0)))
+
+            probability = incumbent_predict(test[self.feature_order].to_numpy(dtype=float))
             probability_metrics = self._probability_metrics(
                 test["label"].to_numpy(dtype=int), probability,
                 test["sample_weight"].to_numpy(dtype=float),
             )
+            economic_test, economic_probability = self._with_ambiguous(test, probability, incumbent_predict)
             economic = evaluate_probability_signals(
-                test,
-                probability,
+                economic_test,
+                economic_probability,
                 long_threshold=self.config.probability_long_threshold,
                 short_threshold=self.config.probability_short_threshold,
                 cost_model=self.cost_model,
@@ -405,6 +411,32 @@ class AdaptiveTrainer:
             frame, self._kronos_masked_rows = apply_knowledge_cutoff(frame, knowledge_cutoff_ms())
         return frame
 
+    def _with_ambiguous(self, test: pd.DataFrame, probability, predict):
+        """Add same-bar ambiguous samples in the test window, for economics only.
+
+        Training rightly skips them (no direction label), but a trade the model
+        would have taken there hit a barrier; leaving them out flatters the
+        backtest. They enter as a one-barrier loss for either side.
+        """
+        probability = np.asarray(probability, dtype=float)
+        loader = getattr(self.store, "load_ambiguous_frame", None)
+        if test.empty or loader is None:
+            return test, probability
+        ambiguous = loader(
+            self.feature_order,
+            barrier_atr=float(self.config.label_barrier_atr),
+            strategy_version=self.config.strategy_version,
+            start_ms=int(test["event_time_ms"].min()),
+            end_ms=int(test["event_time_ms"].max()),
+        )
+        if ambiguous.empty:
+            return test, probability
+        if len(self.feature_order) != len(MODEL_FEATURE_ORDER):
+            ambiguous, _ = apply_knowledge_cutoff(ambiguous, knowledge_cutoff_ms())
+        extra = predict(ambiguous[self.feature_order].to_numpy(dtype=float))
+        combined = pd.concat([test, ambiguous], ignore_index=True, sort=False)
+        return combined, np.concatenate([probability, np.asarray(extra, dtype=float)])
+
     def train(self, *, force: bool = False, promote: Optional[bool] = None) -> Dict[str, Any]:
         frame = self._load_frame()
         minimum = 80 if force else self.config.min_training_samples
@@ -445,9 +477,13 @@ class AdaptiveTrainer:
             test["label"].to_numpy(dtype=int), probability,
             test["sample_weight"].to_numpy(dtype=float),
         )
+        economic_test, economic_probability = self._with_ambiguous(
+            test, probability,
+            lambda X: self._apply_calibration(booster.predict(X, as_2d=True), coef, intercept),
+        )
         economic = evaluate_probability_signals(
-            test,
-            probability,
+            economic_test,
+            economic_probability,
             long_threshold=self.config.probability_long_threshold,
             short_threshold=self.config.probability_short_threshold,
             cost_model=self.cost_model,
@@ -616,12 +652,16 @@ class AdaptiveTrainer:
                                      expected_strategy_version=self.config.strategy_version)
         if not predictor.is_ready:
             return {'status': 'unavailable_invalid_model_bundle'}
-        probability = self._apply_calibration(
-            predictor.model.predict(model_matrix(frame[self.feature_order].to_numpy(dtype=float), predictor.metadata)),
-            predictor.calibration_coef, predictor.calibration_intercept)
+        def active_predict(X):
+            return self._apply_calibration(
+                predictor.model.predict(model_matrix(X, predictor.metadata)),
+                predictor.calibration_coef, predictor.calibration_intercept)
+
+        probability = active_predict(frame[self.feature_order].to_numpy(dtype=float))
+        economic_frame, economic_probability = self._with_ambiguous(frame, probability, active_predict)
         report = evaluate_probability_signals(
-            frame,
-            probability,
+            economic_frame,
+            economic_probability,
             long_threshold=self.config.probability_long_threshold,
             short_threshold=self.config.probability_short_threshold,
             cost_model=self.cost_model,
