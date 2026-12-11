@@ -82,3 +82,42 @@ def stop_before_liquidation(
     if str(side).upper() == "LONG":
         return float(stop_loss) > liquidation_price
     return float(stop_loss) < liquidation_price
+
+
+def mark_liquidation_check(
+    side: str,
+    liquidation_price: Optional[float],
+    mark_bars: list,
+    *,
+    start_ms: int,
+    end_ms: int,
+    interval_ms: int,
+) -> dict:
+    """Giá mark có chạm giá thanh lý từ nến vào lệnh tới nến thoát không.
+
+    ``start_ms`` và ``end_ms`` là giờ mở của nến vào lệnh và nến thoát (tính
+    cả hai). Thiếu một nến mark ở giữa thì không kết luận là an toàn.
+    """
+    base = {"liquidation_price": liquidation_price, "checked_bars": 0}
+    if liquidation_price is None:
+        return {**base, "status": "NO_LIQUIDATION_PRICE"}
+    long_side = str(side).upper() == "LONG"
+    interval = int(interval_ms)
+    if interval <= 0 or int(end_ms) < int(start_ms):
+        raise ValueError("Khoảng kiểm tra giá mark không hợp lệ")
+    by_time = {int(bar["event_time_ms"]): bar for bar in mark_bars or []}
+    worst = None
+    checked = 0
+    for open_ms in range(int(start_ms), int(end_ms) + 1, interval):
+        bar = by_time.get(open_ms)
+        if bar is None:
+            return {**base, "status": "INCOMPLETE_MARK_DATA", "checked_bars": checked,
+                    "missing_bar_ms": open_ms, "worst_mark_price": worst}
+        extreme = float(bar["low"] if long_side else bar["high"])
+        worst = extreme if worst is None else (min(worst, extreme) if long_side else max(worst, extreme))
+        checked += 1
+        touched = extreme <= liquidation_price if long_side else extreme >= liquidation_price
+        if touched:
+            return {**base, "status": "LIQUIDATED", "checked_bars": checked,
+                    "liquidated_bar_ms": open_ms, "worst_mark_price": worst}
+    return {**base, "status": "SAFE", "checked_bars": checked, "worst_mark_price": worst}

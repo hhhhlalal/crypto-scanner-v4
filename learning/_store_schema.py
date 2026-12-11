@@ -94,6 +94,21 @@ def initialize_schema(store: Any) -> None:
         PRIMARY KEY (exchange, symbol, funding_time_ms)
     );
 
+    -- Nến giá mark (không có volume) chỉ dùng để kiểm tra thanh lý khi replay;
+    -- thanh lý trên Binance USD-M theo giá mark, không theo giá khớp cuối.
+    CREATE TABLE IF NOT EXISTS mark_price_bars (
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        event_time_ms INTEGER NOT NULL,
+        open REAL NOT NULL,
+        high REAL NOT NULL,
+        low REAL NOT NULL,
+        close REAL NOT NULL,
+        ingested_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (exchange, symbol, timeframe, event_time_ms)
+    );
+
     CREATE TABLE IF NOT EXISTS plan_evaluations (
         sample_id INTEGER NOT NULL,
         policy_version TEXT NOT NULL,
