@@ -89,6 +89,18 @@ class LearningStore:
             self, exchange, symbol, timeframe, df, tail=tail
         )
 
+    def append_mark_price_bars(
+        self, exchange: str, symbol: str, timeframe: str, df: pd.DataFrame
+    ) -> int:
+        return _store_market_data.append_mark_price_bars(self, exchange, symbol, timeframe, df)
+
+    def load_mark_price_bars(
+        self, exchange: str, symbol: str, timeframe: str, start_ms: int, end_ms: int
+    ) -> List[Dict[str, Any]]:
+        return _store_market_data.load_mark_price_bars(
+            self, exchange, symbol, timeframe, start_ms, end_ms
+        )
+
     def record_universe(self, exchange: str, universe: Dict[str, Any], tail: int = 3) -> int:
         return _store_market_data.record_universe(self, exchange, universe, tail=tail)
 

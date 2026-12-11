@@ -333,7 +333,7 @@ def _build_scalp_trade_plan(
 
     # 2. Kiểm tra Volume Profile nếu chưa có FVG
     if basis == "atr":
-        vp = compute_volume_profile(df_5m, num_bins=20)
+        vp = compute_volume_profile(df_5m, num_bins=20, lookback_bars=None)
         if vp is not None:
             buffer = atr_5m * 0.1
             if side == "LONG":

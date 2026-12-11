@@ -291,6 +291,13 @@ class ExecutionLabConfig:
     # Thêm kịch bản thứ ba lấy trượt giá từ sổ lệnh lúc tín hiệu. Hai kịch
     # bản conservative/stress giữ nguyên.
     book_walk_scenario: bool = os.getenv("EXECUTION_LAB_BOOK_WALK_SCENARIO", "true").lower() == "true"
+    # >0 thêm kịch bản "mark_liquidation": như conservative nhưng ký quỹ
+    # isolated với đòn bẩy này, và mất trọn ký quỹ nếu nến giá mark (backfill
+    # bằng `collect --mark-price`) chạm giá thanh lý trước khi thoát. 0 = tắt.
+    liquidation_leverage: float = float(os.getenv("EXECUTION_LAB_LIQUIDATION_LEVERAGE", "0"))
+    maintenance_margin_rate_pct: float = float(
+        os.getenv("EXECUTION_LAB_MAINTENANCE_MARGIN_PCT", "1.0")
+    )
 
     def validate(self) -> None:
         import math
@@ -300,6 +307,10 @@ class ExecutionLabConfig:
             raise ValueError("EXECUTION_LAB_NOTIONAL_USDT phải nằm trong (0, 1000000]")
         if not 0 < self.max_snapshot_age_ms <= 3_600_000:
             raise ValueError("EXECUTION_LAB_MAX_SNAPSHOT_AGE_MS phải nằm trong (0, 3600000]")
+        if not math.isfinite(self.liquidation_leverage) or not 0 <= self.liquidation_leverage <= 125:
+            raise ValueError("EXECUTION_LAB_LIQUIDATION_LEVERAGE phải nằm trong [0, 125]")
+        if not math.isfinite(self.maintenance_margin_rate_pct) or not 0 <= self.maintenance_margin_rate_pct < 100:
+            raise ValueError("EXECUTION_LAB_MAINTENANCE_MARGIN_PCT phải nằm trong [0, 100)")
 
 
 

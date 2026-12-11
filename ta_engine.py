@@ -439,7 +439,11 @@ def compute_timeframe_signal(tf: str, df: Optional[pd.DataFrame]) -> Optional[Ti
         # Volume Profile tính trên TOÀN BỘ dữ liệu nến của khung này (không
         # chỉ nến cuối) -> cần df gốc (đã tính đủ high/low/volume ở trên).
         try:
-            sig.volume_profile = compute_volume_profile(df)
+            sig.volume_profile = compute_volume_profile(
+                df,
+                num_bins=VOLUME_FLOW.profile_bins,
+                lookback_bars=VOLUME_FLOW.profile_lookback_bars,
+            )
         except Exception as e:
             log.debug(f"Tính volume profile thất bại cho tf={tf}: {e}")
             sig.volume_profile = None

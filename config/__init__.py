@@ -70,6 +70,7 @@ from .labs import (
 )
 
 from .kronos import KronosFeatureConfig
+from .dvol import DeribitDvolConfig
 
 from .governance import (
     EconomicLearningConfig,
@@ -168,11 +169,13 @@ TRAINING_APP = TrainingAppConfig()
 MACRO_CORRELATION = MacroCorrelationConfig()
 SESSION_BREAKOUT_LAB = SessionBreakoutLabConfig()
 KRONOS_FEATURES = KronosFeatureConfig()
+DERIBIT_DVOL = DeribitDvolConfig()
 SCANNER_HEALTH = ScannerHealthConfig()
 SAFETY = SafetyConfig()
 
 # Validate ngay khi import để fail-fast nếu ai đó chỉnh sai trọng số trong .env/code
 TIMEFRAMES.validate()
+DERIBIT_DVOL.validate()
 WEIGHTS.validate()
 LEARNING.validate()
 OUTCOME_FACTORY.validate()

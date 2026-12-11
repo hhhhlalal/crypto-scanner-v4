@@ -114,9 +114,15 @@ class ConditionalPayoffTests(unittest.TestCase):
 
     def test_nonfinite_features_fail_closed_and_extremes_stay_bounded(self):
         frame = self.frame.iloc[400:].copy()
-        frame.loc[:, "planned_rr1"] = float("nan")
+        frame.loc[:, "planned_rr1"] = float("inf")
         with self.assertRaises(ValueError):
             self.predict(frame)
+        # Missing (NaN) is imputed as 0 for the linear payoff only.
+        frame.loc[:, "planned_rr1"] = float("nan")
+        missing = self.predict(frame)
+        frame.loc[:, "planned_rr1"] = 0.0
+        zero = self.predict(frame)
+        self.assertTrue(np.allclose(missing["win_r"], zero["win_r"]))
         frame.loc[:, "planned_rr1"] = 1e9
         result = self.predict(frame)
         self.assertTrue((result["win_r"] <= self.model["heads"]["win"]["upper"]).all())

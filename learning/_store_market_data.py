@@ -55,6 +55,50 @@ def append_bars(
         return conn.total_changes - before
 
 
+def append_mark_price_bars(
+    store: Any, exchange: str, symbol: str, timeframe: str, df: pd.DataFrame
+) -> int:
+    """Lưu nến giá mark đã đóng; bỏ qua nến trùng."""
+    if df is None or df.empty:
+        return 0
+    ingested_at = _now_ms()
+    rows = []
+    for index, row in df.iterrows():
+        values = [_finite(getattr(row, key)) for key in ("open", "high", "low", "close")]
+        if any(value is None or value <= 0 for value in values):
+            continue
+        rows.append((exchange, symbol, timeframe, timestamp_to_milliseconds(index),
+                     *values, ingested_at))
+    with store._connect() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO mark_price_bars(
+                exchange, symbol, timeframe, event_time_ms,
+                open, high, low, close, ingested_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        return conn.total_changes - before
+
+
+def load_mark_price_bars(
+    store: Any, exchange: str, symbol: str, timeframe: str, start_ms: int, end_ms: int
+) -> List[Dict[str, Any]]:
+    with store._connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT event_time_ms, open, high, low, close FROM mark_price_bars
+            WHERE exchange=? AND symbol=? AND timeframe=?
+              AND event_time_ms>=? AND event_time_ms<=?
+            ORDER BY event_time_ms LIMIT 2048
+            """,
+            (exchange, symbol, timeframe, int(start_ms), int(end_ms)),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def record_universe(store: Any, exchange: str, universe: Dict[str, Any], tail: int = 3) -> int:
     inserted = 0
     for symbol, bundle in universe.items():

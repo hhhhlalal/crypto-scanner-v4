@@ -189,6 +189,7 @@ async def _collect(args, store: LearningStore) -> None:
             since_ms,
             until_ms,
             include_funding=not args.no_funding,
+            include_mark_price=bool(getattr(args, "mark_price", False)),
         )
         _print(vars(result))
     finally:
@@ -291,6 +292,10 @@ def build_parser() -> argparse.ArgumentParser:
     macro.add_argument('--symbols',help='Mặc định dùng MACRO_CORRELATION_COINS')
     macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
     macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
+    sub.add_parser('dvol-collect',help='Tải Deribit DVOL BTC/ETH công khai, không cần khoá; chỉ quan sát')
+    dvol = sub.add_parser('dvol-status',help='DVOL mới nhất, đổi 24h, z-score và chênh lệch với biến động thực; không dùng để chấm điểm')
+    dvol.add_argument('--exchange',default=EXCHANGE.exchange_id)
+    dvol.add_argument('--as-of-ms',type=int,help='Chỉ dùng nến DVOL đã đóng tại thời điểm này')
     for name in ('scalp-research', 'scalp-research-status', 'scalp-forward-start', 'scalp-forward-report'):
         scalp_lab = sub.add_parser(name, help='P5: fixed scalp hypotheses, locked holdout and prospective paper filters')
         if name == 'scalp-research':
@@ -298,6 +303,10 @@ def build_parser() -> argparse.ArgumentParser:
     session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
     session_lab.add_argument('--latest',action='store_true')
     session_lab.add_argument('--source',choices=('historical_proxy','paper_plans'),default='historical_proxy')
+    tp1_odds = sub.add_parser('tp1-odds-run',help='Ước lượng bootstrap xác suất chạm TP1 trước SL cho paper plan; chỉ ghi log, không dùng để chấm điểm')
+    tp1_odds.add_argument('--as-of-ms',type=int,help='Chỉ chấm plan có signal trước thời điểm này')
+    tp1_odds.add_argument('--limit',type=int,default=500)
+    sub.add_parser('tp1-odds-status',help='Số plan đã chấm và kiểm tra calibration với kết quả paper thật')
 
     collect = sub.add_parser("collect", help="Backfill OHLCV lịch sử vào SQLite")
     collect.add_argument("--symbols", help="Danh sách cố định: BTC/USDT,ETH/USDT")
@@ -323,6 +332,10 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument(
         "--no-funding", action="store_true",
         help="Chỉ tải OHLCV; mặc định collect tải thêm funding settlement",
+    )
+    collect.add_argument(
+        "--mark-price", action="store_true",
+        help="Tải thêm nến giá mark để replay kiểm tra thanh lý theo giá mark",
     )
 
     funding = sub.add_parser(
@@ -645,6 +658,12 @@ def main() -> None:
     elif args.command == 'macro-correlation-collect':
         from macro_correlation import MacroCorrelation
         _print(asyncio.run(MacroCorrelation(store).collect()))
+    elif args.command == 'dvol-collect':
+        from deribit_dvol import DeribitDvol
+        _print(asyncio.run(DeribitDvol(store).collect()))
+    elif args.command == 'dvol-status':
+        from deribit_dvol import DeribitDvol
+        _print(DeribitDvol(store,args.exchange).status(as_of_ms=args.as_of_ms))
     elif args.command == 'macro-correlation-import':
         from pathlib import Path
         from macro_correlation import MacroCorrelation, parse_daily_csv
@@ -660,6 +679,12 @@ def main() -> None:
         _print(macro.status() if args.latest else macro.run(
             coins=None if args.symbols is None else tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),
             as_of_ms=args.as_of_ms))
+    elif args.command == 'tp1-odds-run':
+        from learning.tp1_odds import Tp1OddsWatch
+        _print(Tp1OddsWatch(store).run(as_of_ms=args.as_of_ms, limit=args.limit))
+    elif args.command == 'tp1-odds-status':
+        from learning.tp1_odds import Tp1OddsWatch
+        _print(Tp1OddsWatch(store).status())
     elif args.command in {'scalp-research','scalp-research-status','scalp-forward-start','scalp-forward-report'}:
         from learning.scalp_research import ScalpResearch
         lab = ScalpResearch(store)
@@ -1125,6 +1150,10 @@ def main() -> None:
 
         _safe("macro_correlation", lambda: MacroCorrelation(store, EXCHANGE.exchange_id).status())
 
+        from deribit_dvol import DeribitDvol
+
+        _safe("deribit_dvol", lambda: DeribitDvol(store, EXCHANGE.exchange_id).status())
+
         from learning.model_governance import governance_status
 
         _safe("model_governance", lambda: governance_status(store))
@@ -1152,6 +1181,10 @@ def main() -> None:
         from learning.meta_label import MetaLabelTrainer
 
         _safe("meta_label", lambda: MetaLabelTrainer(store).status())
+
+        from learning.tp1_odds import Tp1OddsWatch
+
+        _safe("tp1_odds", lambda: Tp1OddsWatch(store).status())
 
         _print(payload)
 

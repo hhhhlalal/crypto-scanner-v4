@@ -85,3 +85,19 @@ def test_paper_trade_funding_needs_coverage_at_exit(store):
     _settle(store, [8 * HOUR, 16 * HOUR], 0.001)
     assert realized_funding_sum(tracker, trade, 0, 20 * HOUR) == pytest.approx(0.002)
     assert realized_funding_sum(tracker, trade, 0, 40 * HOUR) is None
+
+
+def test_real_funding_and_mark_liquidation_work_together(store):
+    _settle(store, [START + i * HOUR // 4 for i in range(-4, 12)], 0.005)
+    plan = {**plan_fixture(), "funding_rate": None, "funding_interval_hours": 1}
+    safe_marks = [{"event_time_ms": START + i * INTERVAL, "open": 100.0, "high": 105.0,
+                   "low": 99.0, "close": 100.0} for i in range(4)]
+    row = replay_execution(plan, bars_fixture(), POLICY, ExecutionScenario(), now_ms=NOW,
+                           funding_lookup=funding_lookup_for(store),
+                           liquidation={"leverage": 5.0, "maintenance_rate": 0.01,
+                                        "mark_bars": safe_marks})
+    assert row["funding_source"] == "realized_settlements"
+    assert row["plan_status"] != "LIQUIDATED_MARK"
+    report = summarize([row])
+    assert report["funding_sources"]["realized_settlements"] == 1
+    assert report["mark_liquidations"] == 0

@@ -497,7 +497,11 @@ class TimeframeConfig:
     """Đa khung thời gian phân tích + trọng số đóng góp vào Trend_Score tổng hợp."""
 
     timeframes: List[str] = field(default_factory=lambda: ["15m", "1h", "4h", "1d"])
-    ohlcv_limit: int = 250  # đủ nến để tính EMA200 ổn định
+    # EMA200 cần nhiều nến hơn chu kỳ của nó mới hội tụ: pandas-ta gieo EMA
+    # bằng SMA của 200 nến đầu, nên với 250 nến giá trị cuối còn lệch ~0,7%
+    # so với EMA đã hội tụ; 600 nến còn ~0,08%. Binance tính weight 5 cho
+    # limit 500–1000 (2 cho 100–499); limiter weight chung vẫn áp dụng.
+    ohlcv_limit: int = int(os.getenv("OHLCV_LIMIT", "600"))
 
     # Khung lớn hơn phản ánh xu hướng bền vững hơn -> trọng số cao hơn.
     # Tổng các trọng số PHẢI = 1.0 (được validate() kiểm tra ở dưới).
@@ -512,6 +516,8 @@ class TimeframeConfig:
     )
 
     def validate(self) -> None:
+        if not 205 <= self.ohlcv_limit <= 1500:
+            raise ValueError("OHLCV_LIMIT phải nằm trong [205, 1500] (EMA200 + warmup, giới hạn Binance)")
         total = sum(self.timeframe_weights.get(tf, 0.0) for tf in self.timeframes)
         if abs(total - 1.0) > 1e-6:
             raise ValueError(f"timeframe_weights phải có tổng = 1.0, hiện tại = {total}")
@@ -605,6 +611,12 @@ class VolumeFlowConfig:
     )
     qualified_min_timeframe_alignment: float = float(
         os.getenv("QUALIFIED_MIN_VOLUME_ALIGNMENT", "0.50")
+    )
+    # Volume profile của từng khung (POC, Value Area, HVN cho SL/TP và feature
+    # ML). Đổi hai số này làm đổi feature: phải rebuild sample và train lại.
+    profile_bins: int = max(8, int(os.getenv("VOLUME_PROFILE_BINS", "48")))
+    profile_lookback_bars: int = max(
+        30, int(os.getenv("VOLUME_PROFILE_LOOKBACK_BARS", "250"))
     )
 
 
