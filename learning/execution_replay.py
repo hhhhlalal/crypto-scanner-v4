@@ -13,12 +13,16 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from learning.backtest import CostModel
+from learning.book_fill import FULL, walk_book
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import normalize_execution_rules, simulate_order_size
 from learning.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES
 from learning.trade_lifecycle import simulate_retest_plan
 
 ENGINE_VERSION = "execution-replay-v1"
+FLAT_FILL_MODEL = "flat"
+BOOK_WALK_FILL_MODEL = "book_walk"
+FILL_MODELS = frozenset({FLAT_FILL_MODEL, BOOK_WALK_FILL_MODEL})
 FILLED = frozenset(FILLED_STATUSES | {"SL_GAP", "SL_GAP_AFTER_PARTIAL"})
 NO_FILL = frozenset(NO_FILL_STATUSES | {"NO_EXECUTION_EXPIRED", "EXECUTION_REJECTED"})
 TERMINAL = FILLED | NO_FILL
@@ -156,18 +160,69 @@ def closed_bar_prefix(bars, start, interval, horizon, now_ms):
     return future, expected_count
 
 
+def book_walk_slippage(plan: Dict[str, Any], scenario: "ExecutionScenario") -> Dict[str, Any]:
+    """Trượt giá vào/ra (bps so với mid) khi đi qua sổ lệnh lúc tín hiệu.
+
+    Dùng ``depth_ladder_json`` (top level mỗi phía), khối lượng mỗi mức nhân
+    ``depth_haircut``. Không đủ độ sâu cho toàn bộ notional thì trả lý do.
+    """
+    try:
+        ladder = json.loads(plan.get("depth_ladder_json") or "{}")
+    except (TypeError, ValueError):
+        ladder = {}
+    if not isinstance(ladder, dict) or not ladder:
+        return {"quality": "missing_depth_ladder"}
+    best_bid, best_ask = finite(ladder.get("best_bid")), finite(ladder.get("best_ask"))
+    if best_bid is None or best_ask is None or not 0 < best_bid < best_ask:
+        return {"quality": "invalid_depth_ladder"}
+    mid = (best_bid + best_ask) / 2.0
+
+    def _levels(key: str) -> list:
+        out = []
+        for level in ladder.get(key) or []:
+            if isinstance(level, (list, tuple)) and len(level) >= 2:
+                price, quantity = finite(level[0]), finite(level[1])
+                if price is not None and quantity is not None:
+                    out.append((price, quantity * scenario.depth_haircut))
+        return out
+
+    side = str(plan["side"]).upper()
+    opposite = "SHORT" if side == "LONG" else "LONG"
+    entry_levels, exit_levels = (
+        (_levels("ask_levels"), _levels("bid_levels")) if side == "LONG"
+        else (_levels("bid_levels"), _levels("ask_levels"))
+    )
+    entry = walk_book(entry_levels, side, notional=scenario.notional_usdt, mid_price=mid)
+    exit_ = walk_book(exit_levels, opposite, notional=scenario.notional_usdt, mid_price=mid)
+    if entry.status != FULL or exit_.status != FULL:
+        return {"quality": "insufficient_depth_ladder",
+                "entry_fill_ratio": entry.fill_ratio, "exit_fill_ratio": exit_.fill_ratio}
+    return {"quality": "signal_depth_ladder",
+            "entry_bps": max(0.0, entry.slippage_bps_vs_mid or 0.0) * scenario.spread_multiplier,
+            "exit_bps": max(0.0, exit_.slippage_bps_vs_mid or 0.0) * scenario.spread_multiplier,
+            "entry_levels_used": entry.levels_used, "exit_levels_used": exit_.levels_used}
+
+
 def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
-                     scenario: ExecutionScenario, *, now_ms: int) -> Dict[str, Any]:
+                     scenario: ExecutionScenario, *, now_ms: int,
+                     fill_model: str = FLAT_FILL_MODEL) -> Dict[str, Any]:
     """Independent simulated outcome in fixed planned-risk units.
 
     Funding is a signed signal-snapshot estimate on full notional; no realized
     funding from a different observed holding window is reused.
+
+    ``fill_model="flat"`` (mặc định) giữ nguyên mô hình trượt giá cũ.
+    ``"book_walk"`` lấy trượt giá vào/ra từ việc đi qua sổ lệnh lúc tín hiệu.
     """
+    if fill_model not in FILL_MODELS:
+        raise ValueError(f"Unsupported fill model {fill_model!r}")
     interval = timeframe_to_milliseconds(plan["timeframe"])
     start = int(plan["signal_time_ms"])
     horizon = int(plan["tracking_horizon_bars"])
     result: Dict[str, Any] = {
-        "paper_trade_id": plan["paper_trade_id"], "scenario_version": scenario.version,
+        "paper_trade_id": plan["paper_trade_id"],
+        "scenario_version": (scenario.version if fill_model == FLAT_FILL_MODEL
+                             else f"{scenario.version}:book-walk-v1"),
         "source": "paper_forward_execution_proxy", "terminal": False,
         "filled": False, "utility_r": None, "fill_fraction": None,
         "plan_status": "PENDING", "book_quality": "not_required",
@@ -212,9 +267,19 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     if quality != "signal_snapshot_proxy":
         return {**result, "plan_status": "MISSING_EXECUTION_DATA", "book_quality": quality}
 
-    capacity = depth * scenario.depth_haircut * scenario.participation_pct / 100.0
-    impact = scenario.impact_bps_at_cap * min(1.0, scenario.notional_usdt / capacity)
-    slip = max(scenario.slippage_bps, spread * scenario.spread_multiplier / 2.0) + impact
+    if fill_model == BOOK_WALK_FILL_MODEL:
+        walked = book_walk_slippage(plan, scenario)
+        if walked["quality"] != "signal_depth_ladder":
+            return {**result, "plan_status": "MISSING_EXECUTION_DATA", "book_quality": walked["quality"]}
+        slip = max(scenario.slippage_bps, walked["entry_bps"])
+        exit_slip = max(scenario.slippage_bps, walked["exit_bps"])
+        result.update(book_walk=walked)
+    else:
+        capacity = depth * scenario.depth_haircut * scenario.participation_pct / 100.0
+        impact = scenario.impact_bps_at_cap * min(1.0, scenario.notional_usdt / capacity)
+        slip = max(scenario.slippage_bps, spread * scenario.spread_multiplier / 2.0) + impact
+        exit_slip = slip
+    result.update(fill_model=fill_model)
     simulated = simulate_retest_plan(row, future, interval_ms=interval,
         policy=SimpleNamespace(**clean_policy), observation_complete=complete,
         execution={"latency_bars": scenario.latency_bars, "entry_slippage_bps": slip,
@@ -257,7 +322,7 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     gross_per_base = simulated["plan_r_multiple"] * risk
     exit_equivalent = entry + direction * gross_per_base
     cost_per_base = ((entry + exit_equivalent) * scenario.fee_bps_per_side / 10_000.0
-                     + exit_equivalent * slip / 10_000.0 + entry * funding / 100.0)
+                     + exit_equivalent * exit_slip / 10_000.0 + entry * funding / 100.0)
     pnl = size.base_quantity * (gross_per_base - cost_per_base)
     return {**result, "terminal": True, "filled": True,
             "net_pnl_usdt": pnl, "utility_r": pnl / intended_risk,
