@@ -105,5 +105,21 @@ class SizingGuardTests(unittest.TestCase):
         self.assertTrue(stop_before_liquidation("LONG", 99.0, result.liquidation_price))
 
 
+
+class DefaultMarginTests(unittest.TestCase):
+    def test_default_margin_keeps_full_risk_at_one_percent_stop(self):
+        from config import PAPER_PORTFOLIO
+
+        self.assertEqual(PAPER_PORTFOLIO.max_margin_per_trade_pct, 2.2)
+        result = size(
+            max_margin_per_trade_pct=PAPER_PORTFOLIO.max_margin_per_trade_pct,
+            maintenance_margin_rate_pct=PAPER_PORTFOLIO.maintenance_margin_rate_pct,
+            liquidation_buffer_bps=PAPER_PORTFOLIO.liquidation_buffer_bps,
+        )
+        self.assertEqual(result.status, "APPROVED")
+        self.assertAlmostEqual(result.risk_pct_of_equity, 1.0)
+        self.assertLess(result.liquidation_price, 99.0)
+
+
 if __name__ == "__main__":
     unittest.main()

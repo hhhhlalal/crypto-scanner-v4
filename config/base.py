@@ -1019,13 +1019,15 @@ class PaperPortfolioConfig:
     initial_balance_usdt: float = float(
         os.getenv("PAPER_ACCOUNT_INITIAL_BALANCE_USDT", "100")
     )
-    # Cả rủi ro tại SL và margin khóa cho một lệnh đều có trần riêng. Mặc
-    # định cùng 1%, nên leverage không thể làm lỗ tại SL vượt 1% balance.
+    # Cả rủi ro tại SL và margin khóa cho một lệnh đều có trần riêng. Rủi ro
+    # 1% balance; margin 2.2% để chốt chặn thanh lý (liquidation guard) vẫn
+    # cho đủ 1% rủi ro với stop 1% (cần margin ≈ 2.11% notional ở MMR 1% +
+    # buffer 10 bps). Stop hẹp hơn vẫn bị thu nhỏ để thanh lý nằm sau stop.
     risk_per_trade_pct: float = float(
         os.getenv("PAPER_ACCOUNT_RISK_PER_TRADE_PCT", "1")
     )
     max_margin_per_trade_pct: float = float(
-        os.getenv("PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT", "1")
+        os.getenv("PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT", "2.2")
     )
     # Trần loss-at-stop của toàn bộ vị thế đang mở. Nếu phần ngân sách còn
     # lại nhỏ hơn 1%/lệnh, position mới được thu nhỏ thay vì vượt trần.
