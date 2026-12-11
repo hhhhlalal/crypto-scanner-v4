@@ -51,7 +51,26 @@ class VolumeProfileResult:
     price_max: float = 0.0
 
 
-def compute_volume_profile(df: pd.DataFrame, num_bins: int = 24) -> Optional[VolumeProfileResult]:
+# 48 bin thay cho 24: mỗi bin hẹp bằng nửa, nên POC/HVN không bị gộp các
+# vùng cách nhau 2-4% trên khung lớn. Đỉnh/đáy cục bộ được tìm trên dãy đã
+# làm mượt [1, 2, 1] để bin mịn không đẻ ra HVN giả vì nhiễu.
+DEFAULT_NUM_BINS = 48
+DEFAULT_LOOKBACK_BARS = 250
+_PEAK_SMOOTHING = np.array([1.0, 2.0, 1.0]) / 4.0
+
+
+def _smoothed(values: np.ndarray) -> np.ndarray:
+    if len(values) < 3:
+        return values.copy()
+    padded = np.concatenate(([values[0]], values, [values[-1]]))
+    return np.convolve(padded, _PEAK_SMOOTHING, mode="valid")
+
+
+def compute_volume_profile(
+    df: pd.DataFrame,
+    num_bins: int = DEFAULT_NUM_BINS,
+    lookback_bars: Optional[int] = DEFAULT_LOOKBACK_BARS,
+) -> Optional[VolumeProfileResult]:
     """
     Tính volume profile từ DataFrame OHLCV (cột high/low/close/volume).
 
@@ -73,6 +92,11 @@ def compute_volume_profile(df: pd.DataFrame, num_bins: int = 24) -> Optional[Vol
     """
     if df is None or len(df) < 30:
         return None
+    num_bins = max(8, int(num_bins))
+    if lookback_bars is not None and int(lookback_bars) > 0:
+        # Giữ cửa sổ profile cố định dù khung có nhiều nến hơn (ví dụ để
+        # EMA200 hội tụ), để POC/VA vẫn mô tả vùng giá gần đây.
+        df = df.tail(int(lookback_bars))
 
     high = df["high"].to_numpy(dtype=float)
     low = df["low"].to_numpy(dtype=float)
@@ -115,8 +139,10 @@ def compute_volume_profile(df: pd.DataFrame, num_bins: int = 24) -> Optional[Vol
 
     bin_mids = (bin_edges[:-1] + bin_edges[1:]) / 2.0
 
+    peak_volumes = _smoothed(bin_volumes)
+
     # ---- POC ----
-    poc_idx = int(np.argmax(bin_volumes))
+    poc_idx = int(np.argmax(peak_volumes))
     poc_price = float(bin_mids[poc_idx])
 
     # ---- Value Area (mở rộng từ POC cho tới khi đạt 70% tổng volume) ----
@@ -145,14 +171,14 @@ def compute_volume_profile(df: pd.DataFrame, num_bins: int = 24) -> Optional[Vol
     hvn_levels: List[float] = []
     lvn_levels: List[float] = []
     for i in range(1, num_bins - 1):
-        if bin_volumes[i] > bin_volumes[i - 1] and bin_volumes[i] > bin_volumes[i + 1]:
-            hvn_levels.append((bin_mids[i], bin_volumes[i]))
-        elif bin_volumes[i] < bin_volumes[i - 1] and bin_volumes[i] < bin_volumes[i + 1]:
-            lvn_levels.append((bin_mids[i], bin_volumes[i]))
+        if peak_volumes[i] > peak_volumes[i - 1] and peak_volumes[i] > peak_volumes[i + 1]:
+            hvn_levels.append((bin_mids[i], peak_volumes[i]))
+        elif peak_volumes[i] < peak_volumes[i - 1] and peak_volumes[i] < peak_volumes[i + 1]:
+            lvn_levels.append((bin_mids[i], peak_volumes[i]))
 
     # POC luôn là HVN quan trọng nhất, đảm bảo có mặt trong danh sách
     if not any(abs(p - poc_price) < 1e-9 for p, _ in hvn_levels):
-        hvn_levels.append((poc_price, bin_volumes[poc_idx]))
+        hvn_levels.append((poc_price, peak_volumes[poc_idx]))
 
     # Sắp theo khối lượng giảm dần, chỉ giữ top 8 mức mỗi loại (đủ dùng cho
     # việc tìm mức gần nhất, tránh danh sách quá dài không cần thiết).

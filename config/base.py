@@ -612,6 +612,12 @@ class VolumeFlowConfig:
     qualified_min_timeframe_alignment: float = float(
         os.getenv("QUALIFIED_MIN_VOLUME_ALIGNMENT", "0.50")
     )
+    # Volume profile của từng khung (POC, Value Area, HVN cho SL/TP và feature
+    # ML). Đổi hai số này làm đổi feature: phải rebuild sample và train lại.
+    profile_bins: int = max(8, int(os.getenv("VOLUME_PROFILE_BINS", "48")))
+    profile_lookback_bars: int = max(
+        30, int(os.getenv("VOLUME_PROFILE_LOOKBACK_BARS", "250"))
+    )
 
 
 
