@@ -175,6 +175,174 @@ def _calculate_vwap(df: pd.DataFrame) -> pd.Series:
     return pd.Series(np.asarray(calculated, dtype=float), index=df.index)
 
 
+def _indicator_columns() -> Dict[str, str]:
+    """Tên cột pandas-ta theo cấu hình chỉ báo hiện tại."""
+    macd = f"{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
+    stoch = f"{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_k}_{INDICATORS.stoch_d}"
+    bb = f"{INDICATORS.bb_period}_{INDICATORS.bb_std}"
+    return {
+        "macd": f"MACD_{macd}", "macd_signal": f"MACDs_{macd}", "macd_hist": f"MACDh_{macd}",
+        "stoch_k": f"STOCHRSIk_{stoch}", "stoch_d": f"STOCHRSId_{stoch}",
+        "supertrend_dir": f"SUPERTd_{INDICATORS.supertrend_period}_{INDICATORS.supertrend_multiplier}",
+        "bb_upper": f"BBU_{bb}", "bb_lower": f"BBL_{bb}", "bb_mid": f"BBM_{bb}",
+    }
+
+
+def compute_indicator_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Tính mọi cột chỉ báo cho một khung, mỗi hàng chỉ dùng nến tới hàng đó.
+
+    Tách khỏi ``compute_timeframe_signal`` để kiểm tra look-ahead theo từng
+    hàng (xem ``learning/lookahead_audit.py``). Không bắt lỗi ở đây.
+    """
+    df = df.copy()
+    # ---- 1. EMA Ribbon ----
+    df["ema20"] = ta.ema(df["close"], length=INDICATORS.ema_fast)
+    df["ema50"] = ta.ema(df["close"], length=INDICATORS.ema_mid)
+    df["ema200"] = ta.ema(df["close"], length=INDICATORS.ema_slow)
+
+    # ---- 2. MACD ----
+    macd_df = ta.macd(
+        df["close"], fast=INDICATORS.macd_fast, slow=INDICATORS.macd_slow, signal=INDICATORS.macd_signal
+    )
+    macd_col = f"MACD_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
+    macds_col = f"MACDs_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
+    macdh_col = f"MACDh_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
+    if macd_df is not None:
+        df = df.join(macd_df)
+
+    # ---- 3. RSI + Stochastic RSI ----
+    df["rsi"] = ta.rsi(df["close"], length=INDICATORS.rsi_period)
+    stoch_rsi_df = ta.stochrsi(
+        df["close"],
+        length=INDICATORS.stoch_rsi_period,
+        rsi_length=INDICATORS.stoch_rsi_period,
+        k=INDICATORS.stoch_k,
+        d=INDICATORS.stoch_d,
+    )
+    k_col = f"STOCHRSIk_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_k}_{INDICATORS.stoch_d}"
+    d_col = f"STOCHRSId_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_k}_{INDICATORS.stoch_d}"
+    if stoch_rsi_df is not None:
+        df = df.join(stoch_rsi_df)
+
+    # ---- 4. SuperTrend ----
+    st_df = ta.supertrend(
+        df["high"], df["low"], df["close"],
+        length=INDICATORS.supertrend_period, multiplier=INDICATORS.supertrend_multiplier,
+    )
+    dir_col = f"SUPERTd_{INDICATORS.supertrend_period}_{INDICATORS.supertrend_multiplier}"
+    if st_df is not None:
+        df = df.join(st_df)
+
+    # ---- 5. Bollinger Bands (squeeze/expansion) ----
+    bb_df = ta.bbands(df["close"], length=INDICATORS.bb_period, std=INDICATORS.bb_std)
+    bbu_col = f"BBU_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
+    bbl_col = f"BBL_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
+    bbm_col = f"BBM_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
+    if bb_df is not None:
+        df = df.join(bb_df)
+    if bbu_col in df.columns and bbl_col in df.columns and bbm_col in df.columns:
+        # Bandwidth = (upper - lower) / mid -> đo độ "rộng" tương đối của dải BB.
+        df["bb_bandwidth"] = (df[bbu_col] - df[bbl_col]) / df[bbm_col].replace(0, np.nan)
+        # Percentile rolling: bandwidth hiện tại đứng ở đâu so với lịch sử của chính nó
+        # -> squeeze (percentile thấp) thường đi trước một đợt biến động mạnh (expansion).
+        # Expanding: hàng t chỉ xếp hạng trên lịch sử tới t. Hàng cuối giữ
+        # nguyên giá trị cũ (rank toàn khung), các hàng trước không còn nhìn
+        # thấy bandwidth tương lai.
+        df["bb_bw_pctile"] = df["bb_bandwidth"].expanding().rank(pct=True) * 100.0
+
+    # ---- 6. ATR (biến động tuyệt đối, dùng để tính SL theo config.RISK) ----
+    df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=INDICATORS.atr_period)
+
+    # ---- 7. VWAP ----
+    try:
+        df["vwap"] = _calculate_vwap(df)
+    except Exception:
+        # VWAP của pandas_ta yêu cầu DatetimeIndex; nếu lỗi (vd dữ liệu
+        # thiếu index datetime hợp lệ) thì bỏ qua, dùng giá đóng cửa thay thế.
+        df["vwap"] = df["close"]
+
+    flow_n = VOLUME_FLOW.lookback_periods
+    # Baseline chỉ dùng các nến TRƯỚC nến hiện tại để volume spike của
+    # chính nến đang chạy không tự nâng mẫu số và làm tín hiệu bị cùn.
+    df["volume_sma20"] = df["volume"].shift(1).rolling(flow_n).mean()
+    df["relative_volume"] = df["volume"] / df["volume_sma20"].replace(0, np.nan)
+
+    # Hai proxy độc lập cho phe mua/bán:
+    # 1) vị trí close trong biên high-low (CLV/CMF),
+    # 2) volume gắn dấu theo thân nến. Trộn rolling 20 nến giúp giảm
+    # nhiễu so với việc chỉ nhìn màu của một cây nến cuối.
+    candle_range = (df["high"] - df["low"]).replace(0, np.nan)
+    df["clv"] = (((df["close"] - df["low"]) - (df["high"] - df["close"])) / candle_range).fillna(0.0).clip(-1.0, 1.0)
+    rolling_volume = df["volume"].rolling(flow_n).sum().replace(0, np.nan)
+    df["cmf_proxy"] = (df["clv"] * df["volume"]).rolling(flow_n).sum() / rolling_volume
+    signed_body = np.sign(df["close"] - df["open"]) * df["volume"]
+    df["signed_volume_ratio"] = signed_body.rolling(flow_n).sum() / rolling_volume
+    df["volume_delta_ratio"] = (
+        0.60 * df["cmf_proxy"].fillna(0.0)
+        + 0.40 * df["signed_volume_ratio"].fillna(0.0)
+    ).clip(-1.0, 1.0)
+    df["buy_pressure_pct"] = (50.0 + 50.0 * df["volume_delta_ratio"]).clip(0.0, 100.0)
+
+    # ---- 8. ADX / +DI / -DI (Wilder's method, tính TAY bằng pandas/numpy) ----
+    # Tính thủ công thay vì gọi thư viện để KHÔNG phụ thuộc vào tên cột nội
+    # bộ của pandas_ta/pandas_ta_classic (vốn đã từng đổi khác nhau giữa 2
+    # thư viện này) -> chắc chắn hoạt động bất kể phiên bản thư viện nào.
+    up_move = df["high"].diff()
+    down_move = -df["low"].diff()
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+    tr = pd.concat(
+        [df["high"] - df["low"], (df["high"] - df["close"].shift()).abs(),
+         (df["low"] - df["close"].shift()).abs()],
+        axis=1,
+    ).max(axis=1)
+    adx_n = INDICATORS.adx_period
+    atr_wilder = tr.ewm(alpha=1 / adx_n, adjust=False).mean()
+    plus_di_series = 100 * pd.Series(plus_dm, index=df.index).ewm(alpha=1 / adx_n, adjust=False).mean() / atr_wilder.replace(0, np.nan)
+    minus_di_series = 100 * pd.Series(minus_dm, index=df.index).ewm(alpha=1 / adx_n, adjust=False).mean() / atr_wilder.replace(0, np.nan)
+    dx = 100 * (plus_di_series - minus_di_series).abs() / (plus_di_series + minus_di_series).replace(0, np.nan)
+    df["adx"] = dx.ewm(alpha=1 / adx_n, adjust=False).mean()
+    df["plus_di"] = plus_di_series
+    df["minus_di"] = minus_di_series
+
+    # ---- 9. Donchian Channel Breakout ("đón sóng") ----
+    # So sánh giá đóng cửa hiện tại với kênh N-kỳ TÍNH TỚI TRƯỚC nến hiện
+    # tại (shift 1) để tránh "nhìn thấy tương lai" (look-ahead bias) khi
+    # phát hiện breakout.
+    dc_n = INDICATORS.donchian_period
+    df["donchian_upper"] = df["high"].rolling(dc_n).max()
+    df["donchian_lower"] = df["low"].rolling(dc_n).min()
+    prev_upper = df["donchian_upper"].shift(1)
+    prev_lower = df["donchian_lower"].shift(1)
+    df["donchian_prev_upper"] = prev_upper
+    df["donchian_prev_lower"] = prev_lower
+    df["donchian_breakout_flag"] = np.where(
+        df["close"] > prev_upper, 1, np.where(df["close"] < prev_lower, -1, 0)
+    )
+
+    # ---- 10. Rate of Change (momentum: sóng đang mạnh dần hay yếu dần) ----
+    df["roc"] = (df["close"] / df["close"].shift(INDICATORS.roc_period) - 1.0) * 100.0
+
+    # ---- 11. Ichimoku Cloud (chỉ lấy vị trí giá so với mây hiện tại) ----
+    tenkan_n, kijun_n, senkou_b_n = (
+        INDICATORS.ichimoku_tenkan, INDICATORS.ichimoku_kijun, INDICATORS.ichimoku_senkou_b
+    )
+    tenkan = (df["high"].rolling(tenkan_n).max() + df["low"].rolling(tenkan_n).min()) / 2
+    kijun = (df["high"].rolling(kijun_n).max() + df["low"].rolling(kijun_n).min()) / 2
+    senkou_a = (tenkan + kijun) / 2
+    senkou_b = (df["high"].rolling(senkou_b_n).max() + df["low"].rolling(senkou_b_n).min()) / 2
+    df["ichimoku_tenkan"] = tenkan
+    df["ichimoku_kijun"] = kijun
+    df["ichimoku_senkou_a"] = senkou_a
+    df["ichimoku_senkou_b"] = senkou_b
+    cloud_top = pd.concat([senkou_a, senkou_b], axis=1).max(axis=1)
+    cloud_bottom = pd.concat([senkou_a, senkou_b], axis=1).min(axis=1)
+    df["ichimoku_cloud_pos"] = np.where(
+        df["close"] > cloud_top, 1, np.where(df["close"] < cloud_bottom, -1, 0)
+    )
+    return df
+
+
 # =============================================================================
 # TÍNH CHỈ BÁO CHO MỘT KHUNG THỜI GIAN
 # =============================================================================
@@ -190,150 +358,14 @@ def compute_timeframe_signal(tf: str, df: Optional[pd.DataFrame]) -> Optional[Ti
     if df is None or len(df) < 60:
         return None
 
-    df = df.copy()
     try:
-        # ---- 1. EMA Ribbon ----
-        df["ema20"] = ta.ema(df["close"], length=INDICATORS.ema_fast)
-        df["ema50"] = ta.ema(df["close"], length=INDICATORS.ema_mid)
-        df["ema200"] = ta.ema(df["close"], length=INDICATORS.ema_slow)
+        df = compute_indicator_frame(df)
+        _cols = _indicator_columns()
+        macd_col, macds_col, macdh_col = _cols["macd"], _cols["macd_signal"], _cols["macd_hist"]
+        k_col, d_col = _cols["stoch_k"], _cols["stoch_d"]
+        dir_col = _cols["supertrend_dir"]
+        bbu_col, bbl_col, bbm_col = _cols["bb_upper"], _cols["bb_lower"], _cols["bb_mid"]
 
-        # ---- 2. MACD ----
-        macd_df = ta.macd(
-            df["close"], fast=INDICATORS.macd_fast, slow=INDICATORS.macd_slow, signal=INDICATORS.macd_signal
-        )
-        macd_col = f"MACD_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
-        macds_col = f"MACDs_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
-        macdh_col = f"MACDh_{INDICATORS.macd_fast}_{INDICATORS.macd_slow}_{INDICATORS.macd_signal}"
-        if macd_df is not None:
-            df = df.join(macd_df)
-
-        # ---- 3. RSI + Stochastic RSI ----
-        df["rsi"] = ta.rsi(df["close"], length=INDICATORS.rsi_period)
-        stoch_rsi_df = ta.stochrsi(
-            df["close"],
-            length=INDICATORS.stoch_rsi_period,
-            rsi_length=INDICATORS.stoch_rsi_period,
-            k=INDICATORS.stoch_k,
-            d=INDICATORS.stoch_d,
-        )
-        k_col = f"STOCHRSIk_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_k}_{INDICATORS.stoch_d}"
-        d_col = f"STOCHRSId_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_rsi_period}_{INDICATORS.stoch_k}_{INDICATORS.stoch_d}"
-        if stoch_rsi_df is not None:
-            df = df.join(stoch_rsi_df)
-
-        # ---- 4. SuperTrend ----
-        st_df = ta.supertrend(
-            df["high"], df["low"], df["close"],
-            length=INDICATORS.supertrend_period, multiplier=INDICATORS.supertrend_multiplier,
-        )
-        dir_col = f"SUPERTd_{INDICATORS.supertrend_period}_{INDICATORS.supertrend_multiplier}"
-        if st_df is not None:
-            df = df.join(st_df)
-
-        # ---- 5. Bollinger Bands (squeeze/expansion) ----
-        bb_df = ta.bbands(df["close"], length=INDICATORS.bb_period, std=INDICATORS.bb_std)
-        bbu_col = f"BBU_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
-        bbl_col = f"BBL_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
-        bbm_col = f"BBM_{INDICATORS.bb_period}_{INDICATORS.bb_std}"
-        if bb_df is not None:
-            df = df.join(bb_df)
-        if bbu_col in df.columns and bbl_col in df.columns and bbm_col in df.columns:
-            # Bandwidth = (upper - lower) / mid -> đo độ "rộng" tương đối của dải BB.
-            df["bb_bandwidth"] = (df[bbu_col] - df[bbl_col]) / df[bbm_col].replace(0, np.nan)
-            # Percentile rolling: bandwidth hiện tại đứng ở đâu so với lịch sử của chính nó
-            # -> squeeze (percentile thấp) thường đi trước một đợt biến động mạnh (expansion).
-            df["bb_bw_pctile"] = df["bb_bandwidth"].rank(pct=True) * 100.0
-
-        # ---- 6. ATR (biến động tuyệt đối, dùng để tính SL theo config.RISK) ----
-        df["atr"] = ta.atr(df["high"], df["low"], df["close"], length=INDICATORS.atr_period)
-
-        # ---- 7. VWAP ----
-        try:
-            df["vwap"] = _calculate_vwap(df)
-        except Exception:
-            # VWAP của pandas_ta yêu cầu DatetimeIndex; nếu lỗi (vd dữ liệu
-            # thiếu index datetime hợp lệ) thì bỏ qua, dùng giá đóng cửa thay thế.
-            df["vwap"] = df["close"]
-
-        flow_n = VOLUME_FLOW.lookback_periods
-        # Baseline chỉ dùng các nến TRƯỚC nến hiện tại để volume spike của
-        # chính nến đang chạy không tự nâng mẫu số và làm tín hiệu bị cùn.
-        df["volume_sma20"] = df["volume"].shift(1).rolling(flow_n).mean()
-        df["relative_volume"] = df["volume"] / df["volume_sma20"].replace(0, np.nan)
-
-        # Hai proxy độc lập cho phe mua/bán:
-        # 1) vị trí close trong biên high-low (CLV/CMF),
-        # 2) volume gắn dấu theo thân nến. Trộn rolling 20 nến giúp giảm
-        # nhiễu so với việc chỉ nhìn màu của một cây nến cuối.
-        candle_range = (df["high"] - df["low"]).replace(0, np.nan)
-        df["clv"] = (((df["close"] - df["low"]) - (df["high"] - df["close"])) / candle_range).fillna(0.0).clip(-1.0, 1.0)
-        rolling_volume = df["volume"].rolling(flow_n).sum().replace(0, np.nan)
-        df["cmf_proxy"] = (df["clv"] * df["volume"]).rolling(flow_n).sum() / rolling_volume
-        signed_body = np.sign(df["close"] - df["open"]) * df["volume"]
-        df["signed_volume_ratio"] = signed_body.rolling(flow_n).sum() / rolling_volume
-        df["volume_delta_ratio"] = (
-            0.60 * df["cmf_proxy"].fillna(0.0)
-            + 0.40 * df["signed_volume_ratio"].fillna(0.0)
-        ).clip(-1.0, 1.0)
-        df["buy_pressure_pct"] = (50.0 + 50.0 * df["volume_delta_ratio"]).clip(0.0, 100.0)
-
-        # ---- 8. ADX / +DI / -DI (Wilder's method, tính TAY bằng pandas/numpy) ----
-        # Tính thủ công thay vì gọi thư viện để KHÔNG phụ thuộc vào tên cột nội
-        # bộ của pandas_ta/pandas_ta_classic (vốn đã từng đổi khác nhau giữa 2
-        # thư viện này) -> chắc chắn hoạt động bất kể phiên bản thư viện nào.
-        up_move = df["high"].diff()
-        down_move = -df["low"].diff()
-        plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
-        minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-        tr = pd.concat(
-            [df["high"] - df["low"], (df["high"] - df["close"].shift()).abs(),
-             (df["low"] - df["close"].shift()).abs()],
-            axis=1,
-        ).max(axis=1)
-        adx_n = INDICATORS.adx_period
-        atr_wilder = tr.ewm(alpha=1 / adx_n, adjust=False).mean()
-        plus_di_series = 100 * pd.Series(plus_dm, index=df.index).ewm(alpha=1 / adx_n, adjust=False).mean() / atr_wilder.replace(0, np.nan)
-        minus_di_series = 100 * pd.Series(minus_dm, index=df.index).ewm(alpha=1 / adx_n, adjust=False).mean() / atr_wilder.replace(0, np.nan)
-        dx = 100 * (plus_di_series - minus_di_series).abs() / (plus_di_series + minus_di_series).replace(0, np.nan)
-        df["adx"] = dx.ewm(alpha=1 / adx_n, adjust=False).mean()
-        df["plus_di"] = plus_di_series
-        df["minus_di"] = minus_di_series
-
-        # ---- 9. Donchian Channel Breakout ("đón sóng") ----
-        # So sánh giá đóng cửa hiện tại với kênh N-kỳ TÍNH TỚI TRƯỚC nến hiện
-        # tại (shift 1) để tránh "nhìn thấy tương lai" (look-ahead bias) khi
-        # phát hiện breakout.
-        dc_n = INDICATORS.donchian_period
-        df["donchian_upper"] = df["high"].rolling(dc_n).max()
-        df["donchian_lower"] = df["low"].rolling(dc_n).min()
-        prev_upper = df["donchian_upper"].shift(1)
-        prev_lower = df["donchian_lower"].shift(1)
-        df["donchian_prev_upper"] = prev_upper
-        df["donchian_prev_lower"] = prev_lower
-        df["donchian_breakout_flag"] = np.where(
-            df["close"] > prev_upper, 1, np.where(df["close"] < prev_lower, -1, 0)
-        )
-
-        # ---- 10. Rate of Change (momentum: sóng đang mạnh dần hay yếu dần) ----
-        df["roc"] = (df["close"] / df["close"].shift(INDICATORS.roc_period) - 1.0) * 100.0
-
-        # ---- 11. Ichimoku Cloud (chỉ lấy vị trí giá so với mây hiện tại) ----
-        tenkan_n, kijun_n, senkou_b_n = (
-            INDICATORS.ichimoku_tenkan, INDICATORS.ichimoku_kijun, INDICATORS.ichimoku_senkou_b
-        )
-        tenkan = (df["high"].rolling(tenkan_n).max() + df["low"].rolling(tenkan_n).min()) / 2
-        kijun = (df["high"].rolling(kijun_n).max() + df["low"].rolling(kijun_n).min()) / 2
-        senkou_a = (tenkan + kijun) / 2
-        senkou_b = (df["high"].rolling(senkou_b_n).max() + df["low"].rolling(senkou_b_n).min()) / 2
-        df["ichimoku_tenkan"] = tenkan
-        df["ichimoku_kijun"] = kijun
-        df["ichimoku_senkou_a"] = senkou_a
-        df["ichimoku_senkou_b"] = senkou_b
-        cloud_top = pd.concat([senkou_a, senkou_b], axis=1).max(axis=1)
-        cloud_bottom = pd.concat([senkou_a, senkou_b], axis=1).min(axis=1)
-        df["ichimoku_cloud_pos"] = np.where(
-            df["close"] > cloud_top, 1, np.where(df["close"] < cloud_bottom, -1, 0)
-        )
 
         last = df.iloc[-1]
         prev = df.iloc[-2]
