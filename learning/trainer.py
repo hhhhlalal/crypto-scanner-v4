@@ -18,6 +18,7 @@ from config import LEARNING
 from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
+from learning.robustness import DEFAULT_DRAWS as ROBUSTNESS_DRAWS, walk_forward_stability
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
 from learning.kronos_features import (
     apply_knowledge_cutoff,
@@ -274,6 +275,7 @@ class AdaptiveTrainer:
             "auc_mean": float(aucs.mean()),
             "auc_std": float(aucs.std()),
             "fold_metrics": fold_metrics,
+            "stability": walk_forward_stability(fold_metrics),
         }
 
     def _evaluate_incumbent(self, test: pd.DataFrame) -> Optional[Dict[str, Any]]:
@@ -428,6 +430,7 @@ class AdaptiveTrainer:
                 timeframe_to_milliseconds(self.config.label_timeframe) / 3_600_000
                 * self.config.label_horizon_bars
             ),
+            robustness_draws=ROBUSTNESS_DRAWS,
         )
         candidate_metrics = {**probability_metrics, "economic": economic}
         kronos_report = kronos_evaluation_report(
