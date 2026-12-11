@@ -56,11 +56,17 @@ def validate(model):
             raise ValueError("Invalid payoff interval")
 
 
-def _matrix(frame):
-    values = frame[PAYOFF_FEATURES].to_numpy(dtype=float)
-    if not np.isfinite(values).all():
+def _impute_missing(values):
+    """Ridge cần số hữu hạn: NaN (thiếu) thành 0; cờ book_snapshot_available
+    nằm trong feature nên model vẫn phân biệt được. Inf vẫn là lỗi."""
+    values = np.asarray(values, dtype=float)
+    if np.isinf(values).any():
         raise ValueError("Non-finite signal-time payoff features")
-    return values
+    return np.nan_to_num(values, nan=0.0)
+
+
+def _matrix(frame):
+    return _impute_missing(frame[PAYOFF_FEATURES].to_numpy(dtype=float))
 
 
 def fit_payoff(train, config):
@@ -99,8 +105,9 @@ def fit_payoff(train, config):
 
 def predict_payoffs(model, x, base_win, base_loss):
     x = np.asarray(x, dtype=float)
-    if x.ndim != 2 or x.shape[1] != len(PAYOFF_FEATURES) or not np.isfinite(x).all():
+    if x.ndim != 2 or x.shape[1] != len(PAYOFF_FEATURES) or np.isinf(x).any():
         raise ValueError("Invalid payoff inference features")
+    x = _impute_missing(x)
     if not math.isfinite(base_win) or not math.isfinite(base_loss) or base_win < 0 or base_loss > 0:
         raise ValueError("Invalid global payoff prior")
     if not model or model["mode"] != "conditional_ridge":
