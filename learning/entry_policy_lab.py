@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from config import ENTRY_POLICY_LAB, LEARNING, TRADE_LIFECYCLE
-from learning.backtest import CostModel
+from learning.backtest import R_DRAWDOWN_VERSION, CostModel, event_drawdown_r
 from learning.data_quality import timeframe_to_milliseconds, timestamp_to_milliseconds
 from learning.outcome_analyzer import (
     FILLED_STATUSES,
@@ -133,14 +133,9 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
     )
     touched = int(len(filled) + no_confirmation)
 
-    by_time = (
-        enriched.assign(utility_r=utility)
-        .groupby("event_time_ms", sort=True)["utility_r"]
-        .mean()
-        .to_numpy(dtype=float)
-    )
-    curve = np.concatenate(([0.0], np.cumsum(by_time)))
-    drawdown = curve - np.maximum.accumulate(curve)
+    # Lệnh chồng thời gian cùng chịu lỗ: cộng R theo thứ tự thoát. Plan
+    # không fill mang 0R nên không đổi đường vốn.
+    max_drawdown_r = event_drawdown_r(enriched.assign(utility_r=utility), "utility_r")
     net = pd.to_numeric(filled.get("net_r"), errors="coerce").dropna()
     event_times = pd.to_numeric(
         enriched.get("event_time_ms"), errors="coerce"
@@ -185,7 +180,8 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
         "average_net_r_per_setup": float(utility.mean()),
         "cumulative_net_r": float(utility.sum()),
         "profit_factor_r": _profit_factor(net),
-        "max_drawdown_r": float(drawdown.min()) if len(drawdown) else 0.0,
+        "max_drawdown_r": max_drawdown_r,
+        "max_drawdown_r_version": R_DRAWDOWN_VERSION,
         "first_ms": first_ms,
         "last_ms": last_ms,
         "span_days": (
