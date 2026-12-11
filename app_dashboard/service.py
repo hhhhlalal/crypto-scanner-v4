@@ -154,6 +154,9 @@ class DashboardService:
             "portfolio_max_drawdown_pct": _finite(
                 portfolio.get("max_drawdown_pct")
             ),
+            # v2 = equity theo sự kiện (lệnh chồng thời gian); v1/None = số cũ.
+            "portfolio_metrics_version": portfolio.get("portfolio_metrics_version"),
+            "portfolio_skipped_by_capacity": portfolio.get("skipped_by_capacity"),
         }
 
     def research_summary(self) -> Dict[str, Any]:
