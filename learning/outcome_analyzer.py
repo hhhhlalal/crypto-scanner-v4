@@ -95,6 +95,7 @@ def enrich_plan_outcomes(
     wait_bars: List[float] = []
     holding_bars: List[float] = []
     cost_r: List[float] = []
+    funding_source: List[str] = []
     for _, row in frame.iterrows():
         entry = _number(row.get("actual_entry_price")) or _number(row.get("entry_price"))
         stop = _number(row.get("stop_loss"))
@@ -135,6 +136,13 @@ def enrich_plan_outcomes(
             exit_time_field="funding_exit_time_ms",
         )
         cost_r.append(cost_pct / risk_percent if risk_percent > 0 else 0.0)
+        funding_source.append(
+            "realized_settlements"
+            if np.isfinite(_number(row.get("realized_funding_rate_sum_long"), np.nan))
+            else "signal_snapshot_estimate"
+            if np.isfinite(_number(row.get("funding_rate"), np.nan))
+            else "flat_fallback"
+        )
 
     frame["risk_pct"] = risk_pct
     frame["target_r"] = target_r
@@ -167,6 +175,9 @@ def enrich_plan_outcomes(
         0.0,
     )
     frame["cost_r"] = cost_r
+    # Cho biết chi phí funding của từng dòng lấy từ đâu, để kiểm tra độ phủ
+    # backfill funding trước khi tin vào net_r.
+    frame["funding_source"] = funding_source
     frame["net_r"] = plan_r - frame["cost_r"]
     return frame
 

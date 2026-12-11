@@ -15,7 +15,9 @@ from types import SimpleNamespace
 from config import (EXECUTION_LAB, LEARNING, POLICY_GOVERNANCE,
                     REGIME_EVALUATION, TRADE_LIFECYCLE)
 from learning.data_quality import timeframe_to_milliseconds
-from learning.execution_replay import ExecutionScenario, finite, fingerprint, load_paths, replay_execution
+from learning.execution_replay import (
+    ExecutionScenario, finite, fingerprint, funding_lookup_for, load_paths, replay_execution,
+)
 from learning.policy_registry import PolicyRegistry, encode
 from learning.governance_kernel import gated_transition
 from learning.regime import classify_regime
@@ -235,13 +237,15 @@ class PolicyGovernance:
             return self._publish(now)
         plans = [json.loads(row["plan_json"]) for row in rows]
         paths = load_paths(self.store, plans, now)
+        funding_lookup = funding_lookup_for(self.store)
         outputs = []
         for pair, plan in zip(rows, plans):
             results = []
             for key in ("baseline_id", "candidate_id"):
                 artifact = policies[pair[key]]
                 results.append(replay_execution(plan, paths[plan["paper_trade_id"]],
-                    artifact["policy"], ExecutionScenario(**artifact["scenario"]), now_ms=now))
+                    artifact["policy"], ExecutionScenario(**artifact["scenario"]), now_ms=now,
+                    funding_lookup=funding_lookup))
             outputs.append((pair, results))
         with self.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")

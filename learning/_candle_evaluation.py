@@ -178,6 +178,20 @@ def realized_funding_sum(
         max_gap_ms = max(2.0, interval_hours * 1.5) * 3_600_000
         if int(first["funding_time_ms"]) - int(entry_time_ms) > max_gap_ms:
             return None
+        if int(exit_time_ms) - int(entry_time_ms) > max_gap_ms:
+            # Lịch sử dừng giữa chừng thì tổng sẽ thiếu kỳ: cần settlement
+            # gần lúc thoát.
+            last = conn.execute(
+                """
+                SELECT MAX(funding_time_ms) AS last_time FROM funding_rates
+                WHERE exchange=? AND symbol=? AND funding_time_ms>? AND funding_time_ms<=?
+                """,
+                (trade["exchange"], canonical_symbol, int(entry_time_ms), int(exit_time_ms)),
+            ).fetchone()
+            if last is None or last["last_time"] is None or (
+                int(exit_time_ms) - int(last["last_time"]) > max_gap_ms
+            ):
+                return None
         row = conn.execute(
             """
             SELECT COALESCE(SUM(funding_rate), 0.0) AS total
