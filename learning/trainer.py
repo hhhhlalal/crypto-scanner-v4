@@ -14,7 +14,7 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from config import LEARNING
+from config import LEARNING, PAPER_PORTFOLIO
 from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
@@ -31,6 +31,18 @@ from utils.logger import get_logger
 
 
 log = get_logger("learning.trainer")
+
+
+def portfolio_max_open_positions(portfolio: Any = PAPER_PORTFOLIO) -> int:
+    """Số vị thế mở tối đa cho equity danh mục backtest, theo trần rủi ro paper."""
+    try:
+        risk = float(portfolio.risk_per_trade_pct)
+        total = float(portfolio.max_total_open_risk_pct)
+    except (AttributeError, TypeError, ValueError):
+        return 4
+    if not (math.isfinite(risk) and math.isfinite(total)) or risk <= 0 or total <= 0:
+        return 4
+    return max(1, int(math.floor(total / risk + 1e-9)))
 
 
 def _json_safe(value: Any) -> Any:
@@ -264,6 +276,7 @@ class AdaptiveTrainer:
                     timeframe_to_milliseconds(self.config.label_timeframe) / 3_600_000
                     * self.config.label_horizon_bars
                 ),
+                max_open_positions=portfolio_max_open_positions(),
             )
             fold_metrics.append({**probability_metrics, "economic": economic})
 
@@ -326,6 +339,7 @@ class AdaptiveTrainer:
                     timeframe_to_milliseconds(self.config.label_timeframe) / 3_600_000
                     * self.config.label_horizon_bars
                 ),
+                max_open_positions=portfolio_max_open_positions(),
             )
             return {**probability_metrics, "economic": economic}
         except Exception as exc:
@@ -362,7 +376,18 @@ class AdaptiveTrainer:
                 return False, "calibration_worse_than_incumbent"
             if candidate_econ["average_net_return_pct"] < incumbent_econ["average_net_return_pct"]:
                 return False, "expectancy_worse_than_incumbent"
+            # Chỉ so drawdown khi hai báo cáo cùng cách tính danh mục; số v1
+            # (trung bình theo timestamp) và v2 (theo sự kiện) không so được.
             if (
+                candidate_portfolio.get("portfolio_metrics_version")
+                != incumbent_portfolio.get("portfolio_metrics_version")
+            ):
+                log.warning(
+                    "Bỏ qua gate drawdown: portfolio_metrics_version khác nhau "
+                    f"({candidate_portfolio.get('portfolio_metrics_version')} vs "
+                    f"{incumbent_portfolio.get('portfolio_metrics_version')})"
+                )
+            elif (
                 candidate_portfolio["max_drawdown_pct"]
                 < incumbent_portfolio["max_drawdown_pct"] - 2.0
             ):
@@ -426,6 +451,7 @@ class AdaptiveTrainer:
             long_threshold=self.config.probability_long_threshold,
             short_threshold=self.config.probability_short_threshold,
             cost_model=self.cost_model,
+            max_open_positions=portfolio_max_open_positions(),
             horizon_hours=(
                 timeframe_to_milliseconds(self.config.label_timeframe) / 3_600_000
                 * self.config.label_horizon_bars
@@ -599,6 +625,7 @@ class AdaptiveTrainer:
             long_threshold=self.config.probability_long_threshold,
             short_threshold=self.config.probability_short_threshold,
             cost_model=self.cost_model,
+            max_open_positions=portfolio_max_open_positions(),
             horizon_hours=(
                 timeframe_to_milliseconds(self.config.label_timeframe) / 3_600_000
                 * self.config.label_horizon_bars

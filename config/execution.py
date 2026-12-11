@@ -15,6 +15,11 @@ class ExecutionConfig:
     queue_capacity: int = int(os.getenv("EXECUTION_QUEUE_CAPACITY", "2048"))
     batch_size: int = int(os.getenv("EXECUTION_BATCH_SIZE", "64"))
     metrics_interval_seconds: float = float(os.getenv("EXECUTION_METRICS_INTERVAL_SECONDS", "5"))
+    # PAPER: khi vị thế lớn hơn khối lượng ở giá tốt nhất, phần còn lại đi qua
+    # các mức sâu hơn của sổ lệnh đã lưu lúc tín hiệu (ước lượng).
+    book_walk_enabled: bool = os.getenv("PAPER_BOOK_WALK_ENABLED", "true").lower() == "true"
+    book_walk_max_slippage_bps: float = float(os.getenv("PAPER_BOOK_WALK_MAX_SLIPPAGE_BPS", "50"))
+    book_walk_max_ladder_age_ms: int = int(os.getenv("PAPER_BOOK_WALK_MAX_LADDER_AGE_MS", "900000"))
 
     def allows_entry(self, strategy_type):
         is_scalp = strategy_type == "SCALP"
@@ -39,6 +44,12 @@ class ExecutionConfig:
             raise ValueError("EXECUTION_EXIT_QUOTE_MAX_AGE_MS must be between 100 and 15000")
         if not 0 < self.max_entry_spread_bps <= 100:
             raise ValueError("SCALP_MAX_SPREAD_BPS must be between 0 and 100")
+        if (isinstance(self.book_walk_max_slippage_bps, bool) or
+                not math.isfinite(self.book_walk_max_slippage_bps) or
+                not 0 < self.book_walk_max_slippage_bps <= 1000):
+            raise ValueError("PAPER_BOOK_WALK_MAX_SLIPPAGE_BPS must be between 0 and 1000")
+        if not 1000 <= self.book_walk_max_ladder_age_ms <= 86_400_000:
+            raise ValueError("PAPER_BOOK_WALK_MAX_LADDER_AGE_MS must be between 1000 and 86400000")
         if not 1 <= self.max_scalp_symbols <= 50:
             raise ValueError("SCALP_MAX_SYMBOLS must be between 1 and 50")
 

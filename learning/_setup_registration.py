@@ -132,6 +132,7 @@ def register_setups(
                     order_book_observed_at_ms, bid_depth_notional_at_signal,
                     ask_depth_notional_at_signal,
                     order_book_imbalance_at_signal,
+                    order_book_imbalance_common_at_signal, depth_ladder_json,
                     liquidity_persistence_json, exchange_rules_json,
                     economic_target_version, economic_model_run_id,
                     economic_fill_probability, economic_profit_probability,
@@ -159,6 +160,7 @@ def register_setups(
                     :bid_depth_notional_at_signal,
                     :ask_depth_notional_at_signal,
                     :order_book_imbalance_at_signal,
+                    :order_book_imbalance_common_at_signal, :depth_ladder_json,
                     :liquidity_persistence_json, :exchange_rules_json,
                     :economic_target_version, :economic_model_run_id,
                     :economic_fill_probability, :economic_profit_probability,
@@ -246,6 +248,14 @@ def register_setups(
                     ),
                     "order_book_imbalance_at_signal": _number(
                         getattr(liquidity, "imbalance", None)
+                    ),
+                    "order_book_imbalance_common_at_signal": _number(
+                        getattr(liquidity, "imbalance_common_range", None)
+                    ),
+                    "depth_ladder_json": json.dumps(
+                        dict(getattr(liquidity, "depth_ladder", {}) or {}),
+                        sort_keys=True,
+                        separators=(",", ":"),
                     ),
                     "liquidity_persistence_json": json.dumps(
                         dict(getattr(liquidity, "persistence", {}) or {}),

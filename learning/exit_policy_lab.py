@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from config import EXIT_POLICY_LAB, LEARNING, TRADE_LIFECYCLE
-from learning.backtest import CostModel
+from learning.backtest import R_DRAWDOWN_VERSION, CostModel, event_drawdown_r
 from learning.data_quality import timeframe_to_milliseconds
 from learning.outcome_analyzer import enrich_plan_outcomes
 from learning.store import LearningStore
@@ -96,16 +96,8 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
     else:
         profit_factor = 0.0
 
-    portfolio_r = (
-        filled.assign(net_r_numeric=pd.to_numeric(filled["net_r"], errors="coerce"))
-        .dropna(subset=["net_r_numeric"])
-        .groupby("event_time_ms", sort=True)["net_r_numeric"]
-        .mean()
-        .to_numpy(dtype=float)
-    )
-    curve = np.concatenate(([0.0], np.cumsum(portfolio_r)))
-    drawdown = curve - np.maximum.accumulate(curve)
-    max_drawdown_r = float(drawdown.min()) if len(drawdown) else 0.0
+    # Lệnh chồng thời gian cùng chịu lỗ: cộng R theo thứ tự thoát.
+    max_drawdown_r = event_drawdown_r(filled, "net_r")
     return {
         "plans": int(len(enriched)),
         "filled": int(len(filled)),
@@ -122,6 +114,7 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
         "median_net_r": float(net.median()) if len(net) else None,
         "profit_factor_r": profit_factor,
         "max_drawdown_r": max_drawdown_r,
+        "max_drawdown_r_version": R_DRAWDOWN_VERSION,
         "average_holding_bars": _finite(filled["holding_bars"].mean()),
         "status": statuses,
     }

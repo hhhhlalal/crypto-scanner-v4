@@ -269,6 +269,35 @@ def compute_micro_ema(close: pd.Series, fast: int = 9, slow: int = 21) -> Dict[s
     }
 
 
+def _pick_fvg_stop(
+    side: str, entry: float, atr_5m: float, fvgs: List[Dict[str, Any]]
+) -> Optional[float]:
+    """Stop theo FVG gần entry nhất trong các FVG hợp lệ cùng hướng.
+
+    Trước đây chỉ lấy FVG cùng hướng ĐẦU TIÊN trong danh sách (FVG cũ nhất),
+    và nếu FVG đó không hợp lệ thì bỏ qua cả các FVG mới hơn. Giờ xét mọi FVG
+    cùng hướng nằm đúng phía entry, giữ những stop cách entry 0.4–2.5 ATR,
+    và chọn stop gần entry nhất; hòa thì lấy FVG mới hơn.
+    """
+    wanted = "BULLISH" if side == "LONG" else "BEARISH"
+    candidates = []
+    for fvg in fvgs:
+        if fvg.get("type") != wanted:
+            continue
+        if side == "LONG" and fvg["bottom"] < entry:
+            stop = fvg["bottom"] - 0.1 * atr_5m
+        elif side == "SHORT" and fvg["top"] > entry:
+            stop = fvg["top"] + 0.1 * atr_5m
+        else:
+            continue
+        distance = abs(entry - stop)
+        if 0.4 * atr_5m <= distance <= 2.5 * atr_5m:
+            candidates.append((distance, -int(fvg.get("bar_index", 0)), stop))
+    if not candidates:
+        return None
+    return min(candidates)[2]
+
+
 def _build_scalp_trade_plan(
     side: str, entry: float, df_5m: Optional[pd.DataFrame], fvgs: Optional[List[Dict[str, Any]]] = None
 ) -> Optional[ScalpTradePlan]:
@@ -298,16 +327,9 @@ def _build_scalp_trade_plan(
 
     # 1. Kiểm tra Fair Value Gap (FVG)
     if SCALP.fvg_enabled and fvgs:
-        matching_fvg = next((f for f in fvgs if f["type"] == ("BULLISH" if side == "LONG" else "BEARISH")), None)
-        if matching_fvg:
-            if side == "LONG" and matching_fvg["bottom"] < entry:
-                cand_sl = matching_fvg["bottom"] - 0.1 * atr_5m
-                if 0.4 * atr_5m <= abs(entry - cand_sl) <= 2.5 * atr_5m:
-                    sl, basis = cand_sl, "fvg"
-            elif side == "SHORT" and matching_fvg["top"] > entry:
-                cand_sl = matching_fvg["top"] + 0.1 * atr_5m
-                if 0.4 * atr_5m <= abs(cand_sl - entry) <= 2.5 * atr_5m:
-                    sl, basis = cand_sl, "fvg"
+        fvg_sl = _pick_fvg_stop(side, entry, atr_5m, fvgs)
+        if fvg_sl is not None:
+            sl, basis = fvg_sl, "fvg"
 
     # 2. Kiểm tra Volume Profile nếu chưa có FVG
     if basis == "atr":

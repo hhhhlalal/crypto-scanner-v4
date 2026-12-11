@@ -10,8 +10,8 @@ from typing import Any
 
 from config import EXECUTION_LAB, LEARNING, TRADE_LIFECYCLE
 from learning.execution_replay import (
-    ExecutionScenario, load_paths, load_plan_batch, policy_snapshot,
-    replay_execution, summarize,
+    BOOK_WALK_FILL_MODEL, FLAT_FILL_MODEL, ExecutionScenario, load_paths,
+    load_plan_batch, policy_snapshot, replay_execution, summarize,
 )
 
 
@@ -46,6 +46,10 @@ class ExecutionLab:
             scenarios = [base, replace(base, name="stress", latency_bars=1,
                 spread_multiplier=2.0, depth_haircut=0.5, slippage_bps=max(5.0, base.slippage_bps),
                 impact_bps_at_cap=8.0)]
+            fill_models = {scenario.name: FLAT_FILL_MODEL for scenario in scenarios}
+            if getattr(self.config, "book_walk_scenario", False):
+                scenarios.append(replace(base, name="book_walk"))
+                fill_models["book_walk"] = BOOK_WALK_FILL_MODEL
             outputs = {}
             for scenario in scenarios:
                 rows = []
@@ -56,10 +60,14 @@ class ExecutionLab:
                         rows.append({"plan_status": "UNSUPPORTED_POLICY", "terminal": False})
                         continue
                     rows.append(replay_execution(plan, paths[plan["paper_trade_id"]],
-                        policy, scenario, now_ms=now))
+                        policy, scenario, now_ms=now, fill_model=fill_models[scenario.name]))
                 outputs[scenario.name] = rows
-                report["scenarios"][scenario.name] = {"version": scenario.version,
-                    "parameters": asdict(scenario), **summarize(rows)}
+                version = scenario.version
+                if fill_models[scenario.name] != FLAT_FILL_MODEL:
+                    version = f"{version}:book-walk-v1"
+                report["scenarios"][scenario.name] = {"version": version,
+                    "parameters": asdict(scenario), "fill_model": fill_models[scenario.name],
+                    **summarize(rows)}
             pairs = [(a, b) for a, b in zip(outputs["conservative"], outputs["stress"])
                      if a["terminal"] and b["terminal"]]
             report.update(status="evaluated" if plans else "no_data", plans=len(plans),

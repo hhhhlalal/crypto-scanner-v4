@@ -144,3 +144,43 @@ class ExecutionReplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BookWalkReplayTests(unittest.TestCase):
+    LADDER = {"best_bid": 99.99, "best_ask": 100.01,
+              "ask_levels": [[100.01, 0.2], [100.05, 0.5], [100.20, 5.0]],
+              "bid_levels": [[99.99, 0.2], [99.95, 0.5], [99.80, 5.0]]}
+
+    def setUp(self):
+        self.plan = {**plan_fixture(), "depth_ladder_json": json.dumps(self.LADDER)}
+        self.bars = bars_fixture()
+        self.policy = {**POLICY_DEFAULTS, "partial_tp_fraction": 0.0, "break_even_trigger_r": 0.0}
+
+    def replay(self, plan=None, scenario=None, fill_model="flat"):
+        return replay_execution(plan or self.plan, self.bars, self.policy,
+            scenario or ExecutionScenario(), now_ms=START + 4*INTERVAL, fill_model=fill_model)
+
+    def test_flat_model_is_unchanged_by_ladder(self):
+        plain = replay_execution(plan_fixture(), self.bars, self.policy, ExecutionScenario(),
+                                 now_ms=START + 4*INTERVAL)
+        self.assertEqual(plain, self.replay())
+
+    def test_book_walk_charges_more_for_bigger_orders(self):
+        small = self.replay(scenario=ExecutionScenario(notional_usdt=10.0), fill_model="book_walk")
+        large = self.replay(scenario=ExecutionScenario(notional_usdt=60.0), fill_model="book_walk")
+        self.assertTrue(small["terminal"] and large["terminal"])
+        self.assertGreater(large["entry_slippage_bps"], small["entry_slippage_bps"])
+        self.assertGreater(large["actual_entry_price"], small["actual_entry_price"] - 1e-12)
+        self.assertTrue(large["scenario_version"].endswith(":book-walk-v1"))
+        self.assertEqual(large["fill_model"], "book_walk")
+
+    def test_book_walk_without_ladder_or_depth_fails_closed(self):
+        row = self.replay(plan=plan_fixture(), fill_model="book_walk")
+        self.assertEqual(row["book_quality"], "missing_depth_ladder")
+        self.assertFalse(row["terminal"])
+        row = self.replay(scenario=ExecutionScenario(notional_usdt=5000.0), fill_model="book_walk")
+        self.assertEqual(row["book_quality"], "insufficient_depth_ladder")
+
+    def test_unknown_fill_model_raises(self):
+        with self.assertRaises(ValueError):
+            self.replay(fill_model="close")
