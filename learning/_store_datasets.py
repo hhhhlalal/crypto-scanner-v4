@@ -197,6 +197,75 @@ def load_training_frame(
     return frame
 
 
+def load_ambiguous_frame(
+    store: Any,
+    feature_order: Sequence[str],
+    *,
+    barrier_atr: float,
+    strategy_version: Optional[str] = None,
+    start_ms: Optional[int] = None,
+    end_ms: Optional[int] = None,
+) -> pd.DataFrame:
+    """Samples whose first decisive bar touched both barriers.
+
+    They carry no direction label, so training skips them, but a trade opened
+    on one of them would have hit a barrier. Economic evaluation must count
+    them as a loss of one barrier for either side (stop assumed first), or the
+    backtest silently drops the most volatile, worst-case trades.
+    """
+    clauses = ["label_status='AMBIGUOUS'", "atr > 0", "current_price > 0"]
+    params: List[Any] = []
+    if strategy_version:
+        clauses.append("strategy_version=?")
+        params.append(strategy_version)
+    if start_ms is not None:
+        clauses.append("event_time_ms>=?")
+        params.append(int(start_ms))
+    if end_ms is not None:
+        clauses.append("event_time_ms<=?")
+        params.append(int(end_ms))
+    with store._connect() as conn:
+        rows = conn.execute(
+            f"""SELECT sample_id, exchange, symbol, timeframe, event_time_ms, outcome_time_ms,
+                       feature_json, feature_schema_version, atr, current_price,
+                       funding_rate, funding_rate_mean, funding_interval_hours,
+                       next_funding_time_ms
+                FROM signal_samples WHERE {' AND '.join(clauses)}
+                ORDER BY event_time_ms, symbol""",
+            params,
+        ).fetchall()
+    records: List[Dict[str, Any]] = []
+    for row in rows:
+        if row["feature_schema_version"] not in (None, LEGACY_SCHEMA_VERSION, FEATURE_SCHEMA_VERSION):
+            continue
+        try:
+            features = json.loads(row["feature_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(features, dict):
+            continue
+        interval_ms = timeframe_to_milliseconds(row["timeframe"])
+        outcome = row["outcome_time_ms"]
+        holding_ms = int(outcome) - int(row["event_time_ms"]) + interval_ms if outcome is not None else interval_ms
+        record = {
+            "sample_id": row["sample_id"], "exchange": row["exchange"], "symbol": row["symbol"],
+            "timeframe": row["timeframe"], "event_time_ms": row["event_time_ms"],
+            "outcome_time_ms": outcome, "label": 0, "sample_weight": 0.0,
+            "realized_return_pct": float("nan"), "future_return_pct": float("nan"),
+            "ambiguous_loss_pct": float(barrier_atr) * float(row["atr"]) / float(row["current_price"]) * 100.0,
+            "holding_hours": max(interval_ms, holding_ms) / 3_600_000,
+            "funding_rate": _finite(row["funding_rate"]),
+            "funding_rate_mean": _finite(row["funding_rate_mean"]),
+            "funding_interval_hours": _finite(row["funding_interval_hours"]),
+            "next_funding_time_ms": _finite(row["next_funding_time_ms"]),
+        }
+        for name in feature_order:
+            value = finite_feature(features.get(name))
+            record[name] = float("nan") if value is None else value
+        records.append(record)
+    return pd.DataFrame.from_records(records)
+
+
 def load_plan_outcomes(
     store: Any,
     *,

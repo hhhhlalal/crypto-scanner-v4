@@ -336,6 +336,20 @@ class LearningStore:
             self, feature_order, strategy_version=strategy_version
         )
 
+    def load_ambiguous_frame(
+        self,
+        feature_order: Sequence[str],
+        *,
+        barrier_atr: float,
+        strategy_version: Optional[str] = None,
+        start_ms: Optional[int] = None,
+        end_ms: Optional[int] = None,
+    ) -> pd.DataFrame:
+        return _store_datasets.load_ambiguous_frame(
+            self, feature_order, barrier_atr=barrier_atr, strategy_version=strategy_version,
+            start_ms=start_ms, end_ms=end_ms,
+        )
+
     def _attach_realized_funding(
         self,
         records: List[Dict[str, Any]],
