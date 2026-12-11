@@ -38,7 +38,9 @@ import math
 
 # v3: Ichimoku cloud displaced by kijun and neutral tie votes change trend_score
 # and confluence_ratio, so v2 models and samples are not mixed with v3 values.
-FEATURE_SCHEMA_VERSION = "direction-native-missing-v3"
+# v4: EMA200 from a longer candle window and a finer volume profile change
+# trend votes and the volume-profile features; v3 samples must be rebuilt.
+FEATURE_SCHEMA_VERSION = "direction-native-missing-v4"
 LEGACY_SCHEMA_VERSION = "legacy-zero-v1"
 
 

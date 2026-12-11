@@ -86,7 +86,8 @@ def test_fvg_pick_prefers_nearest_valid_gap_and_right_side():
 def test_feature_schema_bumped_so_v2_models_are_refused():
     from learning.feature_schema import FEATURE_SCHEMA_VERSION, schema_metadata, validate_schema
 
-    assert FEATURE_SCHEMA_VERSION == "direction-native-missing-v3"
+    assert FEATURE_SCHEMA_VERSION.startswith("direction-native-missing-v")
+    assert FEATURE_SCHEMA_VERSION != "direction-native-missing-v3"
     old = {**schema_metadata(), "feature_schema_version": "direction-native-missing-v2"}
     with pytest.raises(ValueError):
         validate_schema(old)

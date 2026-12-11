@@ -68,6 +68,13 @@ ECONOMIC_CONTEXT_FEATURES = [
     "persistent_wall_observations",
 ]
 ECONOMIC_FEATURE_ORDER = list(MODEL_FEATURE_ORDER) + ECONOMIC_CONTEXT_FEATURES
+# Giá trị thiếu (không có sổ lệnh, không có funding, không có ATR...) là NaN
+# thay vì 0 để cây quyết định tách được "thiếu" khỏi "bằng 0"; trước đây
+# replay lịch sử (không có sổ lệnh) và paper (có sổ lệnh) khác nhau đúng ở các
+# số 0 giả này nên model có thể học ra nguồn dữ liệu. Model train theo chính
+# sách cũ bị từ chối khi nạp.
+ECONOMIC_MISSING_POLICY = "nan-missing-v1"
+_MISSING = float("nan")
 ECONOMIC_TERMINAL_STATUSES = frozenset(FILLED_STATUSES | NO_FILL_STATUSES)
 
 
@@ -85,6 +92,11 @@ def _optional_number(value: Any) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return result if math.isfinite(result) else None
+
+
+def _feature_value(value: Any) -> float:
+    number = _optional_number(value)
+    return _MISSING if number is None else number
 
 
 def _json_dict(value: Any) -> Dict[str, Any]:
@@ -143,48 +155,72 @@ def _context_features(
     ask_depth: Any,
     persistence: Any,
 ) -> Dict[str, float]:
-    atr_value = _number(atr)
-    current_value = _number(current)
-    entry_value = _number(entry)
-    stop_value = _number(stop)
-    target_value = _number(target)
-    risk = abs(entry_value - stop_value)
-    bid_value = max(0.0, _number(bid_depth))
-    ask_value = max(0.0, _number(ask_depth))
+    atr_value = _optional_number(atr)
+    atr_value = atr_value if atr_value is not None and atr_value > 0 else None
+    current_value = _optional_number(current)
+    entry_value = _optional_number(entry)
+    stop_value = _optional_number(stop)
+    target_value = _optional_number(target)
+    risk = (abs(entry_value - stop_value)
+            if entry_value is not None and stop_value is not None else None)
+    reward = (abs(target_value - entry_value)
+              if target_value is not None and entry_value is not None else None)
+    bid_value = _optional_number(bid_depth)
+    ask_value = _optional_number(ask_depth)
     spread = _optional_number(spread_bps)
-    book_available = float(
+    imbalance_value = _optional_number(imbalance)
+    book_available = (
         spread is not None
-        and _optional_number(imbalance) is not None
-        and bid_value > 0
-        and ask_value > 0
+        and imbalance_value is not None
+        and bid_value is not None and bid_value > 0
+        and ask_value is not None and ask_value > 0
     )
-    persistent, observations = _persistence_features(persistence)
+
+    def ratio(numerator: Optional[float], denominator: Optional[float]) -> float:
+        if numerator is None or denominator is None or denominator <= 0:
+            return _MISSING
+        return numerator / denominator
+
+    def optional(value: Any, scale: float = 1.0) -> float:
+        number = _optional_number(value)
+        return _MISSING if number is None else number * scale
+
+    if book_available:
+        persistent, observations = _persistence_features(persistence)
+        book = {
+            "spread_bps_signal": spread,
+            "book_imbalance_signal": imbalance_value,
+            "log_bid_depth_signal": float(np.log1p(bid_value)),
+            "log_ask_depth_signal": float(np.log1p(ask_value)),
+            "depth_log_ratio_signal": float(np.log((bid_value + 1.0) / (ask_value + 1.0))),
+            "persistent_wall_confirmed": persistent,
+            "persistent_wall_observations": observations,
+        }
+    else:
+        book = {name: _MISSING for name in (
+            "spread_bps_signal", "book_imbalance_signal", "log_bid_depth_signal",
+            "log_ask_depth_signal", "depth_log_ratio_signal",
+            "persistent_wall_confirmed", "persistent_wall_observations")}
     return {
-        "total_score": _number(total_score),
-        "setup_score": _number(setup_score),
+        "total_score": optional(total_score),
+        "setup_score": optional(setup_score),
         "setup_grade_a": float(str(setup_grade or "").upper() == "A"),
         "side_long": float(str(side or "").upper() == "LONG"),
-        "entry_distance_atr": (
-            abs(entry_value - current_value) / atr_value if atr_value > 0 else 0.0
+        "entry_distance_atr": ratio(
+            abs(entry_value - current_value)
+            if entry_value is not None and current_value is not None else None,
+            atr_value,
         ),
-        "stop_distance_atr": risk / atr_value if atr_value > 0 else 0.0,
-        "target_distance_atr": (
-            abs(target_value - entry_value) / atr_value if atr_value > 0 else 0.0
-        ),
-        "planned_rr1": abs(target_value - entry_value) / risk if risk > 0 else 0.0,
-        "funding_rate_pct": _number(funding_rate) * 100.0,
-        "funding_rate_mean_pct": _number(funding_rate_mean) * 100.0,
-        "funding_cost_pct": _number(funding_cost_pct),
-        "funding_adjusted_rr1": _number(funding_adjusted_rr1),
-        "mark_index_basis_pct": _number(mark_index_basis_pct),
-        "book_snapshot_available": book_available,
-        "spread_bps_signal": spread if spread is not None else 0.0,
-        "book_imbalance_signal": _number(imbalance),
-        "log_bid_depth_signal": float(np.log1p(bid_value)),
-        "log_ask_depth_signal": float(np.log1p(ask_value)),
-        "depth_log_ratio_signal": float(np.log((bid_value + 1.0) / (ask_value + 1.0))),
-        "persistent_wall_confirmed": persistent,
-        "persistent_wall_observations": observations,
+        "stop_distance_atr": ratio(risk, atr_value),
+        "target_distance_atr": ratio(reward, atr_value),
+        "planned_rr1": ratio(reward, risk),
+        "funding_rate_pct": optional(funding_rate, 100.0),
+        "funding_rate_mean_pct": optional(funding_rate_mean, 100.0),
+        "funding_cost_pct": optional(funding_cost_pct),
+        "funding_adjusted_rr1": optional(funding_adjusted_rr1),
+        "mark_index_basis_pct": optional(mark_index_basis_pct),
+        "book_snapshot_available": float(book_available),
+        **book,
     }
 
 
@@ -360,7 +396,7 @@ def build_economic_learning_frame(
                     row.get("economic_prediction_mode") or ""
                 ) or None,
                 **{
-                    name: _number(base_features.get(name))
+                    name: _feature_value(base_features.get(name))
                     for name in ECONOMIC_FEATURE_ORDER
                 },
             }
@@ -372,7 +408,7 @@ def score_features(score: Any) -> Dict[str, float]:
     """Tạo đúng vector signal-time cho một ``ScoreResult`` đã finalize."""
     plan = getattr(score, "trade_plan", None)
     if plan is None:
-        return {name: 0.0 for name in ECONOMIC_FEATURE_ORDER}
+        return {name: _MISSING for name in ECONOMIC_FEATURE_ORDER}
     liquidity = getattr(score, "liquidity", None)
     persistence = getattr(liquidity, "persistence", {}) if liquidity else {}
     context = _context_features(
@@ -398,7 +434,7 @@ def score_features(score: Any) -> Dict[str, float]:
     )
     raw = dict(getattr(score, "setup_features", {}) or getattr(score, "ml_features", {}) or {})
     raw.update(context)
-    return {name: _number(raw.get(name)) for name in ECONOMIC_FEATURE_ORDER}
+    return {name: _feature_value(raw.get(name)) for name in ECONOMIC_FEATURE_ORDER}
 
 
 def _r_metrics(values: Sequence[float]) -> Dict[str, Any]:
@@ -599,6 +635,7 @@ class EconomicSetupTrainer:
             ),
             "feature_count": len(self.feature_order),
             "feature_schema_hash": self._feature_schema_hash(),
+            "missing_policy": ECONOMIC_MISSING_POLICY,
             "outcome_sources": (
                 {
                     str(key): int(value)
@@ -825,6 +862,7 @@ class EconomicSetupTrainer:
         if not os.path.exists(fill_path) and not os.path.exists(profit_path):
             return None
         if (not metadata or list(metadata.get("feature_order") or []) != self.feature_order
+                or metadata.get("missing_policy") != ECONOMIC_MISSING_POLICY
                 or metadata.get("target_version") != self.config.target_version
                 or metadata.get("strategy_version") != self.learning.strategy_version
                 or metadata.get("plan_policy_version") != self.lifecycle.policy_version
@@ -1070,6 +1108,7 @@ class EconomicSetupTrainer:
             "target_version": self.config.target_version,
             "feature_order": self.feature_order,
             "feature_schema_hash": self._feature_schema_hash(),
+            "missing_policy": ECONOMIC_MISSING_POLICY,
             "strategy_version": self.learning.strategy_version,
             "plan_policy_version": self.lifecycle.policy_version,
             "calibration": {
@@ -1322,6 +1361,8 @@ class EconomicSetupTrainer:
             return {"status": "unavailable", "samples": len(frame), "shadow_only": True}
         if list(metadata.get("feature_order") or []) != self.feature_order:
             return {"status": "incompatible_feature_schema", "shadow_only": True}
+        if metadata.get("missing_policy") != ECONOMIC_MISSING_POLICY:
+            return {"status": "incompatible_missing_policy", "shadow_only": True}
         if metadata.get("target_version") != self.config.target_version:
             return {"status": "incompatible_target_version", "shadow_only": True}
         if metadata.get("strategy_version") != self.learning.strategy_version:
@@ -1473,6 +1514,8 @@ class EconomicSetupPredictor:
             feature_order = list(metadata.get("feature_order") or [])
             if feature_order != list(ECONOMIC_FEATURE_ORDER):
                 raise ValueError("feature schema economic không khớp")
+            if metadata.get("missing_policy") != ECONOMIC_MISSING_POLICY:
+                raise ValueError("model economic train theo chính sách giá trị thiếu cũ")
             from learning.trainer import AdaptiveTrainer
             import xgboost as xgb
 

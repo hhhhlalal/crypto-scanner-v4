@@ -22,7 +22,7 @@ import pandas as pd
 from config import (ECONOMIC_LEARNING, FORWARD_TRIAL, LEARNING,
                     LEARNING_EFFICACY, LearningEfficacyConfig, TRADE_LIFECYCLE)
 from learning.data_quality import timeframe_to_milliseconds
-from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor
+from learning.economic_learning import ECONOMIC_FEATURE_ORDER, ECONOMIC_MISSING_POLICY, EconomicSetupPredictor
 from learning.economic_payoff import PAYOFF_FEATURES, predictions
 from learning.feedback_store import FeedbackStore
 from learning.learning_efficacy import EFFICACY_VERSION, compare_predictions, evidence_ready, seal_report
@@ -241,6 +241,7 @@ class ForwardTrial:
                         or meta.get('strategy_version') != self.scope[0] or meta.get('plan_policy_version') != self.scope[1]
                         or meta.get('target_version') != self.scope[2] or meta.get('learning_efficacy') != report
                         or meta.get('feature_order') != list(ECONOMIC_FEATURE_ORDER) or meta.get('feature_schema_hash') != FEATURE_HASH
+                        or meta.get('missing_policy') != ECONOMIC_MISSING_POLICY
                         or not 0 < meta.get('trained_at_ms',0) <= now
                         or (arm == 'control' and meta.get('control_for_run_id') != run_id)):
                     raise ValueError('Incompatible candidate/control metadata')
@@ -309,6 +310,7 @@ class ForwardTrial:
             meta = source['metadata']
             if (meta.get('strategy_version') != self.scope[0] or meta.get('plan_policy_version') != self.scope[1]
                     or meta.get('target_version') != self.scope[2] or meta.get('feature_schema_hash') != FEATURE_HASH
+                    or meta.get('missing_policy') != ECONOMIC_MISSING_POLICY
                     or not 0 < meta.get('trained_at_ms',0) <= now):
                 raise ValueError('Incumbent/candidate scope or timestamp mismatch')
             arms[arm] = {'metadata':meta, 'models':{key:source['files'][key] for key in source['files']}}
