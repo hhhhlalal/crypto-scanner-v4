@@ -49,7 +49,9 @@ def test_submodules_reexport_same_classes_and_legacy_pickle_address():
     kronos = importlib.import_module('config.kronos')
     assert config.KronosFeatureConfig is kronos.KronosFeatureConfig
     assert config.KRONOS_FEATURES.enabled is False or 'KRONOS_FEATURES_ENABLED' in os.environ
-    assert len(instances) == len(legacy) + 2
+    dvol = importlib.import_module('config.dvol')
+    assert config.DeribitDvolConfig is dvol.DeribitDvolConfig
+    assert len(instances) == len(legacy) + 3
     for value in instances:
         restored = pickle.loads(pickle.dumps(value))
         assert type(restored) is type(value)

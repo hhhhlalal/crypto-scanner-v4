@@ -290,6 +290,9 @@ def build_parser() -> argparse.ArgumentParser:
     macro.add_argument('--latest',action='store_true',help='Chỉ xem báo cáo đã lưu')
     macro.add_argument('--symbols',help='Mặc định dùng MACRO_CORRELATION_COINS')
     macro.add_argument('--exchange',default=EXCHANGE.exchange_id)
+    sub.add_parser('dvol-collect',help='Tải Deribit DVOL BTC/ETH công khai, không cần khoá; chỉ quan sát')
+    dvol = sub.add_parser('dvol-status',help='DVOL mới nhất, đổi 24h, z-score và chênh lệch với biến động thực; không dùng để chấm điểm')
+    dvol.add_argument('--exchange',default=EXCHANGE.exchange_id)
     macro.add_argument('--as-of-ms',type=int,help='Chỉ dùng vintage đã biết tại thời điểm này')
     for name in ('scalp-research', 'scalp-research-status', 'scalp-forward-start', 'scalp-forward-report'):
         scalp_lab = sub.add_parser(name, help='P5: fixed scalp hypotheses, locked holdout and prospective paper filters')
@@ -645,6 +648,12 @@ def main() -> None:
     elif args.command == 'macro-correlation-collect':
         from macro_correlation import MacroCorrelation
         _print(asyncio.run(MacroCorrelation(store).collect()))
+    elif args.command == 'dvol-collect':
+        from deribit_dvol import DeribitDvol
+        _print(asyncio.run(DeribitDvol(store).collect()))
+    elif args.command == 'dvol-status':
+        from deribit_dvol import DeribitDvol
+        _print(DeribitDvol(store,args.exchange).status(as_of_ms=getattr(args,'as_of_ms',None)))
     elif args.command == 'macro-correlation-import':
         from pathlib import Path
         from macro_correlation import MacroCorrelation, parse_daily_csv
@@ -1124,6 +1133,10 @@ def main() -> None:
         from macro_correlation import MacroCorrelation
 
         _safe("macro_correlation", lambda: MacroCorrelation(store, EXCHANGE.exchange_id).status())
+
+        from deribit_dvol import DeribitDvol
+
+        _safe("deribit_dvol", lambda: DeribitDvol(store, EXCHANGE.exchange_id).status())
 
         from learning.model_governance import governance_status
 
