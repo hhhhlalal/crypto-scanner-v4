@@ -243,6 +243,40 @@ def event_portfolio_metrics(
     }
 
 
+R_DRAWDOWN_VERSION = 2
+
+
+def event_drawdown_r(
+    frame: pd.DataFrame,
+    value_column: str,
+    *,
+    exit_time_column: str = "outcome_time_ms",
+    fallback_time_column: str = "event_time_ms",
+) -> float:
+    """Drawdown theo R khi mỗi plan rủi ro 1R và R được ghi nhận lúc thoát.
+
+    Mỗi plan được cộng R của nó vào đường vốn tại thời điểm thoát
+    (``outcome_time_ms``; thiếu thì dùng thời điểm tín hiệu). Các plan thoát
+    cùng lúc được cộng chung một bước. Không lấy trung bình theo mốc tín hiệu,
+    vì các lệnh chồng thời gian cùng chịu lỗ trên một tài khoản.
+    """
+    if frame.empty or value_column not in frame.columns:
+        return 0.0
+    values = pd.to_numeric(frame[value_column], errors="coerce")
+    if exit_time_column in frame.columns:
+        times = pd.to_numeric(frame[exit_time_column], errors="coerce")
+    else:
+        times = pd.Series(np.nan, index=frame.index, dtype=float)
+    if fallback_time_column in frame.columns:
+        times = times.fillna(pd.to_numeric(frame[fallback_time_column], errors="coerce"))
+    data = pd.DataFrame({"time": times, "value": values}).dropna()
+    if data.empty:
+        return 0.0
+    steps = data.groupby("time", sort=True)["value"].sum().to_numpy(dtype=float)
+    curve = np.concatenate(([0.0], np.cumsum(steps)))
+    return float((curve - np.maximum.accumulate(curve)).min())
+
+
 def evaluate_probability_signals(
     frame: pd.DataFrame,
     probabilities: Iterable[float],
