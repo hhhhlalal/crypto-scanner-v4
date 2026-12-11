@@ -160,6 +160,89 @@ def metrics_from_returns(net_returns_pct: Sequence[float]) -> BacktestMetrics:
     )
 
 
+PORTFOLIO_METRICS_VERSION = 2
+# 4 = PAPER_ACCOUNT_MAX_TOTAL_OPEN_RISK_PCT (4) / PAPER_ACCOUNT_RISK_PER_TRADE_PCT (1).
+DEFAULT_MAX_OPEN_POSITIONS = 4
+
+
+def event_portfolio_metrics(
+    entry_time_ms: Sequence[float],
+    exit_time_ms: Sequence[float],
+    net_returns_pct: Sequence[float],
+    *,
+    max_open_positions: int = DEFAULT_MAX_OPEN_POSITIONS,
+    tie_break_keys: Optional[Sequence[object]] = None,
+) -> Dict[str, object]:
+    """Equity danh mục theo sự kiện khi các lệnh chồng thời gian.
+
+    Mỗi lệnh được nhận khi vào lệnh nếu còn slot (tối đa ``max_open_positions``
+    vị thế mở cùng lúc), chiếm ``1 / max_open_positions`` equity đã realize tại
+    thời điểm vào, và chỉ cộng PnL vào equity tại thời điểm thoát. Lệnh thoát
+    trước được tính trước, nên drawdown phản ánh thứ tự thoát thật chứ không
+    phải thứ tự vào lệnh. Cùng một mốc thời gian: thoát trước rồi mới vào.
+    Lệnh vào cùng lúc được xếp theo ``tie_break_keys`` (ví dụ symbol), không
+    theo kết quả, để tránh nhìn trước tương lai.
+    """
+    entries = np.asarray(list(entry_time_ms), dtype=float)
+    exits = np.asarray(list(exit_time_ms), dtype=float)
+    net = np.asarray(list(net_returns_pct), dtype=float)
+    if not (len(entries) == len(exits) == len(net)):
+        raise ValueError("entry/exit/net phải cùng độ dài")
+    capacity = max(1, int(max_open_positions))
+    fraction = 1.0 / capacity
+    keys = list(tie_break_keys) if tie_break_keys is not None else [None] * len(net)
+    if len(keys) != len(net):
+        raise ValueError("tie_break_keys phải cùng độ dài")
+
+    valid = np.isfinite(entries) & np.isfinite(exits) & np.isfinite(net)
+    exits = np.where(valid, np.maximum(exits, entries), exits)
+    order = sorted(
+        (index for index in range(len(net)) if valid[index]),
+        key=lambda index: (entries[index], "" if keys[index] is None else str(keys[index]), index),
+    )
+
+    equity = 1.0
+    open_positions: list = []  # (exit_ms, stake, net_pct)
+    step_returns: list = []
+    accepted = 0
+    skipped = 0
+    max_concurrent = 0
+
+    def _close_until(limit_ms: float, inclusive: bool) -> None:
+        nonlocal equity
+        while open_positions:
+            exit_ms = min(position[0] for position in open_positions)
+            if exit_ms > limit_ms or (exit_ms == limit_ms and not inclusive):
+                return
+            closing = [position for position in open_positions if position[0] == exit_ms]
+            open_positions[:] = [position for position in open_positions if position[0] != exit_ms]
+            before = equity
+            equity += sum(stake * pct / 100.0 for _, stake, pct in closing)
+            step_returns.append((equity / before - 1.0) * 100.0 if before > 0 else 0.0)
+
+    for index in order:
+        _close_until(entries[index], inclusive=True)
+        if len(open_positions) >= capacity:
+            skipped += 1
+            continue
+        open_positions.append((exits[index], max(equity, 0.0) * fraction, net[index]))
+        accepted += 1
+        max_concurrent = max(max_concurrent, len(open_positions))
+    _close_until(float("inf"), inclusive=True)
+
+    metrics = metrics_from_returns(step_returns).to_dict()
+    return {
+        **metrics,
+        "accepted_trades": int(accepted),
+        "skipped_by_capacity": int(skipped),
+        "max_concurrent_trades": int(max_concurrent),
+        "max_open_positions": int(capacity),
+        "position_fraction": float(fraction),
+        "candidate_trades": int(len(order)),
+        "portfolio_metrics_version": PORTFOLIO_METRICS_VERSION,
+    }
+
+
 def evaluate_probability_signals(
     frame: pd.DataFrame,
     probabilities: Iterable[float],
@@ -168,6 +251,7 @@ def evaluate_probability_signals(
     short_threshold: float,
     cost_model: CostModel,
     horizon_hours: float,
+    max_open_positions: int = DEFAULT_MAX_OPEN_POSITIONS,
 ) -> Dict[str, object]:
     """Đánh giá P(up) bằng outcome point-in-time, sau toàn bộ chi phí.
 
@@ -179,7 +263,7 @@ def evaluate_probability_signals(
         empty = BacktestMetrics().to_dict()
         return {
             "metrics": empty,
-            "portfolio_metrics": empty,
+            "portfolio_metrics": {**empty, "portfolio_metrics_version": PORTFOLIO_METRICS_VERSION},
             "coverage": 0.0,
             "direction_accuracy": 0.0,
         }
@@ -214,19 +298,28 @@ def evaluate_probability_signals(
     predicted_label = (side[selected] > 0).astype(int)
     metrics = metrics_from_returns(net)
     if "event_time_ms" in selected_frame.columns and len(selected_frame):
-        # Các coin cùng timestamp là vị thế đồng thời, không phải chuỗi lệnh
-        # nối tiếp. Trung bình theo timestamp cho equity/drawdown danh mục.
-        portfolio_returns = (
-            pd.DataFrame({"event_time_ms": selected_frame["event_time_ms"].to_numpy(), "net": net})
-            .groupby("event_time_ms", sort=True)["net"]
-            .mean()
-            .to_numpy(dtype=float)
+        # Các lệnh có thể chồng thời gian (cùng mốc hoặc lệnh trước chưa thoát).
+        # Equity danh mục realize theo thứ tự thoát, có trần số vị thế mở.
+        entry_ms = selected_frame["event_time_ms"].to_numpy(dtype=float)
+        portfolio_metrics = event_portfolio_metrics(
+            entry_ms,
+            entry_ms + holding * 3_600_000.0,
+            net,
+            max_open_positions=max_open_positions,
+            tie_break_keys=(
+                selected_frame["symbol"].tolist()
+                if "symbol" in selected_frame.columns
+                else None
+            ),
         )
     else:
-        portfolio_returns = net
+        portfolio_metrics = {
+            **metrics_from_returns(net).to_dict(),
+            "portfolio_metrics_version": 1,
+        }
     return {
         "metrics": metrics.to_dict(),
-        "portfolio_metrics": metrics_from_returns(portfolio_returns).to_dict(),
+        "portfolio_metrics": portfolio_metrics,
         "coverage": float(selected.mean()),
         "direction_accuracy": float((predicted_label == labels).mean()) if selected.any() else 0.0,
         "long_trades": int((side[selected] > 0).sum()),
