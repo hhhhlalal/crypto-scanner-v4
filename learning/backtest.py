@@ -168,8 +168,12 @@ def evaluate_probability_signals(
     short_threshold: float,
     cost_model: CostModel,
     horizon_hours: float,
+    robustness_draws: int = 0,
 ) -> Dict[str, object]:
     """Đánh giá P(up) bằng outcome point-in-time, sau toàn bộ chi phí.
+
+    ``robustness_draws > 0`` thêm khóa ``robustness`` (Monte Carlo thứ tự lệnh
+    và bootstrap expectancy, chỉ tham khảo, không gate).
 
     Khi triple barrier chạm sớm, ``realized_return_pct`` là lợi nhuận tại
     barrier và ``holding_hours`` là thời gian giữ thật. Chỉ dùng horizon
@@ -224,7 +228,7 @@ def evaluate_probability_signals(
         )
     else:
         portfolio_returns = net
-    return {
+    result = {
         "metrics": metrics.to_dict(),
         "portfolio_metrics": metrics_from_returns(portfolio_returns).to_dict(),
         "coverage": float(selected.mean()),
@@ -232,6 +236,16 @@ def evaluate_probability_signals(
         "long_trades": int((side[selected] > 0).sum()),
         "short_trades": int((side[selected] < 0).sum()),
     }
+    if robustness_draws:
+        from learning.robustness import robustness_report
+
+        order = (
+            np.argsort(selected_frame["event_time_ms"].to_numpy(), kind="stable")
+            if "event_time_ms" in selected_frame.columns
+            else np.arange(len(net))
+        )
+        result["robustness"] = robustness_report(net[order], draws=int(robustness_draws))
+    return result
 
 
 def evaluate_retest_plans(plan_frame: pd.DataFrame, cost_model: CostModel) -> Dict[str, object]:
