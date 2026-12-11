@@ -11,6 +11,12 @@ import time
 from typing import Any, Dict, List, Optional
 
 from config import LEARNING
+from learning._book_walk_entry import (
+    BOOK_WALK_MODEL,
+    apply_book_walk_entry,
+    fresh_ladder,
+    walkable_depth_notional,
+)
 from learning._tracker_helpers import (
     ACTIVE_STATUSES,
     OPEN_LIKE_STATUSES,
@@ -242,14 +248,39 @@ def update_with_live_prices(
                 )
                 bid_qty, ask_qty = _number(quote.get("bid_qty")), _number(quote.get("ask_qty"))
                 if bid_qty is not None and ask_qty is not None:
+                    bid_depth, ask_depth = max(0, bid_qty)*quote["bid"], max(0, ask_qty)*quote["ask"]
+                    if getattr(EXECUTION, "book_walk_enabled", False):
+                        # Với book walk, trần tham gia độ sâu tính trên phần sổ lệnh
+                        # tới giá xấu nhất cho phép, không chỉ mức giá tốt nhất.
+                        ladder = fresh_ladder(trade, stamp, int(EXECUTION.book_walk_max_ladder_age_ms))
+                        if ladder:
+                            walkable = walkable_depth_notional(
+                                ladder, side, price, ask_qty if side == "LONG" else bid_qty,
+                                float(EXECUTION.book_walk_max_slippage_bps))
+                            if walkable is not None:
+                                if side == "LONG":
+                                    ask_depth = walkable
+                                else:
+                                    bid_depth = walkable
                     conn.execute("""UPDATE paper_trades SET best_bid_at_signal=?, best_ask_at_signal=?,
                         bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?, spread_bps_at_signal=?,
                         order_book_observed_at_ms=? WHERE paper_trade_id=?""",
-                        (quote["bid"], quote["ask"], max(0, bid_qty)*quote["bid"],
-                         max(0, ask_qty)*quote["ask"], quote["spread_bps"], stamp, trade_id))
+                        (quote["bid"], quote["ask"], bid_depth,
+                         ask_depth, quote["spread_bps"], stamp, trade_id))
                 if tracker.portfolio.enabled:
                     filled_trade = conn.execute("SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)).fetchone()
-                    live_allocations.append(allocate(tracker.portfolio, conn, filled_trade, now, prefer_live=True))
+                    allocation = allocate(tracker.portfolio, conn, filled_trade, now, prefer_live=True)
+                    if getattr(EXECUTION, "book_walk_enabled", False) and allocation.get("status") == "opened":
+                        # ``trade`` là dòng đọc trước khi fill, nên vẫn giữ thời điểm
+                        # sổ lệnh lúc tín hiệu để kiểm tra độ cũ của depth ladder.
+                        walk = apply_book_walk_entry(
+                            conn, tracker.portfolio, trade, quote,
+                            max_slippage_bps=float(EXECUTION.book_walk_max_slippage_bps),
+                            max_ladder_age_ms=int(EXECUTION.book_walk_max_ladder_age_ms),
+                            now_ms=stamp,
+                        )
+                        allocation = {**allocation, "book_walk": walk}
+                    live_allocations.append(allocation)
                 result["filled"] += 1
                 continue
 
@@ -307,9 +338,15 @@ def update_with_live_prices(
                 hours = max(0, stamp - int(trade["fill_time_ms"])) / 3600000
                 cfg = tracker.learning_config
                 # Bid/ask includes spread; fee/slippage remain explicit costs.
+                # Khi giá vào đã đi qua sổ lệnh, trượt giá phía vào đã nằm trong
+                # giá trung bình, nên chỉ tính phí cho phía vào.
                 partial_price = _number(trade["partial_exit_price"], entry)
                 exit_notional_ratio = (fraction * partial_price + (1 - fraction) * price) / entry
-                cost_pct = (1 + exit_notional_ratio) * (float(cfg.fee_bps_per_side) + float(cfg.slippage_bps_per_side)) / 100
+                fee_bps, slip_bps = float(cfg.fee_bps_per_side), float(cfg.slippage_bps_per_side)
+                entry_walked = ("entry_fill_model" in trade.keys()
+                                and trade["entry_fill_model"] == BOOK_WALK_MODEL)
+                entry_cost_bps = fee_bps if entry_walked else fee_bps + slip_bps
+                cost_pct = (entry_cost_bps + exit_notional_ratio * (fee_bps + slip_bps)) / 100
                 cost_pct += tracker.cost_model.funding_cost_pct(hours, side=side,
                     funding_rate=trade["funding_rate"], funding_rate_mean=trade["funding_rate_mean"],
                     funding_interval_hours=trade["funding_interval_hours"],
