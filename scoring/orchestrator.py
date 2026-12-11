@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Dict, List, Optional
 import numpy as np
 from config import RISK, WEIGHTS, VOLUME_FLOW, CONSENSUS
 from market_data import MarketCapInfo
@@ -34,6 +34,7 @@ class MultiFactorScorer:
         price_change_pct_24h: Optional[float] = None,
         quote_volume_24h: Optional[float] = None,
         current_price: Optional[float] = None,
+        extra_features: Optional[Dict[str, Optional[float]]] = None,
     ) -> ScoreResult:
         derivatives_score = score_derivatives(deriv, market_info)
 
@@ -42,6 +43,10 @@ class MultiFactorScorer:
         # Determine regime from signal-time features
         features = build_ml_features(ta_result)
         snapshot = classify_regime(features)
+        if extra_features:
+            # Optional model-only features (e.g. Kronos). They feed the ML
+            # vector and stored samples, never the rule-based score or regime.
+            features.update(extra_features)
         
         w_trend = WEIGHTS.w_trend
         w_vol = WEIGHTS.w_vol

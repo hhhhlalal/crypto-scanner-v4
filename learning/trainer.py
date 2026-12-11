@@ -19,6 +19,12 @@ from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
+from learning.kronos_features import (
+    apply_knowledge_cutoff,
+    knowledge_cutoff_ms,
+    kronos_evaluation_report,
+    kronos_feature_order,
+)
 from learning.store import LearningStore
 from utils.logger import get_logger
 
@@ -43,7 +49,9 @@ class AdaptiveTrainer:
     def __init__(self, store: LearningStore, config=LEARNING):
         self.store = store
         self.config = config
-        self.feature_order = list(MODEL_FEATURE_ORDER)
+        # Kronos features join the order only when KRONOS_FEATURES_ENABLED=true.
+        self.feature_order = kronos_feature_order(MODEL_FEATURE_ORDER)
+        self._kronos_masked_rows = 0
         self.cost_model = CostModel(
             fee_bps_per_side=config.fee_bps_per_side,
             slippage_bps_per_side=config.slippage_bps_per_side,
@@ -359,10 +367,19 @@ class AdaptiveTrainer:
                 return False, "drawdown_worse_than_incumbent"
         return True, "all_promotion_gates_passed"
 
-    def train(self, *, force: bool = False, promote: Optional[bool] = None) -> Dict[str, Any]:
+    def _load_frame(self) -> pd.DataFrame:
         frame = self.store.load_training_frame(
             self.feature_order, strategy_version=self.config.strategy_version
         )
+        self._kronos_masked_rows = 0
+        if len(self.feature_order) != len(MODEL_FEATURE_ORDER) and not frame.empty:
+            # Kronos may have seen pre-cutoff candles in pretraining: blank its
+            # features there so they never look predictive in-sample.
+            frame, self._kronos_masked_rows = apply_knowledge_cutoff(frame, knowledge_cutoff_ms())
+        return frame
+
+    def train(self, *, force: bool = False, promote: Optional[bool] = None) -> Dict[str, Any]:
+        frame = self._load_frame()
         minimum = 80 if force else self.config.min_training_samples
         if len(frame) < minimum:
             return {"status": "skipped", "reason": f"need_{minimum}_samples", "samples": len(frame)}
@@ -413,6 +430,14 @@ class AdaptiveTrainer:
             ),
         )
         candidate_metrics = {**probability_metrics, "economic": economic}
+        kronos_report = kronos_evaluation_report(
+            frame, test, cutoff_ms=knowledge_cutoff_ms(), masked_rows=self._kronos_masked_rows
+        )
+        if kronos_report.get("enabled") and kronos_report["status"] != "test_after_cutoff":
+            log.warning(
+                "Kronos features: test window is not fully after the knowledge cutoff "
+                f"({kronos_report['status']}); judge them on post-cutoff rows or paper results"
+            )
         walk_forward = self._walk_forward(frame)
         incumbent_metrics = self._evaluate_incumbent(test)
 
@@ -444,6 +469,7 @@ class AdaptiveTrainer:
             },
             "candidate_metrics": _json_safe(candidate_metrics),
             "walk_forward": _json_safe(walk_forward),
+            "kronos": _json_safe(kronos_report),
         }
         candidate_meta = Path(f"{candidate_path}.meta.json")
         with candidate_meta.open("w", encoding="utf-8") as handle:
@@ -470,6 +496,7 @@ class AdaptiveTrainer:
             "incumbent": incumbent_metrics,
             "walk_forward": walk_forward,
             "split": {"train": len(train), "calibration": len(calibration), "test": len(test)},
+            "kronos": kronos_report,
         }
         self.store.save_model_run(
             run_id=run_id,
@@ -531,9 +558,7 @@ class AdaptiveTrainer:
         return self.train()
 
     def backtest_active(self) -> Dict[str, Any]:
-        frame = self.store.load_training_frame(
-            self.feature_order, strategy_version=self.config.strategy_version
-        )
+        frame = self._load_frame()
         metadata_path = f"{self.config.active_model_path}.meta.json"
         if (
             frame.empty

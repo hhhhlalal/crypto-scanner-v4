@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
-from config import DATA_QUALITY, INDICATORS, TIMEFRAMES
+from config import DATA_QUALITY, INDICATORS, KRONOS_FEATURES, TIMEFRAMES
 from learning.data_quality import (
     has_contiguous_intervals,
     sanitize_closed_ohlcv,
@@ -430,6 +430,7 @@ class HistoricalFeatureBootstrapper:
                 event_index[-safe_limit:] if select_latest else event_index[:safe_limit]
             )
 
+        kronos_frame: Optional[pd.DataFrame] = None
         for event_open in event_index:
             if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
                 result.deadline_reached = True
@@ -484,6 +485,24 @@ class HistoricalFeatureBootstrapper:
                     + 50.0 * 0.25
                 )
                 verdict = "HISTORICAL_BOOTSTRAP"
+            if KRONOS_FEATURES.enabled:
+                from learning.kronos_features import kronos_features_for
+
+                if kronos_frame is None:
+                    kronos_frame = frames.get(KRONOS_FEATURES.timeframe)
+                    if kronos_frame is None:
+                        kronos_frame = self.store.load_bars(
+                            self.exchange, symbol, KRONOS_FEATURES.timeframe
+                        )
+                # Full history, cut to candles closed by the signal time.
+                features = {
+                    **features,
+                    **kronos_features_for(
+                        {KRONOS_FEATURES.timeframe: kronos_frame},
+                        signal_time_ms,
+                        symbol=symbol,
+                    ),
+                }
             changed = self.store.upsert_signal_sample(
                 exchange=self.exchange,
                 symbol=symbol,
