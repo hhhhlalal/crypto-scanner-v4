@@ -218,6 +218,8 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                     THEN 1 ELSE 0 END) AS circuit_breaker_blocked_positions,
                 SUM(CASE WHEN allocation_status='REJECTED_EXCHANGE_RULES'
                     THEN 1 ELSE 0 END) AS exchange_rule_rejected_positions,
+                SUM(CASE WHEN allocation_status='BLOCKED_SYMBOL_COOLDOWN'
+                    THEN 1 ELSE 0 END) AS symbol_cooldown_blocked_positions,
                 SUM(CASE WHEN allocation_status='OPEN'
                               AND portfolio_risk_status='SCALED_PORTFOLIO_RISK'
                     THEN 1 ELSE 0 END) AS portfolio_risk_scaled_positions
@@ -393,6 +395,9 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         ),
         "exchange_rule_rejected_positions": int(
             position_stats["exchange_rule_rejected_positions"] or 0
+        ),
+        "symbol_cooldown_blocked_positions": int(
+            position_stats["symbol_cooldown_blocked_positions"] or 0
         ),
         "portfolio_risk_scaled_positions": int(
             position_stats["portfolio_risk_scaled_positions"] or 0

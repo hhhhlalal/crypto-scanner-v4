@@ -127,6 +127,7 @@ def enrich_board(
                         "BLOCKED_CORRELATION": "CHỈ THEO DÕI · CHẶN TƯƠNG QUAN",
                         "BLOCKED_PORTFOLIO_RISK": "CHỈ THEO DÕI · HẾT NGÂN SÁCH RỦI RO",
                         "BLOCKED_CIRCUIT_BREAKER": "CHỈ THEO DÕI · CIRCUIT BREAKER",
+                        "BLOCKED_SYMBOL_COOLDOWN": "CHỈ THEO DÕI · COIN ĐANG NGHỈ SAU SL",
                         "REJECTED_EXCHANGE_RULES": "CHỈ THEO DÕI · KHÔNG ĐẠT RULE SÀN",
                         "REJECTED_NO_FREE_MARGIN": "CHỈ THEO DÕI · HẾT MARGIN",
                         "REJECTED_INVALID_GEOMETRY": "CHỈ THEO DÕI · PLAN KHÔNG HỢP LỆ",

@@ -196,6 +196,51 @@ def circuit_breaker_gate(
     }
 
 
+# Trạng thái tracker coi là dừng lỗ trọn vẹn (không tính SL sau khi đã chốt TP1).
+STOP_EXIT_STATUSES = ("SL", "SL_CONSERVATIVE")
+
+
+def symbol_stop_cooldown_gate(
+    portfolio: Any, conn: Any, symbol: str, event_time_ms: int
+) -> Dict[str, Any]:
+    """Không cấp vốn lại cho một coin trong một khoảng sau khi nó vừa dính stop.
+
+    Chỉ xét các vị thế đã đóng trước thời điểm sự kiện, nên replay không nhìn
+    trước tương lai. Tracker vẫn ghi outcome để dataset không bị lệch.
+    """
+    hours = max(0.0, float(getattr(portfolio.config, "symbol_stop_cooldown_hours", 0.0)))
+    canonical = _canonical_symbol(symbol)
+    base = {"cooldown_hours": hours, "symbol": canonical, "as_of_ms": int(event_time_ms)}
+    if hours <= 0:
+        return {**base, "allowed": True, "status": "DISABLED"}
+    window_start = int(event_time_ms) - int(hours * 3600_000)
+    marks = ",".join("?" for _ in STOP_EXIT_STATUSES)
+    rows = conn.execute(
+        f"""
+        SELECT paper_trade_id, symbol, closed_at_ms, tracker_exit_status
+        FROM paper_portfolio_positions
+        WHERE account_id=? AND allocation_status='CLOSED'
+          AND tracker_exit_status IN ({marks})
+          AND closed_at_ms IS NOT NULL AND closed_at_ms>=? AND closed_at_ms<=?
+        ORDER BY closed_at_ms DESC
+        """,
+        (portfolio.account_id, *STOP_EXIT_STATUSES, window_start, int(event_time_ms)),
+    ).fetchall()
+    for row in rows:
+        if _canonical_symbol(row["symbol"]) != canonical:
+            continue
+        stopped_at = int(row["closed_at_ms"])
+        return {
+            **base,
+            "allowed": False,
+            "status": "BLOCKED_SYMBOL_COOLDOWN",
+            "last_stop_trade_id": str(row["paper_trade_id"]),
+            "last_stop_at_ms": stopped_at,
+            "cooldown_until_ms": stopped_at + int(hours * 3600_000),
+        }
+    return {**base, "allowed": True, "status": "PASSED"}
+
+
 def portfolio_risk_gate(
     portfolio: Any,
     conn: Any,

@@ -114,6 +114,8 @@ def paper_event_label(event_type: Any) -> str:
         return "🧱 TÀI KHOẢN TỪ CHỐI CẤP VỐN · HẾT RISK BUDGET"
     if event == "POSITION_BLOCKED_CIRCUIT_BREAKER":
         return "🚨 TÀI KHOẢN TỪ CHỐI CẤP VỐN · CIRCUIT BREAKER"
+    if event == "POSITION_BLOCKED_SYMBOL_COOLDOWN":
+        return "⏸️ TÀI KHOẢN KHÔNG CẤP VỐN · COIN VỪA DÍNH SL"
     if event == "POSITION_REJECTED_EXCHANGE_RULES":
         return "📏 TÀI KHOẢN KHÔNG CẤP VỐN · KHÔNG ĐẠT RULE SÀN"
     if event == "DATA_REPAIR_PENDING":

@@ -1088,6 +1088,11 @@ class PaperPortfolioConfig:
     max_consecutive_losses: int = max(
         1, int(os.getenv("PAPER_ACCOUNT_MAX_CONSECUTIVE_LOSSES", "4"))
     )
+    # Sau khi một coin dính stop trọn vẹn, không cấp vốn lại cho coin đó trong
+    # số giờ này (mọi chiều). 0 để tắt. Breaker toàn tài khoản vẫn chạy riêng.
+    symbol_stop_cooldown_hours: float = max(
+        0.0, float(os.getenv("PAPER_ACCOUNT_SYMBOL_STOP_COOLDOWN_HOURS", "2"))
+    )
     leverage_overrides: Dict[str, float] = field(
         default_factory=lambda: _parse_leverage_overrides(
             os.getenv("PAPER_ACCOUNT_LEVERAGE_OVERRIDES", "")
