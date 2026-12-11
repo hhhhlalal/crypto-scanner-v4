@@ -19,6 +19,7 @@ from learning._portfolio_equity import (
 )
 from learning._portfolio_risk_gates import (
     circuit_breaker_gate,
+    symbol_stop_cooldown_gate,
     correlation_gate,
     portfolio_risk_gate,
 )
@@ -124,6 +125,7 @@ def mark_ignored(
         "BLOCKED_PORTFOLIO_RISK": "POSITION_BLOCKED_PORTFOLIO_RISK",
         "REJECTED_EXCHANGE_RULES": "POSITION_REJECTED_EXCHANGE_RULES",
         "BLOCKED_CIRCUIT_BREAKER": "POSITION_BLOCKED_CIRCUIT_BREAKER",
+        "BLOCKED_SYMBOL_COOLDOWN": "POSITION_BLOCKED_SYMBOL_COOLDOWN",
     }.get(reason)
     if event_type:
         metadata = (
@@ -132,7 +134,7 @@ def mark_ignored(
             else circuit_breaker
             if reason == "BLOCKED_CIRCUIT_BREAKER"
             else portfolio_gate
-            if reason == "BLOCKED_PORTFOLIO_RISK"
+            if reason in ("BLOCKED_PORTFOLIO_RISK", "BLOCKED_SYMBOL_COOLDOWN")
             else gate
         )
         insert_event(
@@ -199,6 +201,27 @@ def allocate(
             "symbol": str(trade["symbol"]),
             "side": str(trade["side"]),
             "circuit_breaker": cb_gate,
+        }
+
+    cooldown_gate = symbol_stop_cooldown_gate(
+        portfolio, conn, str(trade["symbol"]), int(event_time_ms)
+    )
+    if not cooldown_gate["allowed"]:
+        mark_ignored(
+            portfolio,
+            conn,
+            trade,
+            "BLOCKED_SYMBOL_COOLDOWN",
+            portfolio_gate=cooldown_gate,
+            circuit_breaker=cb_gate,
+            event_time_ms=event_time_ms,
+        )
+        return {
+            "status": "blocked_symbol_cooldown",
+            "paper_trade_id": trade_id,
+            "symbol": str(trade["symbol"]),
+            "side": str(trade["side"]),
+            "symbol_cooldown": cooldown_gate,
         }
 
     corr_gate = correlation_gate(portfolio, conn, trade, event_time_ms)
