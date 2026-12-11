@@ -27,6 +27,7 @@ from typing import Dict, List, Optional
 from config import (
     CONSENSUS,
     EXCHANGE,
+    KRONOS_FEATURES,
     LEARNING,
     LIQUIDITY,
     MOVERS,
@@ -92,7 +93,7 @@ class ScanCycleResult:
 
 class ScannerCore:
     def __init__(self, *, learning_config=LEARNING):
-        self.collector = DataCollector()
+        self.collector = DataCollector(public_only=True)
         self.sentiment = SentimentAnalyzer()
         self.market_data = MarketDataProvider()
         self.scorer = MultiFactorScorer(
@@ -660,9 +661,24 @@ class ScannerCore:
         # 3. Tính TA song song (CPU-bound); cache bỏ qua coin chưa có nến đóng mới.
         ta_by_symbol = await self._compute_ta_pool(universe)
 
+        kronos = None
+        if KRONOS_FEATURES.enabled:
+            from learning.kronos_features import kronos_features_for, shared_forecaster
+
+            kronos = shared_forecaster()
+            kronos.begin_cycle(KRONOS_FEATURES.live_max_new_per_cycle)
+
         def _score_one(symbol: str) -> ScoreResult:
             bundle = universe[symbol]
             ta_result = ta_by_symbol[symbol]
+            extra_features = None
+            if kronos is not None:
+                extra_features = kronos_features_for(
+                    bundle.ohlcv,
+                    int(result.as_of_ms or ta_result.as_of_ms),
+                    symbol=symbol,
+                    forecaster=kronos,
+                )
             base = symbol.split("/")[0]
             deriv = DerivativesSignal(
                 funding_rate=bundle.funding_rate,
@@ -691,6 +707,7 @@ class ScannerCore:
                 price_change_pct_24h=bundle.price_change_pct_24h,
                 quote_volume_24h=bundle.quote_volume_24h,
                 current_price=bundle.last_price,
+                extra_features=extra_features,
             )
 
         # 4. Chấm sơ bộ với derivatives trung lập để tìm đúng nhóm đáng enrich.

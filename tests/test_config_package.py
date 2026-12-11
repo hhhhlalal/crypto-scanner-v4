@@ -46,7 +46,10 @@ def test_submodules_reexport_same_classes_and_legacy_pickle_address():
     router = importlib.import_module('config.router')
     assert config.ROUTER is router.ROUTER
     assert config.RouterConfig is router.RouterConfig
-    assert len(instances) == len(legacy) + 1
+    kronos = importlib.import_module('config.kronos')
+    assert config.KronosFeatureConfig is kronos.KronosFeatureConfig
+    assert config.KRONOS_FEATURES.enabled is False or 'KRONOS_FEATURES_ENABLED' in os.environ
+    assert len(instances) == len(legacy) + 2
     for value in instances:
         restored = pickle.loads(pickle.dumps(value))
         assert type(restored) is type(value)

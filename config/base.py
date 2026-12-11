@@ -800,6 +800,20 @@ class ScannerConfig:
     top_signals_count: int = int(os.getenv("TOP_SIGNALS_COUNT", "10"))
     request_semaphore_limit: int = int(os.getenv("MAX_CONCURRENT_REQUESTS", "15"))
     per_request_delay_ms: int = int(os.getenv("PER_REQUEST_DELAY_MS", "50"))
+    # Khi sàn trả 429 (quá tải) hoặc 418 (chặn IP): xem utils/http_backoff.py.
+    # Số lần thử lại một lệnh ĐỌC sau 429; 418 không bao giờ thử lại.
+    rate_limit_max_retries: int = int(os.getenv("RATE_LIMIT_MAX_RETRIES", "3"))
+    rate_limit_backoff_max_seconds: float = float(
+        os.getenv("RATE_LIMIT_BACKOFF_MAX_SECONDS", "60")
+    )
+    # Thời gian tối thiểu dừng MỌI request sau 418, kể cả khi sàn báo ngắn hơn.
+    ip_ban_min_cooldown_seconds: float = float(
+        os.getenv("IP_BAN_MIN_COOLDOWN_SECONDS", "300")
+    )
+    # Tự giãn nhịp khi header X-MBX-USED-WEIGHT-1M vượt % này của hạn mức.
+    weight_soft_limit_pct: float = float(os.getenv("WEIGHT_SOFT_LIMIT_PCT", "80"))
+    # Hạn mức REQUEST_WEIGHT mỗi phút; đối chiếu rateLimits trong exchangeInfo.
+    binance_weight_limit_1m: int = int(os.getenv("BINANCE_WEIGHT_LIMIT_1M", "2400"))
 
     # Cache theo đúng nhịp đóng nến: quét nhanh hơn không đồng nghĩa tải lại
     # 1h/4h/1d khi chưa thể có cây nến mới. Universe cũng chỉ cần xếp hạng lại
