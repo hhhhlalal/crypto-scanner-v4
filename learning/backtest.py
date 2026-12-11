@@ -492,7 +492,10 @@ class EventDrivenBacktester:
                 hit_stop = low <= stop if side > 0 else high >= stop
                 hit_target = high >= target if side > 0 else low <= target
                 if hit_stop:  # cùng nến chạm cả hai -> SL bảo thủ
-                    exit_price, outcome, exit_i = stop, "SL_CONSERVATIVE" if hit_target else "SL", j
+                    # A bar that opens beyond the stop fills at its open.
+                    bar_open = float(frame.iloc[j]["open"])
+                    stop_fill = min(stop, bar_open) if side > 0 else max(stop, bar_open)
+                    exit_price, outcome, exit_i = stop_fill, "SL_CONSERVATIVE" if hit_target else "SL", j
                     break
                 if hit_target:
                     exit_price, outcome, exit_i = target, "TP", j

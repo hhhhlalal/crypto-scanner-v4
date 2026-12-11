@@ -13,7 +13,7 @@ from learning._portfolio_helpers import realized_partial_r
 
 import json
 from collections import Counter
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from config import LIVE_PRICES
 from live_prices import price_snapshot, contract_id

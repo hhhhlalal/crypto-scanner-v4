@@ -268,7 +268,13 @@ def simulate_retest_plan(
         bar_time_ms = int(_value(bar, "event_time_ms"))
         holding_bars = max(1, index - fill_index)
 
-        favorable_price = high if side == "LONG" else low
+        # A touch fill happens somewhere inside its own bar, so that bar's
+        # high/low may predate the fill. On the fill bar only the close is a
+        # price known to come after the entry; favourable levels count only
+        # when the close is beyond them. Adverse touches still count (worse
+        # for us), so the stop stays conservative.
+        same_bar_fill = index == fill_index and execution is None
+        favorable_price = close if same_bar_fill else (high if side == "LONG" else low)
         adverse_price = low if side == "LONG" else high
         favorable_pct = direction * (favorable_price - actual_entry) / actual_entry * 100.0
         adverse_pct = direction * (adverse_price - actual_entry) / actual_entry * 100.0
@@ -278,23 +284,25 @@ def simulate_retest_plan(
         mae_r = max(0.0, -mae_pct / 100.0 * actual_entry / risk)
 
         hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
-        hit_target = high >= target if side == "LONG" else low <= target
+        hit_target = favorable_price >= target if side == "LONG" else favorable_price <= target
         hit_partial = (
             not partial_taken
             and partial_fraction > 0
-            and (high >= partial_price if side == "LONG" else low <= partial_price)
+            and (favorable_price >= partial_price if side == "LONG" else favorable_price <= partial_price)
         )
         hit_be_trigger = (
             not break_even_armed
             and be_trigger_r > 0
-            and (high >= be_trigger_price if side == "LONG" else low <= be_trigger_price)
+            and (favorable_price >= be_trigger_price if side == "LONG" else favorable_price <= be_trigger_price)
         )
 
         # Không có tick path: nếu cùng nến vừa chạm stop vừa chạm mức lời,
         # luôn xử lý stop trước để không tự tặng backtest một đường giá đẹp.
         if hit_stop:
             stop_fill = active_stop
-            if execution is not None:
+            if execution is not None or index > fill_index:
+                # A bar that opens beyond the stop fills there, not at the stop.
+                # (The fill bar's open predates the entry, so it is skipped.)
                 open_price = float(_value(bar, "open"))
                 stop_fill = min(active_stop, open_price) if side == "LONG" else max(active_stop, open_price)
             stop_r = direction * (stop_fill - actual_entry) / risk
@@ -305,7 +313,7 @@ def simulate_retest_plan(
                 status = "SL_AFTER_PARTIAL" if partial_taken else (
                     "SL_CONSERVATIVE" if hit_target else "SL"
                 )
-            if stop_fill != active_stop:
+            if stop_fill != active_stop and execution is not None:
                 status = "SL_GAP_AFTER_PARTIAL" if partial_taken else "SL_GAP"
             return _result(
                 status,
