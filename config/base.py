@@ -1033,13 +1033,15 @@ class PaperPortfolioConfig:
     initial_balance_usdt: float = float(
         os.getenv("PAPER_ACCOUNT_INITIAL_BALANCE_USDT", "100")
     )
-    # Cả rủi ro tại SL và margin khóa cho một lệnh đều có trần riêng. Mặc
-    # định cùng 1%, nên leverage không thể làm lỗ tại SL vượt 1% balance.
+    # Cả rủi ro tại SL và margin khóa cho một lệnh đều có trần riêng. Rủi ro
+    # 1% balance; margin 2.2% để chốt chặn thanh lý (liquidation guard) vẫn
+    # cho đủ 1% rủi ro với stop 1% (cần margin ≈ 2.11% notional ở MMR 1% +
+    # buffer 10 bps). Stop hẹp hơn vẫn bị thu nhỏ để thanh lý nằm sau stop.
     risk_per_trade_pct: float = float(
         os.getenv("PAPER_ACCOUNT_RISK_PER_TRADE_PCT", "1")
     )
     max_margin_per_trade_pct: float = float(
-        os.getenv("PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT", "1")
+        os.getenv("PAPER_ACCOUNT_MAX_MARGIN_PER_TRADE_PCT", "2.2")
     )
     # Trần loss-at-stop của toàn bộ vị thế đang mở. Nếu phần ngân sách còn
     # lại nhỏ hơn 1%/lệnh, position mới được thu nhỏ thay vì vượt trần.
@@ -1059,6 +1061,18 @@ class PaperPortfolioConfig:
     # đối ứng đã quan sát ở signal snapshot. 1.0 nghĩa tối đa 1% visible depth.
     max_depth_participation_pct: float = float(
         os.getenv("PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT", "1")
+    )
+    # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
+    # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
+    # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).
+    liquidation_guard_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_LIQUIDATION_GUARD", "true"
+    ).lower() == "true"
+    maintenance_margin_rate_pct: float = float(
+        os.getenv("PAPER_ACCOUNT_MAINTENANCE_MARGIN_PCT", "1.0")
+    )
+    liquidation_buffer_bps: float = float(
+        os.getenv("PAPER_ACCOUNT_LIQUIDATION_BUFFER_BPS", "10")
     )
     # Circuit breakers của tài khoản PAPER. Các ngưỡng chặn cấp vốn mới nhưng
     # tracker vẫn tiếp tục ghi outcome để dataset không bị selection bias.
@@ -1154,6 +1168,10 @@ class PaperPortfolioConfig:
             raise ValueError(
                 "PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT phải nằm trong (0, 100]"
             )
+        if not 0 <= self.maintenance_margin_rate_pct < 50:
+            raise ValueError("PAPER_ACCOUNT_MAINTENANCE_MARGIN_PCT phải nằm trong [0, 50)")
+        if not 0 <= self.liquidation_buffer_bps <= 1000:
+            raise ValueError("PAPER_ACCOUNT_LIQUIDATION_BUFFER_BPS phải nằm trong [0, 1000]")
         if not 0 < self.max_daily_realized_loss_pct <= 100:
             raise ValueError("PAPER_ACCOUNT_MAX_DAILY_LOSS_PCT phải nằm trong (0, 100]")
         if not 0 < self.max_equity_drawdown_pct <= 100:

@@ -51,7 +51,9 @@ def test_calculate_position_sizing(agent):
     assert sizing["capital_usdt"] == 100.0
     assert sizing["risk_usdt"] <= 1.0
     assert sizing["estimated_cost_usdt"] > 0
-    assert sizing["margin_required_usdt"] <= 1.0
+    # Margin is capped by the paper account's per-trade margin setting.
+    from config import PAPER_PORTFOLIO
+    assert sizing["margin_required_usdt"] <= 100.0 * PAPER_PORTFOLIO.max_margin_per_trade_pct / 100.0 + 1e-9
     assert sizing["quantity"] * 100 == pytest.approx(sizing["notional_usdt"])
     assert sizing["preview_only"]
 
