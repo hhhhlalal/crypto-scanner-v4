@@ -39,6 +39,13 @@ class OrderBookLiquidity:
     ask_clusters: List[LiquidityCluster] = field(default_factory=list)
     dominant_cluster: Optional[LiquidityCluster] = None
     persistence: Dict[str, object] = field(default_factory=dict)
+    # ``imbalance`` cũ so tổng notional mỗi phía trong cửa sổ cố định, nhưng
+    # snapshot giới hạn số mức giá nên một phía có thể phủ xa hơn phía kia.
+    # Hai trường dưới chỉ so phần giá mà CẢ HAI phía đều phủ tới. Giữ nguyên
+    # ``imbalance`` để không đổi nghĩa feature của model đã train.
+    common_range_bps: Optional[float] = None
+    imbalance_common_range: Optional[float] = None
+    depth_ladder: Dict[str, object] = field(default_factory=dict)
 
     @property
     def directional_score(self) -> float:
@@ -90,6 +97,79 @@ def _cluster_side(
     return clusters[:8]
 
 
+DEPTH_LADDER_VERSION = 1
+DEPTH_LADDER_BANDS_BPS = (5.0, 10.0, 25.0, 50.0, 100.0)
+DEPTH_LADDER_TOP_LEVELS = 20
+
+
+def build_depth_ladder(
+    bids: Iterable[Sequence[float]],
+    asks: Iterable[Sequence[float]],
+    *,
+    bands_bps: Sequence[float] = DEPTH_LADDER_BANDS_BPS,
+    top_levels: int = DEPTH_LADDER_TOP_LEVELS,
+) -> Dict[str, object]:
+    """Notional cộng dồn theo khoảng cách bps từ touch của mỗi phía.
+
+    Kèm ``top_levels`` mức giá gần nhất mỗi phía để paper fill có thể đi qua
+    sổ lệnh lúc tín hiệu khi không lấy được snapshot mới. ``*_reach_bps`` là
+    khoảng xa nhất snapshot phủ tới; band vượt quá reach chỉ là cận dưới.
+    """
+    bid_levels = sorted(_safe_levels(bids), key=lambda level: level[0], reverse=True)
+    ask_levels = sorted(_safe_levels(asks), key=lambda level: level[0])
+    if not bid_levels or not ask_levels:
+        return {}
+    best_bid, best_ask = bid_levels[0][0], ask_levels[0][0]
+    if best_ask <= best_bid:
+        return {}
+    bands = [float(band) for band in bands_bps]
+
+    def _cumulative(levels: List[tuple], touch: float, direction: int) -> List[float]:
+        totals = []
+        for band in bands:
+            limit = touch * (1.0 + direction * band / 10_000.0)
+            totals.append(float(sum(
+                price * amount for price, amount in levels
+                if direction * (price - limit) <= touch * 1e-12
+            )))
+        return totals
+
+    return {
+        "version": DEPTH_LADDER_VERSION,
+        "best_bid": best_bid,
+        "best_ask": best_ask,
+        "bands_bps": bands,
+        "bid_cum_notional": _cumulative(bid_levels, best_bid, -1),
+        "ask_cum_notional": _cumulative(ask_levels, best_ask, 1),
+        "bid_reach_bps": (best_bid - bid_levels[-1][0]) / best_bid * 10_000.0,
+        "ask_reach_bps": (ask_levels[-1][0] - best_ask) / best_ask * 10_000.0,
+        "bid_levels": [[price, amount] for price, amount in bid_levels[:max(0, int(top_levels))]],
+        "ask_levels": [[price, amount] for price, amount in ask_levels[:max(0, int(top_levels))]],
+    }
+
+
+def common_range_imbalance(
+    bids: List[tuple], asks: List[tuple], mid: float
+) -> tuple:
+    """Imbalance chỉ trên khoảng giá cả hai phía đều phủ tới quanh mid.
+
+    Trả ``(range_bps, imbalance)``; ``(None, None)`` nếu không tính được.
+    """
+    if not bids or not asks or mid <= 0:
+        return None, None
+    bid_reach = mid - min(price for price, _ in bids)
+    ask_reach = max(price for price, _ in asks) - mid
+    reach = min(bid_reach, ask_reach)
+    if reach <= 0:
+        return None, None
+    bid_total = sum(p * q for p, q in bids if mid - p <= reach * (1 + 1e-12))
+    ask_total = sum(p * q for p, q in asks if p - mid <= reach * (1 + 1e-12))
+    total = bid_total + ask_total
+    if total <= 0:
+        return None, None
+    return reach / mid * 10_000.0, (bid_total - ask_total) / total
+
+
 def analyze_order_book(
     symbol: str,
     order_book: Dict,
@@ -121,6 +201,11 @@ def analyze_order_book(
     if total <= 0:
         return None
 
+    common_bps, common_imbalance = common_range_imbalance(bids, asks, mid)
+    ladder = build_depth_ladder(
+        order_book.get("bids", []), order_book.get("asks", [])
+    )
+
     bin_width = max(mid * cluster_width_bps / 10_000.0, mid * 1e-8)
     bid_clusters = _cluster_side(bids, "BID", mid, bin_width, bid_total)
     ask_clusters = _cluster_side(asks, "ASK", mid, bin_width, ask_total)
@@ -140,6 +225,9 @@ def analyze_order_book(
         bid_clusters=bid_clusters,
         ask_clusters=ask_clusters,
         dominant_cluster=dominant,
+        common_range_bps=common_bps,
+        imbalance_common_range=common_imbalance,
+        depth_ladder=ladder,
     )
 
 
