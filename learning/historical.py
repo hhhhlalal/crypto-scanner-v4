@@ -87,7 +87,7 @@ class HistoricalCollector:
             # import tránh kéo aiohttp/ccxt vào CLI status và test offline.
             from data_collector import DataCollector
 
-            collector = DataCollector()
+            collector = DataCollector(public_only=True)
         self.store = store
         self.collector = collector
         self._owns_collector = owns_collector

@@ -14,6 +14,7 @@ Facade gọn nhẹ điều phối các submodules:
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
@@ -30,6 +31,18 @@ from config import (
     TIMEFRAMES,
 )
 from learning.data_quality import DataQualityReport
+from utils.http_backoff import (
+    IP_BANNED,
+    RATE_LIMITED,
+    RateLimitPolicy,
+    backoff_seconds,
+    ban_seconds,
+    classify_status,
+    is_read_method,
+    parse_retry_after,
+    parse_used_weight,
+    weight_pause_seconds,
+)
 from utils.logger import get_logger
 from utils.rate_limiter import AsyncRateLimiter
 
@@ -88,6 +101,23 @@ from _collector_bundle import (
 
 log = get_logger("data_collector")
 
+
+def rate_limit_policy_from_config(scanner_cfg: Any) -> RateLimitPolicy:
+    policy = RateLimitPolicy(
+        max_retries=int(getattr(scanner_cfg, "rate_limit_max_retries", 3)),
+        backoff_max_seconds=float(getattr(scanner_cfg, "rate_limit_backoff_max_seconds", 60.0)),
+        ban_min_cooldown_seconds=float(
+            getattr(scanner_cfg, "ip_ban_min_cooldown_seconds", 300.0)
+        ),
+        weight_soft_limit_pct=float(getattr(scanner_cfg, "weight_soft_limit_pct", 80.0)),
+        weight_limit_1m=int(getattr(scanner_cfg, "binance_weight_limit_1m", 2400)),
+    )
+    policy.validate()
+    return policy
+
+
+DEFAULT_RATE_LIMIT_POLICY = rate_limit_policy_from_config(SCANNER)
+
 __all__ = [
     "BINANCE_FUTURES_FUNDING_HISTORY_URL",
     "BINANCE_FUTURES_FUNDING_INFO_URL",
@@ -131,6 +161,7 @@ class DataCollector:
             max_concurrent=SCANNER.request_semaphore_limit,
             min_interval_ms=SCANNER.per_request_delay_ms,
         )
+        self._rate_limit_policy = rate_limit_policy_from_config(SCANNER)
         self._session: Optional[aiohttp.ClientSession] = None
 
         # Cache có nhận thức thời điểm đóng nến
@@ -163,22 +194,102 @@ class DataCollector:
     def _market_execution_rules(self, symbol: str) -> Dict[str, Any]:
         return market_execution_rules(self.exchange, symbol)
 
-    async def _exchange_call(self, method, *args, **kwargs):
-        try:
-            return await method(*args, **kwargs)
-        except Exception as exc:
-            monitor = getattr(self, "health_monitor", None)
-            if monitor is not None:
-                if isinstance(exc, (ccxt_async.RateLimitExceeded, ccxt_async.DDoSProtection)):
-                    monitor.record_http_status(429)
-                else:
-                    monitor.record_http_status(getattr(exc, "status", None))
-            raise
-
-    async def _observe_http_response(self, _session, _context, params):
+    def _record_http_status(self, status) -> None:
         monitor = getattr(self, "health_monitor", None)
         if monitor is not None:
-            monitor.record_http_status(params.response.status)
+            monitor.record_http_status(status)
+
+    def _apply_rate_limit_signal(self, status, headers) -> Optional[float]:
+        """Đặt lần dừng chung cho limiter từ một phản hồi 429/418 hoặc header weight.
+
+        Trả về số giây đã dừng (None nếu không có gì phải làm). Dùng cho cả lệnh
+        ccxt lẫn lệnh aiohttp trực tiếp, nên một lỗi 429 ở bất kỳ đâu cũng làm
+        cả collector chậm lại.
+        """
+        limiter = getattr(self, "_limiter", None)
+        if limiter is None or not hasattr(limiter, "pause"):
+            return None
+        policy = getattr(self, "_rate_limit_policy", None) or DEFAULT_RATE_LIMIT_POLICY
+        code = classify_status(status)
+        retry_after = parse_retry_after(headers)
+        if code == IP_BANNED:
+            seconds = ban_seconds(policy, retry_after)
+            limiter.pause(seconds, "http_418")
+            log.warning(
+                f"Sàn trả 418 (IP bị chặn). Dừng mọi request {seconds:.0f}s, không thử lại."
+            )
+            return seconds
+        if code == RATE_LIMITED:
+            seconds = backoff_seconds(1, policy, retry_after)
+            limiter.pause(seconds, "http_429")
+            log.warning(f"Sàn trả 429. Tạm dừng mọi request {seconds:.1f}s.")
+            return seconds
+        seconds = weight_pause_seconds(parse_used_weight(headers), policy, time.time())
+        if seconds > 0:
+            limiter.pause(seconds, "weight_soft_limit")
+            log.info(
+                f"Weight đã dùng gần hạn mức phút; giãn nhịp {seconds:.0f}s tới phút kế tiếp."
+            )
+            return seconds
+        return None
+
+    @staticmethod
+    def _rate_limit_status(exc: Exception) -> Optional[int]:
+        """Lấy 418/429 từ lỗi ccxt. Binance đưa mã HTTP vào message."""
+        status = classify_status(getattr(exc, "status", None))
+        if status is not None:
+            return status
+        if not isinstance(exc, (ccxt_async.RateLimitExceeded, ccxt_async.DDoSProtection)):
+            return None
+        text = f" {exc} "
+        if " 418 " in text:
+            return IP_BANNED
+        return RATE_LIMITED
+
+    async def _exchange_call(self, method, *args, **kwargs):
+        """Gọi một hàm ccxt; 429 thì chờ rồi thử lại lệnh đọc, 418 thì dừng hẳn."""
+        policy = getattr(self, "_rate_limit_policy", None) or DEFAULT_RATE_LIMIT_POLICY
+        attempt = 0
+        while True:
+            try:
+                result = await method(*args, **kwargs)
+            except Exception as exc:
+                status = self._rate_limit_status(exc)
+                if status is None:
+                    self._record_http_status(getattr(exc, "status", None))
+                    raise
+                self._record_http_status(status)
+                headers = getattr(getattr(self, "exchange", None), "last_response_headers", None)
+                if status == IP_BANNED:
+                    self._apply_rate_limit_signal(IP_BANNED, headers)
+                    raise
+                attempt += 1
+                limiter = getattr(self, "_limiter", None)
+                if (
+                    attempt > int(policy.max_retries)
+                    or not is_read_method(method)
+                    or limiter is None
+                    or not hasattr(limiter, "wait_turn")
+                ):
+                    self._apply_rate_limit_signal(RATE_LIMITED, headers)
+                    raise
+                seconds = backoff_seconds(attempt, policy, parse_retry_after(headers))
+                limiter.pause(seconds, "http_429")
+                log.warning(
+                    f"429 khi gọi {getattr(method, '__name__', method)}; "
+                    f"thử lại lần {attempt}/{policy.max_retries} sau {seconds:.1f}s."
+                )
+                await limiter.wait_turn()
+                continue
+            self._apply_rate_limit_signal(
+                None, getattr(getattr(self, "exchange", None), "last_response_headers", None)
+            )
+            return result
+
+    async def _observe_http_response(self, _session, _context, params):
+        response = params.response
+        self._record_http_status(response.status)
+        self._apply_rate_limit_signal(response.status, getattr(response, "headers", None))
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
