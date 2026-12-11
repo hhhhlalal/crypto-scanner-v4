@@ -41,3 +41,6 @@ build/
 *_audit.json
 
 .venv-clean/
+
+# Research cycle reports (deploy/training/research_cycle.sh)
+reports/

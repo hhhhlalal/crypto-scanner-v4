@@ -135,6 +135,29 @@ bash deploy/training/run_pipeline.sh
 tmux attach -t training
 ```
 
+### Chu trình nghiên cứu tự động và báo cáo đạt/không đạt
+
+Một lệnh chạy hết: tải dữ liệu → tạo mẫu và nhãn → huấn luyện candidate → các lab → báo cáo.
+Lệnh này không thăng hạng model, không đặt lệnh và không dùng API key.
+
+```bash
+SINCE=2025-01-01 TOP=20 bash deploy/training/research_cycle.sh
+cat reports/research/LATEST.md
+```
+
+Kết quả là một trong ba verdict, chỉ dựa trên dữ liệu ngoài mẫu sau phí, trượt giá và funding:
+
+- `GO`: mọi cổng đều đạt (lợi nhuận kỳ vọng holdout > 0, cận dưới bootstrap > 0, walk-forward gộp > 0,
+  ít nhất 2/3 fold có lãi, AUC đạt, drawdown trong giới hạn). Bước tiếp theo là paper trading, chưa phải tiền thật.
+- `NO_GO`: không có lợi thế đáng tin sau chi phí. Không nên giao dịch model này.
+- `INSUFFICIENT_DATA`: quá ít lệnh ngoài mẫu để kết luận. Cần thêm lịch sử.
+
+Chạy định kỳ bằng cron (ví dụ 01:30 UTC mỗi Chủ nhật), `STRICT=1` trả mã 2 khi không phải `GO`:
+
+```cron
+30 1 * * 0 cd /opt/crypto-scanner-v4 && STRICT=1 bash deploy/training/research_cycle.sh >> logs/research_cycle.log 2>&1
+```
+
 ---
 
 ## 6. Truy cập Giao diện Web Dashboard (ML & Wave Tracker)
