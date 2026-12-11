@@ -288,6 +288,9 @@ class ExecutionLabConfig:
     max_plans: int = int(os.getenv("EXECUTION_LAB_MAX_PLANS", "300"))
     requested_notional_usdt: float = float(os.getenv("EXECUTION_LAB_NOTIONAL_USDT", "100"))
     max_snapshot_age_ms: int = int(os.getenv("EXECUTION_LAB_MAX_SNAPSHOT_AGE_MS", "300000"))
+    # Thêm kịch bản thứ ba lấy trượt giá từ sổ lệnh lúc tín hiệu. Hai kịch
+    # bản conservative/stress giữ nguyên.
+    book_walk_scenario: bool = os.getenv("EXECUTION_LAB_BOOK_WALK_SCENARIO", "true").lower() == "true"
 
     def validate(self) -> None:
         import math
