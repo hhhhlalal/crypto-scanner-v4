@@ -10,7 +10,7 @@ from typing import Any
 
 from config import EXECUTION_LAB, LEARNING, TRADE_LIFECYCLE
 from learning.execution_replay import (
-    BOOK_WALK_FILL_MODEL, FLAT_FILL_MODEL, ExecutionScenario, load_paths,
+    BOOK_WALK_FILL_MODEL, FLAT_FILL_MODEL, ExecutionScenario, load_mark_paths, load_paths,
     load_plan_batch, policy_snapshot, replay_execution, summarize,
 )
 
@@ -50,6 +50,12 @@ class ExecutionLab:
             if getattr(self.config, "book_walk_scenario", False):
                 scenarios.append(replace(base, name="book_walk"))
                 fill_models["book_walk"] = BOOK_WALK_FILL_MODEL
+            leverage = float(getattr(self.config, "liquidation_leverage", 0.0) or 0.0)
+            mark_paths = {}
+            if leverage > 0:
+                scenarios.append(replace(base, name="mark_liquidation"))
+                fill_models["mark_liquidation"] = FLAT_FILL_MODEL
+                mark_paths = load_mark_paths(self.store, plans, now)
             outputs = {}
             for scenario in scenarios:
                 rows = []
@@ -59,12 +65,20 @@ class ExecutionLab:
                     except ValueError:
                         rows.append({"plan_status": "UNSUPPORTED_POLICY", "terminal": False})
                         continue
+                    liquidation = None
+                    if scenario.name == "mark_liquidation":
+                        liquidation = {"leverage": leverage,
+                            "maintenance_rate": float(self.config.maintenance_margin_rate_pct) / 100.0,
+                            "mark_bars": mark_paths.get(plan["paper_trade_id"], [])}
                     rows.append(replay_execution(plan, paths[plan["paper_trade_id"]],
-                        policy, scenario, now_ms=now, fill_model=fill_models[scenario.name]))
+                        policy, scenario, now_ms=now, fill_model=fill_models[scenario.name],
+                        liquidation=liquidation))
                 outputs[scenario.name] = rows
                 version = scenario.version
                 if fill_models[scenario.name] != FLAT_FILL_MODEL:
                     version = f"{version}:book-walk-v1"
+                if scenario.name == "mark_liquidation":
+                    version = f"{version}:mark-liquidation-v1:{leverage:g}x"
                 report["scenarios"][scenario.name] = {"version": version,
                     "parameters": asdict(scenario), "fill_model": fill_models[scenario.name],
                     **summarize(rows)}

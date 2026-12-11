@@ -38,6 +38,9 @@ class CollectionResult:
     requested_funding_series: int = 0
     completed_funding_series: int = 0
     inserted_funding_rows: int = 0
+    requested_mark_series: int = 0
+    completed_mark_series: int = 0
+    inserted_mark_bars: int = 0
     errors: List[str] = None
 
     def __post_init__(self) -> None:
@@ -171,6 +174,67 @@ class HistoricalCollector:
             await asyncio.sleep(0)
         return inserted
 
+    async def collect_mark_series(
+        self,
+        symbol: str,
+        timeframe: str,
+        since_ms: int,
+        until_ms: Optional[int] = None,
+        page_limit: int = 1000,
+    ) -> int:
+        """Backfill nến giá mark (endpoint công khai markPriceKlines).
+
+        Chỉ dùng để kiểm tra thanh lý khi replay, không vào feature.
+        """
+        resolved = await self._resolve_symbol(symbol)
+        interval_ms = timeframe_to_milliseconds(timeframe)
+        cutoff_ms = (
+            int(until_ms)
+            if until_ms is not None
+            else await self.collector.get_server_time_ms()
+        )
+        exchange = self.collector.exchange
+        cursor = int(since_ms)
+        inserted = 0
+        seen_last = None
+        while cursor < cutoff_ms:
+            async with self.collector._limiter:
+                if hasattr(exchange, "fetch_mark_ohlcv"):
+                    raw = await exchange.fetch_mark_ohlcv(
+                        resolved, timeframe=timeframe, since=cursor, limit=page_limit
+                    )
+                else:
+                    raw = await exchange.fetch_ohlcv(
+                        resolved, timeframe=timeframe, since=cursor, limit=page_limit,
+                        params={"price": "mark"},
+                    )
+            if not raw:
+                break
+            frame = pd.DataFrame(
+                [row[:5] for row in raw], columns=["timestamp", "open", "high", "low", "close"]
+            )
+            # Chỉ giữ nến đã đóng trước cutoff.
+            frame = frame[frame["timestamp"] + interval_ms <= cutoff_ms]
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
+            frame.set_index("timestamp", inplace=True)
+            valid = (
+                (frame["low"] > 0)
+                & (frame["low"] <= frame[["open", "close"]].min(axis=1))
+                & (frame[["open", "close"]].max(axis=1) <= frame["high"])
+            )
+            inserted += self.store.append_mark_price_bars(
+                exchange.id, resolved, timeframe, frame[valid]
+            )
+            last_open_ms = int(raw[-1][0])
+            if last_open_ms == seen_last:
+                break
+            seen_last = last_open_ms
+            cursor = last_open_ms + interval_ms
+            if len(raw) < page_limit or cursor >= cutoff_ms:
+                break
+            await asyncio.sleep(0)
+        return inserted
+
     async def collect_funding_series(
         self,
         symbol: str,
@@ -262,11 +326,13 @@ class HistoricalCollector:
         since_ms: int,
         until_ms: Optional[int] = None,
         include_funding: bool = True,
+        include_mark_price: bool = False,
     ) -> CollectionResult:
         symbols, timeframes = list(symbols), list(timeframes)
         result = CollectionResult(
             requested_series=len(symbols) * len(timeframes),
             requested_funding_series=len(symbols) if include_funding else 0,
+            requested_mark_series=len(symbols) * len(timeframes) if include_mark_price else 0,
         )
         for symbol in symbols:
             for timeframe in timeframes:
@@ -279,6 +345,18 @@ class HistoricalCollector:
                     message = f"{symbol} {timeframe}: {exc}"
                     result.errors.append(message)
                     log.warning(f"Backfill lỗi {message}")
+                if include_mark_price:
+                    try:
+                        count = await self.collect_mark_series(
+                            symbol, timeframe, since_ms, until_ms
+                        )
+                        result.inserted_mark_bars += count
+                        result.completed_mark_series += 1
+                        log.info(f"Backfill giá mark {symbol} {timeframe}: +{count} nến")
+                    except Exception as exc:
+                        message = f"mark {symbol} {timeframe}: {exc}"
+                        result.errors.append(message)
+                        log.warning(f"Backfill lỗi {message}")
             if include_funding:
                 try:
                     count = await self.collect_funding_series(symbol, since_ms, until_ms)

@@ -17,13 +17,16 @@ from learning.book_fill import FULL, walk_book
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import normalize_execution_rules, simulate_order_size
 from learning.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES
+from learning.perpetual_risk import (
+    isolated_liquidation_price, mark_liquidation_check, stop_before_liquidation,
+)
 from learning.trade_lifecycle import simulate_retest_plan
 
 ENGINE_VERSION = "execution-replay-v1"
 FLAT_FILL_MODEL = "flat"
 BOOK_WALK_FILL_MODEL = "book_walk"
 FILL_MODELS = frozenset({FLAT_FILL_MODEL, BOOK_WALK_FILL_MODEL})
-FILLED = frozenset(FILLED_STATUSES | {"SL_GAP", "SL_GAP_AFTER_PARTIAL"})
+FILLED = frozenset(FILLED_STATUSES | {"SL_GAP", "SL_GAP_AFTER_PARTIAL", "LIQUIDATED_MARK"})
 NO_FILL = frozenset(NO_FILL_STATUSES | {"NO_EXECUTION_EXPIRED", "EXECUTION_REJECTED"})
 TERMINAL = FILLED | NO_FILL
 POLICY_DEFAULTS = {
@@ -143,6 +146,55 @@ def load_paths(store: Any, plans: List[Dict[str, Any]], now_ms: int) -> Dict[str
     return paths
 
 
+def load_mark_paths(store: Any, plans: List[Dict[str, Any]], now_ms: int) -> Dict[str, list]:
+    """Nến giá mark cùng cửa sổ với ``load_paths``; rỗng nếu chưa backfill."""
+    paths = {}
+    for plan in plans:
+        interval = timeframe_to_milliseconds(plan["timeframe"])
+        start = int(plan["signal_time_ms"])
+        horizon = int(plan["tracking_horizon_bars"])
+        if not 1 <= horizon <= 512:
+            paths[plan["paper_trade_id"]] = []
+            continue
+        end = min(start + (horizon - 1) * interval, now_ms - interval)
+        paths[plan["paper_trade_id"]] = store.load_mark_price_bars(
+            plan["exchange"], plan["symbol"], plan["timeframe"], start, end)
+    return paths
+
+
+def apply_mark_liquidation(plan: Dict[str, Any], outcome: Dict[str, Any],
+                           liquidation: Dict[str, Any], scenario: "ExecutionScenario") -> Dict[str, Any]:
+    """Thay kết quả bằng mất trọn ký quỹ nếu giá mark chạm thanh lý trước khi thoát.
+
+    Cùng một nến chạm cả thanh lý (mark) và stop (giá cuối) thì chọn thanh lý,
+    vì không biết thứ tự trong nến; đây là giả định thận trọng.
+    """
+    leverage = finite(liquidation.get("leverage"))
+    rate = finite(liquidation.get("maintenance_rate"))
+    if leverage is None or leverage <= 0 or rate is None or not 0 <= rate < 1:
+        raise ValueError("liquidation cần leverage > 0 và maintenance_rate trong [0, 1)")
+    entry = float(outcome["actual_entry_price"])
+    quantity = float(outcome["execution"]["base_quantity"])
+    margin = entry * quantity / leverage
+    liquidation_price = isolated_liquidation_price(plan["side"], entry, quantity, margin, rate)
+    check = mark_liquidation_check(
+        plan["side"], liquidation_price, liquidation.get("mark_bars") or [],
+        start_ms=int(outcome["fill_time_ms"]), end_ms=int(outcome["outcome_time_ms"]),
+        interval_ms=timeframe_to_milliseconds(plan["timeframe"]))
+    check.update(leverage=leverage, maintenance_rate=rate, margin_usdt=margin,
+                 guard_would_block=not stop_before_liquidation(
+                     plan["side"], float(plan["stop_loss"]), liquidation_price))
+    result = {**outcome, "mark_liquidation": check}
+    if check["status"] != "LIQUIDATED":
+        return result
+    planned = float(plan["planned_entry"])
+    intended_risk = scenario.notional_usdt * abs(planned - float(plan["stop_loss"])) / planned
+    pnl = -(margin + entry * quantity * scenario.fee_bps_per_side / 10_000.0)
+    return {**result, "plan_status": "LIQUIDATED_MARK", "net_pnl_usdt": pnl,
+            "utility_r": pnl / intended_risk,
+            "net_r_after_fill": pnl / (quantity * abs(entry - float(plan["stop_loss"])))}
+
+
 def closed_bar_prefix(bars, start, interval, horizon, now_ms):
     """Return the contiguous valid closed-bar prefix and expected length."""
     expected_count = min(horizon, max(0, (now_ms - start) // interval))
@@ -205,7 +257,8 @@ def book_walk_slippage(plan: Dict[str, Any], scenario: "ExecutionScenario") -> D
 
 def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
                      scenario: ExecutionScenario, *, now_ms: int,
-                     fill_model: str = FLAT_FILL_MODEL) -> Dict[str, Any]:
+                     fill_model: str = FLAT_FILL_MODEL,
+                     liquidation: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Independent simulated outcome in fixed planned-risk units.
 
     Funding is a signed signal-snapshot estimate on full notional; no realized
@@ -213,6 +266,8 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
 
     ``fill_model="flat"`` (mặc định) giữ nguyên mô hình trượt giá cũ.
     ``"book_walk"`` lấy trượt giá vào/ra từ việc đi qua sổ lệnh lúc tín hiệu.
+    ``liquidation`` (leverage, maintenance_rate, mark_bars) bật kiểm tra thanh
+    lý theo giá mark cho lệnh đã khớp; mặc định tắt.
     """
     if fill_model not in FILL_MODELS:
         raise ValueError(f"Unsupported fill model {fill_model!r}")
@@ -324,11 +379,14 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     cost_per_base = ((entry + exit_equivalent) * scenario.fee_bps_per_side / 10_000.0
                      + exit_equivalent * exit_slip / 10_000.0 + entry * funding / 100.0)
     pnl = size.base_quantity * (gross_per_base - cost_per_base)
-    return {**result, "terminal": True, "filled": True,
+    outcome = {**result, "terminal": True, "filled": True,
             "net_pnl_usdt": pnl, "utility_r": pnl / intended_risk,
             "net_r_after_fill": (gross_per_base - cost_per_base) / risk,
             "funding_cost_pct": funding, "funding_source": "signal_snapshot_estimate",
             "book_age_at_simulated_fill_ms": simulated["fill_time_ms"] - int(observed)}
+    if liquidation is not None:
+        outcome = apply_mark_liquidation(plan, outcome, liquidation, scenario)
+    return outcome
 
 
 def summarize(rows: list) -> Dict[str, Any]:
@@ -341,4 +399,7 @@ def summarize(rows: list) -> Dict[str, Any]:
             "partial_fills": sum(0 < row["fill_fraction"] < 0.999999 for row in filled),
             "rejections": sum(row["plan_status"] == "EXECUTION_REJECTED" for row in rows),
             "missing_execution_data": sum(row["plan_status"] == "MISSING_EXECUTION_DATA" for row in rows),
-            "data_gaps": sum(row["plan_status"] == "DATA_GAP" for row in rows)}
+            "data_gaps": sum(row["plan_status"] == "DATA_GAP" for row in rows),
+            "mark_liquidations": sum(row.get("plan_status") == "LIQUIDATED_MARK" for row in rows),
+            "mark_data_incomplete": sum((row.get("mark_liquidation") or {}).get("status")
+                                        == "INCOMPLETE_MARK_DATA" for row in rows)}

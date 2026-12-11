@@ -189,6 +189,7 @@ async def _collect(args, store: LearningStore) -> None:
             since_ms,
             until_ms,
             include_funding=not args.no_funding,
+            include_mark_price=bool(getattr(args, "mark_price", False)),
         )
         _print(vars(result))
     finally:
@@ -323,6 +324,10 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument(
         "--no-funding", action="store_true",
         help="Chỉ tải OHLCV; mặc định collect tải thêm funding settlement",
+    )
+    collect.add_argument(
+        "--mark-price", action="store_true",
+        help="Tải thêm nến giá mark để replay kiểm tra thanh lý theo giá mark",
     )
 
     funding = sub.add_parser(
