@@ -36,7 +36,9 @@ import hashlib
 import json
 import math
 
-FEATURE_SCHEMA_VERSION = "direction-native-missing-v2"
+# v3: Ichimoku cloud displaced by kijun and neutral tie votes change trend_score
+# and confluence_ratio, so v2 models and samples are not mixed with v3 values.
+FEATURE_SCHEMA_VERSION = "direction-native-missing-v3"
 LEGACY_SCHEMA_VERSION = "legacy-zero-v1"
 
 
