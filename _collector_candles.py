@@ -46,6 +46,50 @@ def get_fresh_cached_ohlcv(
     return None
 
 
+# Binance tính weight 1 cho klines limit < 100, nên chỉ lấy phần nến mới khi
+# cache cũ còn đủ gần; khoảng hở lớn hơn thì tải lại cả cửa sổ.
+_INCREMENTAL_MAX_LIMIT = 99
+
+
+def _ohlcv_frame(raw: List[List[Any]]) -> pd.DataFrame:
+    df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
+    df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+    return df.set_index("timestamp")
+
+
+async def _fetch_incremental(
+    collector: Any,
+    symbol: str,
+    timeframe: str,
+    previous: Optional[pd.DataFrame],
+    cutoff_ms: int,
+) -> Optional[pd.DataFrame]:
+    """Nối nến mới vào cache đã sạch; None nghĩa là phải tải lại cả cửa sổ."""
+    if previous is None or len(previous) < TIMEFRAMES.ohlcv_limit - 2:
+        return None
+    interval_ms = timeframe_to_milliseconds(timeframe)
+    last_open_ms = timestamp_to_milliseconds(previous.index[-1])
+    # +1 nến đang hình thành, +2 nến chồng lên cache để kiểm tra liền mạch.
+    needed = (int(cutoff_ms) - last_open_ms) // interval_ms + 3
+    if needed < 3 or needed > _INCREMENTAL_MAX_LIMIT:
+        return None
+    async with collector._limiter:
+        raw = await collector._exchange_call(
+            collector.exchange.fetch_ohlcv, symbol, timeframe=timeframe, limit=int(needed)
+        )
+    if not raw:
+        return None
+    fresh = _ohlcv_frame(raw)
+    first_new_ms = timestamp_to_milliseconds(fresh.index[0])
+    if first_new_ms > last_open_ms:
+        return None  # không chồng lên cache: có thể thiếu nến ở giữa
+    merged = pd.concat([previous[fresh.columns], fresh])
+    merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+    collector._ohlcv_incremental_hits = getattr(collector, "_ohlcv_incremental_hits", 0) + 1
+    # Giữ đúng số nến như một lần tải đầy đủ (gồm nến đang hình thành).
+    return merged.tail(TIMEFRAMES.ohlcv_limit)
+
+
 async def fetch_ohlcv_tf(
     collector: Any, symbol: str, timeframe: str, *, as_of_ms: Optional[int] = None
 ) -> Optional[pd.DataFrame]:
@@ -69,21 +113,19 @@ async def fetch_ohlcv_tf(
         if cached is not None:
             return cached
         try:
-            async with collector._limiter:
-                raw = await collector._exchange_call(
-                    collector.exchange.fetch_ohlcv,
-                    symbol,
-                    timeframe=timeframe,
-                    limit=TIMEFRAMES.ohlcv_limit,
-                )
-            if not raw or len(raw) < 60:
-                return None
-            df = pd.DataFrame(
-                raw,
-                columns=["timestamp", "open", "high", "low", "close", "volume"],
-            )
-            df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
-            df.set_index("timestamp", inplace=True)
+            previous = getattr(collector, "_ohlcv_cache", {}).get(key)
+            df = await _fetch_incremental(collector, symbol, timeframe, previous, cutoff_ms)
+            if df is None:
+                async with collector._limiter:
+                    raw = await collector._exchange_call(
+                        collector.exchange.fetch_ohlcv,
+                        symbol,
+                        timeframe=timeframe,
+                        limit=TIMEFRAMES.ohlcv_limit,
+                    )
+                if not raw or len(raw) < 60:
+                    return None
+                df = _ohlcv_frame(raw)
             min_rows = max(60, INDICATORS.ema_slow + 5)
             clean, quality = sanitize_closed_ohlcv(
                 df,
