@@ -303,6 +303,10 @@ def build_parser() -> argparse.ArgumentParser:
     session_lab = sub.add_parser('session-breakout-lab',help='Lab ORB/Fibonacci offline, research/holdout có khóa')
     session_lab.add_argument('--latest',action='store_true')
     session_lab.add_argument('--source',choices=('historical_proxy','paper_plans'),default='historical_proxy')
+    tp1_odds = sub.add_parser('tp1-odds-run',help='Ước lượng bootstrap xác suất chạm TP1 trước SL cho paper plan; chỉ ghi log, không dùng để chấm điểm')
+    tp1_odds.add_argument('--as-of-ms',type=int,help='Chỉ chấm plan có signal trước thời điểm này')
+    tp1_odds.add_argument('--limit',type=int,default=500)
+    sub.add_parser('tp1-odds-status',help='Số plan đã chấm và kiểm tra calibration với kết quả paper thật')
 
     collect = sub.add_parser("collect", help="Backfill OHLCV lịch sử vào SQLite")
     collect.add_argument("--symbols", help="Danh sách cố định: BTC/USDT,ETH/USDT")
@@ -675,6 +679,12 @@ def main() -> None:
         _print(macro.status() if args.latest else macro.run(
             coins=None if args.symbols is None else tuple(s.strip().upper() for s in args.symbols.split(',') if s.strip()),
             as_of_ms=args.as_of_ms))
+    elif args.command == 'tp1-odds-run':
+        from learning.tp1_odds import Tp1OddsWatch
+        _print(Tp1OddsWatch(store).run(as_of_ms=args.as_of_ms, limit=args.limit))
+    elif args.command == 'tp1-odds-status':
+        from learning.tp1_odds import Tp1OddsWatch
+        _print(Tp1OddsWatch(store).status())
     elif args.command in {'scalp-research','scalp-research-status','scalp-forward-start','scalp-forward-report'}:
         from learning.scalp_research import ScalpResearch
         lab = ScalpResearch(store)
@@ -1171,6 +1181,10 @@ def main() -> None:
         from learning.meta_label import MetaLabelTrainer
 
         _safe("meta_label", lambda: MetaLabelTrainer(store).status())
+
+        from learning.tp1_odds import Tp1OddsWatch
+
+        _safe("tp1_odds", lambda: Tp1OddsWatch(store).status())
 
         _print(payload)
 
