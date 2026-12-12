@@ -26,6 +26,10 @@ Rules that keep this honest (rule-paper v2):
 * Funding is summed only when every settlement the schedule expects in the
   holding window is stored (``funding_coverage``); a missing one anywhere in
   the window, or one not yet archived, makes the period ``funding_pending``.
+* A contract delisted with a sourced settlement (``learning.contract_settlement``,
+  delisting-settlement-v1) fills at the settlement price at the settlement time
+  for any fill due at or after it; without one the fill stays pending. Only fills
+  that were pending forever change, so running trials keep their lock.
 * Trials recorded by rule-paper v1 (fills from the close before the decision,
   weights zeroed on a missing price) are kept as they are but cannot be
   continued; start a new trial id.
@@ -44,7 +48,8 @@ import pandas as pd
 
 from learning.data_quality import timeframe_to_milliseconds
 from learning.robustness import max_drawdown_pct
-from learning.rule_portfolio import Costs, load_panel, rule_weights
+from learning.contract_settlement import DELISTING_SETTLEMENT_VERSION, settlements_for
+from learning.rule_portfolio import Costs, load_panel, rule_weights, with_settlements
 
 RULE_PAPER_VERSION = 2
 FILL_RULE = "open_of_first_bar_starting_at_or_after_decision_plus_latency"
@@ -183,6 +188,7 @@ class RulePaperTrial:
         interval = timeframe_to_milliseconds(self.spec.signal_timeframe)
         close, funding = load_panel(self.store, self.exchange, list(self.spec.symbols),
                                     self.spec.signal_timeframe)
+        close = with_settlements(close)
         close = close.loc[close.index + interval <= now_ms]
         if close.empty:
             return {"status": "no_closed_signal_bar"}
@@ -220,32 +226,50 @@ class RulePaperTrial:
                 "ORDER BY signal_bar_ms, symbol", (self.spec.trial_id,)).fetchall()
         return pd.DataFrame([dict(r) for r in rows], columns=columns)
 
-    def _fill(self, conn: Any, symbol: str, due_ms: int) -> Optional[Dict[str, float]]:
-        """Open of the first stored bar starting at or after ``due_ms``, if it is not too late."""
+    def _fill(self, conn: Any, symbol: str, due_ms: int,
+              settlement: Optional[Mapping[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Open of the first stored bar starting at or after ``due_ms``, if it is not too late.
+
+        A contract settled at or before ``due_ms`` cannot be traded then: its fill
+        is the sourced settlement price at the settlement time.
+        """
+        if settlement is not None and settlement.get("status") == "known" \
+                and int(settlement["settled_at_ms"]) <= int(due_ms):
+            return {"fill_price": float(settlement["price"]), "fill_time_ms": int(settlement["settled_at_ms"]),
+                    "fill_source": "settlement"}
         row = conn.execute(
             "SELECT event_time_ms, open FROM bars WHERE exchange=? AND symbol=? AND timeframe=? "
             "AND event_time_ms >= ? ORDER BY event_time_ms LIMIT 1",
             (self.exchange, symbol, self.price_timeframe, int(due_ms))).fetchone()
         if row is None or row[1] is None or int(row[0]) - int(due_ms) > self.max_price_age_ms:
             return None  # not in the store yet, or a gap: wait rather than use another price
-        return {"fill_price": float(row[1]), "fill_time_ms": int(row[0])}
+        return {"fill_price": float(row[1]), "fill_time_ms": int(row[0]), "fill_source": "bar_open"}
 
     def fills(self) -> pd.DataFrame:
         """Decisions with their paper fill; price and time are empty while the fill is pending."""
         frame = self.decisions()
         prices: List[Optional[float]] = []
         times: List[Optional[int]] = []
+        sources: List[Optional[str]] = []
         with self.store._connect() as conn:
+            settled = settlements_for(conn, self.exchange, list(self.spec.symbols))
             for row in frame.itertuples():
-                fill = self._fill(conn, row.symbol, int(row.fill_due_ms))
+                fill = self._fill(conn, row.symbol, int(row.fill_due_ms), settled.get(row.symbol))
                 prices.append(None if fill is None else fill["fill_price"])
                 times.append(None if fill is None else fill["fill_time_ms"])
+                sources.append(None if fill is None else fill["fill_source"])
         frame["fill_price"] = pd.Series(prices, index=frame.index, dtype=float)
         frame["fill_time_ms"] = pd.Series(times, index=frame.index, dtype="Int64")
+        frame["fill_source"] = pd.Series(sources, index=frame.index, dtype=object)
         return frame
 
     def _funding_sum(self, symbol: str, start_ms: int, end_ms: int) -> Optional[float]:
-        """Long funding settled in (start, end], or None until every settlement is stored."""
+        """Long funding settled in (start, end], or None until every settlement is stored.
+
+        A hold that ended at a delisting settlement needs no funding settlement
+        after it: recording the settlement also records the delisting time in the
+        contract's funding schedule (funding-schedule-v1).
+        """
         from learning._store_datasets import realized_funding_between
 
         return realized_funding_between(self.store, self.exchange, symbol, int(start_ms), int(end_ms),
@@ -278,6 +302,8 @@ class RulePaperTrial:
                 "entry_decision_ms": int(entry["decision_ms"].max()), "exit_decision_ms": int(exit_["decision_ms"].max()),
                 "gross": np.nan, "funding": np.nan, "cost": np.nan, "net": np.nan, "turnover": np.nan,
                 "status": "price_pending", "funding_pending": False, "missing_prices": missing,
+                "settled_exits": sorted(s for s in symbols if held[s]
+                                        and exit_["fill_source"].reindex(symbols).get(s) == "settlement"),
             }
             if missing:
                 records.append(record)
@@ -345,6 +371,7 @@ class RulePaperTrial:
                        "positions": {r.symbol: round(float(r.weight), 4) for r in latest.itertuples() if r.weight}}
         return {
             "version": RULE_PAPER_VERSION, "config_hash": self.config_hash(), "fill_rule": FILL_RULE,
+            "settlement_rule": DELISTING_SETTLEMENT_VERSION,
             "latency_ms": self.latency_ms,
             "trial_id": self.spec.trial_id, "rule": self.spec.rule, "params": dict(self.spec.params),
             "symbols": list(self.spec.symbols), "start_ms": int(self.spec.start_ms),

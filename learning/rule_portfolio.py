@@ -37,7 +37,13 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 2: parameter selection uses only rows whose outcome (next bar's close and
 # funding) is known before the split; the boundary row is embargoed. Adds CAGR
 # next to the arithmetic annualized mean.
-RULE_PORTFOLIO_VERSION = 3
+# 4: a held contract with a sourced delisting settlement exits at that price
+# (delisting-settlement-v1); an unknown exit is also scored in a separate
+# adverse scenario, which never certifies.
+RULE_PORTFOLIO_VERSION = 4
+# Adverse scenario for an exit that is still unknown: a long settles at 0 and a
+# short at twice its last price, so each loses its whole weight.
+UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
 _YEAR_MS = 365 * 86_400_000
 
 
@@ -59,7 +65,14 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     those paid while bar t is open; it is known at the close of bar t. Bars after
     a contract's last archived settlement, before its first one, and across a gap
     in its settlement history are NaN, not zero.
+
+    Sourced delisting settlements (``learning.contract_settlement``) are put in
+    ``close.attrs["contract_settlements"]`` for ``simulate``; conflicting ones in
+    ``close.attrs["contract_settlement_conflicts"]``. For a settled contract no
+    funding is owed after the settlement, and none between its last archived
+    settlement and the delisting when that is shorter than one funding interval.
     """
+    from learning.contract_settlement import settlements_for
     from learning._store_helpers import _canonical_contract_symbol
 
     closes: Dict[str, pd.Series] = {}
@@ -77,6 +90,7 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                 "ORDER BY funding_time_ms", (exchange, _canonical_contract_symbol(symbol))).fetchall()
             funding_rows[symbol] = pd.Series([float(r[1]) for r in settled],
                                              index=[int(r[0]) for r in settled], dtype=float)
+        found = settlements_for(conn, exchange, list(closes))
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
     edges = close.index.to_numpy(dtype=np.int64)
@@ -103,6 +117,25 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                 if right - left > 1.5 * interval:
                     unknown |= (closes_at > left) & (opens < right)
             funding.loc[unknown, symbol] = np.nan
+    known = {symbol: item for symbol, item in found.items() if item["status"] == "known"}
+    for symbol, item in known.items():
+        series = funding_rows.get(symbol)
+        if series is None or len(series) < 2:
+            continue  # no schedule to tell whether a settlement was due before delisting
+        stamps = series.index.to_numpy(dtype=np.int64)
+        interval = float(np.median(np.diff(stamps)))
+        settled_at = int(item["settled_at_ms"])
+        opens = close.index.to_numpy(dtype=np.int64)
+        if settled_at - int(stamps[-1]) <= interval:
+            # No settlement was due between the last archived one and the delisting.
+            after_last = (opens >= int(stamps[-1])) & funding[symbol].isna().to_numpy()
+            funding.loc[after_last, symbol] = 0.0
+        funding.loc[opens >= settled_at, symbol] = 0.0  # nothing is owed after settlement
+    close.attrs["contract_settlements"] = {
+        symbol: {"settled_at_ms": int(item["settled_at_ms"]), "price": float(item["price"]),
+                 "sources": [s["source"] for s in item["sources"]]} for symbol, item in known.items()}
+    close.attrs["contract_settlement_conflicts"] = sorted(
+        symbol for symbol, item in found.items() if item["status"] == "conflicting")
     return close, funding
 
 
@@ -141,8 +174,53 @@ def rule_weights(name: str, params: Mapping[str, int], close: pd.DataFrame,
     raise ValueError(f"unknown rule {name!r}")
 
 
+def apply_settlements(close: pd.DataFrame, settlements: Optional[Mapping[str, Mapping[str, Any]]]
+                      ) -> Tuple[pd.DataFrame, pd.DataFrame, List[str]]:
+    """Put each sourced settlement price on the bar during which the contract settled.
+
+    Bars are indexed by open time; the settlement at ``s`` closes the bar with the
+    last open before ``s``. That bar's close becomes the settlement price and later
+    bars are empty: the archive keeps publishing flat, untraded klines for some
+    settled contracts, and none of them is a price anyone could trade at. Returns
+    the new closes, a mask of bars at and after settlement (no position may be held
+    there) and the columns settled. ``close.attrs["bars_after_settlement"]`` counts
+    the bars dropped per contract, so a relisting under the same name shows up.
+    """
+    close = close.copy()
+    close.attrs = {key: value for key, value in close.attrs.items() if key != "bars_after_settlement"}
+    closed = pd.DataFrame(False, index=close.index, columns=close.columns)
+    applied: List[str] = []
+    opens = close.index.to_numpy(dtype=np.int64)
+    for symbol, item in (settlements or {}).items():
+        if symbol not in close.columns:
+            continue
+        settled_at = int(item["settled_at_ms"])
+        row = int(np.searchsorted(opens, settled_at, side="left")) - 1
+        if row < 0:
+            continue
+        column = close.columns.get_loc(symbol)
+        dropped = int(close[symbol].iloc[row + 1:].notna().sum())
+        if dropped:
+            close.attrs.setdefault("bars_after_settlement", {})[str(symbol)] = dropped
+        close.iloc[row + 1:, column] = np.nan
+        close.iloc[row, column] = float(item["price"])
+        closed.iloc[row:, closed.columns.get_loc(symbol)] = True
+        applied.append(str(symbol))
+    return close, closed, applied
+
+
+def with_settlements(close: pd.DataFrame) -> pd.DataFrame:
+    """Closes with ``close.attrs["contract_settlements"]`` applied, for computing weights.
+
+    Rules must not see the untraded bars after a settlement as prices, or a
+    benchmark keeps a slot for a contract that no longer exists.
+    """
+    return apply_settlements(close, close.attrs.get("contract_settlements"))[0]
+
+
 def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
-             costs: Costs) -> pd.DataFrame:
+             costs: Costs, *, settlements: Optional[Mapping[str, Mapping[str, Any]]] = None,
+             unknown_exit_move: Optional[float] = None) -> pd.DataFrame:
     """Per-bar net return of holding ``weights`` (set at close t) over bar t+1.
 
     A missing close inside a coin's history is a gap, not cash: the position is
@@ -152,16 +230,32 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     whose end-of-bar mark was carried forward. A held coin with no later price at
     all sets ``exit_price_missing``: its exit is unknown, so the row cannot be
     certified.
+
+    A contract with a sourced delisting settlement (``settlements``, or
+    ``close.attrs["contract_settlements"]`` from ``load_panel``) exits at the
+    settlement price on the bar it settled in; it cannot be held from that bar on,
+    and closing it pays the usual cost per unit traded. ``unknown_exit_move`` is the
+    adverse scenario for exits that stay unknown: held weight loses that fraction
+    (longs fall, shorts rise). Those rows keep ``exit_price_missing``.
     """
+    if settlements is None:
+        settlements = close.attrs.get("contract_settlements")
+    close, closed, settled = apply_settlements(close, settlements)
     later = close.bfill().notna()
     valued = close.ffill().where(later)
     gap = close.isna() & valued.notna()
     # Cannot trade where there is no price: hold the weight from before the gap.
     target = weights.reindex(index=close.index, columns=close.columns).astype(float)
     target = target.mask(gap).ffill().fillna(0.0)
+    target = target.mask(closed, 0.0)  # a settled contract can no longer be held
     asset_return = valued.shift(-1) / valued - 1.0
+    exit_missing = (target != 0.0) & valued.notna() & asset_return.isna()
+    if unknown_exit_move is not None:
+        move = abs(float(unknown_exit_move))
+        adverse = pd.DataFrame(np.where(target > 0.0, -move, move), index=target.index, columns=target.columns)
+        asset_return = asset_return.mask(exit_missing, adverse)
     # Funding settled during the next bar is paid by longs, received by shorts.
-    next_funding = funding.shift(-1)
+    next_funding = funding.reindex(index=close.index, columns=close.columns).shift(-1)
     held = target.where(asset_return.notna(), 0.0)
     gross = (held * asset_return.fillna(0.0)).sum(axis=1)
     funding_pnl = -(held * next_funding.fillna(0.0)).sum(axis=1)
@@ -174,12 +268,34 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
                           "turnover": turnover})
     frame["net"] = frame["gross"] + frame["funding"] - frame["cost"]
     frame["stale_marks"] = ((held != 0.0) & gap.shift(-1, fill_value=False)).sum(axis=1).astype(int)
-    frame["exit_price_missing"] = ((target != 0.0) & valued.notna() & asset_return.isna()).any(axis=1)
+    frame["exit_price_missing"] = exit_missing.any(axis=1)
+    frame["settled_exits"] = (closed & ~closed.shift(1, fill_value=False)
+                              & drifted.fillna(0.0).ne(0.0)).sum(axis=1).astype(int)
+    frame.attrs["settled_contracts"] = settled
     # The last bar has no next return; funding coverage ends where the archive does.
     # A coin that no longer trades (delisted) needs no funding; a live one does.
     funding_known = next_funding.notna() | close.shift(-1).isna()
     complete = asset_return.notna().any(axis=1) & funding_known.all(axis=1)
-    return frame.loc[complete]
+    result = frame.loc[complete]
+    result.attrs["settled_contracts"] = settled
+    return result
+
+
+def settlement_summary(frame: pd.DataFrame, adverse: Optional[pd.DataFrame], bars_per_year: float,
+                       close: pd.DataFrame) -> Dict[str, Any]:
+    """What the out-of-sample rows say about delisted contracts, for the report."""
+    out: Dict[str, Any] = {
+        "settlement_rule": "delisting-settlement-v1",
+        "settled_exits": int(frame["settled_exits"].sum()) if len(frame) and "settled_exits" in frame else 0,
+        "settlement_conflicts": list(close.attrs.get("contract_settlement_conflicts", [])),
+    }
+    if adverse is not None and len(frame) and bool(frame["exit_price_missing"].any()):
+        stats = summarize(adverse["net"], bars_per_year)
+        # Diagnostic only: an unknown exit never certifies, whatever this shows.
+        out["unknown_exit_adverse"] = {"move": UNKNOWN_EXIT_ADVERSE_MOVE, **{
+            k: stats.get(k) for k in ("bars", "sharpe", "total_return_pct", "max_drawdown_pct",
+                                      "annualized_return_pct")}}
+    return out
 
 
 def outcome_known_before(result_index: pd.Index, close_index: pd.Index, cutoff_ms: int) -> np.ndarray:
@@ -261,6 +377,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
     """Pick each family's parameters in-sample (< split_ms), report them out of sample."""
     grid = grid or DEFAULT_GRID
     bars_per_year = _YEAR_MS / bar_ms
+    close = with_settlements(close)
     families: Dict[str, Any] = {}
     for name, options in grid.items():
         scored = []
@@ -277,6 +394,12 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
+        adverse = None
+        if oos["exit_price_missing_bars"]:
+            adverse_frame = simulate(rule_weights(name, params, close, funding), close, funding, costs,
+                                     unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
+            adverse = adverse_frame.loc[adverse_frame.index >= split_ms]
+        oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         passed = (oos["exit_price_missing_bars"] == 0
                   and oos.get("bars", 0) >= criteria.min_oos_bars
                   and (oos.get("sharpe") or 0.0) >= criteria.min_oos_sharpe
@@ -290,6 +413,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
     verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
             "selection": "outcome_known_before_split",
+            "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
+            "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
                                                       "slippage_bps_per_side": costs.slippage_bps_per_side},
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,
