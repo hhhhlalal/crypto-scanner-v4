@@ -57,8 +57,19 @@ CREATE INDEX IF NOT EXISTS idx_paper_signal_decisions_time
 """
 
 
+# decision-funnel-v1 (P0.7): which strategy and entry point made each decision,
+# and the rank a scalp signal had before the top-N cut.
+FUNNEL_VERSION = "decision-funnel-v1"
+_ADDED_COLUMNS = {"strategy_type": "TEXT", "source": "TEXT", "signal_rank": "INTEGER",
+                  "ranked_count": "INTEGER"}
+
+
 def ensure_schema(conn: Any) -> None:
     conn.executescript(SCHEMA)
+    have = {row[1] for row in conn.execute("PRAGMA table_info(paper_signal_decisions)")}
+    for column, kind in _ADDED_COLUMNS.items():
+        if column not in have:
+            conn.execute(f"ALTER TABLE paper_signal_decisions ADD COLUMN {column} {kind}")
 
 
 def classify(feature_available_ms: Optional[int], decided_ms: int) -> Tuple[str, Optional[int]]:
@@ -86,11 +97,15 @@ def log_decision(conn: Any, **row: Any) -> None:
         """INSERT OR IGNORE INTO paper_signal_decisions(
                intent_id, signal_decided_at_ms, exchange, symbol, side, strategy_version,
                policy_version, trading_mode, feature_available_at_ms, signal_age_ms,
-               clock_status, outcome, reason, paper_trade_id, version)
+               clock_status, outcome, reason, paper_trade_id, version,
+               strategy_type, source, signal_rank, ranked_count)
            VALUES (:intent_id, :signal_decided_at_ms, :exchange, :symbol, :side,
                :strategy_version, :policy_version, :trading_mode, :feature_available_at_ms,
-               :signal_age_ms, :clock_status, :outcome, :reason, :paper_trade_id, :version)""",
-        {"paper_trade_id": None, "reason": None, "version": CLOCK_VERSION, **row},
+               :signal_age_ms, :clock_status, :outcome, :reason, :paper_trade_id, :version,
+               :strategy_type, :source, :signal_rank, :ranked_count)""",
+        {"paper_trade_id": None, "reason": None, "version": CLOCK_VERSION,
+         "strategy_type": "SCALP", "source": "scanner", "signal_rank": None,
+         "ranked_count": None, **row},
     )
 
 
@@ -106,8 +121,15 @@ def coverage(conn: Any, start_ms: Optional[int] = None, end_ms: Optional[int] = 
     modes: Dict[str, Dict[str, Any]] = defaultdict(lambda: {
         "signals": 0, "outcomes": Counter(), "clock": Counter(), "registered_by_cycle_minute": Counter(),
         "signals_by_cycle_minute": Counter()})
+    funnel: Dict[str, Dict[str, Dict[str, Counter]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(Counter)))
     for row in conn.execute(sql, args):
-        entry = modes[str(row["trading_mode"] or "UNKNOWN")]
+        keys = row.keys()
+        mode = str(row["trading_mode"] or "UNKNOWN")
+        strategy = str((row["strategy_type"] if "strategy_type" in keys else None) or "SCALP")
+        source = str((row["source"] if "source" in keys else None) or "scanner")
+        funnel[mode][strategy][source][row["outcome"]] += 1
+        entry = modes[mode]
         minute = (int(row["signal_decided_at_ms"]) // 60_000) % CYCLE_MINUTES
         entry["signals"] += 1
         entry["outcomes"][row["outcome"]] += 1
@@ -115,7 +137,12 @@ def coverage(conn: Any, start_ms: Optional[int] = None, end_ms: Optional[int] = 
         entry["signals_by_cycle_minute"][minute] += 1
         if row["outcome"] == "registered":
             entry["registered_by_cycle_minute"][minute] += 1
-    return {"version": CLOCK_VERSION, "modes": {
+    return {"version": CLOCK_VERSION, "funnel_version": FUNNEL_VERSION,
+            "funnel": {mode: {strategy: {source: dict(sorted(c.items()))
+                                         for source, c in sorted(sources.items())}
+                              for strategy, sources in sorted(strategies.items())}
+                       for mode, strategies in sorted(funnel.items())},
+            "modes": {
         mode: {**{k: v for k, v in data.items() if not isinstance(v, Counter)},
                **{k: dict(sorted(v.items())) for k, v in data.items() if isinstance(v, Counter)}}
         for mode, data in sorted(modes.items())}}

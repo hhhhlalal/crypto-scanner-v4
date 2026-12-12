@@ -301,6 +301,7 @@ class ScannerCore:
         đáng tin. Giới hạn số coin fetch thêm 1m/5m (SCALP.max_tide_candidates)
         để không tốn rate-limit vô ích khi vũ trụ coin đã mở rộng lên hàng trăm.
         """
+        self.last_scalp_ranked_out = []
         if not SCALP.enabled:
             return []
 
@@ -363,7 +364,12 @@ class ScannerCore:
         # Ưu tiên tín hiệu đã xác nhận đủ cả 3 màn hình (ripple_confirmed=True)
         # và có nhiều khung Wave đồng thuận hơn lên đầu danh sách.
         signals.sort(key=lambda s: (s.ripple_confirmed, len(s.wave_screens_confirmed)), reverse=True)
-        return signals[: SCALP.top_signals_count]
+        # P0.7: giữ lại tín hiệu bị cắt khỏi top N cùng thứ hạng, để nhật ký
+        # quyết định ghi được cả cơ hội không được đăng ký.
+        keep = SCALP.top_signals_count
+        self.last_scalp_ranked_out = [(rank, len(signals), sig)
+                                      for rank, sig in enumerate(signals, 1) if rank > keep]
+        return signals[:keep]
 
     # ------------------------------------------------------------------
     @staticmethod
@@ -629,7 +635,8 @@ class ScannerCore:
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
                     exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta,
-                    universe=universe, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}))
+                    universe=universe, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}),
+                    ranked_out=getattr(self, 'last_scalp_ranked_out', []))
                 result.learning_summary = {"scalp_registration": registration}
                 result.paper_events = registration.get("new_setups", [])
                 result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)
@@ -815,6 +822,26 @@ class ScannerCore:
         except Exception as e:  # noqa: BLE001
             log.error(f"Scalp pass thất bại toàn bộ (không ảnh hưởng kết quả swing chính): {e}")
             result.scalp_signals = []
+
+        # P0.7: ở HYBRID, tín hiệu scalp chỉ để hiển thị, không được đăng ký vào
+        # paper_trades. Ghi chúng vào nhật ký quyết định để phễu theo chế độ
+        # thấy được phần này thay vì coi là thiếu tín hiệu.
+        if record_learning and self.learning is not None and EXECUTION.trading_mode != "SWING_ONLY" and (
+                result.scalp_signals or getattr(self, 'last_scalp_ranked_out', [])):
+            try:
+                tracker = self.learning.paper_tracker
+                ranked = [(rank, len(result.scalp_signals) + len(self.last_scalp_ranked_out), sig)
+                          for rank, sig in enumerate(result.scalp_signals, 1)]
+                await asyncio.to_thread(tracker.log_scalp_decisions,
+                    exchange=EXCHANGE.exchange_id, signals=ranked, ta_by_symbol=ta_by_symbol,
+                    outcome="not_registered", reason="scalp_not_registered_in_" + EXECUTION.trading_mode.lower(),
+                    source="scanner")
+                await asyncio.to_thread(tracker.log_scalp_decisions,
+                    exchange=EXCHANGE.exchange_id, signals=list(self.last_scalp_ranked_out),
+                    ta_by_symbol=ta_by_symbol, outcome="ranked_out",
+                    reason="cut_before_registration", source="scanner")
+            except Exception as e:  # noqa: BLE001
+                log.debug(f"Không ghi được nhật ký quyết định scalp: {e}")
 
         # Cập nhật cache cho các module khác tái sử dụng (xem docstring __init__)
         self.last_universe = universe

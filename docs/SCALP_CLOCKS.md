@@ -43,3 +43,26 @@ cycle.
 - Recording every opportunity before the scanner's top-5 cut.
 - The scalp research forward capture still leaves out signals 300 s or older;
   they are now visible in the decision log as `stale`.
+
+## Phễu quyết định theo chế độ và điểm vào (decision-funnel-v1)
+
+`paper_signal_decisions` có thêm `strategy_type` (`SCALP`, `SWING`), `source`
+(`scanner`, `agent_wave`), `signal_rank` và `ranked_count`. Bảng cũ được thêm
+cột khi khởi động.
+
+- **Swing**: mọi setup đưa vào `register_setups` có một dòng: `registered`,
+  `duplicate`, `blocked_active` hoặc `invalid` với lý do.
+- **Trước khi cắt top N**: `_run_scalp_pass` giữ các tín hiệu bị cắt ở
+  `last_scalp_ranked_out` cùng thứ hạng. Chúng được ghi `ranked_out`, lý do
+  `rank_<r>_of_<n>_cut_before_registration`, không tạo `paper_trades`.
+- **HYBRID**: tín hiệu scalp được tính nhưng không được đăng ký vào
+  `paper_trades` (chỉ `SCALP_ONLY` đăng ký). Chúng được ghi `not_registered`,
+  lý do `scalp_not_registered_in_hybrid`, để phễu không coi đó là thiếu tín hiệu.
+- **Agent-wave**: đăng ký với `source = agent_wave`; khi chỉ xem trước
+  (không `execute`) thì ghi `not_registered` với lý do
+  `agent_wave_preview_without_execute`.
+- **Thu dữ liệu nghiên cứu**: `capture_plan` trả lý do khi không ghi một plan
+  (ví dụ `research_skip_signal_age_300s`), và lý do đó nằm trong dòng
+  `registered` của tín hiệu, thay vì bị bỏ âm thầm.
+
+`coverage()` trả thêm `funnel`: số outcome theo chế độ, chiến lược và điểm vào.
