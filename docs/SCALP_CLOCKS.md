@@ -73,9 +73,12 @@ cột khi khởi động.
 - **Trước khi cắt top N**: `_run_scalp_pass` giữ các tín hiệu bị cắt ở
   `last_scalp_ranked_out` cùng thứ hạng. Chúng được ghi `ranked_out`, lý do
   `rank_<r>_of_<n>_cut_before_registration`, không tạo `paper_trades`.
-- **HYBRID**: tín hiệu scalp được tính nhưng không được đăng ký vào
-  `paper_trades` (chỉ `SCALP_ONLY` đăng ký). Chúng được ghi `not_registered`,
-  lý do `scalp_not_registered_in_hybrid`, để phễu không coi đó là thiếu tín hiệu.
+- **HYBRID** (hybrid-scalp-registration-v1): tín hiệu scalp của scanner được
+  đăng ký vào `paper_trades` như ở `SCALP_ONLY`, sau bước đăng ký setup swing
+  của cùng chu kỳ, nên swing vẫn được ưu tiên với giới hạn vị thế mỗi coin
+  (scalp trên coin đó ghi `blocked_active`, lý do `max_active_per_symbol`).
+  Quay lui bằng `HYBRID_REGISTER_SCALP=false`: tín hiệu chỉ được ghi
+  `not_registered`, lý do `scalp_not_registered_in_hybrid`, như trước.
 - **Agent-wave**: đăng ký với `source = agent_wave`; khi chỉ xem trước
   (không `execute`) thì ghi `not_registered` với lý do
   `agent_wave_preview_without_execute`.

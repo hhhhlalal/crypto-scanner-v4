@@ -7,6 +7,10 @@ import os
 @dataclass(frozen=True)
 class ExecutionConfig:
     trading_mode: str = os.getenv("TRADING_MODE", "HYBRID").upper()
+    # hybrid-scalp-registration-v1: ở HYBRID, tín hiệu scalp của scanner được
+    # đăng ký vào paper_trades sau setup swing của cùng chu kỳ. Đặt "false" để
+    # quay về hành vi cũ (chỉ ghi nhật ký quyết định ``not_registered``).
+    hybrid_registers_scalp: bool = os.getenv("HYBRID_REGISTER_SCALP", "true").lower() == "true"
     quote_max_age_ms: int = int(os.getenv("EXECUTION_QUOTE_MAX_AGE_MS", "2000"))
     exit_quote_max_age_ms: int = int(os.getenv("EXECUTION_EXIT_QUOTE_MAX_AGE_MS", "2000"))
     quote_future_tolerance_ms: int = 250
