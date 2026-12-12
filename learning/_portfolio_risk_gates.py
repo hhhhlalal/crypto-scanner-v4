@@ -18,7 +18,8 @@ from market_correlation import compute_correlation, exposure_correlation
 
 
 def circuit_breaker_gate(
-    portfolio: Any, conn: Any, event_time_ms: int, equity_state: Dict[str, Any]
+    portfolio: Any, conn: Any, event_time_ms: int, equity_state: Dict[str, Any],
+    *, record: bool = True,
 ) -> Dict[str, Any]:
     enabled = bool(getattr(portfolio.config, "circuit_breakers_enabled", True))
     daily_limit = float(getattr(portfolio.config, "max_daily_realized_loss_pct", 3.0))
@@ -161,7 +162,8 @@ def circuit_breaker_gate(
         budget_multiplier = 1.0
 
     # Record audit trail if state transitioned
-    if (account and new_state != current_db_state
+    # R4a: a report reads the gate with record=False and never moves the breaker.
+    if (record and account and new_state != current_db_state
             and int(event_time_ms) >= int(account["circuit_breaker_updated_at_ms"] or 0)):
         conn.execute(
             """

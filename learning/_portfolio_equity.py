@@ -109,7 +109,11 @@ def position_mark_at(
 def equity_state(
     portfolio: Any, conn: Any, as_of_ms: int, *, prefer_live: bool = False
 ) -> Dict[str, Any]:
-    """Tái dựng balance/equity point-in-time cho sizing không nhìn tương lai."""
+    """Tái dựng balance/equity point-in-time cho sizing không nhìn tương lai.
+
+    R4a: chỉ đọc. Mốc đỉnh trả về đã gồm vốn hiện tại để cầu dao tính đúng,
+    nhưng hàm không ghi gì. Đường xử lý sự kiện gọi ``observe_equity`` để ghi.
+    """
     account = get_account(portfolio, conn)
     initial = float(account["initial_balance_usdt"])
     realized_row = conn.execute(
@@ -212,16 +216,6 @@ def equity_state(
         WHERE account_id=? AND observed_at_ms<=?""", (portfolio.account_id, int(as_of_ms))).fetchone()[0]
     prev_hwm = max(initial, float(peak or initial))
     current_hwm = max(prev_hwm, equity) if not missing_marks else prev_hwm
-    if current_hwm > prev_hwm:
-        conn.execute("""INSERT INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
-            VALUES (?,?,?) ON CONFLICT(account_id,observed_at_ms)
-            DO UPDATE SET equity_usdt=MAX(equity_usdt,excluded.equity_usdt)""",
-            (portfolio.account_id, int(as_of_ms), current_hwm))
-        # The compatibility scalar remains the all-time maximum, never rewound by replay.
-        conn.execute("""UPDATE paper_accounts SET
-            equity_high_water_mark_usdt=MAX(COALESCE(equity_high_water_mark_usdt,initial_balance_usdt),?),
-            updated_at_ms=MAX(updated_at_ms,?) WHERE account_id=?""",
-            (current_hwm, int(as_of_ms), portfolio.account_id))
     return {
         "as_of_ms": int(as_of_ms),
         "realized_balance_usdt": realized_balance,
@@ -230,6 +224,7 @@ def equity_state(
         "equity_usdt": equity,
         "risk_equity_usdt": risk_equity,
         "equity_high_water_mark_usdt": current_hwm,
+        "recorded_high_water_mark_usdt": prev_hwm,
         "reserved_margin_usdt": sum(margin_release.held_margin(row, portfolio.config, int(as_of_ms))
                                    for row in rows),
         "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
@@ -239,3 +234,47 @@ def equity_state(
         "orphan_positions": int(orphan_positions),
         "marks": marks,
     }
+
+
+PEAK_RECORDING_VERSION = "equity-peak-on-events-v1"
+
+
+def record_equity_peak(portfolio: Any, conn: Any, state: Dict[str, Any]) -> bool:
+    """R4a: ghi đỉnh vốn từ một trạng thái do ``equity_state`` trả về.
+
+    Chỉ đường xử lý sự kiện của tài khoản mô phỏng được gọi hàm này
+    (``observe_equity``); báo cáo và bảng điều khiển không gọi. Không ghi khi
+    thiếu giá đánh dấu, và không bao giờ kéo đỉnh đã ghi xuống.
+    """
+    current_hwm = float(state["equity_high_water_mark_usdt"])
+    if state["missing_marks"] or current_hwm <= float(state["recorded_high_water_mark_usdt"]):
+        return False
+    as_of_ms = int(state["as_of_ms"])
+    conn.execute("""INSERT INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
+        VALUES (?,?,?) ON CONFLICT(account_id,observed_at_ms)
+        DO UPDATE SET equity_usdt=MAX(equity_usdt,excluded.equity_usdt)""",
+        (portfolio.account_id, as_of_ms, current_hwm))
+    # The compatibility scalar remains the all-time maximum, never rewound by replay.
+    conn.execute("""UPDATE paper_accounts SET
+        equity_high_water_mark_usdt=MAX(COALESCE(equity_high_water_mark_usdt,initial_balance_usdt),?),
+        updated_at_ms=MAX(updated_at_ms,?) WHERE account_id=?""",
+        (current_hwm, as_of_ms, portfolio.account_id))
+    return True
+
+
+def observe_equity(
+    portfolio: Any, conn: Any, as_of_ms: int, *, prefer_live: bool = False
+) -> Dict[str, Any]:
+    """Trạng thái vốn tại một sự kiện của tài khoản, kèm ghi đỉnh nếu có đỉnh mới."""
+    state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=prefer_live)
+    record_equity_peak(portfolio, conn, state)
+    return state
+
+
+def observe_equity_after_step(portfolio: Any, as_of_ms: int) -> None:
+    """Cuối mỗi bước xử lý giá: ghi đỉnh tại mốc của bước, dù có ai xem báo cáo hay không."""
+    if not portfolio.enabled:
+        return
+    with portfolio.store._connect() as conn:
+        if get_account(portfolio, conn) is not None:
+            observe_equity(portfolio, conn, int(as_of_ms), prefer_live=True)

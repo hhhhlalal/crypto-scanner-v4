@@ -20,6 +20,7 @@ from learning._portfolio_equity import (
     get_position,
     get_reserved_margin,
     equity_state,
+    observe_equity,
 )
 from learning._portfolio_risk_gates import (
     circuit_breaker_gate,
@@ -184,7 +185,7 @@ def allocate(
     if existing is not None:
         return {"status": "exists", "paper_trade_id": trade_id}
 
-    eq_state = equity_state(portfolio, conn, int(event_time_ms), prefer_live=prefer_live)
+    eq_state = observe_equity(portfolio, conn, int(event_time_ms), prefer_live=prefer_live)
     if eq_state["missing_marks"]:
         mark_ignored(portfolio, conn, trade, "BLOCKED_MISSING_MARKS", event_time_ms=event_time_ms,
                      portfolio_gate={"status": "BLOCKED_MISSING_MARKS", "missing_marks": eq_state["missing_marks"]})

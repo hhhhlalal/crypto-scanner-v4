@@ -436,6 +436,10 @@ def update_with_live_prices(
                 if key in report and isinstance(report[key], int):
                     report[key] += 1
         result["transitions"] = tracker.portfolio.enrich_events(transitions)
+    # R4a: the step itself records the equity peak at its clock, so the peak never
+    # depends on whether a report or dashboard was opened between steps.
+    from learning._portfolio_equity import observe_equity_after_step
+    observe_equity_after_step(tracker.portfolio, now)
     if audit is not None:
         audit.after_match(result)
     return result

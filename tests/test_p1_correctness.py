@@ -216,7 +216,7 @@ def test_real_model_bundle_roundtrip_and_backtest(tmp_path):
 
 def test_partial_equity_and_dashboard_use_same_executed_r():
     import test_portfolio_guard_intrabar as fixtures
-    from learning._portfolio_equity import equity_state
+    from learning._portfolio_equity import equity_state, observe_equity
     fx = fixtures.PortfolioGuardIntrabarTests(); fx.setUp()
     try:
         trade_id = fx._register_open('BTC/USDT:USDT')
@@ -226,7 +226,8 @@ def test_partial_equity_and_dashboard_use_same_executed_r():
             conn.execute("""UPDATE paper_trades SET status='PARTIAL_OPEN', partial_time_ms=?,
                 partial_realized_r=2, partial_exit_price=104, partial_tp_fraction=.5,
                 partial_tp_r=.8, cost_r=.1 WHERE paper_trade_id=?""", (now, trade_id))
-            eq = equity_state(fx.tracker.portfolio, conn, now, prefer_live=True)
+            # An account event at `now` records the peak (R4a: reads alone never do).
+            eq = observe_equity(fx.tracker.portfolio, conn, now, prefer_live=True)
         with patch('learning._portfolio_reporting._now_ms', return_value=now):
             snap = fx.tracker.portfolio.snapshot()
         position = snap['positions'][0]
