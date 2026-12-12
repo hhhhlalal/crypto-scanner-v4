@@ -458,7 +458,8 @@ def register_scalp_setups(
                         policy_version=str(tracker.policy.policy_version),
                         trading_mode=trading_mode,
                         feature_available_at_ms=feature_ms, signal_age_ms=signal_age_ms,
-                        clock_status=clock_status, source=source)
+                        clock_status=clock_status, source=source,
+                        **signal_clock.fine_clock(sig, now))
         planned_entry = float(getattr(plan, "entry", 0.0))
         stop = float(getattr(plan, "stop_loss", 0.0))
         target_1 = float(getattr(plan, "take_profit", 0.0))
@@ -553,6 +554,7 @@ def register_scalp_setups(
                 "fill_eligible_at_ms": now,
                 "signal_clock_status": clock_status,
                 "signal_age_ms": signal_age_ms,
+                **{column: decision[column] for column in signal_clock.FINE_COLUMNS},
             }
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
@@ -623,7 +625,8 @@ def scalp_decision(tracker: Any, exchange: str, sig: Any, ta_map: Dict[str, Any]
                 signal_decided_at_ms=now, exchange=exchange, symbol=symbol, side=side,
                 strategy_version=strategy_ver, policy_version=str(tracker.policy.policy_version),
                 trading_mode=trading_mode, feature_available_at_ms=feature_ms,
-                signal_age_ms=age, clock_status=clock_status, source=source)
+                signal_age_ms=age, clock_status=clock_status, source=source,
+                **signal_clock.fine_clock(sig, now))
 
 
 def log_scalp_decisions(

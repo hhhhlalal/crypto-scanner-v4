@@ -35,12 +35,30 @@ so replaying the same call adds nothing. `signal_clock.coverage(conn)` reports
 counts by trading mode, outcome, clock status and minute within the 15-minute
 cycle.
 
+## Newest 1m and 5m candle used (scalp-clock-v2)
+
+The feature clock above is the trigger candle of the main TA pass. The scalp
+screens also read 1m and 5m candles fetched afterwards, so they can be newer.
+Each scalp signal now carries `candle_close_ms`, the close of the last candle in
+every frame it read (open time plus the timeframe), and registration stores:
+
+| column | meaning |
+|---|---|
+| `fine_1m_close_ms`, `fine_5m_close_ms` | close of the newest 1m and 5m candle the screens used |
+| `fine_age_ms`, `fine_clock_status` | decision minus the newer of the two; `fresh` under 300 s, `stale` from 300 s, `future` if a candle had not closed at the decision, `missing` without 1m or 5m data |
+
+They are on `paper_trades` and on every scalp row of `paper_signal_decisions`,
+including signals cut before registration. `coverage()` counts them per mode as
+`fine_clock`.
+
+The entry window and the intent id still count from the trigger candle. That
+origin is kept on purpose: the setup is defined by the tide and trigger candle,
+and moving it to the newest 1m close would give every late signal a fresh
+window and change the ids of intents already registered. The fine clock is
+recorded next to it so the two can be compared, not used to pass a check.
+
 ## Not done yet
 
-- Logging the swing (`register_setups`) and agent wave paths into the same
-  table, so `SCALP_ONLY`, `HYBRID` and `SWING_ONLY` funnels can be compared at
-  every entry point.
-- Recording every opportunity before the scanner's top-5 cut.
 - The scalp research forward capture still leaves out signals 300 s or older;
   they are now visible in the decision log as `stale`.
 
