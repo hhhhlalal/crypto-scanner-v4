@@ -251,7 +251,13 @@ def test_historical_funding_audit_uses_settlement_boundaries_and_partial_exposur
     assert audit['authoritative_for_ledger'] is False
     assert 'runtime_funding_is_context_estimate' in branch['coverage']['blocking_reasons']
     assert 'missing_historical_funding_coverage' not in branch['coverage']['blocking_reasons']
-    expected_exit_turnover = row['quantity'] * (.5 * partial + .5 * terminal)
+    # P0.5: the partial is the filled quantity times 0.5 rounded down to the
+    # 0.001 quantity step, so the applied fraction can sit just under 0.5.
+    fraction = row['partial_fraction_applied']
+    assert 0 < fraction <= .5
+    assert round(row['quantity'] * fraction / .001, 6) == pytest.approx(
+        round(row['quantity'] * fraction / .001))
+    expected_exit_turnover = row['quantity'] * (fraction * partial + (1 - fraction) * terminal)
     assert branch['metrics']['turnover_usdt'] == pytest.approx(row['notional_usdt'] + expected_exit_turnover)
     assert branch['metrics']['net_pnl_usdt'] == row['net_pnl_usdt']
 

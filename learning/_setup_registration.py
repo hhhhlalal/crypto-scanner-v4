@@ -17,6 +17,7 @@ from learning._tracker_helpers import (
     _number,
 )
 from learning.regime import classify_regime
+from learning.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
 
 
 def register_setups(
@@ -137,7 +138,7 @@ def register_setups(
                     economic_target_version, economic_model_run_id,
                     economic_fill_probability, economic_profit_probability,
                     economic_expected_net_r, economic_prediction_mode,
-                    status, active_stop,
+                    status, active_stop, exit_policy_version,
                     created_at_ms, updated_at_ms
                 ) VALUES (
                     :paper_trade_id, :exchange, :symbol, :timeframe,
@@ -165,7 +166,7 @@ def register_setups(
                     :economic_target_version, :economic_model_run_id,
                     :economic_fill_probability, :economic_profit_probability,
                     :economic_expected_net_r, :economic_prediction_mode,
-                    'WAIT_ENTRY', :active_stop,
+                    'WAIT_ENTRY', :active_stop, :exit_policy_version,
                     :created_at_ms, :updated_at_ms
                 )
                 """,
@@ -184,7 +185,8 @@ def register_setups(
                     "entry_expiry_bars": int(tracker.policy.entry_expiry_bars),
                     "confirmation_max_bars": int(tracker.policy.confirmation_max_bars),
                     "partial_tp_r": float(tracker.policy.partial_tp_r),
-                    "partial_tp_fraction": float(tracker.policy.partial_tp_fraction),
+                    "partial_tp_fraction": stored_fraction(tracker.policy.partial_tp_fraction),
+                    "exit_policy_version": PARTIAL_EXIT_POLICY_VERSION,
                     "break_even_trigger_r": float(tracker.policy.break_even_trigger_r),
                     "time_stop_bars": int(tracker.policy.time_stop_bars),
                     "time_stop_min_mfe_r": float(tracker.policy.time_stop_min_mfe_r),
@@ -452,7 +454,8 @@ def register_scalp_setups(
                 "entry_expiry_bars": 12,
                 "confirmation_max_bars": 4,
                 "partial_tp_r": 1.0,
-                "partial_tp_fraction": float(tracker.policy.partial_tp_fraction or 0.5),
+                "partial_tp_fraction": stored_fraction(tracker.policy.partial_tp_fraction),
+                "exit_policy_version": PARTIAL_EXIT_POLICY_VERSION,
                 "break_even_trigger_r": 1.0,
                 "time_stop_bars": 24,
                 "time_stop_min_mfe_r": 0.2,
