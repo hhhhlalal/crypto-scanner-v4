@@ -254,8 +254,17 @@ SHORT, with no pending bar. Now (`RULE_PORTFOLIO_VERSION` 7,
   `(open, next open]` (paper and labels), or is NaN where that returns None
   (tested for a rate dispute, an interval dispute, an off-schedule settlement
   and clean data).
-- Reports show `funding_conflicts` and `funding_lifecycle_conflicts`, with a
-  line in the markdown.
+- Reports show `funding_conflicts` (per contract: each disputed settlement
+  with `status` `conflicting`, the `reason` (`rate_disagrees`,
+  `interval_disagrees`, `settlement_off_observed_schedule` or
+  `settled_outside_listed_life`), the sources that disagreed and both values
+  where stored) and `funding_lifecycle_conflicts`, with a line in the markdown.
+  The stored rows are not changed.
+- The schedule is read once per contract (a fixed number of queries), not per
+  bar. Appendix B of `docs/reviews/agent-trao-doi.md` is
+  `tests/test_r1b_funding_conflict.py`: BTC, 0.0001 and 0.0003 for day 310
+  08:00, labels `conflicting`, the panel 0.0003 and `GO` before, NaN and
+  `PENDING_DATA` after.
 
 Not in R1b-1: a held coin's missing exit price still changes earlier cost when
 prices are appended, and the exit fee on a partial take-profit (separate PR).
