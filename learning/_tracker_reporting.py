@@ -9,6 +9,7 @@ This module isolates:
 
 from __future__ import annotations
 
+from learning.partial_exit import applied_fraction
 from learning._portfolio_helpers import realized_partial_r
 
 import json
@@ -254,7 +255,7 @@ def active_board(
         current_r = direction * (mark - entry) / risk if risk > 0 else None
         gross_r_live = current_r
         if current_r is not None and row["status"] == "PARTIAL_OPEN":
-            partial_fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
+            partial_fraction = applied_fraction(row)
             gross_r_live = realized_partial_r({**dict(row), "entry_price": entry}) * partial_fraction + current_r * (1.0 - partial_fraction)
         cost_r = _number(row["cost_r"])
         net_r_estimate = gross_r_live - cost_r if gross_r_live is not None and cost_r is not None else None

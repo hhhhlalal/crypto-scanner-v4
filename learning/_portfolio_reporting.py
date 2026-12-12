@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -154,7 +155,7 @@ def live_metrics(row: Any, valuation=None) -> Dict[str, Any]:
     unit_risk = abs(entry - stop)
     current_r = direction * (float(mark) - entry) / unit_risk if unit_risk else 0.0
     if row["tracker_status"] == "PARTIAL_OPEN":
-        fraction = max(0.0, min(1.0, float(row["partial_tp_fraction"] or 0.0)))
+        fraction = applied_fraction(row)
         gross_r = realized_partial_r(row) * fraction + current_r * (1.0 - fraction)
     else:
         gross_r = current_r
@@ -184,7 +185,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                    t.exchange AS tracker_exchange, t.symbol AS tracker_symbol,
                    t.live_mark_time_ms AS tracker_live_mark_time_ms,
                    t.status AS tracker_status,
-                   t.partial_tp_r, t.partial_tp_fraction, t.partial_realized_r, t.partial_exit_price,
+                   t.partial_tp_r, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
                    t.live_mark_price AS tracker_live_mark_price,
                    t.live_mark_source AS tracker_live_mark_source,
                    t.last_mark_price AS tracker_last_mark_price,

@@ -17,6 +17,14 @@ from learning._book_walk_entry import (
     fresh_ladder,
     walkable_depth_notional,
 )
+from learning.partial_exit import (
+    FULL_AT_TP2,
+    PARTIAL,
+    applied_fraction,
+    exit_mode,
+    plan_partial,
+    position_quantity,
+)
 from learning._tracker_helpers import (
     ACTIVE_STATUSES,
     OPEN_LIKE_STATUSES,
@@ -302,24 +310,43 @@ def update_with_live_prices(
             target1 = float(trade["take_profit_1"])
             target2 = _number(trade["take_profit_2"])
             terminal = None
+            target_level = None
+            keys = trade.keys()
+            version = trade["exit_policy_version"] if "exit_policy_version" in keys else None
+            mode = exit_mode(policy.partial_tp_fraction, target2 is not None, version)
             # Risk exits take precedence over profit exits.
             if direction * (price - active_stop) <= 0:
                 at_be = bool(trade["break_even_armed"]) and abs(active_stop - entry) < entry * 1e-9
                 terminal = ("BREAKEVEN_AFTER_PARTIAL" if partial else "BREAKEVEN") if at_be else ("SL_AFTER_PARTIAL" if partial else "SL")
             elif target2 is not None and direction * (price - target2) >= 0:
-                terminal = "TP1"  # Existing terminal enum covers both final TP levels.
-            elif not partial and direction * (price - target1) >= 0:
-                if 0 < policy.partial_tp_fraction < 1 and target2 is not None:
+                # The status enum keeps "TP1" for any profit target; the level
+                # actually reached is stored in exit_target_level.
+                terminal, target_level = "TP1", 2
+            elif not partial and mode != FULL_AT_TP2 and direction * (price - target1) >= 0:
+                if mode == PARTIAL:
+                    quantity, rules = position_quantity(conn, tracker.portfolio.account_id, trade_id)
+                    sized = plan_partial(policy.partial_tp_fraction, quantity, rules)
+                    if sized["mode"] == PARTIAL:
+                        conn.execute(
+                            """UPDATE paper_trades SET status='PARTIAL_OPEN', partial_time_ms=?,
+                               partial_exit_price=?, partial_realized_r=?, active_stop=?, break_even_armed=1,
+                               partial_fraction_applied=?, entry_quantity=?, partial_exit_quantity=?,
+                               remaining_quantity=?, partial_rounding_reason=?,
+                               mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_evaluated_ms=?, updated_at_ms=?,
+                               last_mark_price=? WHERE paper_trade_id=?""",
+                            (stamp, price, cur_r, entry, sized["applied_fraction"], sized["entry_quantity"],
+                             sized["exit_quantity"], sized["remaining_quantity"], sized["reason"],
+                             mfe, mae, mfe_r, mae_r, stamp, now, midpoint, trade_id),
+                        )
+                        event("PARTIAL_TP", price, cur_r, exit_quantity=sized["exit_quantity"],
+                              remaining_quantity=sized["remaining_quantity"],
+                              applied_fraction=sized["applied_fraction"], rounding=sized["reason"])
+                        continue
                     conn.execute(
-                        """UPDATE paper_trades SET status='PARTIAL_OPEN', partial_time_ms=?,
-                           partial_exit_price=?, partial_realized_r=?, active_stop=?, break_even_armed=1,
-                           mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_evaluated_ms=?, updated_at_ms=?,
-                           last_mark_price=? WHERE paper_trade_id=?""",
-                        (stamp, price, cur_r, entry, mfe, mae, mfe_r, mae_r, stamp, now, midpoint, trade_id),
+                        "UPDATE paper_trades SET entry_quantity=?, partial_rounding_reason=? WHERE paper_trade_id=?",
+                        (sized["entry_quantity"], sized["reason"], trade_id),
                     )
-                    event("PARTIAL_TP", price, cur_r)
-                    continue
-                terminal = "TP1"
+                terminal, target_level = "TP1", 1
 
             if terminal is None:
                 holding = (stamp - int(trade["fill_time_ms"])) / timeframe_to_milliseconds(trade["timeframe"])
@@ -328,7 +355,7 @@ def update_with_live_prices(
                 elif holding >= policy.time_stop_bars and mfe_r < policy.time_stop_min_mfe_r:
                     terminal = "TIME_STOP_AFTER_PARTIAL" if partial else "TIME_STOP"
             if terminal:
-                fraction = min(1.0, max(0.0, float(policy.partial_tp_fraction))) if partial else 0.0
+                fraction = applied_fraction(trade) if partial else 0.0
                 partial_r = _number(trade["partial_realized_r"])
                 if partial_r is None:
                     # Legacy partial fills were recorded in the event log.
@@ -356,11 +383,12 @@ def update_with_live_prices(
                 net_r = gross_r - cost_r
                 conn.execute(
                     """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
-                       mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?
-                       WHERE paper_trade_id=?""",
-                    (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
+                       mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?,
+                       exit_target_level=? WHERE paper_trade_id=?""",
+                    (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
+                     target_level, trade_id),
                 )
-                event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r)
+                event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level)
                 result["exited"] += 1
             else:
                 conn.execute(

@@ -6,6 +6,7 @@ existing matcher and portfolio allocator. Synthetic reports cannot be evidence.
 """
 from __future__ import annotations
 
+from learning.partial_exit import applied_fraction
 import copy
 import hashlib
 import json
@@ -290,7 +291,7 @@ def _ledger(tracker, labels, fill_received, close_received):
     with tracker.store._connect() as conn:
         positions = [dict(row) for row in conn.execute('''SELECT p.*, t.status AS tracker_status,
             t.signal_time_ms, t.fill_time_ms, t.partial_time_ms, t.exit_time_ms,
-            t.exchange, t.partial_tp_fraction, t.partial_exit_price
+            t.exchange, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_exit_price
             FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id)
             ORDER BY p.paper_trade_id''')]
         virtual = [dict(row) for row in conn.execute('''SELECT paper_trade_id, symbol, side,
@@ -308,7 +309,7 @@ def _ledger(tracker, labels, fill_received, close_received):
 
 
 def _exit_turnover(row):
-    fraction = row['partial_tp_fraction'] if row['partial_time_ms'] is not None else 0
+    fraction = applied_fraction(row) if row['partial_time_ms'] is not None else 0
     partial = row['partial_exit_price'] or row['exit_price']
     return row['quantity'] * (fraction * partial + (1 - fraction) * row['exit_price'])
 
