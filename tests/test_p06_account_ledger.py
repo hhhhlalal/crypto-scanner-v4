@@ -79,7 +79,7 @@ def test_arrival_order_does_not_change_the_balance():
 def _ledger(tracker):
     with tracker.store._connect() as conn:
         return [dict(r) for r in conn.execute(
-            "SELECT kind, amount_usdt, quantity FROM paper_account_ledger ORDER BY rowid")]
+            "SELECT kind, leg, amount_usdt, quantity FROM paper_account_ledger ORDER BY rowid")]
 
 
 @pytest.mark.parametrize("side", ["LONG", "SHORT"])
@@ -95,8 +95,10 @@ def test_scalp_lifecycle_reconciles_and_survives_restart(tmp_path, side):
     rows = _ledger(tracker)
     # funding-settlements-v1: the funding part of the cost estimate is its own row.
     # margin-release-v1: the partial frees its share of the margin at its own time.
-    assert [r["kind"] for r in rows] == ["RESERVE", "FILL", "RELEASE", "PRICE_PNL", "COSTS",
-                                         "FUNDING", "RELEASE", "SETTLE"]
+    # fill-fees-v1: entry, partial and exit each book their exchange fee.
+    assert [r["kind"] for r in rows] == ["RESERVE", "FILL", "RELEASE", "PRICE_PNL", "FEE", "FEE", "FEE",
+                                         "COSTS", "FUNDING", "RELEASE", "SETTLE"]
+    assert [r["leg"] for r in rows if r["kind"] == "FEE"] == ["fill:entry", "fill:partial", "fill:exit"]
     assert rows[1]["quantity"] == pytest.approx(pos["filled_contracts"])
     money = sum(r["amount_usdt"] for r in rows)
     assert money == pytest.approx(pos["net_pnl_usdt"], abs=1e-9)

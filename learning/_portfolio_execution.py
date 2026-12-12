@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from learning import margin_release, account_ledger, funding_settlement
+from learning import margin_release, account_ledger, fill_fees, funding_settlement
 from learning import stress_loss
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 
@@ -503,16 +503,32 @@ def settle(
                               metadata={"gross_r": gross_r}, **common)
         funding_estimate = (funding_settlement.estimate_usdt(position, trade)
                             if funding_settlement.enabled(portfolio.config) else None)
+        fees: list = []
+        if fill_fees.enabled(portfolio.config):
+            from config import LEARNING
+
+            # fill-fees-v1: the exchange fee of each fill gets its own FEE row;
+            # COSTS keeps the rest of the estimate, so the total is unchanged.
+            fee_bps = float(getattr(getattr(portfolio, "learning_config", LEARNING), "fee_bps_per_side", 0.0))
+            fees = fill_fees.fee_rows(position, trade, fee_bps, occurred)
+        fee_total = sum(row["amount_usdt"] for row in fees)
+        for row in fees:
+            account_ledger.record(conn, kind="FEE", leg=row["leg"], amount_usdt=row["amount_usdt"],
+                                  source="fee_schedule_config", metadata=row["metadata"],
+                                  **{**common, "price": row["price"], "quantity": row["quantity"]})
+        cost_metadata: Dict[str, Any] = {"cost_r": cost_r}
+        if fees:
+            cost_metadata.update({"excludes_fees": True, "fees_usdt": fee_total})
         if funding_estimate is None:
-            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt,
+            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt - fee_total,
                                   source="tracker_cost_model_estimate",
-                                  metadata={"cost_r": cost_r}, **common)
+                                  metadata=cost_metadata, **common)
         else:
             # funding-settlements-v1: the funding part of the estimate gets its
             # own row, so exchange settlements can replace exactly that part.
-            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt - funding_estimate,
+            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt - funding_estimate - fee_total,
                                   source="tracker_cost_model_estimate",
-                                  metadata={"cost_r": cost_r, "excludes_funding": True}, **common)
+                                  metadata={**cost_metadata, "excludes_funding": True}, **common)
             account_ledger.record(conn, kind="FUNDING", leg=funding_settlement.ESTIMATE_LEG,
                                   amount_usdt=funding_estimate,
                                   source="tracker_funding_estimate",

@@ -10,7 +10,8 @@ position. SQLite triggers refuse UPDATE and DELETE. A correction is a new
 | `FILL` | the same moment | 0 (contracts and price) |
 | `REJECT` | a gate or exchange rule refuses the position | 0 |
 | `PRICE_PNL` | settlement | price PnL from the executed prices |
-| `COSTS` | settlement | minus the tracker's cost-model estimate |
+| `FEE` | settlement, one per fill | minus the exchange fee of that fill (fill-fees-v1) |
+| `COSTS` | settlement | minus the rest of the tracker's cost-model estimate |
 | `ADJUSTMENT` | balance floor, correction, or a balance from before the ledger | signed |
 | `RELEASE`, `SETTLE` / `VOID` | settlement | 0 |
 
@@ -92,9 +93,30 @@ Open risk at the stop is unchanged by this version.
 Rollback: `PAPER_ACCOUNT_RELEASE_MARGIN_ON_PARTIAL=false` keeps the whole margin
 until the final close, as before.
 
-## Not done yet
+## Exchange fee per fill (fill-fees-v1)
 
-- Exchange fees per fill (`FEE` rows); fees are still part of the cost estimate.
+At settlement each fill of the position books its exchange fee as its own `FEE`
+row: leg `fill:entry`, `fill:partial` (when a partial take-profit filled) and
+`fill:exit`. The fee is the fill's base quantity (contracts x contract size)
+times its fill price times the fee rate per side (`BACKTEST_FEE_BPS_PER_SIDE`).
+That rate is a taker rate, so every fill is booked as taker
+(`liquidity = "taker_assumed"`). Each row keeps the fill's price, quantity,
+notional and `fill_time_ms` in its metadata.
+
+`COSTS` keeps the rest of the tracker's estimate: slippage not already in the
+fill prices, and the gap between the model's fee (charged on the entry notional
+on both sides) and the fees on the real fill notionals. Its metadata says
+`excludes_fees` and gives `fees_usdt`. FEE + COSTS + FUNDING is still exactly the
+position's cost, so the ledger agrees with the stored balance and nothing is
+charged twice. A fill whose price or quantity is unknown books no `FEE` row,
+and the whole estimate stays in `COSTS`.
+
+Fees are booked at settlement time, like the other costs, so balance, daily
+loss and peak read the same totals at the same moments as before. Booking the
+entry fee at the fill itself needs the open-position equity model to stop
+counting the incurred entry cost separately; it is not done here.
+
+Rollback: `PAPER_LEDGER_FEE_PER_FILL=false` books one `COSTS` row as before.
 
 ## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
 

@@ -1096,6 +1096,12 @@ class PaperPortfolioConfig:
     funding_from_settlements: bool = os.getenv(
         "PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS", "true"
     ).lower() == "true"
+    # fill-fees-v1: phí sàn của từng lần khớp (vào, chốt một phần, thoát) ghi
+    # thành bút toán FEE riêng; COSTS giữ phần còn lại của ước tính. Đặt
+    # "false" để ghi một dòng COSTS như cũ (rollback).
+    ledger_fee_per_fill: bool = os.getenv(
+        "PAPER_LEDGER_FEE_PER_FILL", "true"
+    ).lower() == "true"
     # margin-release-v1: giải phóng ký quỹ của phần đã chốt
     # ở chốt lời một phần ngay lúc chốt. Đặt "false" để giữ đến lúc đóng cuối.
     release_margin_on_partial: bool = os.getenv(
