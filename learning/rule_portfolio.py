@@ -40,7 +40,7 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 4: a held contract with a sourced delisting settlement exits at that price
 # (delisting-settlement-v1); an unknown exit is also scored in a separate
 # adverse scenario, which never certifies.
-RULE_PORTFOLIO_VERSION = 4
+RULE_PORTFOLIO_VERSION = 5
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
@@ -258,7 +258,13 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     next_funding = funding.reindex(index=close.index, columns=close.columns).shift(-1)
     held = target.where(asset_return.notna(), 0.0)
     gross = (held * asset_return.fillna(0.0)).sum(axis=1)
-    funding_pnl = -(held * next_funding.fillna(0.0)).sum(axis=1)
+    # Funding is owed only on what is held over the bar. A coin not held owes
+    # nothing, whatever its funding data says; a held coin whose funding is
+    # unknown leaves that bar pending (R1a), never charged as zero.
+    pending = (held != 0.0) & next_funding.isna()
+    funding_known_part = -(held * next_funding.fillna(0.0)).sum(axis=1)
+    pending_count = pending.sum(axis=1).astype(int)
+    funding_pnl = funding_known_part.where(pending_count == 0)
     # Before rebalancing, last bar's weights have drifted with prices.
     previous = held.shift(1)
     drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross.shift(1), axis=0)
@@ -267,16 +273,21 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     frame = pd.DataFrame({"gross": gross, "funding": funding_pnl, "cost": cost,
                           "turnover": turnover})
     frame["net"] = frame["gross"] + frame["funding"] - frame["cost"]
+    frame["funding_pending"] = pending_count
+    frame["funding_pending_symbols"] = [",".join(str(c) for c in pending.columns[row]) for row in pending.to_numpy()]
+    # What is known on a pending bar: price move, cost and the funding of the
+    # other held coins. Never a substitute for ``net`` in a verdict.
+    frame["funding_known_part"] = funding_known_part
+    frame["net_known_part"] = frame["gross"] + funding_known_part - frame["cost"]
     frame["stale_marks"] = ((held != 0.0) & gap.shift(-1, fill_value=False)).sum(axis=1).astype(int)
     frame["exit_price_missing"] = exit_missing.any(axis=1)
     frame["settled_exits"] = (closed & ~closed.shift(1, fill_value=False)
                               & drifted.fillna(0.0).ne(0.0)).sum(axis=1).astype(int)
     frame.attrs["settled_contracts"] = settled
-    # The last bar has no next return; funding coverage ends where the archive does.
-    # A coin that no longer trades (delisted) needs no funding; a live one does.
-    funding_known = next_funding.notna() | close.shift(-1).isna()
-    complete = asset_return.notna().any(axis=1) & funding_known.all(axis=1)
-    result = frame.loc[complete]
+    # Only rows with no next return at all (the last bar, by design) are left out.
+    # Missing funding no longer removes a row: before R1a one unknown cell in any
+    # coin, held or not, dropped the whole bar and could drop a loss day.
+    result = frame.loc[asset_return.notna().any(axis=1)]
     result.attrs["settled_contracts"] = settled
     return result
 
@@ -290,7 +301,7 @@ def settlement_summary(frame: pd.DataFrame, adverse: Optional[pd.DataFrame], bar
         "settlement_conflicts": list(close.attrs.get("contract_settlement_conflicts", [])),
     }
     if adverse is not None and len(frame) and bool(frame["exit_price_missing"].any()):
-        stats = summarize(adverse["net"], bars_per_year)
+        stats = summarize(adverse["net_known_part"], bars_per_year)
         # Diagnostic only: an unknown exit never certifies, whatever this shows.
         out["unknown_exit_adverse"] = {"move": UNKNOWN_EXIT_ADVERSE_MOVE, **{
             k: stats.get(k) for k in ("bars", "sharpe", "total_return_pct", "max_drawdown_pct",
@@ -325,6 +336,11 @@ def selection_slice(result: pd.DataFrame, close_index: pd.Index, *, split_ms: in
 
 def summarize(returns: pd.Series, bars_per_year: float) -> Dict[str, Any]:
     values = returns.to_numpy(dtype=float)
+    unknown = int(np.isnan(values).sum())
+    if unknown:
+        # A bar whose return is not known yet (funding pending) is not dropped and
+        # not zero: there are no statistics until it is known.
+        return {"bars": int(len(values)), "pending_bars": unknown, "status": "pending_data"}
     if len(values) < 2:
         return {"bars": int(len(values)), "status": "insufficient_bars"}
     std = float(values.std(ddof=1))
@@ -371,10 +387,43 @@ class GoCriteria:
     min_oos_sharpe: float = 0.5
 
 
+def funding_coverage(frame: pd.DataFrame) -> Dict[str, Any]:
+    """Bars whose funding is pending for a held coin, shown before any statistic."""
+    if not len(frame) or "funding_pending" not in frame:
+        return {"funding_pending_bars": 0, "first_funding_pending_ms": None, "last_funding_pending_ms": None,
+                "funding_pending_symbols": []}
+    rows = frame.loc[frame["funding_pending"] > 0]
+    symbols = sorted({s for text in rows["funding_pending_symbols"] for s in text.split(",") if s})
+    return {"funding_pending_bars": int(len(rows)),
+            "first_funding_pending_ms": int(rows.index.min()) if len(rows) else None,
+            "last_funding_pending_ms": int(rows.index.max()) if len(rows) else None,
+            "funding_pending_symbols": symbols}
+
+
+def known_part_stats(frame: pd.DataFrame, bars_per_year: float) -> Dict[str, Any]:
+    """Statistics of the known part of each bar, labelled as such when funding is pending.
+
+    With nothing pending this is the ordinary net series. With a pending bar it
+    still shows the price moves and costs that are known, but it cannot pass a
+    gate: the caller marks the result ``PENDING_DATA``.
+    """
+    coverage = funding_coverage(frame)
+    stats = summarize(frame["net_known_part"] if len(frame) else pd.Series(dtype=float), bars_per_year)
+    stats.update(coverage)
+    stats["net_basis"] = "known_part" if coverage["funding_pending_bars"] else "net"
+    return stats
+
+
 def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int, bar_ms: int,
                    costs: Costs = Costs(), grid: Optional[Mapping[str, Sequence[Mapping[str, int]]]] = None,
                    criteria: GoCriteria = GoCriteria()) -> Dict[str, Any]:
-    """Pick each family's parameters in-sample (< split_ms), report them out of sample."""
+    """Pick each family's parameters in-sample (< split_ms), report them out of sample.
+
+    A held coin's unknown funding keeps its bar, with the known price move and
+    cost, and marks it pending. A family with a pending bar in sample cannot pick
+    parameters (they would come from a cut sample), and one with a pending bar out
+    of sample cannot pass; both read ``PENDING_DATA``, which is never ``GO``.
+    """
     grid = grid or DEFAULT_GRID
     bars_per_year = _YEAR_MS / bar_ms
     close = with_settlements(close)
@@ -383,14 +432,16 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         scored = []
         for params in options:
             result = simulate(rule_weights(name, params, close, funding), close, funding, costs)
-            ins = summarize(selection_slice(result, close.index, split_ms=split_ms)["net"], bars_per_year)
+            ins = known_part_stats(selection_slice(result, close.index, split_ms=split_ms), bars_per_year)
             oos_frame = result.loc[result.index >= split_ms]
             scored.append((ins.get("sharpe", -np.inf), dict(params), ins, oos_frame))
         best = max(scored, key=lambda item: item[0])
         _, params, ins, oos_frame = best
-        oos = summarize(oos_frame["net"], bars_per_year)
+        blocked = [p for _, p, i, _ in scored if i["funding_pending_bars"]]
+        oos = known_part_stats(oos_frame, bars_per_year)
         oos["gross_mean_pct_per_bar"] = float(oos_frame["gross"].mean() * 100.0) if len(oos_frame) else None
-        oos["funding_mean_pct_per_bar"] = float(oos_frame["funding"].mean() * 100.0) if len(oos_frame) else None
+        oos["funding_mean_pct_per_bar"] = float(oos_frame["funding_known_part"].mean() * 100.0) \
+            if len(oos_frame) else None
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
@@ -400,25 +451,39 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                                      unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
             adverse = adverse_frame.loc[adverse_frame.index >= split_ms]
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
-        passed = (oos["exit_price_missing_bars"] == 0
+        pending = bool(oos["funding_pending_bars"]) or bool(blocked)
+        passed = (not pending
+                  and oos["exit_price_missing_bars"] == 0
                   and oos.get("bars", 0) >= criteria.min_oos_bars
                   and (oos.get("sharpe") or 0.0) >= criteria.min_oos_sharpe
                   and (oos.get("bootstrap_mean_low_pct") or -1.0) > 0.0)
-        families[name] = {"chosen_params": params, "grid_size": len(options),
+        if name == "hold":
+            verdict = "BENCHMARK"
+        elif pending:
+            verdict = "PENDING_DATA"
+        else:
+            verdict = "GO" if passed else "NO_GO"
+        selection_blocked = bool(blocked) and name != "hold"
+        families[name] = {"chosen_params": None if selection_blocked else params, "grid_size": len(options),
                           "in_sample": ins, "out_of_sample": oos,
+                          "selection_blocked": selection_blocked,
+                          "params_with_pending_in_sample": blocked,
+                          "best_on_known_part": params,
                           "all_out_of_sample_sharpes": [
-                              {"params": p, "sharpe": summarize(f["net"], bars_per_year).get("sharpe")}
+                              {"params": p, "sharpe": known_part_stats(f, bars_per_year).get("sharpe")}
                               for _, p, _, f in scored],
-                          "verdict": "GO" if passed and name != "hold" else ("BENCHMARK" if name == "hold" else "NO_GO")}
-    verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
+                          "verdict": verdict}
+    verdicts = [f["verdict"] for f in families.values()]
+    verdict = "GO" if "GO" in verdicts else ("PENDING_DATA" if "PENDING_DATA" in verdicts else "NO_GO")
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
             "selection": "outcome_known_before_split",
+            "funding_rule": "held_coins_only_pending_not_zero",
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
                                                       "slippage_bps_per_side": costs.slippage_bps_per_side},
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,
-                         "bootstrap_mean_low_above_zero": True},
+                         "bootstrap_mean_low_above_zero": True, "funding_known_for_held_coins": True},
             "families": families}
 
 
@@ -439,5 +504,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines += ["", "GO needs at least "
               f"{report['criteria']['min_oos_bars']} out-of-sample bars, Sharpe >= "
               f"{report['criteria']['min_oos_sharpe']} and a bootstrap lower bound on the mean above zero. "
-              "A GO earns a forward paper trial, not real money."]
+              "A GO earns a forward paper trial, not real money.",
+              "PENDING_DATA means a held coin's funding is not known for some bar: the bar is kept with its "
+              "known price move and cost, the statistics show that known part, and no GO is possible until "
+              "the funding is known."]
     return "\n".join(lines) + "\n"

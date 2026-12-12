@@ -146,6 +146,45 @@ It is used by labels and replays (`attach_realized_funding`,
 Case C5 (8h schedule, 25h hold, hour 16 missing) now returns "incomplete";
 with hour 16 stored it returns 0.0003.
 
+## Backtest bars with unknown funding (R1a)
+
+`rule_portfolio.simulate` (rule portfolio and trend research) used to drop every
+bar where any coin lacked the next funding value, held or not. One missing
+cell on a shock day turned an out-of-sample loss of -14.18% (`NO_GO`, 199 bars)
+into a gain of +7.15% (`GO`, 198 bars). Now (`RULE_PORTFOLIO_VERSION` 5,
+`TREND_RESEARCH_VERSION` 6):
+
+- Funding is required only for coins held over the bar. A coin not held never
+  removes a bar, whatever its funding data says; a stored 0 is known funding.
+- A held coin with unknown funding keeps its bar with the known price move and
+  cost. `funding` and `net` are NaN there, `funding_pending` counts the coins
+  and `funding_pending_symbols` names them; `net_known_part` is the part that is
+  known. Unknown funding is never charged as zero.
+- Only the last bar, which has no next bar by design, is left out.
+- Reports show `funding_pending_bars`, first and last pending bar and the coins
+  before any statistic. Statistics then use the known part (`net_basis`
+  `known_part`). A family with a pending bar out of sample, or with a pending
+  bar in sample for any of its parameter sets (the pick would come from a cut
+  sample, so `chosen_params` is empty), reads `PENDING_DATA`, never `GO`. The
+  report reads `GO` only if a family passes, else `PENDING_DATA` if one is
+  pending, else `NO_GO`. `summarize` on a series with a pending bar returns
+  `status = "pending_data"` and no statistics.
+- Funding used as a carry signal is untouched: a rule still reads whatever
+  funding is known at each close; only the settlement side changed.
+
+Effect on earlier reports: bars that were dropped because a coin not held had
+no funding come back, and bars where a held coin's funding is unknown (for
+example after the last archived settlement) now make the result
+`PENDING_DATA` instead of being cut off. Rerun reports before comparing them.
+
+Left for R1b: `load_panel` does not yet read the per-contract schedule, listing
+and delisting times or conflicts of funding-schedule-v1 (a conflicting
+settlement should become NaN in the panel), and a held coin's missing exit
+price still changes the cost booked before it (`exit_price_missing` blocks
+`GO`, but appending later prices changes earlier rows).
+
+Rollback for R1a: revert the commit; no stored data changes.
+
 ## Per-contract schedule (funding-schedule-v1)
 
 `learning/funding_schedule.py` keeps what is known about each contract's
