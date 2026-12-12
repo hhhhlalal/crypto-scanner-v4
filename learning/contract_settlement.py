@@ -87,6 +87,13 @@ def record_settlement(conn: Any, exchange: str, symbol: str, *, settled_at_ms: i
            json.dumps({**dict(detail or {}), "version": DELISTING_SETTLEMENT_VERSION}, sort_keys=True),
            int(time.time() * 1000) if now_ms is None else int(now_ms))
     conn.execute("INSERT OR REPLACE INTO contract_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
+    # The settlement is also the end of the contract's listed life for funding
+    # (funding-schedule-v1): no funding is owed after it.
+    from learning import funding_schedule
+
+    funding_schedule.record_lifecycle(conn, str(exchange), symbol, listed_at_ms=None,
+                                      delisted_at_ms=int(settled_at_ms), contract_status="SETTLED",
+                                      source=f"settlement:{row[4]}", now_ms=row[7])
     return {"exchange": row[0], "symbol": row[1], "settled_at_ms": row[2], "price": row[3],
             "source": row[4], "method": row[5]}
 

@@ -263,30 +263,15 @@ class RulePaperTrial:
         frame["fill_source"] = pd.Series(sources, index=frame.index, dtype=object)
         return frame
 
-    def _funding_sum(self, symbol: str, start_ms: int, end_ms: int, *, settled: bool = False) -> Optional[float]:
+    def _funding_sum(self, symbol: str, start_ms: int, end_ms: int) -> Optional[float]:
         """Long funding settled in (start, end], or None until every settlement is stored.
 
-        For a hold that ended at a delisting settlement there is no funding
-        settlement after the exit to bracket the window. The window then ends at
-        the last stored funding settlement before the delisting, provided the
-        delisting came less than one interval after it (no settlement was due
-        in between); otherwise the funding stays unknown.
+        A hold that ended at a delisting settlement needs no funding settlement
+        after it: recording the settlement also records the delisting time in the
+        contract's funding schedule (funding-schedule-v1).
         """
         from learning._store_datasets import realized_funding_between
-        from learning._store_helpers import _canonical_contract_symbol
 
-        if settled:
-            with self.store._connect() as conn:
-                row = conn.execute(
-                    "SELECT MAX(funding_time_ms) FROM funding_rates WHERE exchange=? AND symbol=? "
-                    "AND funding_time_ms <= ?",
-                    (self.exchange, _canonical_contract_symbol(symbol), int(end_ms))).fetchone()
-            last = None if row is None or row[0] is None else int(row[0])
-            if last is None or int(end_ms) - last > self.funding_interval_hours * _HOUR_MS:
-                return None
-            if last <= int(start_ms):
-                return 0.0  # the whole hold lies between the last settlement and the delisting
-            end_ms = last
         return realized_funding_between(self.store, self.exchange, symbol, int(start_ms), int(end_ms),
                                         self.funding_interval_hours)
 
@@ -331,8 +316,7 @@ class RulePaperTrial:
                 if not held[symbol]:
                     continue
                 paid = self._funding_sum(symbol, int(entry.loc[symbol, "fill_time_ms"]),
-                                         int(exit_.loc[symbol, "fill_time_ms"]),
-                                         settled=symbol in record["settled_exits"])
+                                         int(exit_.loc[symbol, "fill_time_ms"]))
                 if paid is None:
                     pending = True
                     continue

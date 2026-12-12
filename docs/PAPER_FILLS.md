@@ -80,9 +80,10 @@ apart on the time, make it `conflicting`, and a conflicting settlement is not us
   and never certifies.
 - Forward paper (`rule_paper`): a fill due at or after a known settlement is the
   settlement price at the settlement time (`fill_source = "settlement"`), and the
-  period lists it in `settled_exits`. Funding for that hold ends at the last
-  stored funding settlement, provided the delisting came less than one interval
-  after it; otherwise the period stays `funding_pending`. Only fills that were
+  period lists it in `settled_exits`. Recording a settlement also records the
+  delisting time in `contract_lifecycle` (source `settlement:<source>`), so the
+  funding check needs no funding settlement after it; a funding settlement due
+  before the delisting and not stored still leaves the period `funding_pending`. Only fills that were
   pending forever change, so running trials keep their lock (`settlement_rule`
   is in the report).
 
