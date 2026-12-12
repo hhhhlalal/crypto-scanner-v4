@@ -36,6 +36,20 @@ def market_max_leverage(exchange: Any, symbol: str) -> Optional[float]:
     return None
 
 
+def market_lifecycle(exchange: Any, symbol: str) -> Dict[str, Any]:
+    """Listing/delisting time from loaded metadata (funding-schedule-v1); {} if unknown."""
+    from learning.funding_schedule import lifecycle_from_market
+
+    try:
+        market = exchange.market(symbol) or {}
+    except Exception:
+        market = (getattr(exchange, "markets", {}) or {}).get(symbol, {})
+    life = lifecycle_from_market(market)
+    if life["listed_at_ms"] is None and life["delisted_at_ms"] is None:
+        return {}
+    return life
+
+
 def market_execution_rules(exchange: Any, symbol: str) -> Dict[str, Any]:
     """Chuẩn hóa PRICE/LOT/NOTIONAL filters từ metadata đã load.
 

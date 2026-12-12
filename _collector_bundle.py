@@ -32,6 +32,10 @@ async def fetch_symbol_bundle(
     )
     data.max_leverage = collector._market_max_leverage(symbol)
     data.execution_rules = collector._market_execution_rules(symbol)
+    lifecycle = getattr(collector, "_market_lifecycle", None)
+    if lifecycle is not None:
+        value = lifecycle(symbol)
+        data.contract_lifecycle = value if isinstance(value, dict) else {}
 
     # OHLCV chạy song song. Ticker ưu tiên snapshot bulk; phái sinh có
     # thể trì hoãn tới sau vòng shortlist để giảm hàng trăm request.

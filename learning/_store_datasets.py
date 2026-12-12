@@ -12,11 +12,13 @@ from learning.feature_schema import finite_feature, LEGACY_SCHEMA_VERSION, FEATU
 from learning.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime, effective_regime_version
 from learning._store_helpers import _finite, _canonical_contract_symbol
+from learning import funding_schedule
 
 
 FUNDING_COMPLETE = "complete"
 FUNDING_INCOMPLETE = "incomplete"
 FUNDING_NO_HISTORY = "no_history"
+FUNDING_CONFLICTING = "conflicting"
 
 
 def _max_funding_gap_ms(interval_hours: Any) -> float:
@@ -28,7 +30,8 @@ _SETTLEMENT_TOLERANCE_MS = 5 * 60_000
 
 
 def funding_coverage(timestamps: Sequence[int], start_ms: int, end_ms: int,
-                     funding_interval_hours: Any = None) -> Dict[str, Any]:
+                     funding_interval_hours: Any = None, *,
+                     schedule: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Whether stored settlements account for every settlement in (start, end].
 
     The contract settles every ``funding_interval_hours`` (8 if unknown). The window
@@ -40,23 +43,63 @@ def funding_coverage(timestamps: Sequence[int], start_ms: int, end_ms: int,
     counts as missing; one exactly at the entry is outside and one exactly at the
     exit is inside, as the ``(entry, exit]`` convention says. A covered window with nothing inside is a confirmed zero; a
     missing settlement makes the sum unknown, never a smaller number.
+
+    ``schedule`` (funding-schedule-v1, see ``learning.funding_schedule``) refines
+    this per contract and period: a conflict in the window makes it
+    ``conflicting``; no settlement is expected before listing or after delisting,
+    so a window outside the listed life is a confirmed zero; and when every
+    nearby settlement has an observed interval, each settlement's predecessor is
+    checked at its own interval instead of the assumed one. ``basis`` says which
+    rule decided.
     """
-    interval = int((_finite(funding_interval_hours, 8.0) or 8.0) * 3_600_000)
-    gap = _max_funding_gap_ms(funding_interval_hours)
+    sched = schedule or {}
     tol = _SETTLEMENT_TOLERANCE_MS
     start, end = int(start_ms), int(end_ms)
-    near = sorted({int(t) for t in timestamps if start - gap <= int(t) <= end + gap})
-    if not near:
-        return {"status": FUNDING_INCOMPLETE, "reason": "no_settlement_near_window", "missing_ms": []}
+    floor = sched.get("listed_at_ms")
+    ceiling = sched.get("delisted_at_ms")
+    floor = int(floor) if floor is not None else None
+    ceiling = int(ceiling) if ceiling is not None else None
+    conflicts = [int(t) for t in sched.get("conflict_ms") or ()
+                 if start - tol < int(t) <= end + tol]
+    if sched.get("lifecycle_conflict"):
+        return {"status": FUNDING_CONFLICTING, "reason": "conflicting_listed_life",
+                "missing_ms": [], "conflict_ms": conflicts, "basis": "schedule"}
+    if conflicts:
+        return {"status": FUNDING_CONFLICTING, "reason": "conflicting_settlement_data",
+                "missing_ms": [], "conflict_ms": conflicts, "basis": "schedule"}
+    if (floor is not None and floor >= end) or (ceiling is not None and ceiling <= start):
+        # The contract was not listed during the window: nothing was payable.
+        return {"status": FUNDING_COMPLETE, "reason": None, "missing_ms": [],
+                "basis": "outside_listed_life"}
+    lo = start if floor is None or floor <= start else floor
+    hi = end if ceiling is None or ceiling >= end else ceiling
+
+    def payable(moment: int) -> bool:
+        return (floor is None or moment > floor) and (ceiling is None or moment <= ceiling)
 
     def touches(moment: int) -> bool:
         # Inside (start, end] by the locked convention, or so close to an edge that the
-        # settlement cannot be ordered against the entry or exit.
-        return start < moment <= end or 0 < abs(moment - start) < tol or 0 < abs(moment - end) < tol
+        # settlement cannot be ordered against the entry or exit. A clipped edge
+        # (listing or delisting) has no such doubt.
+        if not payable(moment):
+            return False
+        return (lo < moment <= hi or (lo == start and 0 < abs(moment - start) < tol)
+                or (hi == end and 0 < abs(moment - end) < tol))
+
+    interval = int((_finite(funding_interval_hours, 8.0) or 8.0) * 3_600_000)
+    gap = _max_funding_gap_ms(funding_interval_hours)
+    near = sorted({int(t) for t in timestamps if lo - gap <= int(t) <= hi + gap})
+    observed = {int(t): float(h) for t, h in (sched.get("intervals") or {}).items()}
+    known = [observed.get(t) for t in near]
+    if near and all(h is not None and h > 0 for h in known):
+        return _observed_coverage(near, [int(h * 3_600_000) for h in known], lo, hi, touches, payable)
+    if not near:
+        return {"status": FUNDING_INCOMPLETE, "reason": "no_settlement_near_window", "missing_ms": [],
+                "basis": "assumed_interval"}
 
     missing: List[int] = []
     moment = near[0] - interval
-    while moment > start - tol:
+    while moment > lo - tol and payable(moment):
         if touches(moment):
             missing.append(moment)
         moment -= interval
@@ -68,18 +111,61 @@ def funding_coverage(timestamps: Sequence[int], start_ms: int, end_ms: int,
                     missing.append(moment)
                 moment += interval
     moment = near[-1] + interval
-    while moment <= end + tol:
+    while moment <= hi + tol and payable(moment):
         if touches(moment):
             missing.append(moment)
         moment += interval
-    if near[0] - start > gap or end - near[-1] > gap:
+    if (near[0] - lo > gap and payable(lo + 1)) or (hi - near[-1] > gap and hi == end):
         reason = "no_settlement_near_window_edge"
     elif missing:
         reason = "expected_settlement_missing"
     else:
         reason = None
     return {"status": FUNDING_INCOMPLETE if reason else FUNDING_COMPLETE, "reason": reason,
-            "missing_ms": sorted(set(missing))}
+            "missing_ms": sorted(set(missing)), "basis": "assumed_interval"}
+
+
+def _observed_coverage(near: List[int], spans: List[int], lo: int, hi: int, touches, payable) -> Dict[str, Any]:
+    """Coverage when every nearby settlement says how long its period lasted.
+
+    A settlement at *t* whose period lasted *h* had a predecessor at ``t - h``;
+    if that falls in the window it must be stored. Before the first and after the
+    last stored settlement the nearest observed interval is assumed to continue.
+    A stored settlement between a predecessor and its successor contradicts the
+    schedule and makes the window ``conflicting``.
+    """
+    tol = _SETTLEMENT_TOLERANCE_MS
+    same = 120_000
+
+    def stored(moment: int) -> bool:
+        index = bisect_right(near, moment + same)
+        return index > 0 and abs(near[index - 1] - moment) <= same
+
+    missing: List[int] = []
+    off_schedule: List[int] = []
+    for position, (moment, span) in enumerate(zip(near, spans)):
+        previous = moment - span
+        if position > 0 and near[position - 1] > previous + same and touches(near[position - 1]):
+            off_schedule.append(near[position - 1])
+        if touches(previous) and not stored(previous):
+            missing.append(previous)
+    moment = near[0] - spans[0]
+    while moment > lo - tol and payable(moment):
+        moment -= spans[0]
+        if touches(moment) and not stored(moment):
+            missing.append(moment)
+    moment = near[-1] + spans[-1]
+    while moment <= hi + tol and payable(moment):
+        if touches(moment):
+            missing.append(moment)
+        moment += spans[-1]
+    if off_schedule:
+        return {"status": FUNDING_CONFLICTING, "reason": "settlement_off_observed_schedule",
+                "missing_ms": sorted(set(missing)), "conflict_ms": sorted(set(off_schedule)),
+                "basis": "observed_intervals"}
+    reason = "expected_settlement_missing" if missing else None
+    return {"status": FUNDING_INCOMPLETE if reason else FUNDING_COMPLETE, "reason": reason,
+            "missing_ms": sorted(set(missing)), "basis": "observed_intervals"}
 
 
 def attach_realized_funding(
@@ -92,7 +178,9 @@ def attach_realized_funding(
 
     Chỉ gắn số khi lịch sử settlement phủ đủ cửa sổ (xem ``funding_coverage``);
     thiếu một kỳ ở giữa, đầu hoặc cuối thì tổng là None với trạng thái
-    ``incomplete``, không bao giờ là một con số nhỏ hơn.
+    ``incomplete``, không bao giờ là một con số nhỏ hơn. Nguồn mâu thuẫn trong
+    cửa sổ cho trạng thái ``conflicting``; ngoài thời gian niêm yết là 0 đã xác
+    nhận (funding-schedule-v1).
     """
     if not records:
         return
@@ -113,12 +201,15 @@ def attach_realized_funding(
 
     histories: Dict[tuple, List[tuple]] = {key: [] for key in bounds}
     aliases: dict[tuple, list[str]] = {key: [] for key in bounds}
+    schedules: Dict[tuple, Dict[str, Any]] = {}
     with store._connect() as conn:
         for row in conn.execute("SELECT DISTINCT exchange, symbol FROM funding_rates").fetchall():
             key = (str(row["exchange"]), _canonical_contract_symbol(str(row["symbol"])))
             if key in aliases:
                 aliases[key].append(str(row["symbol"]))
         for key, (lower, upper) in bounds.items():
+            schedules[key] = funding_schedule.schedule_for(
+                conn, key[0], aliases[key] or [key[1]], lower, upper)
             if not aliases[key]:
                 continue
             rows = []
@@ -146,11 +237,22 @@ def attach_realized_funding(
         if start is None or end is None:
             continue
         key = (str(record.get("exchange")), _canonical_contract_symbol(str(record.get("symbol"))))
+        schedule = schedules.get(key)
         if not aliases.get(key):
-            record["realized_funding_status"] = FUNDING_NO_HISTORY
+            # No settlement history at all; only a window outside the listed life
+            # is known to have none.
+            outside = funding_coverage([], int(start), int(end), record.get("funding_interval_hours"),
+                                       schedule=schedule)
+            if outside.get("basis") == "outside_listed_life":
+                record["realized_funding_status"] = FUNDING_COMPLETE
+                record["realized_funding_rate_sum_long"] = 0.0
+            else:
+                record["realized_funding_status"] = (
+                    FUNDING_CONFLICTING if outside["status"] == FUNDING_CONFLICTING else FUNDING_NO_HISTORY)
             continue
         timestamps, cumulative = indexed_histories.get(key, ([], [0.0]))
-        coverage = funding_coverage(timestamps, int(start), int(end), record.get("funding_interval_hours"))
+        coverage = funding_coverage(timestamps, int(start), int(end), record.get("funding_interval_hours"),
+                                    schedule=schedule)
         record["realized_funding_status"] = coverage["status"]
         if coverage["status"] != FUNDING_COMPLETE:
             continue

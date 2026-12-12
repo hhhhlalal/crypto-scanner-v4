@@ -71,6 +71,8 @@ class SymbolMarketData:
     long_short_ratio: Optional[float] = None
     max_leverage: Optional[float] = None
     execution_rules: Dict[str, Any] = field(default_factory=dict)
+    # funding-schedule-v1: listed_at_ms, delisted_at_ms, contract_status.
+    contract_lifecycle: Dict[str, Any] = field(default_factory=dict)
 
     fetched_at: float = field(default_factory=time.time)
     errors: List[str] = field(default_factory=list)
