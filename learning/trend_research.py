@@ -38,7 +38,7 @@ from learning.rule_portfolio import Costs, rule_weights, selection_slice, simula
 
 # 2: selection rows need their outcome known before the split (see
 # rule_portfolio.selection_slice).
-TREND_RESEARCH_VERSION = 2
+TREND_RESEARCH_VERSION = 3
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -419,7 +419,11 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                                         positive_share >= criteria.min_positive_year_share - 1e-9),
             "oos_sharpe_at_double_costs": (stress_oos.get("sharpe"), criteria.min_stress_sharpe,
                                            (stress_oos.get("sharpe") or -9.0) > criteria.min_stress_sharpe),
+            # A held coin whose exit price is unknown cannot be scored, so it cannot pass.
+            "oos_exit_prices_known": (int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0, 0,
+                                      not bool(len(oos_frame) and oos_frame["exit_price_missing"].any())),
         }
+        oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         passed = all(item[2] for item in checks.values())
         families[name] = {
             "chosen_params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},

@@ -17,9 +17,15 @@ Files in this folder:
 - `ledger.csv`: P&L per holding period, rebuilt from `decisions.csv` and the cached data on every run.
 - `summary.json`, `report.md`: latest totals and the comparison with the 2026 backtest.
 - `runs.jsonl`: one line per run.
+- `trial_lock.json`: the hash of the settings at the first decision. A run whose `config.json` no longer matches records nothing (`config_changed_start_new_trial`).
 - `data/`: cached archive files (daily candles, hourly fill prices, monthly funding).
 
 How to read it:
+
+- Each decision fills at the open of the first hourly candle that starts at or after the decision time plus one
+  minute (`latency_ms`). A run at 11:37 fills at 12:00. Version 1 filled at the start of the decision's own hour,
+  a price from before the decision; a folder recorded by version 1 keeps its ledger but records no new decisions
+  (`legacy_v1_trial_start_new_folder`). Start a new folder and `trial_id` to continue.
 
 - A period is "waiting for prices" until data.binance.vision publishes the hourly file for the fill day
   (about 10 to 18 hours after that day ends).

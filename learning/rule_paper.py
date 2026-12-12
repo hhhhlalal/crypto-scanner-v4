@@ -1,25 +1,37 @@
 """Forward paper trial for one fixed portfolio rule. No orders, no keys.
 
 A backtest can be tuned after the fact; a forward trial cannot. Each ``step``
-records the rule's target weights from the latest closed signal bar, together
-with a paper fill price per coin: the close of the newest 1h bar already in the
-store when the decision is recorded. P&L is then measured from one recorded
-fill to the next, with fee and slippage on traded weight and the real funding
-settled while the position was held.
+records the rule's target weights from the latest closed signal bar and the
+moment the decision was made. The paper fill is the open of the first price
+bar that starts at or after the decision plus a fixed latency: a price that
+could still be traded when the decision was made, never one from before it.
+That bar is often not in the store yet, so a fill can be pending.
 
-Rules that keep this honest:
+P&L is measured from one fill to the next, with fee and slippage on traded
+weight and the real funding settled while the position was held.
 
-* The rule, its parameters, the basket and the start date are fixed when the
-  trial is created and cannot change under the same trial id.
+Rules that keep this honest (rule-paper v2):
+
+* Every setting that changes a result (rule, parameters, basket, start, exchange,
+  timeframes, price source, fill rule, latency, maximum price age, costs, the
+  code version) is locked by a hash when the trial is created. Changing any of
+  them needs a new trial id.
 * A decision is only ever recorded for the newest closed signal bar. Bars
-  missed while the server was down are skipped, never backfilled.
-* A fill price must be fresh (the 1h bar closed at most ``max_price_age_ms``
-  before the decision); a coin without one is held flat for that period.
-* Funding not yet in the store makes the period ``funding_pending``: it is
-  reported, but left out of the totals until the funding arrives.
+  missed while the server was down are skipped, never backfilled. Recording is
+  idempotent: a restart never adds a second decision, trade or cost.
+* A missing price never turns a position into cash. The target weight is kept;
+  a period whose entry or exit fill is missing is ``price_pending`` and is left
+  out of the totals until the price arrives, and the next period's trading cost
+  (which depends on how the pending period drifted) is ``cost_pending``.
+* Funding not yet in the store makes the period ``funding_pending``.
+* Trials recorded by rule-paper v1 (fills from the close before the decision,
+  weights zeroed on a missing price) are kept as they are but cannot be
+  continued; start a new trial id.
 """
 from __future__ import annotations
 
+import hashlib
+import inspect
 import json
 import time
 from dataclasses import dataclass
@@ -32,27 +44,27 @@ from learning.data_quality import timeframe_to_milliseconds
 from learning.robustness import max_drawdown_pct
 from learning.rule_portfolio import Costs, load_panel, rule_weights
 
-RULE_PAPER_VERSION = 1
+RULE_PAPER_VERSION = 2
+FILL_RULE = "open_of_first_bar_starting_at_or_after_decision_plus_latency"
 _HOUR_MS = 3_600_000
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS rule_paper_trials (
+CREATE TABLE IF NOT EXISTS rule_paper_v2_trials (
     trial_id TEXT PRIMARY KEY,
-    rule TEXT NOT NULL,
-    params_json TEXT NOT NULL,
-    symbols_json TEXT NOT NULL,
-    signal_timeframe TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    config_json TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
     start_ms INTEGER NOT NULL,
     created_at_ms INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS rule_paper_decisions (
+CREATE TABLE IF NOT EXISTS rule_paper_v2_decisions (
     trial_id TEXT NOT NULL,
     signal_bar_ms INTEGER NOT NULL,
     symbol TEXT NOT NULL,
     weight REAL NOT NULL,
-    fill_price REAL,
-    fill_time_ms INTEGER,
-    recorded_at_ms INTEGER NOT NULL,
+    signal_ready_ms INTEGER NOT NULL,
+    decision_ms INTEGER NOT NULL,
+    fill_due_ms INTEGER NOT NULL,
     PRIMARY KEY (trial_id, signal_bar_ms, symbol)
 );
 """
@@ -68,11 +80,26 @@ class TrialSpec:
     start_ms: int = 0
 
 
+def _table_exists(conn: Any, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def legacy_trial_version(store: Any, trial_id: str) -> Optional[int]:
+    """1 if ``trial_id`` was recorded by rule-paper v1 (old tables), else None."""
+    with store._connect() as conn:
+        if not _table_exists(conn, "rule_paper_trials"):
+            return None
+        row = conn.execute("SELECT 1 FROM rule_paper_trials WHERE trial_id=?", (trial_id,)).fetchone()
+    return None if row is None else 1
+
+
 def existing_start_ms(store: Any, trial_id: str) -> Optional[int]:
     """Start date of a trial already registered in the store, if any."""
     with store._connect() as conn:
         conn.executescript(SCHEMA)
-        row = conn.execute("SELECT start_ms FROM rule_paper_trials WHERE trial_id=?", (trial_id,)).fetchone()
+        row = conn.execute("SELECT start_ms FROM rule_paper_v2_trials WHERE trial_id=?", (trial_id,)).fetchone()
+        if row is None and _table_exists(conn, "rule_paper_trials"):
+            row = conn.execute("SELECT start_ms FROM rule_paper_trials WHERE trial_id=?", (trial_id,)).fetchone()
     return None if row is None else int(row[0])
 
 
@@ -80,57 +107,71 @@ def first_decision_ms(store: Any, trial_id: str) -> Optional[int]:
     """Signal bar of the trial's first recorded forward decision, if any."""
     with store._connect() as conn:
         conn.executescript(SCHEMA)
-        row = conn.execute("SELECT MIN(signal_bar_ms) FROM rule_paper_decisions WHERE trial_id=?",
+        row = conn.execute("SELECT MIN(signal_bar_ms) FROM rule_paper_v2_decisions WHERE trial_id=?",
                            (trial_id,)).fetchone()
     return None if row is None or row[0] is None else int(row[0])
+
+
+def _code_hash() -> str:
+    """Hash of the code that turns prices into weights; editing it needs a new trial."""
+    return hashlib.sha256(inspect.getsource(rule_weights).encode("utf-8")).hexdigest()[:16]
 
 
 class RulePaperTrial:
     def __init__(self, store: Any, spec: TrialSpec, *, exchange: str = "binance",
                  costs: Costs = Costs(), price_timeframe: str = "1h",
-                 max_price_age_ms: int = 2 * _HOUR_MS):
+                 max_price_age_ms: int = 2 * _HOUR_MS, latency_ms: int = 60_000):
+        if latency_ms < 1:
+            raise ValueError("latency_ms must be at least 1 ms, so the fill comes after the decision")
         self.store = store
         self.spec = spec
         self.exchange = exchange
         self.costs = costs
         self.price_timeframe = price_timeframe
         self.max_price_age_ms = int(max_price_age_ms)
+        self.latency_ms = int(latency_ms)
+        if legacy_trial_version(store, spec.trial_id):
+            raise ValueError(f"trial {spec.trial_id!r} was recorded by rule-paper v1, whose fills used prices "
+                             "from before the decision; its rows are kept, but start a new trial id to continue")
         with store._connect() as conn:
             conn.executescript(SCHEMA)
         self._register()
 
-    def _register(self) -> None:
+    def config(self) -> Dict[str, Any]:
         spec = self.spec
-        row = (spec.trial_id, spec.rule, json.dumps(dict(spec.params), sort_keys=True),
-               json.dumps(list(spec.symbols)), spec.signal_timeframe, int(spec.start_ms))
+        return {
+            "version": RULE_PAPER_VERSION, "rule": spec.rule, "params": dict(sorted(dict(spec.params).items())),
+            "symbols": list(spec.symbols), "signal_timeframe": spec.signal_timeframe,
+            "start_ms": int(spec.start_ms), "exchange": self.exchange, "price_timeframe": self.price_timeframe,
+            "price_source": "bars.open", "fill_rule": FILL_RULE, "latency_ms": self.latency_ms,
+            "max_price_age_ms": self.max_price_age_ms,
+            "fee_bps_per_side": float(self.costs.fee_bps_per_side),
+            "slippage_bps_per_side": float(self.costs.slippage_bps_per_side),
+            "sizing": "rule_weights", "schedule": "once_per_closed_signal_bar", "code_hash": _code_hash(),
+        }
+
+    def config_hash(self) -> str:
+        return hashlib.sha256(json.dumps(self.config(), sort_keys=True).encode("utf-8")).hexdigest()
+
+    def _register(self) -> None:
+        config = self.config()
+        digest = self.config_hash()
         with self.store._connect() as conn:
-            existing = conn.execute(
-                "SELECT rule, params_json, symbols_json, signal_timeframe, start_ms "
-                "FROM rule_paper_trials WHERE trial_id=?", (spec.trial_id,)).fetchone()
+            existing = conn.execute("SELECT config_json, config_hash FROM rule_paper_v2_trials WHERE trial_id=?",
+                                    (self.spec.trial_id,)).fetchone()
             if existing is None:
-                conn.execute("INSERT INTO rule_paper_trials VALUES (?, ?, ?, ?, ?, ?, ?)",
-                             (*row, int(time.time() * 1000)))
-            elif tuple(existing) != row[1:]:
-                raise ValueError(f"trial {spec.trial_id!r} already exists with different settings; "
-                                 "start a new trial id instead of changing a running one")
+                conn.execute("INSERT OR IGNORE INTO rule_paper_v2_trials VALUES (?, ?, ?, ?, ?, ?)",
+                             (self.spec.trial_id, RULE_PAPER_VERSION, json.dumps(config, sort_keys=True), digest,
+                              int(self.spec.start_ms), int(time.time() * 1000)))
+                existing = conn.execute("SELECT config_json, config_hash FROM rule_paper_v2_trials "
+                                        "WHERE trial_id=?", (self.spec.trial_id,)).fetchone()
+            if existing[1] != digest:
+                stored = json.loads(existing[0])
+                changed = sorted(key for key in set(stored) | set(config) if stored.get(key) != config.get(key))
+                raise ValueError(f"trial {self.spec.trial_id!r} already exists with different settings "
+                                 f"({', '.join(changed)}); start a new trial id instead of changing a running one")
 
     # -- recording -----------------------------------------------------------------
-    def _latest_prices(self, now_ms: int) -> Dict[str, Dict[str, float]]:
-        interval = timeframe_to_milliseconds(self.price_timeframe)
-        prices: Dict[str, Dict[str, float]] = {}
-        with self.store._connect() as conn:
-            for symbol in self.spec.symbols:
-                row = conn.execute(
-                    "SELECT event_time_ms, close FROM bars WHERE exchange=? AND symbol=? AND timeframe=? "
-                    "AND event_time_ms + ? <= ? ORDER BY event_time_ms DESC LIMIT 1",
-                    (self.exchange, symbol, self.price_timeframe, interval, int(now_ms))).fetchone()
-                if row is None:
-                    continue
-                close_ms = int(row[0]) + interval
-                if now_ms - close_ms <= self.max_price_age_ms:
-                    prices[symbol] = {"price": float(row[1]), "time_ms": close_ms}
-        return prices
-
     def step(self, now_ms: Optional[int] = None) -> Dict[str, Any]:
         """Record a decision for the newest closed signal bar, if not recorded yet."""
         now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
@@ -144,9 +185,9 @@ class RulePaperTrial:
         if signal_bar < self.spec.start_ms:
             return {"status": "before_start", "signal_bar_ms": signal_bar}
         with self.store._connect() as conn:
-            done = conn.execute("SELECT 1 FROM rule_paper_decisions WHERE trial_id=? AND signal_bar_ms=? LIMIT 1",
-                                (self.spec.trial_id, signal_bar)).fetchone()
-            last = conn.execute("SELECT MAX(signal_bar_ms) FROM rule_paper_decisions WHERE trial_id=?",
+            done = conn.execute("SELECT 1 FROM rule_paper_v2_decisions WHERE trial_id=? AND signal_bar_ms=? "
+                                "LIMIT 1", (self.spec.trial_id, signal_bar)).fetchone()
+            last = conn.execute("SELECT MAX(signal_bar_ms) FROM rule_paper_v2_decisions WHERE trial_id=?",
                                 (self.spec.trial_id,)).fetchone()[0]
         if done:
             return {"status": "already_recorded", "signal_bar_ms": signal_bar}
@@ -154,33 +195,49 @@ class RulePaperTrial:
             return {"status": "older_than_recorded", "signal_bar_ms": signal_bar}
         weights = rule_weights(self.spec.rule, self.spec.params, close,
                                funding.reindex(close.index)).iloc[-1]
-        prices = self._latest_prices(now_ms)
-        rows = []
-        for symbol in self.spec.symbols:
-            weight = float(weights.get(symbol, 0.0) or 0.0)
-            fill = prices.get(symbol)
-            if fill is None:
-                weight = 0.0  # no fresh price: stay flat rather than invent a fill
-            rows.append((self.spec.trial_id, signal_bar, symbol, weight,
-                         fill["price"] if fill else None, fill["time_ms"] if fill else None, now_ms))
+        due = now_ms + self.latency_ms
+        rows = [(self.spec.trial_id, signal_bar, symbol, float(weights.get(symbol, 0.0) or 0.0),
+                 signal_bar + interval, now_ms, due) for symbol in self.spec.symbols]
         with self.store._connect() as conn:
-            conn.executemany("INSERT INTO rule_paper_decisions VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+            # The primary key makes a second writer for the same bar a no-op, never a second trade.
+            conn.executemany("INSERT OR IGNORE INTO rule_paper_v2_decisions VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
         skipped = 0 if last is None else max(0, int((signal_bar - int(last)) // interval) - 1)
         return {"status": "recorded", "signal_bar_ms": signal_bar, "recorded_at_ms": now_ms,
-                "gross_exposure": float(sum(abs(r[3]) for r in rows)),
-                "coins_without_fresh_price": [r[2] for r in rows if r[4] is None],
+                "fill_due_ms": due, "gross_exposure": float(sum(abs(r[3]) for r in rows)),
                 "missed_signal_bars": skipped}
 
     # -- reporting -----------------------------------------------------------------
     def decisions(self) -> pd.DataFrame:
+        columns = ["signal_bar_ms", "symbol", "weight", "signal_ready_ms", "decision_ms", "fill_due_ms"]
         with self.store._connect() as conn:
             rows = conn.execute(
-                "SELECT signal_bar_ms, symbol, weight, fill_price, fill_time_ms, recorded_at_ms "
-                "FROM rule_paper_decisions WHERE trial_id=? ORDER BY signal_bar_ms, symbol",
-                (self.spec.trial_id,)).fetchall()
-        return pd.DataFrame([dict(r) for r in rows],
-                            columns=["signal_bar_ms", "symbol", "weight", "fill_price", "fill_time_ms",
-                                     "recorded_at_ms"])
+                f"SELECT {', '.join(columns)} FROM rule_paper_v2_decisions WHERE trial_id=? "
+                "ORDER BY signal_bar_ms, symbol", (self.spec.trial_id,)).fetchall()
+        return pd.DataFrame([dict(r) for r in rows], columns=columns)
+
+    def _fill(self, conn: Any, symbol: str, due_ms: int) -> Optional[Dict[str, float]]:
+        """Open of the first stored bar starting at or after ``due_ms``, if it is not too late."""
+        row = conn.execute(
+            "SELECT event_time_ms, open FROM bars WHERE exchange=? AND symbol=? AND timeframe=? "
+            "AND event_time_ms >= ? ORDER BY event_time_ms LIMIT 1",
+            (self.exchange, symbol, self.price_timeframe, int(due_ms))).fetchone()
+        if row is None or row[1] is None or int(row[0]) - int(due_ms) > self.max_price_age_ms:
+            return None  # not in the store yet, or a gap: wait rather than use another price
+        return {"fill_price": float(row[1]), "fill_time_ms": int(row[0])}
+
+    def fills(self) -> pd.DataFrame:
+        """Decisions with their paper fill; price and time are empty while the fill is pending."""
+        frame = self.decisions()
+        prices: List[Optional[float]] = []
+        times: List[Optional[int]] = []
+        with self.store._connect() as conn:
+            for row in frame.itertuples():
+                fill = self._fill(conn, row.symbol, int(row.fill_due_ms))
+                prices.append(None if fill is None else fill["fill_price"])
+                times.append(None if fill is None else fill["fill_time_ms"])
+        frame["fill_price"] = pd.Series(prices, index=frame.index, dtype=float)
+        frame["fill_time_ms"] = pd.Series(times, index=frame.index, dtype="Int64")
+        return frame
 
     def _funding_sum(self, symbol: str, start_ms: int, end_ms: int) -> Optional[float]:
         from learning._store_helpers import _canonical_contract_symbol
@@ -197,53 +254,79 @@ class RulePaperTrial:
         return float(total)
 
     def periods(self) -> pd.DataFrame:
-        """One row per closed holding period: from one recorded decision to the next."""
-        frame = self.decisions()
+        """One row per closed holding period: from one recorded decision to the next.
+
+        ``status`` is ``settled``, ``price_pending`` (a held coin lacks its entry or
+        exit fill), ``cost_pending`` (the trading cost depends on how a pending
+        period drifted) or ``funding_pending``. Only ``settled`` rows count in totals.
+        """
+        frame = self.fills()
         if frame.empty:
             return pd.DataFrame()
+        symbols = list(self.spec.symbols)
         per_bar = {bar: group.set_index("symbol") for bar, group in frame.groupby("signal_bar_ms")}
         bars = sorted(per_bar)
         records = []
-        previous_weights = pd.Series(0.0, index=list(self.spec.symbols))
+        previous_weights: Optional[pd.Series] = pd.Series(0.0, index=symbols)
         for open_bar, close_bar in zip(bars, bars[1:]):
             entry, exit_ = per_bar[open_bar], per_bar[close_bar]
-            weights = entry["weight"].reindex(self.spec.symbols).fillna(0.0)
-            returns = (exit_["fill_price"] / entry["fill_price"] - 1.0).reindex(self.spec.symbols)
-            held = weights.where(returns.notna(), 0.0)
-            gross = float((held * returns.fillna(0.0)).sum())
-            turnover = float((weights - previous_weights).abs().sum())
+            weights = entry["weight"].reindex(symbols).fillna(0.0)
+            entry_price = entry["fill_price"].reindex(symbols)
+            exit_price = exit_["fill_price"].reindex(symbols)
+            held = weights != 0.0
+            missing = sorted(s for s in symbols if held[s] and (pd.isna(entry_price[s]) or pd.isna(exit_price[s])))
+            record: Dict[str, Any] = {
+                "opened_signal_bar_ms": int(open_bar), "closed_signal_bar_ms": int(close_bar),
+                "entry_decision_ms": int(entry["decision_ms"].max()), "exit_decision_ms": int(exit_["decision_ms"].max()),
+                "gross": np.nan, "funding": np.nan, "cost": np.nan, "net": np.nan, "turnover": np.nan,
+                "status": "price_pending", "funding_pending": False, "missing_prices": missing,
+            }
+            if missing:
+                records.append(record)
+                previous_weights = None  # how this period drifted is unknown
+                continue
+            returns = (exit_price / entry_price - 1.0).where(held, 0.0).fillna(0.0)
+            gross = float((weights * returns).sum())
             funding_total, pending = 0.0, False
-            for symbol, weight in held.items():
-                if weight == 0.0:
+            for symbol in symbols:
+                if not held[symbol]:
                     continue
                 paid = self._funding_sum(symbol, int(entry.loc[symbol, "fill_time_ms"]),
                                          int(exit_.loc[symbol, "fill_time_ms"]))
                 if paid is None:
                     pending = True
                     continue
-                funding_total -= weight * paid
-            cost = turnover * self.costs.per_unit_turnover
-            records.append({
-                "opened_signal_bar_ms": int(open_bar), "closed_signal_bar_ms": int(close_bar),
-                "entry_time_ms": int(entry["recorded_at_ms"].max()), "exit_time_ms": int(exit_["recorded_at_ms"].max()),
-                "gross": gross, "funding": funding_total, "cost": cost, "net": gross + funding_total - cost,
-                "turnover": turnover, "funding_pending": pending,
-            })
+                funding_total -= weights[symbol] * paid
+            record.update({"gross": gross, "funding": funding_total, "funding_pending": pending})
+            if previous_weights is None:
+                record["status"] = "cost_pending"
+            else:
+                turnover = float((weights - previous_weights).abs().sum())
+                cost = turnover * self.costs.per_unit_turnover
+                record.update({"turnover": turnover, "cost": cost, "net": gross + funding_total - cost,
+                               "status": "funding_pending" if pending else "settled"})
+            records.append(record)
             # Weights drift with prices until the next rebalance.
-            drifted = held * (1.0 + returns.fillna(0.0))
-            previous_weights = drifted / (1.0 + gross)
+            previous_weights = weights * (1.0 + returns) / (1.0 + gross)
         return pd.DataFrame(records)
 
     def report(self, backtest_reference: Optional[Mapping[str, Any]] = None,
                now_ms: Optional[int] = None) -> Dict[str, Any]:
         periods = self.periods()
         decisions = self.decisions()
-        settled = periods.loc[~periods["funding_pending"]] if not periods.empty else periods
+        status = periods["status"] if not periods.empty else pd.Series(dtype=str)
+        settled = periods.loc[status == "settled"] if not periods.empty else periods
         net = settled["net"].to_numpy(dtype=float) if not settled.empty else np.array([])
         summary: Dict[str, Any] = {
             "periods_closed": int(len(periods)),
             "periods_settled": int(len(settled)),
-            "periods_funding_pending": int(periods["funding_pending"].sum()) if not periods.empty else 0,
+            "periods_price_pending": int((status == "price_pending").sum()),
+            "periods_cost_pending": int((status == "cost_pending").sum()),
+            "periods_funding_pending": int((status == "funding_pending").sum()),
+            # "incomplete" means some P&L is not known yet; it is never reported as 0.
+            "status": "complete" if len(periods) and len(settled) == len(periods) else
+                      ("no_closed_period" if not len(periods) else "incomplete"),
+            "total_return_pct": None,
         }
         if len(net):
             summary.update({
@@ -263,7 +346,8 @@ class RulePaperTrial:
             current = {"signal_bar_ms": int(latest["signal_bar_ms"].iloc[0]),
                        "positions": {r.symbol: round(float(r.weight), 4) for r in latest.itertuples() if r.weight}}
         return {
-            "version": RULE_PAPER_VERSION,
+            "version": RULE_PAPER_VERSION, "config_hash": self.config_hash(), "fill_rule": FILL_RULE,
+            "latency_ms": self.latency_ms,
             "trial_id": self.spec.trial_id, "rule": self.spec.rule, "params": dict(self.spec.params),
             "symbols": list(self.spec.symbols), "start_ms": int(self.spec.start_ms),
             "decisions_recorded": int(decisions["signal_bar_ms"].nunique()) if not decisions.empty else 0,
@@ -283,7 +367,9 @@ def render_paper_markdown(report: Mapping[str, Any]) -> str:
 
     lines = [f"# Paper trial `{report['trial_id']}`: {report['rule']} {report['params']}", "",
              f"Decisions recorded: {report['decisions_recorded']}. Closed periods: {forward['periods_closed']} "
-             f"({forward['periods_funding_pending']} waiting for funding data).", "",
+             f"({forward['periods_settled']} settled, {forward.get('periods_price_pending', 0)} waiting for prices, "
+             f"{forward.get('periods_cost_pending', 0)} waiting on an earlier price, "
+             f"{forward['periods_funding_pending']} waiting for funding data).", "",
              "| | Forward paper | Backtest 2026 (reference) |", "|---|---|---|",
              f"| Total return % | {fmt(forward.get('total_return_pct'))} | {fmt(reference.get('total_return_pct'))} |",
              f"| Mean % per day | {fmt(forward.get('mean_pct_per_period'), 3)} | {fmt(reference.get('mean_pct_per_bar'), 3)} |",

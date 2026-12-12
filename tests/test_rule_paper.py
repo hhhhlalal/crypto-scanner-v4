@@ -61,11 +61,13 @@ def test_changing_a_running_trial_is_refused(tmp_path):
         RulePaperTrial(store, TrialSpec("t1", "tsmom", {"lookback": 20}, [A, B], "1d", T0))
 
 
-def test_stale_price_means_flat(tmp_path):
+def test_stale_price_means_pending_not_flat(tmp_path):
     trial = _trial(_store(tmp_path, days=12))
-    # 1h bars end at day 12; deciding on day 14 has no fresh fill price.
+    # 1h bars end at day 12; deciding on day 14 has no fill price yet. Before P0.3 the
+    # weights were zeroed here, which turned a missing price into a decision to be flat.
     trial.step(T0 + 14 * DAY)
-    assert (trial.decisions()["weight"] == 0).all()
+    assert (trial.decisions()["weight"] != 0).all()
+    assert trial.fills()["fill_price"].isna().all()
 
 
 def test_period_pnl_uses_recorded_fills_and_funding(tmp_path):
@@ -76,11 +78,11 @@ def test_period_pnl_uses_recorded_fills_and_funding(tmp_path):
     trial.step(t2)
     periods = trial.periods()
     assert len(periods) == 1 and bool(periods["funding_pending"].iloc[0])  # no funding stored yet
-    decisions = trial.decisions().pivot(index="signal_bar_ms", columns="symbol", values="fill_price")
+    decisions = trial.fills().pivot(index="signal_bar_ms", columns="symbol", values="fill_price")
     ra = decisions[A].iloc[1] / decisions[A].iloc[0] - 1
     rb = decisions[B].iloc[1] / decisions[B].iloc[0] - 1
     assert periods["gross"].iloc[0] == pytest.approx(0.5 * ra - 0.5 * rb)
-    entry_fill = int(trial.decisions()["fill_time_ms"].min())
+    entry_fill = int(trial.fills()["fill_time_ms"].min())
     for symbol in (A, B):
         store.append_funding_rates("binance", symbol, [
             {"funding_time_ms": entry_fill + 4 * HOUR, "funding_rate": 0.001},

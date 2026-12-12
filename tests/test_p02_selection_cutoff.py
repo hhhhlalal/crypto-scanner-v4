@@ -38,7 +38,7 @@ def test_c2_rule_choice_ignores_first_out_of_sample_close():
         close, split = _c2_close(ratio)
         report = evaluate_rules(close, close * 0, split_ms=split, bar_ms=D,
                                 grid={"tsmom": [{"lookback": n} for n in (5, 10, 20, 40, 60)]})
-        assert report["version"] == RULE_PORTFOLIO_VERSION == 2
+        assert report["version"] == RULE_PORTFOLIO_VERSION >= 2
         assert report["selection"] == "outcome_known_before_split"
         chosen.append(report["families"]["tsmom"]["chosen_params"])
     assert chosen[0] == chosen[1] == {"lookback": 20}
@@ -51,7 +51,7 @@ def test_c2_trend_choice_ignores_first_out_of_sample_close():
         close, split = _c2_close(ratio)
         report = evaluate_trend_rules(close, close * 0, split_ms=split, bar_ms=D,
                                       grid={"tsmom_vol": [{"lookback": n} for n in (20, 60, 120)]})
-        assert report["version"] == TREND_RESEARCH_VERSION == 2
+        assert report["version"] == TREND_RESEARCH_VERSION >= 2
         chosen.append(report["families"]["tsmom_vol"]["chosen_params"]["lookback"])
     assert chosen[0] == chosen[1] == 20
 
