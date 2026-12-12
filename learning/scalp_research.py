@@ -20,6 +20,12 @@ from learning.market_observatory import valid_candle
 from learning._tracker_helpers import RESOLVED_EXIT_STATUSES, NO_FILL_STATUSES
 
 VERSION = 'scalp-regime-research-v1'
+# forward-capture-keeps-stale-v1: plans whose trigger candle is 300 s or more
+# older than the decision are captured like fresh ones and counted by clock
+# status in the forward report. Before this, capture skipped them, so any stale
+# plan in the window made the whole forward run ``incomplete_capture`` and the
+# forward cohort differed from the historical one, which never filtered age.
+CAPTURE_POLICY = 'forward-capture-keeps-stale-v1'
 HYPOTHESES = ('breakout_retest', 'sweep_reclaim', 'order_flow')
 DAY = 86400000
 
@@ -165,8 +171,6 @@ def capture_plan(conn, plan, features):
     forward = state.get('forward')
     if not forward or not forward['start_ms'] <= plan['signal_time_ms'] <= plan['created_at_ms'] < forward['end_ms']:
         return 'research_skip_outside_forward_window'
-    if plan['created_at_ms']-plan['signal_time_ms'] >= 300000:
-        return 'research_skip_signal_age_300s'
     if conn.execute('SELECT COUNT(*) FROM scalp_research_captures WHERE scope=? AND epoch=?', (scope,row['epoch'])).fetchone()[0] >= state['config']['max_plans']:
         return 'research_skip_max_plans'
     conn.execute('INSERT OR IGNORE INTO scalp_research_captures VALUES (?,?,?,?,?)',
@@ -389,6 +393,7 @@ class ScalpResearch:
                 ORDER BY t.signal_time_ms,t.paper_trade_id LIMIT ?''',
                 (self.scope,row['epoch'],self.strategy,self.policy,window['start_ms'],window['end_ms'],cfg.max_plans+1))]
         records, missing, pending = [], 0, 0
+        clocks = {}
         for p in plans:
             if (not p['capture_json'] or not window['start_ms']<=p['signal_time_ms']<=p['captured_at_ms']<window['end_ms']
                     or (p.get('fill_time_ms') is not None and p['captured_at_ms'] > p['fill_time_ms'])):
@@ -400,8 +405,11 @@ class ScalpResearch:
                 continue
             outcome = observation(p,now_ms=now,extra_bps=cfg.extra_roundtrip_bps)
             pending += outcome is None
-            records.append({'signal_ms':p['signal_time_ms'],'snapshot':snap,'outcome':outcome})
+            clock = p.get('signal_clock_status') or 'unknown'
+            clocks[clock] = clocks.get(clock,0)+1
+            records.append({'signal_ms':p['signal_time_ms'],'snapshot':snap,'outcome':outcome,'clock':clock})
         report = {'status':'collecting','plans':len(plans),'missing_capture':missing,'pending_outcomes':pending,
+                  'clock_status_counts':clocks,'capture_policy':CAPTURE_POLICY,
                   'selected':state['selected'],'advisory_only':True,'auto_applied':False,'prospective':True}
         if len(plans)>cfg.max_plans:
             report['status']='budget_exceeded'
@@ -415,6 +423,10 @@ class ScalpResearch:
             else:
                 report['comparison']=compare(records,state['selected'],cfg,hypotheses=1)
                 report['status']='forward_validated' if report['comparison']['passed'] else 'not_validated'
+                # Diagnostic only, never the verdict: the same comparison without
+                # stale plans, to see whether late signals drive the result.
+                fresh = [r for r in records if r['clock']=='fresh']
+                report['comparison_fresh_only']=compare(fresh,state['selected'],cfg,hypotheses=1)
             if report['status']!='awaiting_outcomes':
                 with self.store._connect() as conn:
                     conn.execute('UPDATE scalp_research_experiments SET forward_json=? WHERE scope=? AND epoch=? AND forward_json IS NULL',
