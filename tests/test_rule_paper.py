@@ -98,3 +98,22 @@ def test_signal_ignores_the_bar_still_open(tmp_path):
     trial = _trial(store)
     result = trial.step(T0 + 10 * DAY - 1)  # bar 9 not closed yet
     assert result["signal_bar_ms"] == T0 + 8 * DAY
+
+
+def test_backtest_reference_stops_before_the_first_forward_decision(tmp_path):
+    """P0.2: the reference window must end where the forward trial's first decision begins."""
+    from learning.rule_paper import first_decision_ms
+    from learning.rule_portfolio import selection_slice
+
+    store = _store(tmp_path)
+    trial = _trial(store)
+    assert first_decision_ms(store, "t1") is None
+    trial.step(T0 + 10 * DAY + 60_000)
+    trial.step(T0 + 13 * DAY + 60_000)
+    forward = first_decision_ms(store, "t1")
+    assert forward == T0 + 9 * DAY
+    index = pd.Index([T0 + i * DAY for i in range(30)])
+    result = pd.DataFrame({"net": np.full(30, 0.01)}, index=index)
+    kept = selection_slice(result, index, split_ms=forward)
+    # The row for day 8 earns its return at the day-9 close, which the trial already traded.
+    assert kept.index.max() == T0 + 7 * DAY

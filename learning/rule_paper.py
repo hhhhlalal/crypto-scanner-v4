@@ -76,6 +76,15 @@ def existing_start_ms(store: Any, trial_id: str) -> Optional[int]:
     return None if row is None else int(row[0])
 
 
+def first_decision_ms(store: Any, trial_id: str) -> Optional[int]:
+    """Signal bar of the trial's first recorded forward decision, if any."""
+    with store._connect() as conn:
+        conn.executescript(SCHEMA)
+        row = conn.execute("SELECT MIN(signal_bar_ms) FROM rule_paper_decisions WHERE trial_id=?",
+                           (trial_id,)).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
 class RulePaperTrial:
     def __init__(self, store: Any, spec: TrialSpec, *, exchange: str = "binance",
                  costs: Costs = Costs(), price_timeframe: str = "1h",

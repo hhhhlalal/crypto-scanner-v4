@@ -34,9 +34,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import Costs, rule_weights, simulate, summarize
+from learning.rule_portfolio import Costs, rule_weights, selection_slice, simulate, summarize
 
-TREND_RESEARCH_VERSION = 1
+# 2: selection rows need their outcome known before the split (see
+# rule_portfolio.selection_slice).
+TREND_RESEARCH_VERSION = 2
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -376,7 +378,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             weights = trend_weights(name, params, close, funding, bars_per_year=bars_per_year,
                                     universe=universe)
             frame = simulate(weights, close, funding, costs)
-            ins = frame.loc[(frame.index >= start) & (frame.index < split_ms)]
+            ins = selection_slice(frame, close.index, split_ms=split_ms, start_ms=start)
             per_bar = _per_bar_sharpe(ins["net"])
             if name != "hold" and per_bar is not None:
                 in_sample_sharpes.append(per_bar)
