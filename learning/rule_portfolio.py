@@ -44,7 +44,10 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # stored one is in (P1-1); research is measured inside a data-coverage window, so it
 # concludes on the complete part (P1-2); a certain NO_GO is not hidden behind
 # PENDING_DATA; missing bars are reported; rows out of time order are an error.
-RULE_PORTFOLIO_VERSION = 6
+# 7: R1b-1. load_panel reads the contract's funding schedule (funding-schedule-v1),
+# as labels and the paper ledger do: a disputed settlement or listed life is
+# unknown, observed intervals and the listed life decide which settlements were due.
+RULE_PORTFOLIO_VERSION = 7
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
@@ -54,6 +57,8 @@ _YEAR_MS = 365 * 86_400_000
 # same two minutes funding_schedule.SAME_SETTLEMENT_MS allows).
 _SCHEDULE_STEPS = 5
 _SETTLEMENT_TOLERANCE_MS = 120_000
+# Whole stored history of a contract's schedule (funding-schedule-v1 takes a range).
+_SCHEDULE_UPPER_MS = 2 ** 62
 
 
 @dataclass(frozen=True)
@@ -76,16 +81,31 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     due in that bar is not stored, bars before its first one and across a gap in
     its settlement history are NaN, not zero.
 
+    The contract's funding schedule (funding-schedule-v1, ``learning.funding_schedule``),
+    which labels and the paper ledger already read, decides the rest (R1b-1): a
+    bar holding a settlement that sources dispute (rate, interval, or one stored
+    after delisting) is NaN, never the first stored value; a listed life that
+    sources disagree on leaves the whole column NaN; a settlement whose observed
+    interval does not lead back to the stored one before it marks the bars
+    between them NaN; no settlement is due before listing or after delisting,
+    so bars outside the listed life owe nothing, and the edge bars are complete
+    when the first (last) stored settlement is the one due after listing (before
+    delisting). ``close.attrs["funding_conflicts"]`` lists the disputed
+    settlements per contract and ``close.attrs["funding_lifecycle_conflicts"]``
+    the contracts whose listed life is disputed.
+
     Sourced delisting settlements (``learning.contract_settlement``) are put in
     ``close.attrs["contract_settlements"]`` for ``simulate``; conflicting ones in
     ``close.attrs["contract_settlement_conflicts"]``. For a settled contract no
     funding is owed after the settlement, and none between its last archived
     settlement and the delisting when that is shorter than one funding interval.
     """
+    from learning import funding_schedule
     from learning.contract_settlement import settlements_for
     from learning._store_helpers import _canonical_contract_symbol
 
     closes: Dict[str, pd.Series] = {}
+    schedules: Dict[str, Dict[str, Any]] = {}
     funding_rows: Dict[str, pd.Series] = {}
     with store._connect() as conn:
         for symbol in symbols:
@@ -100,6 +120,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                 "ORDER BY funding_time_ms", (exchange, _canonical_contract_symbol(symbol))).fetchall()
             funding_rows[symbol] = pd.Series([float(r[1]) for r in settled],
                                              index=[int(r[0]) for r in settled], dtype=float)
+        for symbol in closes:
+            schedules[symbol] = funding_schedule.schedule_for(conn, exchange, [symbol], 0, _SCHEDULE_UPPER_MS)
         found = settlements_for(conn, exchange, list(closes))
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
@@ -124,21 +146,42 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
             funding[symbol] = np.nan
             continue
         steps = np.diff(stamps).astype(float)
+        sched = schedules.get(symbol) or {}
+        spans = _observed_spans(stamps, sched.get("intervals") or {})
         # A bar is complete only when the settlement due after the last stored one
         # falls after the bar closes (R1a review, P1-1). BTC's November file ends at
         # 30/11 16:00, so the 30/11 bar, which also owns 01/12 00:00, is unknown until
-        # that settlement is loaded. The step is the latest one (an interval can
-        # change), and a timestamp may sit a little off the exact second.
-        step = min(float(steps[-1]), float(np.median(steps[-_SCHEDULE_STEPS:])))
+        # that settlement is loaded. The step is the observed interval of the last
+        # settlement when a source gave one (R1b-1), else the latest step (an
+        # interval can change); a timestamp may sit a little off the exact second.
+        if np.isnan(spans[-1]):
+            step = min(float(steps[-1]), float(np.median(steps[-_SCHEDULE_STEPS:])))
+        else:
+            step = float(spans[-1])
         tail = (opens >= last) | (closes_at >= last + step - _SETTLEMENT_TOLERANCE_MS)
         # Before the first stored settlement and across a gap in the history,
         # funding is unknown, not zero. A gap is a step much longer than the steps
-        # on both sides of it, so a schedule that moves from 4 h to 8 h is not one.
-        unknown = opens < stamps[0] - 1.5 * float(np.median(steps[:_SCHEDULE_STEPS]))
-        for i in np.flatnonzero(_gap_steps(steps)):
+        # on both sides of it, so a schedule that moves from 4 h to 8 h is not one;
+        # with observed intervals, also a step their schedule does not explain.
+        first_step = float(spans[0]) if not np.isnan(spans[0]) else float(np.median(steps[:_SCHEDULE_STEPS]))
+        head = opens < stamps[0] - 1.5 * first_step
+        listed = sched.get("listed_at_ms")
+        if listed is not None and stamps[0] - int(listed) <= first_step + _SETTLEMENT_TOLERANCE_MS:
+            head[:] = False  # the first stored settlement is the first one due after listing
+        unknown = head
+        for i in np.flatnonzero(_gap_steps(steps) | _off_observed(stamps, spans)):
             unknown |= (closes_at > stamps[i]) & (opens < stamps[i + 1])
         trailing[symbol] = tail & ~unknown
         funding[symbol] = np.where(unknown | tail, np.nan, column)
+        if listed is not None:
+            funding.loc[closes_at <= int(listed), symbol] = 0.0  # nothing was payable before listing
+        delisted = sched.get("delisted_at_ms")
+        if delisted is not None:
+            if int(delisted) - last < step - _SETTLEMENT_TOLERANCE_MS:
+                # No settlement was due between the last stored one and the delisting.
+                restore = trailing[symbol]
+                funding.loc[restore, symbol] = column[restore]
+            funding.loc[opens >= int(delisted), symbol] = 0.0  # nothing is owed after delisting
     known = {symbol: item for symbol, item in found.items() if item["status"] == "known"}
     for symbol, item in known.items():
         series = funding_rows.get(symbol)
@@ -153,6 +196,24 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
             restore = trailing[symbol]
             funding.loc[restore, symbol] = raw[symbol][restore]
         funding.loc[opens >= settled_at, symbol] = 0.0  # nothing is owed after settlement
+    # Disputed data goes last, so nothing above restores a value sources disagree on.
+    conflicts: Dict[str, List[int]] = {}
+    lifecycle_conflicts: List[str] = []
+    for symbol in funding.columns:
+        sched = schedules.get(symbol) or {}
+        if sched.get("lifecycle_conflict"):
+            funding[symbol] = np.nan
+            lifecycle_conflicts.append(str(symbol))
+        disputed = [int(t) for t in sched.get("conflict_ms") or ()]
+        for moment in disputed:
+            # The bar that owns it, and its neighbour when it sits within the
+            # timestamp tolerance of the edge (it cannot be ordered against it).
+            funding.loc[(opens < moment + _SETTLEMENT_TOLERANCE_MS)
+                        & (closes_at > moment - _SETTLEMENT_TOLERANCE_MS), symbol] = np.nan
+        if disputed:
+            conflicts[str(symbol)] = disputed
+    close.attrs["funding_conflicts"] = conflicts
+    close.attrs["funding_lifecycle_conflicts"] = lifecycle_conflicts
     close.attrs["contract_settlements"] = {
         symbol: {"settled_at_ms": int(item["settled_at_ms"]), "price": float(item["price"]),
                  "sources": [s["source"] for s in item["sources"]]} for symbol, item in known.items()}
@@ -250,6 +311,38 @@ def window_rows(result: pd.DataFrame, close_index: pd.Index, window: Mapping[str
     if from_ms is not None:
         mask &= result.index.to_numpy() >= int(from_ms)
     return result.loc[mask]
+
+
+def _observed_spans(stamps: np.ndarray, intervals: Mapping[int, float]) -> np.ndarray:
+    """Observed period length (ms) of each stored settlement, NaN where no source gave one.
+
+    A source's timestamp may sit a little off the stored one, so the nearest
+    observation within the settlement tolerance counts.
+    """
+    spans = np.full(len(stamps), np.nan)
+    if not intervals:
+        return spans
+    times = np.array(sorted(int(t) for t in intervals), dtype=np.int64)
+    hours = np.array([float(intervals[int(t)]) for t in times])
+    after = np.searchsorted(times, stamps)
+    for candidate in (np.clip(after - 1, 0, len(times) - 1), np.clip(after, 0, len(times) - 1)):
+        near = (np.abs(times[candidate] - stamps) <= _SETTLEMENT_TOLERANCE_MS) & (hours[candidate] > 0)
+        spans = np.where(np.isnan(spans) & near, hours[candidate] * 3_600_000.0, spans)
+    return spans
+
+
+def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> np.ndarray:
+    """Steps where a settlement's observed period does not lead back to the stored one before it.
+
+    Shorter means a settlement in between is missing; longer means the earlier one
+    is off the schedule the source reports (funding-schedule-v1 calls that a
+    conflict). Either way the bars between the two are not known. Same rule as
+    ``_store_datasets._observed_coverage``.
+    """
+    if len(stamps) < 2:
+        return np.zeros(0, dtype=bool)
+    expected = stamps[1:] - spans[1:]
+    return ~np.isnan(spans[1:]) & (np.abs(expected - stamps[:-1]) > _SETTLEMENT_TOLERANCE_MS)
 
 
 def _gap_steps(steps: np.ndarray) -> np.ndarray:
@@ -631,6 +724,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             "funding_rule": "held_coins_only_pending_not_zero",
             "evaluation_window": window,
             "data_quality": missing_bars(close.index, bar_ms),
+            **funding_schedule_report(close),
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
@@ -638,6 +732,13 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,
                          "bootstrap_mean_low_above_zero": True, "funding_known_for_held_coins": True},
             "families": families}
+
+
+def funding_schedule_report(close: pd.DataFrame) -> Dict[str, Any]:
+    """Disputed funding that ``load_panel`` left unknown, for both reports (R1b-1)."""
+    return {"funding_schedule": "funding-schedule-v1",
+            "funding_conflicts": {k: list(v) for k, v in close.attrs.get("funding_conflicts", {}).items()},
+            "funding_lifecycle_conflicts": list(close.attrs.get("funding_lifecycle_conflicts", []))}
 
 
 def coverage_lines(report: Mapping[str, Any]) -> List[str]:
@@ -653,6 +754,15 @@ def coverage_lines(report: Mapping[str, Any]) -> List[str]:
         parts = ", ".join(f"{k} from {v} ms" if v is not None else f"{k} never (no known funding)"
                           for k, v in sorted(late.items()))
         lines.append(f"Coins tradable only once their funding is known: {parts}.")
+    disputed = report.get("funding_conflicts") or {}
+    if disputed:
+        parts = ", ".join(f"{k} ({len(v)})" for k, v in sorted(disputed.items()))
+        lines.append(f"Funding settlements that sources disagree on are unknown, not the first stored value: "
+                     f"{parts}. A held coin's bar there is pending until the dispute is settled.")
+    life = report.get("funding_lifecycle_conflicts") or []
+    if life:
+        lines.append(f"Sources disagree on the listed life of {', '.join(sorted(life))}: "
+                     "their funding is unknown throughout.")
     quality = report.get("data_quality") or {}
     if quality.get("missing_bars"):
         lines.append(f"{quality['missing_bars']} whole bars are missing from the prices (first at "

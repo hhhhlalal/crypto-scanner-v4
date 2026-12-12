@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_panel, coverage_lines,
-                                     evaluation_window, known_part_stats, missing_bars,
+                                     evaluation_window, funding_schedule_report, known_part_stats, missing_bars,
                                      rule_weights, window_rows, within_window,
                                      selection_slice, settlement_summary, simulate,
                                      with_settlements)
@@ -49,7 +49,9 @@ from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_pan
 # 7: R1a review. Measured inside the same data-coverage window as rule research; a
 # certain NO_GO is not hidden behind PENDING_DATA; side numbers carry their basis;
 # missing bars are reported; rows out of time order are an error.
-TREND_RESEARCH_VERSION = 7
+# 8: R1b-1. Funding comes from load_panel with the contract's schedule; disputed
+# settlements are unknown and listed in the report (funding_conflicts).
+TREND_RESEARCH_VERSION = 8
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -510,6 +512,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "evaluation_window": window, "data_quality": missing_bars(close.index, bar_ms),
+            **funding_schedule_report(close),
             "criteria": criteria.__dict__, "families": families}
 
 
