@@ -459,6 +459,7 @@ def register_scalp_setups(
                         trading_mode=trading_mode,
                         feature_available_at_ms=feature_ms, signal_age_ms=signal_age_ms,
                         clock_status=clock_status, source=source,
+                        fine_data_cutoff_ms=signal_clock.data_cutoff(sig),
                         **signal_clock.fine_clock(sig, now))
         planned_entry = float(getattr(plan, "entry", 0.0))
         stop = float(getattr(plan, "stop_loss", 0.0))
@@ -555,6 +556,7 @@ def register_scalp_setups(
                 "signal_clock_status": clock_status,
                 "signal_age_ms": signal_age_ms,
                 **{column: decision[column] for column in signal_clock.FINE_COLUMNS},
+                "fine_data_cutoff_ms": decision["fine_data_cutoff_ms"],
             }
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
@@ -572,6 +574,15 @@ def register_scalp_setups(
             reasons = [] if clock_status == "fresh" else [f"clock_{clock_status}"]
             if research_status and research_status != "research_captured":
                 reasons.append(research_status)
+            # R5: research keeps the signal; capital will refuse it, and the log
+            # says why at the decision rather than only when a quote fills it.
+            _, capital_reason = signal_clock.capital_clock(
+                decision["fine_1m_close_ms"], decision["fine_5m_close_ms"], now,
+                decision["fine_data_cutoff_ms"])
+            portfolio_config = getattr(getattr(tracker, "portfolio", None), "config", None)
+            if capital_reason and bool(getattr(portfolio_config,
+                                               "require_closed_1m_for_capital", True)):
+                reasons.append(f"capital_blocked:{capital_reason}")
             signal_clock.log_decision(conn, **decision, outcome="registered",
                                       reason=",".join(reasons) or None,
                                       paper_trade_id=trade_id)
@@ -626,6 +637,7 @@ def scalp_decision(tracker: Any, exchange: str, sig: Any, ta_map: Dict[str, Any]
                 strategy_version=strategy_ver, policy_version=str(tracker.policy.policy_version),
                 trading_mode=trading_mode, feature_available_at_ms=feature_ms,
                 signal_age_ms=age, clock_status=clock_status, source=source,
+                fine_data_cutoff_ms=signal_clock.data_cutoff(sig),
                 **signal_clock.fine_clock(sig, now))
 
 

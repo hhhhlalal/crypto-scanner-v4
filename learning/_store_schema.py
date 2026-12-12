@@ -559,6 +559,7 @@ def initialize_schema(store: Any) -> None:
             "fine_5m_close_ms": "INTEGER",
             "fine_age_ms": "INTEGER",
             "fine_clock_status": "TEXT",
+            "fine_data_cutoff_ms": "INTEGER",
             "dca_count": "INTEGER NOT NULL DEFAULT 0",
             "dca_last_time_ms": "INTEGER",
             "dca_last_price": "REAL",

@@ -1091,6 +1091,11 @@ class PaperPortfolioConfig:
     account_figures_from_ledger: bool = os.getenv(
         "PAPER_ACCOUNT_FIGURES_FROM_LEDGER", "true"
     ).lower() == "true"
+    # capital-eligibility-v2 (R5): scalp chỉ được cấp vốn khi nến 1m bắt buộc
+    # đã đóng lúc quyết định và là nến mới nhất. Đặt "false" để bỏ điều kiện này.
+    require_closed_1m_for_capital: bool = os.getenv(
+        "PAPER_ACCOUNT_REQUIRE_CLOSED_1M", "true"
+    ).lower() == "true"
     # funding-settlements-v1: khi có đủ settlement funding của sàn (rate và
     # mark) cho cả thời gian giữ, thay ước tính funding bằng từng kỳ thật.
     funding_from_settlements: bool = os.getenv(

@@ -7,6 +7,11 @@ do, để mọi bảng tách được kết quả tracker và kết quả tài k
 
 Hàm thuần, không ghi DB. Rollback bằng
 ``PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=false``.
+
+capital-eligibility-v2 (R5): tín hiệu scalp có ghi nến 1m/5m chỉ được cấp vốn
+khi nến 1m bắt buộc đã đóng lúc quyết định và là nến 1m đóng mới nhất tại mốc
+dữ liệu mà scanner lấy khung 1m (cách mốc không quá 60 giây cộng grace). Nến 5m hợp lệ không thay được nến 1m. Tín hiệu vẫn được theo dõi để
+nghiên cứu. Rollback riêng: ``PAPER_ACCOUNT_REQUIRE_CLOSED_1M=false``.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import json
 import math
 from typing import Any, Dict, List, Optional
 
-ELIGIBILITY_VERSION = "capital-eligibility-v1"
+ELIGIBILITY_VERSION = "capital-eligibility-v2"
 RESEARCH_ONLY_STATUS = "RESEARCH_ONLY_MISSING_INPUTS"
 
 
@@ -63,11 +68,26 @@ def capital_eligibility(config: Any, trade: Any) -> Dict[str, Any]:
     if depth is None:
         reasons.append("missing_fill_side_depth")
     enforced = bool(getattr(config, "require_rules_and_depth_for_capital", True))
+    blocking = bool(reasons) and enforced
+    age = clock_reason = None
+    if str(_field(trade, "strategy_type") or "").upper() == "SCALP":
+        from learning.signal_clock import capital_clock
+
+        age, clock_reason = capital_clock(_field(trade, "fine_1m_close_ms"),
+                                          _field(trade, "fine_5m_close_ms"),
+                                          _field(trade, "signal_decided_at_ms"),
+                                          _field(trade, "fine_data_cutoff_ms"))
+    clock_enforced = bool(getattr(config, "require_closed_1m_for_capital", True))
+    if clock_reason:
+        reasons.append(clock_reason)
+        blocking = blocking or clock_enforced
     return {
         "version": ELIGIBILITY_VERSION,
         "status": "ELIGIBLE" if not reasons else RESEARCH_ONLY_STATUS,
-        "eligible": (not reasons) or not enforced,
+        "eligible": not blocking,
         "enforced": enforced,
+        "clock_enforced": clock_enforced,
+        "fine_1m_age_ms": age,
         "reasons": reasons,
         "reason": ",".join(reasons) if reasons else "ok",
         "depth_field": depth_key,
