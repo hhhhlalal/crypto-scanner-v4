@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from learning import account_ledger
+
 import json
 from typing import Any, Dict, Optional
 
@@ -57,6 +59,10 @@ def insert_event(
     )
 
 
+def _strategy(trade: Any) -> Optional[str]:
+    return str(trade["strategy_type"]) if "strategy_type" in trade.keys() else None
+
+
 def resolve_max_leverage(portfolio: Any, trade: Any) -> tuple[float, str]:
     return sizing_leverage(portfolio.config, dict(trade))
 
@@ -79,7 +85,7 @@ def mark_ignored(
     portfolio_gate = dict(portfolio_gate or {})
     execution = dict(execution or {})
     circuit_breaker = dict(circuit_breaker or {})
-    conn.execute(
+    inserted = conn.execute(
         """
         INSERT OR IGNORE INTO paper_portfolio_positions(
             account_id, paper_trade_id, symbol, side, allocation_status,
@@ -125,6 +131,12 @@ def mark_ignored(
         "REJECTED_EXCHANGE_RULES": "POSITION_REJECTED_EXCHANGE_RULES",
         "BLOCKED_CIRCUIT_BREAKER": "POSITION_BLOCKED_CIRCUIT_BREAKER",
     }.get(reason)
+    if inserted.rowcount:
+        account_ledger.record(
+            conn, account_id=portfolio.account_id, kind="REJECT",
+            paper_trade_id=trade_id, occurred_at_ms=int(event_time_ms or now_ms),
+            known_at_ms=now_ms, source="portfolio_gate", side=str(trade["side"]),
+            strategy=_strategy(trade), metadata={"reason": reason})
     if event_type:
         metadata = (
             execution
@@ -367,6 +379,18 @@ def allocate(
             "circuit_breaker": cb_gate,
         },
     )
+    account_ledger.record(
+        conn, account_id=portfolio.account_id, kind="RESERVE", paper_trade_id=trade_id,
+        occurred_at_ms=int(event_time_ms), known_at_ms=now_ms, source="portfolio_allocation",
+        side=str(trade["side"]), strategy=_strategy(trade),
+        metadata={"margin_usdt": margin, "risk_usdt": actual_risk})
+    account_ledger.record(
+        conn, account_id=portfolio.account_id, kind="FILL", paper_trade_id=trade_id,
+        occurred_at_ms=int(event_time_ms), known_at_ms=now_ms, source="paper_fill",
+        side=str(trade["side"]), quantity=_number(filled_contracts), price=entry,
+        strategy=_strategy(trade),
+        metadata={"notional_usdt": notional, "fill_model": trade["execution_model"]
+                  if "execution_model" in trade.keys() else None})
     return {
         "status": "opened",
         "paper_trade_id": trade_id,
@@ -443,6 +467,26 @@ def settle(
         """,
         (balance_after, now_ms, portfolio.account_id),
     )
+    occurred = int(event_time_ms)
+    common = dict(account_id=portfolio.account_id, paper_trade_id=trade_id,
+                  occurred_at_ms=occurred, known_at_ms=now_ms, side=str(trade["side"]),
+                  strategy=_strategy(trade))
+    if trusted:
+        account_ledger.record(conn, kind="PRICE_PNL", amount_usdt=gross_pnl,
+                              source="tracker_exit", price=_number(trade["exit_price"]),
+                              metadata={"gross_r": gross_r}, **common)
+        account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt,
+                              source="tracker_cost_model_estimate",
+                              metadata={"cost_r": cost_r}, **common)
+        clamp = balance_after - (balance_before + net_pnl)
+        if abs(clamp) > account_ledger.TOLERANCE_USDT:
+            account_ledger.record(conn, kind="ADJUSTMENT", leg="balance_floor",
+                                  amount_usdt=clamp, source="balance_floor_at_zero", **common)
+    account_ledger.record(conn, kind="RELEASE", source="portfolio_settle",
+                          metadata={"margin_usdt": _number(position["margin_usdt"])}, **common)
+    account_ledger.record(conn, kind="SETTLE" if trusted else "VOID", source="portfolio_settle",
+                          metadata={"tracker_exit_status": tracker_status,
+                                    "net_pnl_usdt": net_pnl}, **common)
     insert_event(
         portfolio,
         conn,
