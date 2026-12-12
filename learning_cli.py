@@ -338,6 +338,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Tải thêm nến giá mark để replay kiểm tra thanh lý theo giá mark",
     )
 
+    vision = sub.add_parser(
+        "collect-vision",
+        help="Backfill OHLCV + funding từ kho công khai data.binance.vision (khi fapi bị chặn theo vùng)",
+    )
+    vision.add_argument("--symbols", required=True, help="Danh sách cố định: BTC/USDT,ETH/USDT")
+    vision.add_argument("--timeframes", default=",".join(TIMEFRAMES.timeframes))
+    vision.add_argument("--since", required=True, help="ISO date, ví dụ 2025-01-01")
+    vision.add_argument("--until", help="ISO date; bỏ trống = hôm qua")
+    vision.add_argument("--no-funding", action="store_true")
+
     funding = sub.add_parser(
         "collect-funding",
         help="Backfill riêng lịch sử funding cho DB đã có OHLCV",
@@ -712,6 +722,24 @@ def main() -> None:
         _print(lab.latest() if args.latest else lab.run())
     elif args.command == "collect":
         asyncio.run(_collect(args, store))
+    elif args.command == "collect-vision":
+        from datetime import date
+
+        from learning.binance_vision import BinanceVisionCollector
+
+        try:
+            since = date.fromisoformat(args.since)
+            until = date.fromisoformat(args.until) if args.until else None
+        except ValueError:
+            parser.error("--since/--until phải là ngày ISO, ví dụ 2025-01-01")
+        symbols = [_canonical_symbol(item) for item in _csv(args.symbols)]
+        if not symbols:
+            parser.error("--symbols không được trống")
+        result = BinanceVisionCollector(store, exchange=EXCHANGE.exchange_id).collect(
+            symbols, _csv(args.timeframes), since, until, funding=not args.no_funding,
+            progress=lambda line: print(line, flush=True),
+        )
+        _print(result.as_dict())
     elif args.command == "collect-funding":
         asyncio.run(_collect_funding(args, store))
     elif args.command == "bootstrap":
