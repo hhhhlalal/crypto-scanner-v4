@@ -85,3 +85,24 @@ next existing timestamp, and every symbol on the same timestamp shares one cutof
 
 Reports from v1 chose parameters with one out-of-sample close and are reference
 only. Rollback: revert the commit; no stored data changes.
+
+## Shared account and BTC filter (P0.4b, trend-research v4)
+
+- `apply_band` drifts every leg on one shared account:
+  `w_j (1 + r_j) / (1 + sum_k w_k r_k)`, the same accounting `simulate` uses
+  for turnover. Before, each leg used its own denominator, so two coins at 50%
+  that both rose 10% became 52.381% each (104.762% in total) and paid 4.762%
+  turnover for nothing (review case C8). Now they stay at 50/50 with zero
+  turnover.
+- `btc_sma` needs a contract whose base is exactly BTC. Without one the
+  parameters are skipped with reason `btc_filter_needs_btc`; a family with no
+  parameters left is `INSUFFICIENT_DATA`, never GO and never the unfiltered rule.
+  A BTC history shorter than the average window, or a missing BTC close, blocks
+  longs for that bar.
+- With P0.3, blank bars from `tradable_panel` inside a contract's history are
+  gaps held through at the last price, not exits decided from the future gap. A
+  held contract that stops for good (delisted, zero-volume archive) has no exit
+  price, which fails `oos_exit_prices_known` until a sourced settlement price is
+  added.
+
+Reports from v3 and earlier are reference only. Rollback: revert; no stored data changes.
