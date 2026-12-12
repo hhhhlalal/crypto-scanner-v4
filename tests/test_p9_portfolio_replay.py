@@ -245,9 +245,15 @@ def test_historical_funding_audit_uses_settlement_boundaries_and_partial_exposur
     row = branch['ledger'][0]
     audit = branch['funding_diagnostics']['positions'][0]
     assert audit['settlement_count'] == 3  # funding exactly at entry is excluded
-    assert audit['realized_funding_rate_sum_long'] == pytest.approx(.0045)
+    # partial-remainder-v1: the remainder is the contracts actually left after
+    # the rounded partial, not the configured 50%.
+    from learning.partial_exit import applied_fraction
+    fraction = applied_fraction(row)
+    assert fraction == pytest.approx(.5, abs=.01)
+    expected = .002 + (1 - fraction) * (.004 + .001)
+    assert audit['realized_funding_rate_sum_long'] == pytest.approx(expected)
     assert audit['historical_funding_cost_usdt'] == pytest.approx(
-        row['notional_usdt'] * .0045 * (1 if side == 'LONG' else -1))
+        row['notional_usdt'] * expected * (1 if side == 'LONG' else -1))
     assert audit['authoritative_for_ledger'] is False
     assert 'runtime_funding_is_context_estimate' in branch['coverage']['blocking_reasons']
     assert 'missing_historical_funding_coverage' not in branch['coverage']['blocking_reasons']

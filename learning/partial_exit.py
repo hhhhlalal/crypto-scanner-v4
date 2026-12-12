@@ -24,10 +24,16 @@ from __future__ import annotations
 
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 import json
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional
 
 PARTIAL_EXIT_POLICY_VERSION = "partial-exit-v1"
 ROUNDING_POLICY = "floor_step_else_full_tp1"
+# Version of the remainder accounting: funding after the partial is charged on
+# the size still held, and the candle engine sizes its partial in contracts.
+REMAINDER_COST_VERSION = "partial-remainder-v1"
+# The candle engine's partial sits at an intermediate level, not at TP1, so a
+# partial that cannot be rounded is skipped and the whole position runs on.
+CANDLE_ROUNDING_POLICY = "floor_step_else_no_partial"
 DEFAULT_PARTIAL_TP_FRACTION = 0.5
 
 FULL_AT_TP1 = "FULL_AT_TP1"
@@ -128,3 +134,66 @@ def applied_fraction(row: Any) -> float:
     if value is None:
         value = row["partial_tp_fraction"] if "partial_tp_fraction" in keys else 0.0
     return max(0.0, min(1.0, float(value or 0.0)))
+
+
+def remainder_costs_enabled() -> bool:
+    """Whether partial-remainder-v1 is on (PLAN_PARTIAL_REMAINDER_COSTS)."""
+    from config import TRADE_LIFECYCLE
+
+    return bool(getattr(TRADE_LIFECYCLE, "partial_remainder_costs", True))
+
+
+def split_funding_pct(
+    funding_pct: Callable[[int, int], float],
+    fraction: Any,
+    fill_ms: int,
+    partial_ms: Optional[int],
+    exit_ms: int,
+) -> float:
+    """Funding percent for a position that closed ``fraction`` at ``partial_ms``.
+
+    ``funding_pct(start, end)`` is the funding percent for the full size between
+    two times, both measured from the fill so the settlement schedule is read
+    once. Settlements up to the partial count in full; later ones count only
+    on the remainder: ``before + (1 - fraction) * (full - before)``.
+    """
+    value = max(0.0, min(1.0, float(fraction or 0.0)))
+    full = funding_pct(int(fill_ms), int(exit_ms))
+    if partial_ms is None or value <= 0:
+        return full
+    split = min(max(int(partial_ms), int(fill_ms)), int(exit_ms))
+    before = funding_pct(int(fill_ms), split)
+    return before + (1.0 - value) * (full - before)
+
+
+def candle_partial_sizing(conn: Any, account_id: Any, trade: Any, configured: float) -> Optional[Dict[str, Any]]:
+    """Contract sizing of the candle engine's partial, or None to keep the ratio.
+
+    A size stored earlier is reused, so a replay or restart keeps the same
+    partial. Otherwise it is sized from the open portfolio position once that
+    exists. When rounding leaves the exit or the remainder below one step or
+    the minimum quantity, the partial is skipped (``applied_fraction`` 0).
+    """
+    keys = trade.keys() if hasattr(trade, "keys") else ()
+    version = trade["exit_policy_version"] if "exit_policy_version" in keys else None
+    value = max(0.0, min(1.0, float(configured or 0.0)))
+    if version != PARTIAL_EXIT_POLICY_VERSION or not 0 < value < 1:
+        return None
+    stored = trade["partial_fraction_applied"] if "partial_fraction_applied" in keys else None
+    if stored is not None:
+        return {"applied_fraction": float(stored), "locked": True}
+    if trade["fill_time_ms"] is None or trade["partial_time_ms"] is not None:
+        # A partial already booked by ratio keeps that ratio.
+        return None
+    quantity, rules = position_quantity(conn, account_id, str(trade["paper_trade_id"]))
+    if quantity is None:
+        return None
+    sized = plan_partial(value, quantity, rules)
+    if sized["mode"] == PARTIAL:
+        return {**sized, "locked": False, "rounding_policy": CANDLE_ROUNDING_POLICY}
+    return {
+        **sized, "mode": FULL_AT_TP2, "applied_fraction": 0.0, "exit_quantity": 0.0,
+        "remaining_quantity": sized["entry_quantity"], "locked": False,
+        "reason": str(sized["reason"]).replace("_full_exit", "_no_partial"),
+        "rounding_policy": CANDLE_ROUNDING_POLICY,
+    }

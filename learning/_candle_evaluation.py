@@ -18,6 +18,13 @@ from learning.backtest import CostModel
 from learning.data_quality import timeframe_to_milliseconds
 from learning.execution_simulator import effective_slippage_bps
 from learning.trade_lifecycle import simulate_retest_plan
+from learning.partial_exit import (
+    REMAINDER_COST_VERSION,
+    candle_partial_sizing,
+    remainder_costs_enabled,
+    split_funding_pct,
+)
+from types import SimpleNamespace
 from learning._tracker_helpers import (
     DATA_REPAIR_STATUS,
     ACTIVE_STATUSES,
@@ -137,17 +144,51 @@ def cost_r(
         ),
         tracker.cost_model.funding_bps_per_8h,
     )
-    cost_pct = dynamic_cost_model.round_trip_cost_pct(
-        holding_hours,
+    funding_context = dict(
         side=trade["side"],
         funding_rate=trade["funding_rate"],
         funding_rate_mean=trade["funding_rate_mean"],
         funding_interval_hours=trade["funding_interval_hours"],
         next_funding_time_ms=trade["next_funding_time_ms"],
-        entry_time_ms=int(fill_time_ms),
-        exit_time_ms=funding_exit_ms,
-        realized_funding_rate_sum_long=realized_funding,
     )
+    fraction = _number(result.get("partial_fraction_used"), 0.0) or 0.0
+    partial_ms = result.get("partial_time_ms")
+    if remainder_costs_enabled() and partial_ms is not None and 0 < fraction < 1:
+        # partial-remainder-v1: settlements after the partial bar closes are
+        # charged on the remainder only. Measured settlements are used for both
+        # spans when the whole hold has them, otherwise the schedule estimate.
+        partial_close_ms = int(partial_ms) + interval_ms
+
+        def funding_pct(start_ms: int, end_ms: int) -> float:
+            realized = None
+            if realized_funding is not None:
+                realized = (
+                    realized_funding
+                    if end_ms >= funding_exit_ms
+                    else funding_rate_sum(tracker, trade, start_ms, end_ms)
+                )
+            return dynamic_cost_model.funding_cost_pct(
+                max(0.0, (end_ms - start_ms) / 3_600_000.0),
+                entry_time_ms=start_ms,
+                exit_time_ms=end_ms,
+                realized_funding_rate_sum_long=realized,
+                **funding_context,
+            )
+
+        trading_pct = 2.0 * (
+            dynamic_cost_model.fee_bps_per_side + dynamic_cost_model.slippage_bps_per_side
+        ) / 100.0
+        cost_pct = trading_pct + split_funding_pct(
+            funding_pct, fraction, int(fill_time_ms), partial_close_ms, funding_exit_ms
+        )
+    else:
+        cost_pct = dynamic_cost_model.round_trip_cost_pct(
+            holding_hours,
+            entry_time_ms=int(fill_time_ms),
+            exit_time_ms=funding_exit_ms,
+            realized_funding_rate_sum_long=realized_funding,
+            **funding_context,
+        )
     gross_r = _number(result.get("plan_r_multiple"), 0.0) or 0.0
     computed_cost_r = cost_pct / risk_pct
     return {
@@ -205,6 +246,23 @@ def realized_funding_sum(
                 int(entry_time_ms),
                 int(exit_time_ms),
             ),
+        ).fetchone()
+    return float(row["total"])
+
+
+def funding_rate_sum(tracker: Any, trade: Any, start_ms: int, end_ms: int) -> float:
+    """Sum of stored funding rates in (start, end], with no coverage check.
+
+    Used only for a span inside a hold whose full coverage was already checked.
+    """
+    canonical_symbol = str(trade["symbol"]).split(":", 1)[0].upper()
+    with tracker.store._connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COALESCE(SUM(funding_rate), 0.0) AS total FROM funding_rates
+            WHERE exchange=? AND symbol=? AND funding_time_ms>? AND funding_time_ms<=?
+            """,
+            (trade["exchange"], canonical_symbol, int(start_ms), int(end_ms)),
         ).fetchone()
     return float(row["total"])
 
@@ -307,6 +365,25 @@ def write_evaluation(
                 price=result.get("actual_entry_price"),
                 metadata={"confirmation_time_ms": result.get("confirmation_time_ms")},
             )
+        sizing = result.get("partial_sizing")
+        if sizing is not None and not sizing.get("locked"):
+            # Lock the contract sizing once the position is known, so every
+            # later replay and restart uses the same partial.
+            conn.execute(
+                """UPDATE paper_trades SET partial_fraction_applied=?, entry_quantity=?,
+                   partial_exit_quantity=?, remaining_quantity=?, partial_rounding_reason=?
+                   WHERE paper_trade_id=? AND partial_fraction_applied IS NULL""",
+                (sizing["applied_fraction"], sizing["entry_quantity"], sizing["exit_quantity"],
+                 sizing["remaining_quantity"], sizing["reason"], trade_id),
+            )
+        elif (sizing is None and remainder_costs_enabled()
+              and trade["partial_time_ms"] is None and result.get("partial_time_ms") is not None
+              and "exit_policy_version" in trade.keys() and trade["exit_policy_version"] is not None):
+            conn.execute(
+                """UPDATE paper_trades SET partial_rounding_reason=COALESCE(partial_rounding_reason, ?)
+                   WHERE paper_trade_id=?""",
+                ("filled_quantity_unknown", trade_id),
+            )
         if trade["partial_time_ms"] is None and result.get("partial_time_ms") is not None:
             entry = _number(result.get("actual_entry_price"), float(trade["planned_entry"]))
             risk = abs(float(entry) - float(trade["stop_loss"]))
@@ -319,6 +396,13 @@ def write_evaluation(
                 int(result["partial_time_ms"]),
                 price=partial_price,
                 r_multiple=float(policy.partial_tp_r),
+                metadata={
+                    "applied_fraction": float(policy.partial_tp_fraction),
+                    "exit_quantity": (sizing or {}).get("exit_quantity"),
+                    "remaining_quantity": (sizing or {}).get("remaining_quantity"),
+                    "rounding": (sizing or {}).get("reason", "filled_quantity_unknown"),
+                    "version": REMAINDER_COST_VERSION,
+                } if remainder_costs_enabled() else None,
             )
         if trade["status"] in ACTIVE_STATUSES and status not in ACTIVE_STATUSES:
             tracker._insert_event(
@@ -473,6 +557,16 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
         bars = load_future_bars(tracker, trade, now)
         interval_ms = timeframe_to_milliseconds(str(trade["timeframe"]))
         policy = tracker._policy_for_trade(trade)
+        sizing = None
+        if remainder_costs_enabled() and getattr(tracker, "portfolio", None) is not None:
+            with tracker.store._connect() as conn:
+                sizing = candle_partial_sizing(
+                    conn, getattr(tracker.portfolio, "account_id", None), trade,
+                    float(policy.partial_tp_fraction),
+                )
+            if sizing is not None:
+                policy = SimpleNamespace(**{**vars(policy),
+                                            "partial_tp_fraction": sizing["applied_fraction"]})
         contiguous = []
         for bar in bars:
             if int(bar["event_time_ms"]) != int(trade["signal_time_ms"]) + len(contiguous) * interval_ms:
@@ -497,6 +591,8 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
             if trade["break_even_armed"]:
                 result["break_even_armed"] = True
             counters["data_gap"] += 1
+        result["partial_fraction_used"] = float(policy.partial_tp_fraction)
+        result["partial_sizing"] = sizing
         bars = contiguous
         if write_evaluation(tracker, trade, result, bars, interval_ms, policy):
             counters["changed"] += 1

@@ -767,6 +767,12 @@ class TradeLifecycleConfig:
     break_even_trigger_r: float = max(
         0.0, float(os.getenv("PLAN_BREAK_EVEN_TRIGGER_R", "1.0"))
     )
+    # partial-remainder-v1: sau chốt một phần, funding chỉ tính trên phần còn
+    # giữ, và engine nến làm tròn phần chốt theo bước lượng như matcher.
+    # Đặt false để quay về cách tính toàn bộ lượng như bản trước.
+    partial_remainder_costs: bool = (
+        os.getenv("PLAN_PARTIAL_REMAINDER_COSTS", "true").lower() == "true"
+    )
     time_stop_bars: int = max(1, int(os.getenv("PLAN_TIME_STOP_BARS", "12")))
     time_stop_min_mfe_r: float = max(
         0.0, float(os.getenv("PLAN_TIME_STOP_MIN_MFE_R", "0.3"))

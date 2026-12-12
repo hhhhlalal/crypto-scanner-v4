@@ -40,10 +40,31 @@ The status enum still says `TP1` for any profit exit, because many reports key
 on it. `exit_target_level` (1 or 2) says which target was actually reached,
 including a gap straight past both.
 
-## Not done yet
+## Remainder after the partial (partial-remainder-v1)
 
-- Research-only tagging of signals with missing rules or depth, kept out of
-  eligible capital in every table.
-- Funding on the remainder only after a partial (funding is still charged on the
-  full size for the whole hold).
-- The same quantity rounding in the candle engine and execution replay.
+`PLAN_PARTIAL_REMAINDER_COSTS` (default `true`; `false` restores the earlier
+full-size accounting).
+
+- **Funding**: settlements up to the partial are paid on the full size, later
+  ones only on the share still held:
+  `funding = before + (1 - applied fraction) * (full hold - before)`. This holds
+  in the live matcher, the candle engine (split at the close of the partial bar)
+  and the execution replay. Measured settlements are used for both spans when
+  the whole hold has them; otherwise both spans use the schedule estimate, so
+  the two parts never mix sources. The stored
+  `realized_funding_rate_sum_long` stays the market sum for the whole hold.
+- **Candle engine**: the partial is sized in contracts from the open portfolio
+  position, with the same floor-to-step rule. Its partial sits at an
+  intermediate level, not at TP1, so the locked policy there is
+  `floor_step_else_no_partial`: if the exit or the remainder would be below one
+  step or the minimum quantity, the partial is skipped and the whole position
+  runs on. The size is stored once (`partial_fraction_applied`, quantities and
+  `partial_rounding_reason`) and reused by every replay and restart. A partial
+  already booked by ratio, before the position was known, keeps that ratio and
+  is marked `filled_quantity_unknown`.
+- **Execution replay**: the partial is sized from the simulated fill in the
+  same way; rows carry `partial_sizing` and `partial_remainder_version`.
+- The historical funding audit weights settlements after the partial by the
+  applied fraction, not the configured one.
+
+Margin is still released only at the final close (see ACCOUNT_LEDGER.md).
