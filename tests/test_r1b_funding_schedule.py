@@ -303,7 +303,9 @@ def test_report_names_the_sources_and_reason(tmp_path, side):
     _, _, report = _rules(store)
     (rate,) = report["funding_conflicts"][A]
     assert rate["status"] == "conflicting" and rate["reason"] == "rate_disagrees"
-    assert rate["sources"] == ["exchange_api"] and rate["incoming_rate"] == 0.0003 and rate["stored_rate"] == 0.0
+    # Both sides are named: the archive that stored 0.0 and the source that said 0.0003.
+    assert rate["sources"] == ["binance_vision", "exchange_api"]
+    assert rate["incoming_rate"] == 0.0003 and rate["stored_rate"] == 0.0
     # 08:00, 12:00 and 16:00 all say 8 h: either 08:00 or 12:00 is off the schedule.
     # Each names the source that reported it (review of #134): the archive for 08:00,
     # the second source for 12:00.

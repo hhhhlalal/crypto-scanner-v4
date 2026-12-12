@@ -257,8 +257,12 @@ SHORT, with no pending bar. Now (`RULE_PORTFOLIO_VERSION` 7,
 - Reports show `funding_conflicts` (per contract: each disputed settlement
   with `status` `conflicting`, the `reason` (`rate_disagrees`,
   `interval_disagrees`, `settlement_off_observed_schedule` or
-  `settled_outside_listed_life`), the sources that disagreed and both values
-  where stored) and `funding_lifecycle_conflicts`, with a line in the markdown.
+  `settled_outside_listed_life`, read from the listed life, or
+  `schedule_conflict`), the sources on both sides (the stored side is named by
+  the sources that reported an interval for that settlement, since
+  `funding_rates` keeps no source) and both values where stored) and
+  `funding_lifecycle_conflicts`, with a line in the markdown. Reading the
+  sources adds one query per disputed settlement.
   The stored rows are not changed.
 - The schedule is read once per contract (a fixed number of queries), not per
   bar. Appendix B of `docs/reviews/agent-trao-doi.md` is

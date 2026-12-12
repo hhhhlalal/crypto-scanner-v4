@@ -219,14 +219,17 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                         & (closes_at > moment - _SETTLEMENT_TOLERANCE_MS), symbol] = np.nan
         if disputed:
             known_reasons = reasons.get(symbol, {})
-            unexplained = [m for m in disputed if m not in known_reasons]
-            sources = _observed_sources(store, exchange, symbol, unexplained) if unexplained else {}
-            conflicts[str(symbol)] = [{
-                "funding_time_ms": moment, "status": "conflicting",
-                **(known_reasons.get(moment)
-                   or {"reason": _unexplained_reason(moment, sched, off_schedule.get(symbol, [])),
-                       "sources": sources.get(moment, [])})}
-                for moment in disputed]
+            # funding_rates keeps no source: the stored side of a dispute is named by
+            # the sources that reported an interval for that settlement.
+            observed = _observed_sources(store, exchange, symbol, disputed)
+            entries = []
+            for moment in disputed:
+                entry = dict(known_reasons.get(moment) or {
+                    "reason": _unexplained_reason(moment, sched, off_schedule.get(symbol, [])),
+                    "sources": []})
+                entry["sources"] = sorted(set(entry["sources"]) | set(observed.get(moment, [])))
+                entries.append({"funding_time_ms": moment, "status": "conflicting", **entry})
+            conflicts[str(symbol)] = entries
     close.attrs["funding_conflicts"] = conflicts
     close.attrs["funding_lifecycle_conflicts"] = lifecycle_conflicts
     close.attrs["contract_settlements"] = {
