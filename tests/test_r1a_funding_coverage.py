@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from learning.rule_portfolio import Costs, evaluate_rules, rule_weights, simulate
-from learning.trend_research import evaluate_trend_rules
+from learning.trend_research import TrendGoCriteria, evaluate_trend_rules
 
 DAY = 86_400_000
 IDX = 1_735_689_600_000 + np.arange(400) * DAY
@@ -249,11 +249,12 @@ TREND_GRID = {"tsmom_vol": [{"lookback": 20, "allow_short": False, "btc_sma": No
                              "vol_window": 30, "max_exposure": 2.0, "band": 0.2}]}
 
 
-def _trend(missing=None):
+def _trend(missing=None, **kwargs):
     close, funding = _shock_panel()
     if missing is not None:
         funding.loc[IDX[310], missing] = np.nan
-    report = evaluate_trend_rules(close, funding, split_ms=SPLIT, bar_ms=DAY, grid=TREND_GRID, prior_trials=0)
+    report = evaluate_trend_rules(close, funding, split_ms=SPLIT, bar_ms=DAY, grid=TREND_GRID, prior_trials=0,
+                                  **kwargs)
     return report, report["families"]["tsmom_vol"], None
 
 
@@ -267,7 +268,14 @@ def test_trend_flat_coin_missing_funding_keeps_loss():
 
 
 def test_trend_held_coin_unknown_funding_blocks_go():
+    # 199 out-of-sample days with the default 365 needed is a NO_GO whatever the
+    # funding turns out to be (R1a review, P2); the pending bar is still shown.
     report, family, _ = _trend("A")
-    assert family["verdict"] == "PENDING_DATA" and report["verdict"] != "GO"
+    assert family["verdict"] == "NO_GO" and report["verdict"] != "GO"
+    assert family["certain_failures"] == ["oos_bars"]
     assert family["out_of_sample"]["funding_pending_bars"] == 1
     assert family["checks"]["oos_funding_known"]["pass"] is False
+    # With no certain failure the same pending bar reads PENDING_DATA, never GO.
+    report, family, _ = _trend("A", criteria=TrendGoCriteria(min_oos_bars=150))
+    assert family["verdict"] == "PENDING_DATA" and report["verdict"] != "GO"
+    assert family["certain_failures"] == []

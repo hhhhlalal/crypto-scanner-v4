@@ -25,6 +25,7 @@ Each family's parameters are chosen by in-sample Sharpe only. The Deflated Sharp
 
 - `tradable_panel`: data.binance.vision keeps writing flat zero-volume klines for some settled contracts (FTM, FTT, WAVES after June 2025). Such bars, and bars without archived funding, are not held.
 - Unknown funding (R1a, version 6): a held coin's bar with unknown funding is kept as pending and makes the family `PENDING_DATA`; a coin not held never removes a bar. See docs/PAPER_FILLS.md. The tables below were computed before this change.
+- R1a review (version 7): measured inside the same data-coverage window as rule research; a check no funding value can change makes a family `NO_GO` even with pending funding; missing bars are reported; rows out of order raise. See docs/PAPER_FILLS.md.
 - `--universe-top N`: each month, the N coins with the highest trailing 30-day median dollar volume among a candidate list that includes delisted coins (LUNA, FTT, SRM, MATIC, FTM, WAVES and others). A fixed basket of today's listings flatters long trend rules.
 - Report shows results at double costs and with trades one day late.
 
