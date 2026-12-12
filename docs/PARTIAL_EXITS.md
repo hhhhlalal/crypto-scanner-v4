@@ -47,3 +47,25 @@ including a gap straight past both.
 - Funding on the remainder only after a partial (funding is still charged on the
   full size for the whole hold).
 - The same quantity rounding in the candle engine and execution replay.
+
+## Case C7: breakeven of the scalp geometry (regression test)
+
+tests/test_c7_breakeven_geometry.py runs the plan's case C7 through
+`PaperTradeTracker` with valid exchange rules and enough quote size. A LONG
+plans in at 100, SL 99.80, TP1 100.24, TP2 100.384. Half closes at TP1, and the
+rest goes back to the fill or on to TP2. Fee is 5 bps and slippage 2 bps per
+side. The test locks the three outcomes (% of notional) and the TP1 hit rate
+needed to break even when half of the TP1 hits go on to TP2:
+
+| fill | extra per round trip | SL | TP1 then fill | TP1 then TP2 | TP1 rate to break even |
+|---:|---:|---:|---:|---:|---:|
+| 99.94 | 0 | −0.2800% | +0.0100% | +0.2320% | 69.8% |
+| 100.00 | 0 | −0.3399% | −0.0201% | +0.1718% | 81.8% |
+| 100.02 | 0 | −0.3598% | −0.0301% | +0.1517% | 85.5% |
+| 100.00 | 6 bps | −0.3998% | −0.0801% | +0.1117% | 96.2% |
+| 100.00 | 12 bps | −0.4597% | −0.1402% | +0.0516% | over 100%, never |
+
+SHORT is symmetric within 0.0004%. These are the economics of the fixed
+geometry, not a defect. The test exists so that a change to fills, costs or
+partial exits shows up as a changed figure. Whether to filter or reshape scalp
+exits on this basis is item A4 in wave C, after measured execution costs.
