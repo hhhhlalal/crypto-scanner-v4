@@ -1,0 +1,66 @@
+# Trend and carry research (`trend-research`)
+
+Research only. Nothing here places orders or reads keys.
+
+## Where the ideas come from
+
+Reviewed on 2026-12-12 (code read, nothing installed or run):
+
+| Repository | License | Used for |
+|---|---|---|
+| LineGM/catching_crypto_trends | MIT | Spec of the Donchian "Combo" model from Zarattini, Pagani and Barbon, *Catching Crypto Trends* (close-based channels, midpoint trailing stop that only rises, 90-day vol target 25%, 2x cap, 20% relative no-trade band). Re-implemented from the description; no code copied. |
+| ABouns/crypto-systematic-backtest | none stated | Idea only: deflated Sharpe for the in-sample pick, and the finding that plain funding carry dies at 10 bps per turnover, which motivated the rank hysteresis in `carry_band`. |
+| eslazarev/purged-cross-validation | MIT | Cross-check of the Probabilistic and Deflated Sharpe formulas (Bailey and Lopez de Prado 2012, 2014). Written from the papers. |
+| EthanMartinez11/catching-crypto-trends, ryaniamfs/Crypto-Stat-Arb, byttrade-org/free-crypto-trading-bot, koriyoshi2041/momentum-backtest, PietroC21/Crypto-PerpetualFutures, FaiyazEnayet/toxicflow, gautierpetit/meta-labeling-alpha-filter | various | Read, not used: no license, a restrictive license, stock data, spot or other venues needed, or (toxicflow) order-flow toxicity that showed no stable edge in its own tests. |
+
+## Families
+
+- `donchian`: average of Donchian submodels (`5..360` days or `5..90` days), long only or long/short, optional BTC above its 200-day average filter for longs.
+- `tsmom_vol`: sign of the N-day return, inverse-volatility sized, same band and filter.
+- `carry_band`: short the k highest trailing-funding coins, long the k lowest; enter in the top k, leave outside the top 2k.
+
+Each family's parameters are chosen by in-sample Sharpe only. The Deflated Sharpe ratio counts every trial run on this data, earlier rule research included (`--prior-trials`).
+
+## Honesty checks
+
+- `tradable_panel`: data.binance.vision keeps writing flat zero-volume klines for some settled contracts (FTM, FTT, WAVES after June 2025). Such bars, and bars without archived funding, are not held.
+- `--universe-top N`: each month, the N coins with the highest trailing 30-day median dollar volume among a candidate list that includes delisted coins (LUNA, FTT, SRM, MATIC, FTM, WAVES and others). A fixed basket of today's listings flatters long trend rules.
+- Report shows results at double costs and with trades one day late.
+
+GO needs: at least 365 OOS days, OOS Sharpe >= 0.5, bootstrap lower bound of the daily mean above zero, in-sample deflated Sharpe >= 0.95, positive Sharpe in two thirds of OOS years and positive Sharpe at double costs. These were fixed before the first run.
+
+## Results, 2026-12-12
+
+In-sample 2021-01-01 to 2023-12-31, out of sample 2024-01-01 to the last archived funding (Nov 2026). Fees 5 bps, slippage 2 bps per side, real funding.
+
+Fixed basket of the 20 default coins (survivors), 51 trials counted:
+
+| Rule | IS Sharpe | IS deflated SR | OOS Sharpe | OOS max DD % | 2x costs | 1 day late | Verdict |
+|---|---|---|---|---|---|---|---|
+| hold | 0.97 | 0.45 | 0.06 | -74.1 | 0.06 | 0.06 | benchmark |
+| donchian (5..90, long, BTC filter) | 1.45 | 0.75 | 0.72 | -9.7 | 0.67 | 0.45 | NO_GO |
+| tsmom_vol (20d, long, BTC filter) | 1.31 | 0.67 | 0.88 | -14.6 | 0.82 | 0.59 | NO_GO |
+| carry_band (3d, k=2) | 1.51 | 0.80 | -0.43 | -53.5 | -0.80 | -0.18 | NO_GO |
+
+Point-in-time top 20 of 60 candidates (delisted coins included), 77 trials counted:
+
+| Rule | IS Sharpe | IS deflated SR | OOS Sharpe | OOS max DD % | 2x costs | 1 day late | Verdict |
+|---|---|---|---|---|---|---|---|
+| hold | 0.62 | 0.49 | -0.14 | -79.2 | -0.15 | -0.14 | benchmark |
+| donchian (5..90, long, BTC filter) | 1.26 | 0.86 | 0.41 | -9.1 | 0.36 | 0.13 | NO_GO |
+| tsmom_vol (120d, long, BTC filter) | 1.13 | 0.80 | -0.04 | -16.1 | -0.06 | -0.19 | NO_GO |
+| carry_band (3d, k=2) | 1.08 | 0.79 | 0.33 | -53.9 | 0.03 | 0.58 | NO_GO |
+
+Reading:
+
+- On today's survivors, long-only trend looks good out of sample, but most of it goes away once delisted coins can enter the universe, and a one-day delay costs about a third of the Sharpe.
+- No family passes the deflated Sharpe gate; the best of 51 to 77 tries is what luck alone tends to produce.
+- In the point-in-time universe every `carry_band` variant was positive in and out of sample (OOS Sharpe 0.33 to 1.81), mostly from price moves rather than funding, but the in-sample pick was the weakest variant and the fixed basket disagrees. Choosing a variant now would use the out-of-sample period; only a forward paper trial with parameters frozen in advance can judge it.
+
+Reproduce:
+
+```bash
+python learning_cli.py collect-vision --symbols "$SYMBOLS" --timeframes 1d --since 2020-01-01
+python learning_cli.py trend-research --symbols "$SYMBOLS" --universe-top 20 \
+  --split 2024-01-01 --measure-from 2021-01-01 --prior-trials 51 --markdown trend.md
+```

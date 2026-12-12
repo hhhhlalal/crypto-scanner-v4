@@ -483,6 +483,21 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--split", required=True, help="Ngày ISO bắt đầu giai đoạn ngoài mẫu, ví dụ 2026-01-01")
     rules.add_argument("--json", dest="json_path")
     rules.add_argument("--markdown", dest="markdown_path")
+    trend = sub.add_parser(
+        "trend-research",
+        help="Kiểm tra ngoài mẫu trend Donchian có quản lý biến động, TSMOM và carry có vùng giữ; không đặt lệnh",
+    )
+    trend.add_argument("--symbols", required=True, help="Danh sách cố định: BTC/USDT,ETH/USDT")
+    trend.add_argument("--split", required=True, help="Ngày ISO bắt đầu ngoài mẫu, ví dụ 2024-01-01")
+    trend.add_argument("--measure-from", default=None,
+                       help="Ngày ISO bắt đầu đo trong mẫu (nến trước đó chỉ để khởi động chỉ báo)")
+    trend.add_argument("--prior-trials", type=int, default=25,
+                       help="Số phép thử đã chạy trước trên cùng dữ liệu, tính vào deflated Sharpe")
+    trend.add_argument("--universe-top", type=int, default=0,
+                       help="Nếu > 0: mỗi tháng chỉ giữ N coin có volume trung vị 30 ngày cao nhất trong danh sách "
+                            "(tính tại thời điểm đó, giảm sai lệch sống sót)")
+    trend.add_argument("--json", dest="json_path")
+    trend.add_argument("--markdown", dest="markdown_path")
     outcomes = sub.add_parser(
         "analyze-outcomes",
         help="Phân tích MFE/MAE, thời gian, net-R và failure mode của setup",
@@ -956,6 +971,44 @@ def main() -> None:
         from learning.trainer import AdaptiveTrainer
 
         _print(AdaptiveTrainer(store).train(force=args.force, promote=not args.candidate_only))
+    elif args.command == "trend-research":
+        from datetime import date, datetime, timezone
+        from pathlib import Path
+
+        from learning.binance_vision import contract_symbol
+        from learning.rule_portfolio import Costs, load_panel
+        from learning.trend_research import evaluate_trend_rules, render_markdown as render_trend
+
+        def _day_ms(text: str) -> int:
+            try:
+                day = date.fromisoformat(text)
+            except ValueError:
+                parser.error(f"Ngày không hợp lệ: {text!r}, ví dụ 2024-01-01")
+            return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+        symbols = [contract_symbol(_canonical_symbol(item)) for item in _csv(args.symbols)]
+        close, funding = load_panel(store, EXCHANGE.exchange_id, symbols, "1d")
+        if close.empty:
+            parser.error("Không có nến 1d cho các symbol này; chạy collect-vision --timeframes 1d trước")
+        from learning.trend_research import load_dollar_volume, point_in_time_universe, tradable_panel
+
+        volume = load_dollar_volume(store, EXCHANGE.exchange_id, list(close.columns), "1d")
+        close = tradable_panel(close, funding, volume)
+        universe = None
+        if args.universe_top > 0:
+            universe = point_in_time_universe(close, volume, top=args.universe_top)
+        report = evaluate_trend_rules(
+            close, funding, split_ms=_day_ms(args.split),
+            measure_from_ms=_day_ms(args.measure_from) if args.measure_from else None,
+            costs=Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side),
+            prior_trials=args.prior_trials, universe=universe,
+        )
+        if args.json_path:
+            Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        markdown = render_trend(report)
+        if args.markdown_path:
+            Path(args.markdown_path).write_text(markdown, encoding="utf-8")
+        print(markdown)
     elif args.command == "rule-research":
         from datetime import date, datetime, timezone
         from pathlib import Path

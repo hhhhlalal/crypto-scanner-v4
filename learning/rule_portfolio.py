@@ -144,7 +144,9 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
                           "turnover": turnover})
     frame["net"] = frame["gross"] + frame["funding"] - frame["cost"]
     # The last bar has no next return; funding coverage ends where the archive does.
-    complete = asset_return.notna().any(axis=1) & next_funding.notna().all(axis=1)
+    # A coin that no longer trades (delisted) needs no funding; a live one does.
+    funding_known = next_funding.notna() | close.shift(-1).isna()
+    complete = asset_return.notna().any(axis=1) & funding_known.all(axis=1)
     return frame.loc[complete]
 
 
