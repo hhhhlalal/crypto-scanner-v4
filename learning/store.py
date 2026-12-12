@@ -109,6 +109,20 @@ class LearningStore:
     ) -> int:
         return _store_market_data.append_funding_rates(self, exchange, symbol, rows)
 
+    def append_derivatives_metrics(
+        self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]
+    ) -> int:
+        return _store_market_data.append_derivatives_metrics(self, exchange, symbol, rows)
+
+    def load_derivatives_metrics(
+        self,
+        exchange: str,
+        symbol: str,
+        start_ms: Optional[int] = None,
+        end_ms: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        return _store_market_data.load_derivatives_metrics(self, exchange, symbol, start_ms, end_ms)
+
     def record_liquidity_snapshot(
         self,
         exchange: str,

@@ -149,6 +149,70 @@ def append_funding_rates(
         return conn.total_changes - before
 
 
+
+DERIVATIVES_METRIC_COLUMNS = (
+    "open_interest",
+    "open_interest_value",
+    "top_trader_account_ratio",
+    "top_trader_position_ratio",
+    "global_account_ratio",
+    "taker_buy_sell_ratio",
+)
+
+
+def append_derivatives_metrics(
+    store: Any, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]
+) -> int:
+    """Store public 5-minute OI / long-short snapshots; INSERT OR IGNORE skips repeats."""
+    ingested_at = _now_ms()
+    values = []
+    for row in rows:
+        timestamp = _finite(row.get("event_time_ms"))
+        if timestamp is None:
+            continue
+        metrics = [_finite(row.get(name)) for name in DERIVATIVES_METRIC_COLUMNS]
+        if all(value is None for value in metrics):
+            continue
+        values.append((exchange, _canonical_contract_symbol(symbol), int(timestamp), *metrics, ingested_at))
+    if not values:
+        return 0
+    columns = ", ".join(DERIVATIVES_METRIC_COLUMNS)
+    marks = ", ".join("?" for _ in range(len(DERIVATIVES_METRIC_COLUMNS) + 4))
+    with store._connect() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            f"INSERT OR IGNORE INTO derivatives_metrics(exchange, symbol, event_time_ms, {columns}, "
+            f"ingested_at_ms) VALUES ({marks})",
+            values,
+        )
+        return conn.total_changes - before
+
+
+def load_derivatives_metrics(
+    store: Any,
+    exchange: str,
+    symbol: str,
+    start_ms: Optional[int] = None,
+    end_ms: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Snapshots for one contract in time order, optionally within [start, end]."""
+    clauses = ["exchange=?", "symbol=?"]
+    params: List[Any] = [exchange, _canonical_contract_symbol(symbol)]
+    if start_ms is not None:
+        clauses.append("event_time_ms>=?")
+        params.append(int(start_ms))
+    if end_ms is not None:
+        clauses.append("event_time_ms<=?")
+        params.append(int(end_ms))
+    columns = ", ".join(DERIVATIVES_METRIC_COLUMNS)
+    with store._connect() as conn:
+        rows = conn.execute(
+            f"SELECT event_time_ms, {columns} FROM derivatives_metrics WHERE {' AND '.join(clauses)} "
+            "ORDER BY event_time_ms",
+            params,
+        ).fetchall()
+    return [dict(row) for row in rows]
+
 def record_liquidity_snapshot(
     store: Any,
     exchange: str,
