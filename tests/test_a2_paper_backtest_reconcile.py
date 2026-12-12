@@ -152,3 +152,16 @@ def test_command_line_reads_the_recorded_trial(tmp_path, capsys):
     saved = json.loads(out.read_text())
     assert saved["summary"]["accounting_ok"] is True
     assert '"periods_compared": 2' in capsys.readouterr().out
+
+
+def test_backtest_period_with_pending_funding_is_unknown_not_zero():
+    from learning.paper_backtest_reconcile import _backtest_period
+    from learning.rule_portfolio import simulate
+
+    index = [T0 + i * DAY for i in range(4)]
+    close = pd.DataFrame({A: [100.0, 101, 102, 103]}, index=index)
+    weights = pd.DataFrame({A: [1.0] * 4}, index=index)
+    funding = pd.DataFrame({A: [0.001, np.nan, 0.001, 0.001]}, index=index)
+    frame = simulate(weights, close, funding, COSTS)
+    assert _backtest_period(frame, index[0], index[1], DAY) is None
+    assert _backtest_period(frame, index[1], index[3], DAY)["bars"] == 2
