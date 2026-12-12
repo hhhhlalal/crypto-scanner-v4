@@ -85,7 +85,7 @@ def test_exposure_report_reads_the_open_book(tmp_path):
         as_of = conn.execute("SELECT MAX(opened_at_ms) FROM paper_portfolio_positions").fetchone()[0]
         report = exposure(tracker.portfolio, conn, as_of, gap_bps=50.0)
         flat = exposure(tracker.portfolio, conn, as_of, gap_bps=0.0)
-    assert report["version"] == "risk-exposure-v1"
+    assert report["version"] == "risk-exposure-v2"   # R4b: tách ký quỹ giữ và danh nghĩa mở
     assert report["open_positions"] == 3
     assert report["sides"]["LONG"]["positions"] == 2 and report["sides"]["SHORT"]["positions"] == 1
     assert 0 < report["margin_ratio"] < 1

@@ -1,7 +1,16 @@
 """P1.3b · risk-exposure-v1: what the open paper book is exposed to right now.
 
-Read-only (R4a: it also writes no equity peak). It changes no gate and no position. For each side it reports open
-risk at stop, notional and margin. For the book it reports:
+Read-only (R4a: it also writes no equity peak). It changes no gate and no position.
+
+For each side and position it reports (R4b, risk-exposure-v2), all known at the time asked:
+
+* the risk granted at entry (``entry_risk_usdt``);
+* the notional at entry, the remaining part of it after a partial, and the open
+  notional of the remaining quantity at the mark;
+* the margin at entry and the margin still held (``margin_release.held_margin``),
+  the same figure the account's reserved margin uses.
+
+For the book it reports:
 
 * the margin ratio (reserved margin over equity);
 * concentration: the largest single position's share of open risk and of
@@ -22,11 +31,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from learning import stress_loss
-from learning.partial_exit import applied_fraction
+from learning import margin_release, stress_loss
 from learning.perpetual_risk import isolated_liquidation_price
 
-VERSION = "risk-exposure-v1"
+VERSION = "risk-exposure-v2"
 
 
 def _base(symbol: Any) -> str:
@@ -54,18 +62,24 @@ def exposure(portfolio: Any, conn: Any, as_of_ms: int, *, gap_bps: float = 50.0,
     for row in rows:
         trade_id = str(row["paper_trade_id"])
         side = str(row["side"]).upper()
-        quantity = float(row["quantity"] or 0.0)
-        if row["partial_time_ms"] is not None and int(row["partial_time_ms"]) <= int(as_of_ms):
-            quantity *= 1.0 - applied_fraction(row)
+        entry_quantity = float(row["quantity"] or 0.0)
+        # R4b: one share for quantity, notional and margin, known at as_of_ms.
+        remaining = 1.0 - margin_release.released_fraction(row, int(as_of_ms))
+        quantity = entry_quantity * remaining
         mark = float(marks.get(trade_id, {}).get("mark_price") or row["entry_price"])
-        liquidation = isolated_liquidation_price(side, float(row["entry_price"]), float(row["quantity"] or 0.0),
-                                                 float(row["margin_usdt"] or 0.0), rate)
-        bucket = sides.setdefault(side, {"positions": 0, "open_risk_usdt": 0.0,
-                                         "notional_usdt": 0.0, "margin_usdt": 0.0})
+        entry_notional = float(row["notional_usdt"] or 0.0)
+        held_margin = margin_release.held_margin(row, portfolio.config, int(as_of_ms))
+        open_notional = quantity * mark
+        # Remaining quantity against the margin still held (R4b).
+        liquidation = isolated_liquidation_price(side, float(row["entry_price"]), quantity, held_margin, rate)
+        bucket = sides.setdefault(side, {"positions": 0, "entry_risk_usdt": 0.0,
+                                         "entry_notional_usdt": 0.0, "open_notional_usdt": 0.0,
+                                         "margin_usdt": 0.0})
         bucket["positions"] += 1
-        bucket["open_risk_usdt"] += float(row["actual_risk_usdt"] or 0.0)
-        bucket["notional_usdt"] += float(row["notional_usdt"] or 0.0)
-        bucket["margin_usdt"] += float(row["margin_usdt"] or 0.0)
+        bucket["entry_risk_usdt"] += float(row["actual_risk_usdt"] or 0.0)
+        bucket["entry_notional_usdt"] += entry_notional
+        bucket["open_notional_usdt"] += open_notional
+        bucket["margin_usdt"] += held_margin
         positions.append({
             "paper_trade_id": trade_id, "symbol": row["symbol"], "side": side,
             "remaining_quantity": quantity, "mark_price": mark,
@@ -76,10 +90,14 @@ def exposure(portfolio: Any, conn: Any, as_of_ms: int, *, gap_bps: float = 50.0,
                                         (float(row["stop_loss"]) > liquidation if side == "LONG"
                                          else float(row["stop_loss"]) < liquidation)),
             "correlation_cluster_size": row["correlation_cluster_size"],
-            "open_risk_usdt": float(row["actual_risk_usdt"] or 0.0),
-            "notional_usdt": float(row["notional_usdt"] or 0.0)})
-    total_risk = sum(p["open_risk_usdt"] for p in positions)
-    total_notional = sum(p["notional_usdt"] for p in positions)
+            "entry_risk_usdt": float(row["actual_risk_usdt"] or 0.0),
+            "entry_notional_usdt": entry_notional,
+            "remaining_entry_notional_usdt": entry_notional * remaining,
+            "open_notional_usdt": open_notional,
+            "entry_margin_usdt": float(row["margin_usdt"] or 0.0),
+            "held_margin_usdt": held_margin})
+    total_risk = sum(p["entry_risk_usdt"] for p in positions)
+    total_notional = sum(p["open_notional_usdt"] for p in positions)
     equity = float(state["equity_usdt"])
     # R4b: the same adverse exit as the stress gate (never better than the mark,
     # worse of the stop in force and the initial stop, capped at close-now).
@@ -92,9 +110,9 @@ def exposure(portfolio: Any, conn: Any, as_of_ms: int, *, gap_bps: float = 50.0,
         "missing_marks": int(state["missing_marks"]),
         "open_positions": len(positions), "sides": sides,
         "margin_ratio": float(state["reserved_margin_usdt"]) / equity if equity > 0 else None,
-        "largest_risk_share": (max(p["open_risk_usdt"] for p in positions) / total_risk
+        "largest_risk_share": (max(p["entry_risk_usdt"] for p in positions) / total_risk
                                if total_risk > 0 else None),
-        "largest_notional_share": (max(p["notional_usdt"] for p in positions) / total_notional
+        "largest_notional_share": (max(p["open_notional_usdt"] for p in positions) / total_notional
                                    if total_notional > 0 else None),
         "largest_correlation_cluster": max((int(p["correlation_cluster_size"] or 0) for p in positions), default=0),
         "positions_same_side_as_btc": same_as_btc,
