@@ -17,6 +17,7 @@ import aiohttp
 from config.execution import EXECUTION
 from config.observability import TAPE
 from learning.execution_quotes import executable_quote
+from learning.markout import MarkoutTracker, fill_from_transition
 from live_prices import LivePriceService, now_ms
 from utils.logger import get_logger
 
@@ -50,7 +51,12 @@ class ScalpExecutionService(LivePriceService):
         self.queue = asyncio.Queue(maxsize=EXECUTION.queue_capacity)
         self.latest = {}
         self.timings = {key: deque(maxlen=2048) for key in (
-            "receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms", "db_wait_ms")}
+            "receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms", "db_wait_ms",
+            "fill_event_to_commit_ms")}
+        # markout-v1: price 1/5/30/60 s after each paper fill, in order direction.
+        self.markouts = MarkoutTracker()
+        self.markout_backlog = []
+        self.markouts_written = self.markout_write_errors = 0
         self.enqueue_wait_ms = deque(maxlen=2048)
         self.queue_high_water = 0
         self._matching_executor = None
@@ -125,6 +131,7 @@ class ScalpExecutionService(LivePriceService):
 
     def _match_batch(self, batch):
         samples = []
+        stream_ms = None
         for quote, enqueued in batch:
             start = time.perf_counter()
             from learning._live_matching import update_with_live_prices
@@ -134,8 +141,29 @@ class ScalpExecutionService(LivePriceService):
                             (start-enqueued)*1000, (time.perf_counter()-start)*1000,
                             now_ms()-quote["event_ms"], result["rejected_quotes"], result["blocked_entries"],
                             result["entry_blocks"][-1]["reason"] if result["entry_blocks"] else None,
-                            result.get('db_wait_ms', 0.0)))
+                            result.get('db_wait_ms', 0.0), bool(result["filled"] or result["exited"])))
+            self.markout_backlog.extend(self.markouts.observe(quote["contract"], quote))
+            stream_ms = max(stream_ms or 0, int(quote["event_ms"]))
+            for transition in result.get("transitions") or ():
+                self.markouts.register(fill_from_transition(transition))
+        # Expire on the stream's own clock, so a queued quote is never counted missing.
+        if stream_ms is not None:
+            self.markout_backlog.extend(self.markouts.expire(stream_ms))
+        self._store_markouts()
         return samples
+
+    def _store_markouts(self):
+        """Ghi markout trong luồng khớp; lỗi ghi không chặn khớp lệnh, thử lại lần sau."""
+        if not self.markout_backlog:
+            return
+        from learning.markout import store
+        try:
+            with self.tracker.store._connect() as conn:
+                self.markouts_written += store(conn, self.markout_backlog)
+            self.markout_backlog = []
+        except sqlite3.Error:
+            self.markout_write_errors += 1
+            self.markout_backlog = self.markout_backlog[-8192:]
 
     async def consume(self, stop):
         while not stop.is_set() or not self.queue.empty():
@@ -147,9 +175,11 @@ class ScalpExecutionService(LivePriceService):
             while len(batch) < EXECUTION.batch_size and not self.queue.empty():
                 batch.append(self.queue.get_nowait())
             try:
-                for age, queued, matching, total, rejected, blocked, reason, db_wait in await self._execute(self._match_batch, batch):
+                for age, queued, matching, total, rejected, blocked, reason, db_wait, fill in await self._execute(self._match_batch, batch):
                     for key, value in zip(self.timings, (age, queued, matching, total, db_wait)):
                         self.timings[key].append(value)
+                    if fill:
+                        self.timings["fill_event_to_commit_ms"].append(total)
                     self.processed += 1
                     self.rejected += rejected
                     self.blocked_entries += blocked
@@ -179,7 +209,10 @@ class ScalpExecutionService(LivePriceService):
                 "recording": self.tape.status() if self.tape else {
                     "enabled": TAPE.enabled, "state": "error" if self.tape_error else "disabled",
                     "error": self.tape_error, "blocks_new_entries": bool(self.tape_error)},
-                "timings": {key: percentiles(values) for key, values in self.timings.items()}}
+                "timings": {key: percentiles(values) for key, values in self.timings.items()},
+                "markouts": {"pending": len(self.markouts.pending), "written": self.markouts_written,
+                             "dropped": self.markouts.dropped, "write_errors": self.markout_write_errors,
+                             "backlog": len(self.markout_backlog)}}
 
     def _save_metrics(self, metrics):
         with self.tracker.store._connect() as conn:
