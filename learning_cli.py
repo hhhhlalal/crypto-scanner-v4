@@ -487,6 +487,20 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--split", required=True, help="Ngày ISO bắt đầu giai đoạn ngoài mẫu, ví dụ 2026-01-01")
     rules.add_argument("--json", dest="json_path")
     rules.add_argument("--markdown", dest="markdown_path")
+    paper_rule = sub.add_parser(
+        "rule-paper",
+        help="Paper trial chạy tới trước cho một quy tắc danh mục cố định; không đặt lệnh, không cần API key",
+    )
+    paper_rule.add_argument("action", choices=["step", "report"])
+    paper_rule.add_argument("--trial-id", required=True, help="Tên cố định cho lần chạy thử, ví dụ tsmom20-2026-12")
+    paper_rule.add_argument("--symbols", required=True)
+    paper_rule.add_argument("--rule", default="tsmom", choices=["tsmom", "xsmom", "xsrev", "carry"])
+    paper_rule.add_argument("--param", action="append", default=[], help="Ví dụ --param lookback=20")
+    paper_rule.add_argument("--start", help="Ngày ISO bắt đầu tính; bỏ trống = hôm nay (UTC)")
+    paper_rule.add_argument("--reference-start", default="2026-01-01",
+                            help="Đầu giai đoạn backtest dùng để so sánh trong báo cáo")
+    paper_rule.add_argument("--json", dest="json_path")
+    paper_rule.add_argument("--markdown", dest="markdown_path")
     outcomes = sub.add_parser(
         "analyze-outcomes",
         help="Phân tích MFE/MAE, thời gian, net-R và failure mode của setup",
@@ -988,6 +1002,44 @@ def main() -> None:
         if args.markdown_path:
             Path(args.markdown_path).write_text(markdown, encoding="utf-8")
         print(markdown)
+    elif args.command == "rule-paper":
+        from datetime import date, datetime, timezone
+        from pathlib import Path
+
+        from learning.binance_vision import contract_symbol
+        from learning.data_quality import timeframe_to_milliseconds
+        from learning.rule_paper import RulePaperTrial, TrialSpec, existing_start_ms, render_paper_markdown
+        from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate, summarize
+
+        def day_ms(text):
+            day = date.fromisoformat(text) if text else datetime.now(timezone.utc).date()
+            return int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
+
+        try:
+            params = {key: int(value) for key, value in (item.split("=", 1) for item in args.param)}
+            reference_ms = day_ms(args.reference_start)
+            start_ms = day_ms(args.start) if args.start else (existing_start_ms(store, args.trial_id) or day_ms(None))
+        except ValueError:
+            parser.error("--param phải dạng tên=số nguyên; --start/--reference-start là ngày ISO")
+        symbols = [contract_symbol(_canonical_symbol(item)) for item in _csv(args.symbols)]
+        costs = Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side)
+        trial = RulePaperTrial(store, TrialSpec(args.trial_id, args.rule, params, symbols, "1d", start_ms),
+                               exchange=EXCHANGE.exchange_id, costs=costs)
+        if args.action == "step":
+            _print(trial.step())
+        else:
+            close, funding = load_panel(store, EXCHANGE.exchange_id, symbols, "1d")
+            reference = {}
+            if not close.empty:
+                result = simulate(rule_weights(args.rule, params, close, funding), close, funding, costs)
+                reference = summarize(result.loc[result.index >= reference_ms, "net"], 365.0)
+            report = trial.report(reference)
+            if args.json_path:
+                Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+            markdown = render_paper_markdown(report)
+            if args.markdown_path:
+                Path(args.markdown_path).write_text(markdown, encoding="utf-8")
+            print(markdown)
     elif args.command == "research-report":
         from pathlib import Path
 
