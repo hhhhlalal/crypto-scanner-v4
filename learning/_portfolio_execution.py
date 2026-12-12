@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from learning import account_ledger
+from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 
 import json
 from typing import Any, Dict, Optional
@@ -130,6 +131,7 @@ def mark_ignored(
         "BLOCKED_PORTFOLIO_RISK": "POSITION_BLOCKED_PORTFOLIO_RISK",
         "REJECTED_EXCHANGE_RULES": "POSITION_REJECTED_EXCHANGE_RULES",
         "BLOCKED_CIRCUIT_BREAKER": "POSITION_BLOCKED_CIRCUIT_BREAKER",
+        RESEARCH_ONLY_STATUS: "POSITION_RESEARCH_ONLY",
     }.get(reason)
     if inserted.rowcount:
         account_ledger.record(
@@ -140,7 +142,7 @@ def mark_ignored(
     if event_type:
         metadata = (
             execution
-            if reason == "REJECTED_EXCHANGE_RULES"
+            if reason in ("REJECTED_EXCHANGE_RULES", RESEARCH_ONLY_STATUS)
             else circuit_breaker
             if reason == "BLOCKED_CIRCUIT_BREAKER"
             else portfolio_gate
@@ -192,6 +194,14 @@ def allocate(
     if entry is None or stop is None or entry <= 0 or abs(entry - stop) <= 0:
         mark_ignored(portfolio, conn, trade, "REJECTED_INVALID_GEOMETRY")
         return {"status": "rejected_invalid_geometry", "paper_trade_id": trade_id}
+
+    eligibility = capital_eligibility(portfolio.config, trade)
+    if not eligibility["eligible"]:
+        mark_ignored(portfolio, conn, trade, RESEARCH_ONLY_STATUS,
+                     execution=eligibility, event_time_ms=event_time_ms)
+        return {"status": "research_only", "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]), "side": str(trade["side"]),
+                "eligibility": eligibility}
 
     cb_gate = circuit_breaker_gate(
         portfolio, conn, int(event_time_ms), eq_state
