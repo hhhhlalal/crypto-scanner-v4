@@ -216,12 +216,18 @@ def update_with_live_prices(
             )
 
             def event(kind, price, r=None, **metadata):
+                # markout-v1: the clock of each fill (exchange event, arrival, match).
+                clock = {"matched_at_ms": now}
+                if _number(quote.get("received_ms")) is not None:
+                    clock["quote_received_ms"] = int(quote["received_ms"])
                 tracker._insert_event(conn, trade_id, kind, stamp, price=price,
-                                      r_multiple=r, metadata={"source": source, "execution_model": "bid-ask-single-entry-v1", **metadata})
+                                      r_multiple=r, metadata={"source": source, "execution_model": "bid-ask-single-entry-v1",
+                                                              **clock, **metadata})
                 if kind == "ENTRY_TOUCHED":
                     return
                 transitions.append({"paper_trade_id": trade_id, "symbol": trade["symbol"],
-                                    "event_type": kind, "event_time_ms": stamp, "price": price, "r_multiple": r})
+                                    "event_type": kind, "event_time_ms": stamp, "price": price, "r_multiple": r,
+                                    "side": side, **clock})
 
             if status in ("WAIT_ENTRY", "WAIT_CONFIRMATION"):
                 if not allow_entries:
