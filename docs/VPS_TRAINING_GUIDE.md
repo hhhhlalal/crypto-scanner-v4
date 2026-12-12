@@ -166,6 +166,21 @@ Tham số của mỗi quy tắc chỉ được chọn trên giai đoạn trướ
 trượt giá và funding thật. `GO` cần Sharpe ngoài mẫu từ 0,5, cận dưới bootstrap của lợi nhuận trung bình trên 0
 và ít nhất 120 nến ngoài mẫu.
 
+### Chạy thử paper trading cho một quy tắc
+
+Một quy tắc có kết quả backtest tốt vẫn phải chạy tới trước trên dữ liệu chưa từng thấy. `rule_paper.sh` mỗi ngày
+tải nến mới, ghi tỷ trọng mục tiêu của quy tắc cùng giá khớp giả (giá đóng nến 1h mới nhất), rồi tính lãi lỗ
+từ lần khớp này tới lần sau, sau phí, trượt giá và funding thật. Không đặt lệnh, không cần API key.
+
+```bash
+bash deploy/training/rule_paper.sh            # chạy một lần, xem reports/paper/tsmom20.md
+crontab -e                                    # chạy mỗi ngày lúc 00:10 UTC:
+10 0 * * * cd /đường/dẫn/tới/repo && bash deploy/training/rule_paper.sh >> logs/rule_paper.log 2>&1
+```
+
+Quy tắc, tham số và giỏ coin bị khóa theo `TRIAL_ID`; muốn đổi thì đặt `TRIAL_ID` mới. Ngày bị lỡ (máy tắt)
+được bỏ qua chứ không ghi bù. Cần ít nhất 90 ngày đã chốt funding mới nên kết luận.
+
 Kết quả là một trong ba verdict, chỉ dựa trên dữ liệu ngoài mẫu sau phí, trượt giá và funding:
 
 - `GO`: mọi cổng đều đạt (lợi nhuận kỳ vọng holdout > 0, cận dưới bootstrap > 0, walk-forward gộp > 0,
