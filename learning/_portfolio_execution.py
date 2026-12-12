@@ -439,6 +439,17 @@ def allocate(
     }
 
 
+def _prepaid_partial_fee(portfolio: Any, conn: Any, trade_id: str) -> float:
+    """Fee of the partial already booked at its own time (R2b), as a negative amount."""
+    if not fill_fees.partial_fee_enabled(portfolio.config):
+        return 0.0
+    row = conn.execute(
+        "SELECT COALESCE(SUM(amount_usdt), 0.0) FROM paper_account_ledger "
+        "WHERE account_id=? AND paper_trade_id=? AND kind='FEE' AND leg=?",
+        (portfolio.account_id, trade_id, fill_fees.PARTIAL_LEG)).fetchone()
+    return float(row[0] or 0.0)
+
+
 def settle(
     portfolio: Any, conn: Any, trade: Any, event_time_ms: int
 ) -> Dict[str, Any]:
@@ -459,7 +470,9 @@ def settle(
 
     account = get_account(portfolio, conn)
     balance_before = float(account["realized_balance_usdt"])
-    balance_after = max(0.0, balance_before + net_pnl)
+    # R2b: a fee booked at the partial already moved the stored balance.
+    prepaid = _prepaid_partial_fee(portfolio, conn, trade_id) if trusted else 0.0
+    balance_after = max(0.0, balance_before + net_pnl - prepaid)
     now_ms = _now_ms()
     allocation_status = "CLOSED" if trusted else "VOID_UNTRUSTED_OUTCOME"
     conn.execute(
@@ -513,10 +526,17 @@ def settle(
             fee_bps = float(getattr(getattr(portfolio, "learning_config", LEARNING), "fee_bps_per_side", 0.0))
             fees = fill_fees.fee_rows(position, trade, fee_bps, occurred)
         fee_total = sum(row["amount_usdt"] for row in fees)
+        at_partial = fill_fees.partial_fee_enabled(portfolio.config)
         for row in fees:
+            when = occurred
+            if at_partial and row["leg"] == fill_fees.PARTIAL_LEG:
+                # R2b: the partial's fee belongs to its own time; booked there by
+                # sync, or now if this close came in the same step.
+                when = int(row["metadata"]["fill_time_ms"])
             account_ledger.record(conn, kind="FEE", leg=row["leg"], amount_usdt=row["amount_usdt"],
                                   source="fee_schedule_config", metadata=row["metadata"],
-                                  **{**common, "price": row["price"], "quantity": row["quantity"]})
+                                  **{**common, "occurred_at_ms": when,
+                                     "price": row["price"], "quantity": row["quantity"]})
         cost_metadata: Dict[str, Any] = {"cost_r": cost_r}
         if fees:
             cost_metadata.update({"excludes_fees": True, "fees_usdt": fee_total})
@@ -535,7 +555,7 @@ def settle(
                                   source="tracker_funding_estimate",
                                   metadata={"funding_cost_pct": _number(trade["funding_cost_pct"])},
                                   **common)
-        clamp = balance_after - (balance_before + net_pnl)
+        clamp = balance_after - (balance_before + net_pnl - prepaid)
         if abs(clamp) > account_ledger.TOLERANCE_USDT:
             account_ledger.record(conn, kind="ADJUSTMENT", leg="balance_floor",
                                   amount_usdt=clamp, source="balance_floor_at_zero", **common)

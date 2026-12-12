@@ -118,6 +118,36 @@ counting the incurred entry cost separately; it is not done here.
 
 Rollback: `PAPER_LEDGER_FEE_PER_FILL=false` books one `COSTS` row as before.
 
+## Phí phần chốt ghi ngay lúc chốt (R2b, fill-fees-v2, 13/12/2026)
+
+Trước R2b, phí sàn của lần chốt một phần chỉ được ghi khi vị thế đóng hẳn, với
+thời điểm là lúc đóng. Ví dụ ở kế hoạch: LONG 0,4 ở 100, bán 0,2 ở 100,24 lúc
+giờ 4, phí 5 điểm cơ bản. Dòng `fill:partial` −0,010024 USDT chỉ xuất hiện lúc
+đóng giờ 20. Từ giờ 4 tới giờ 20, số dư chưa trừ phí đó, còn dự phòng phí
+thoát vẫn tính phí trên toàn bộ danh nghĩa.
+
+Từ R2b:
+
+- `sync()` ghi dòng `FEE` `fill:partial` một lần, tại thời điểm chốt, cùng lúc
+  giải phóng ký quỹ phần chốt, và cộng nó vào số dư đã lưu. Đường giá trực tiếp
+  gọi `sync()` cả sau bước chốt một phần, nên dòng được ghi ngay ở bước đó.
+- Khi tất toán, dòng `fill:partial` mang thời điểm chốt nên trùng khóa với dòng
+  đã ghi và không ghi lần hai. Số dư lúc tất toán chỉ cộng phần chưa ghi.
+  Tổng FEE + COSTS + FUNDING của vị thế không đổi.
+- Chỉ phí sàn được ghi sớm. Trượt giá của phần đã chốt vẫn là ước tính trong
+  `COSTS` lúc đóng.
+- `exit_cost_reserve_usdt(row, config, as_of_ms=, partial_fee_booked=)`: khi số
+  dư đọc từ sổ và dòng phí chốt đã có trước `as_of_ms`, phần phí của dự phòng
+  chỉ tính trên phần còn mở, `notional × (1 − released_fraction(row, as_of_ms))`.
+  Phần trượt giá vẫn tính trên toàn bộ danh nghĩa vì chưa được ghi. Cùng giá
+  và cùng mức phí, phí đã ghi cộng dự phòng còn lại bằng dự phòng ban đầu, nên
+  `close_now` của `stress_state` không trừ phí phần chốt hai lần.
+- Lỗ trong ngày UTC tính phí chốt vào ngày chốt, không phải ngày đóng.
+
+Rollback: `PAPER_LEDGER_FEE_AT_PARTIAL=false` ghi phí chốt lúc đóng như trước và
+giữ dự phòng trên toàn bộ danh nghĩa. `PAPER_LEDGER_FEE_PER_FILL=false` tắt cả
+dòng FEE riêng.
+
 ## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
 
 Từ `ledger-reads-v1`, sổ `paper_account_ledger` là nguồn của:

@@ -136,6 +136,7 @@ def update_with_live_prices(
         return result
     transitions = result["transitions"]
     live_allocations = []
+    partials = 0
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     db_started = time.perf_counter()
     with tracker.store._connect() as conn:
@@ -360,6 +361,7 @@ def update_with_live_prices(
                               exit_quantity=sized["exit_quantity"],
                               remaining_quantity=sized["remaining_quantity"],
                               applied_fraction=sized["applied_fraction"], rounding=sized["reason"])
+                        partials += 1
                         continue
                     conn.execute(
                         "UPDATE paper_trades SET entry_quantity=?, partial_rounding_reason=? WHERE paper_trade_id=?",
@@ -426,7 +428,8 @@ def update_with_live_prices(
                        last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",
                     (mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
                 )
-    if result["filled"] or result["exited"]:
+    # R2b: a partial frees margin and pays its fee at its own step, so it syncs too.
+    if result["filled"] or result["exited"] or partials:
         result["portfolio"] = tracker.portfolio.sync()
         report = result["portfolio"]
         if live_allocations and report.get("enabled"):
