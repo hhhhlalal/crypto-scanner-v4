@@ -154,6 +154,19 @@ SOURCE=vision SINCE=2025-01-01 bash deploy/training/research_cycle.sh
 python learning_cli.py collect-vision --symbols BTC/USDT,ETH/USDT --since 2025-01-01
 ```
 
+Kho này còn có open interest và tỷ lệ long/short 5 phút. Để thử chúng như feature cho model hướng:
+
+```bash
+python learning_cli.py collect-vision --symbols BTC/USDT,ETH/USDT --since 2025-01-01 --timeframes '' --no-funding --metrics
+DERIVATIVES_FEATURES_ENABLED=true python learning_cli.py train --candidate-only
+# hoặc cả vòng:
+SOURCE=vision DERIVATIVES_FEATURES_ENABLED=true bash deploy/training/research_cycle.sh
+```
+
+Feature được ghép theo thời điểm: một bản ghi metrics đóng dấu T chỉ dùng khi T + 5 phút <= thời điểm tín hiệu,
+funding chỉ dùng khi đã chốt. Đây là thử nghiệm nghiên cứu: scanner live chưa lưu lịch sử OI, nên model dùng
+các feature này không bao giờ được thăng hạng (`derivatives_features_research_only`).
+
 Ngoài model đoán hướng, có thể kiểm tra ngoài mẫu vài quy tắc danh mục đơn giản trên cùng giỏ coin
 (momentum theo chuỗi thời gian, momentum chéo, đảo chiều chéo, funding carry, so với giữ đều):
 

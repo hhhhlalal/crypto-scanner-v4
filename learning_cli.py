@@ -347,6 +347,10 @@ def build_parser() -> argparse.ArgumentParser:
     vision.add_argument("--since", required=True, help="ISO date, ví dụ 2025-01-01")
     vision.add_argument("--until", help="ISO date; bỏ trống = hôm qua")
     vision.add_argument("--no-funding", action="store_true")
+    vision.add_argument(
+        "--metrics", action="store_true",
+        help="Tải thêm open interest và tỷ lệ long/short 5 phút (file daily metrics); --timeframes '' để chỉ lấy metrics",
+    )
 
     funding = sub.add_parser(
         "collect-funding",
@@ -746,7 +750,7 @@ def main() -> None:
             parser.error("--symbols không được trống")
         result = BinanceVisionCollector(store, exchange=EXCHANGE.exchange_id).collect(
             symbols, _csv(args.timeframes), since, until, funding=not args.no_funding,
-            progress=lambda line: print(line, flush=True),
+            metrics=args.metrics, progress=lambda line: print(line, flush=True),
         )
         _print(result.as_dict())
     elif args.command == "collect-funding":
