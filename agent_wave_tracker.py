@@ -266,7 +266,22 @@ class WaveTrackerAgent:
                 ta_by_symbol=ta_by_symbol,
                 universe=universe,
                 flow_snapshots=getattr(self.scanner, '_scalp_flow_snapshots', {}),
+                source="agent_wave",
+                ranked_out=getattr(self.scanner, 'last_scalp_ranked_out', []),
             )
+        elif signals or getattr(self.scanner, 'last_scalp_ranked_out', []):
+            # P0.7: xem trước không đăng ký; vẫn ghi để phễu agent-wave đủ.
+            log_decisions = getattr(self.tracker, "log_scalp_decisions", None)
+            if callable(log_decisions):
+                total = len(signals) + len(getattr(self.scanner, 'last_scalp_ranked_out', []))
+                log_decisions(exchange="binance",
+                              signals=[(rank, total, sig) for rank, sig in enumerate(signals, 1)],
+                              ta_by_symbol=ta_by_symbol, outcome="not_registered",
+                              reason="agent_wave_preview_without_execute", source="agent_wave")
+                log_decisions(exchange="binance",
+                              signals=list(getattr(self.scanner, 'last_scalp_ranked_out', [])),
+                              ta_by_symbol=ta_by_symbol, outcome="ranked_out",
+                              reason="cut_before_registration", source="agent_wave")
 
         results = []
         snapshot = await asyncio.to_thread(self.portfolio.snapshot)
