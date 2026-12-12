@@ -20,7 +20,13 @@ from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
 from learning.robustness import DEFAULT_DRAWS as ROBUSTNESS_DRAWS, walk_forward_stability
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
+from learning.derivatives_features import (
+    attach_derivatives_features,
+    derivatives_feature_order,
+    uses_derivatives_features,
+)
 from learning.kronos_features import (
+    KRONOS_FEATURE_NAMES,
     apply_knowledge_cutoff,
     knowledge_cutoff_ms,
     kronos_evaluation_report,
@@ -58,13 +64,18 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _uses_kronos(feature_order: Sequence[str]) -> bool:
+    return any(name in KRONOS_FEATURE_NAMES for name in feature_order)
+
+
 class AdaptiveTrainer:
     def __init__(self, store: LearningStore, config=LEARNING):
         self.store = store
         self.config = config
-        # Kronos features join the order only when KRONOS_FEATURES_ENABLED=true.
-        self.feature_order = kronos_feature_order(MODEL_FEATURE_ORDER)
+        # Kronos and derivatives features join the order only when their flags are on.
+        self.feature_order = derivatives_feature_order(kronos_feature_order(MODEL_FEATURE_ORDER))
         self._kronos_masked_rows = 0
+        self._derivatives_report: Dict[str, Any] = {"enabled": False}
         self.cost_model = CostModel(
             fee_bps_per_side=config.fee_bps_per_side,
             slippage_bps_per_side=config.slippage_bps_per_side,
@@ -362,6 +373,10 @@ class AdaptiveTrainer:
             return False, "candidate_only"
         if self.config.mode == "live":
             return False, "blocked_in_live_mode"
+        if uses_derivatives_features(self.feature_order):
+            # The live scanner does not keep OI / long-short history yet, so
+            # these features would be missing at inference time.
+            return False, "derivatives_features_research_only"
         candidate_econ = candidate["economic"]["metrics"]
         base_checks = [
             (candidate["auc"] >= self.config.min_candidate_auc, "auc_below_minimum"),
@@ -405,7 +420,12 @@ class AdaptiveTrainer:
             self.feature_order, strategy_version=self.config.strategy_version
         )
         self._kronos_masked_rows = 0
-        if len(self.feature_order) != len(MODEL_FEATURE_ORDER) and not frame.empty:
+        if uses_derivatives_features(self.feature_order) and not frame.empty:
+            attrs = dict(frame.attrs)
+            frame, self._derivatives_report = attach_derivatives_features(
+                self.store, frame, self.feature_order)
+            frame.attrs.update(attrs)
+        if _uses_kronos(self.feature_order) and not frame.empty:
             # Kronos may have seen pre-cutoff candles in pretraining: blank its
             # features there so they never look predictive in-sample.
             frame, self._kronos_masked_rows = apply_knowledge_cutoff(frame, knowledge_cutoff_ms())
@@ -431,7 +451,9 @@ class AdaptiveTrainer:
         )
         if ambiguous.empty:
             return test, probability
-        if len(self.feature_order) != len(MODEL_FEATURE_ORDER):
+        if uses_derivatives_features(self.feature_order):
+            ambiguous, _ = attach_derivatives_features(self.store, ambiguous, self.feature_order)
+        if _uses_kronos(self.feature_order):
             ambiguous, _ = apply_knowledge_cutoff(ambiguous, knowledge_cutoff_ms())
         extra = predict(ambiguous[self.feature_order].to_numpy(dtype=float))
         combined = pd.concat([test, ambiguous], ignore_index=True, sort=False)
@@ -535,6 +557,7 @@ class AdaptiveTrainer:
             "candidate_metrics": _json_safe(candidate_metrics),
             "walk_forward": _json_safe(walk_forward),
             "kronos": _json_safe(kronos_report),
+            "derivatives_features": _json_safe(self._derivatives_report),
         }
         candidate_meta = Path(f"{candidate_path}.meta.json")
         with candidate_meta.open("w", encoding="utf-8") as handle:
