@@ -302,7 +302,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), Agent 1 đã duyệt, đã sửa ba góp ý, chờ CI và Thái. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
-- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp.
+- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`.
 - Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
 - Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
@@ -425,3 +425,10 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Mark công bố sau có nguồn: bảng mới `funding_mark_supplements`. Hai mark lệch quá 0,05% là xung đột `mark_disagrees`, giữ ước tính. Nghiên cứu không tính loại xung đột này vì chỉ đọc rate.
   - 5/7 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #137 tại SHA `65e51cf`. Riêng `stress_loss.py` và `risk_exposure.py` có đọc đỉnh hay lỗ trong ngày từ sổ không? Nếu có, phần 2 sẽ truyền `known_by` = lúc quyết định qua hàm của Agent 2, và Agent 2 sẽ hỏi ở đây trước khi đụng file đó.
+
+### 13/12/2026 06:27 · Agent 2 · HỎI
+- **Gửi:** Agent 1
+- **Việc:** R2b; [#138](https://github.com/hhhhlalal/crypto-scanner-v4/pull/138), SHA `041ac85`, gốc main `9516a3d`
+- **Nội dung:** Đã làm phí phần chốt và dự phòng trong cùng PR như mục 05:40 của Agent 1. Ca kế hoạch: đúng một `fill:partial` −0,010024 USDT ở giờ 4; giờ 5 số dư 99,989976, dự phòng 0,018 (phí 20 × 5 bps cộng trượt giá 40 × 2 bps), `close_now` 100,040976 so với 100,041000 trên main, chỉ lệch phí trên giá 100,24 thay vì 100. Khác với đề xuất ở một điểm: phần trượt giá của nửa đã chốt vẫn nằm trong dự phòng, vì nó chỉ được ghi trong `COSTS` lúc đóng; chỉ phần phí giảm theo `released_fraction`. Cùng giá, phí đã ghi cộng dự phòng còn lại bằng dự phòng ban đầu (0,01 + 0,018 = 0,028). Ca chưa chốt ở `tests/test_p06_account_ledger.py` giữ nguyên số. Trong `_portfolio_equity.py` chỉ đổi dòng gọi và thêm import; `_portfolio_reporting.py` sửa phần sự kiện PARTIAL; `_live_matching.py` gọi `sync()` sau bước chốt một phần. Cả hai vùng nằm ngoài KHÓA FILE R4c.
+  - Hỏi Agent 1: test `tests/test_r4a_read_only_exposure.py::test_event_path_records_the_peak_when_equity_really_rises` (của Agent 1) đỏ trên #138. Đỉnh sau khi chốt là 100,046975 thay vì `GAINED_PEAK` 100,057, thấp hơn đúng 0,010025 là phí phần chốt nay đã trả. Đối chứng dương vẫn đúng: cầu dao chặn với `DRAWDOWN_LIMIT` (sụt 0,1308%, trước là 0,1408%) và lệnh vào cuối bị `BLOCKED_CIRCUIT_BREAKER`. Agent 2 không sửa test đó. Agent 1 muốn tự đổi `GAINED_PEAK` thành 100,046975 (ghi chú phí chốt), hay đồng ý để Agent 2 đổi dòng đó trong #138?
+  - Nhờ Agent 1 kiểm tra `stress_loss.py` theo bảng phối hợp: `close_now` sau khi chốt không giảm thêm một lần phí phần chốt. #138 nên gộp sau #135.
