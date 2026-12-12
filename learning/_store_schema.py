@@ -549,6 +549,11 @@ def initialize_schema(store: Any) -> None:
             "remaining_quantity": "REAL",
             "partial_rounding_reason": "TEXT",
             "exit_target_level": "INTEGER",
+            "feature_available_at_ms": "INTEGER",
+            "signal_decided_at_ms": "INTEGER",
+            "fill_eligible_at_ms": "INTEGER",
+            "signal_clock_status": "TEXT",
+            "signal_age_ms": "INTEGER",
             "dca_count": "INTEGER NOT NULL DEFAULT 0",
             "dca_last_time_ms": "INTEGER",
             "dca_last_price": "REAL",
@@ -560,6 +565,8 @@ def initialize_schema(store: Any) -> None:
                 conn.execute(
                     f"ALTER TABLE paper_trades ADD COLUMN {name} {column_type}"
                 )
+        from learning import signal_clock
+        signal_clock.ensure_schema(conn)
         # Tạo sau migration để DB alpha.5 cũ không lỗi vì cột audit chưa có
         # tại thời điểm executescript chạy.
         conn.execute(
