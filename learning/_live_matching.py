@@ -437,9 +437,10 @@ def update_with_live_prices(
                     report[key] += 1
         result["transitions"] = tracker.portfolio.enrich_events(transitions)
     # R4a: the step itself records the equity peak at its clock, so the peak never
-    # depends on whether a report or dashboard was opened between steps.
+    # depends on whether a report or dashboard was opened between steps. The step has
+    # already committed: a failed peak write is reported and retried, never raised here.
     from learning._portfolio_equity import observe_equity_after_step
-    observe_equity_after_step(tracker.portfolio, now)
+    result["equity_peak"] = observe_equity_after_step(tracker.portfolio, now)
     if audit is not None:
         audit.after_match(result)
     return result

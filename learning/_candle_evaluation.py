@@ -616,6 +616,11 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
     portfolio_update = tracker.portfolio.sync()
     intrabar_reconciliation = tracker._reconcile_intrabar_alerts()
     transitions = tracker.portfolio.enrich_events(transitions)
+    # R4a review: the candle step records the equity peak at its own clock, as the
+    # live step does. Before R4a this happened only because the scanner cycle read
+    # active_board -> snapshot after each step; reads no longer write.
+    from learning._portfolio_equity import observe_equity_after_step
+    equity_peak = observe_equity_after_step(tracker.portfolio, now)
     return {
         "evaluated": int(counters["evaluated"]),
         "changed": int(counters["changed"]),
@@ -628,4 +633,5 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
         "transitions": transitions,
         "portfolio": portfolio_update,
         "intrabar_reconciliation": intrabar_reconciliation,
+        "equity_peak": equity_peak,
     }
