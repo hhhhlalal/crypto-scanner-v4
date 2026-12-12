@@ -84,9 +84,10 @@ def test_period_pnl_uses_recorded_fills_and_funding(tmp_path):
     assert periods["gross"].iloc[0] == pytest.approx(0.5 * ra - 0.5 * rb)
     entry_fill = int(trial.fills()["fill_time_ms"].min())
     for symbol in (A, B):
+        # A full 8h schedule across the holding window (P0.4: a gap would keep it pending).
         store.append_funding_rates("binance", symbol, [
-            {"funding_time_ms": entry_fill + 4 * HOUR, "funding_rate": 0.001},
-            {"funding_time_ms": entry_fill + 30 * HOUR, "funding_rate": 0.0}])
+            {"funding_time_ms": entry_fill + (4 + 8 * k) * HOUR, "funding_rate": 0.001 if k == 0 else 0.0}
+            for k in range(-1, 5)])
     periods = trial.periods()
     assert not bool(periods["funding_pending"].iloc[0])
     # Long A pays 0.05%, short B receives 0.05%.

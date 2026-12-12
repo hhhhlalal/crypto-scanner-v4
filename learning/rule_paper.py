@@ -23,7 +23,9 @@ Rules that keep this honest (rule-paper v2):
   a period whose entry or exit fill is missing is ``price_pending`` and is left
   out of the totals until the price arrives, and the next period's trading cost
   (which depends on how the pending period drifted) is ``cost_pending``.
-* Funding not yet in the store makes the period ``funding_pending``.
+* Funding is summed only when every settlement the schedule expects in the
+  holding window is stored (``funding_coverage``); a missing one anywhere in
+  the window, or one not yet archived, makes the period ``funding_pending``.
 * Trials recorded by rule-paper v1 (fills from the close before the decision,
   weights zeroed on a missing price) are kept as they are but cannot be
   continued; start a new trial id.
@@ -120,7 +122,8 @@ def _code_hash() -> str:
 class RulePaperTrial:
     def __init__(self, store: Any, spec: TrialSpec, *, exchange: str = "binance",
                  costs: Costs = Costs(), price_timeframe: str = "1h",
-                 max_price_age_ms: int = 2 * _HOUR_MS, latency_ms: int = 60_000):
+                 max_price_age_ms: int = 2 * _HOUR_MS, latency_ms: int = 60_000,
+                 funding_interval_hours: float = 8.0):
         if latency_ms < 1:
             raise ValueError("latency_ms must be at least 1 ms, so the fill comes after the decision")
         self.store = store
@@ -130,6 +133,7 @@ class RulePaperTrial:
         self.price_timeframe = price_timeframe
         self.max_price_age_ms = int(max_price_age_ms)
         self.latency_ms = int(latency_ms)
+        self.funding_interval_hours = float(funding_interval_hours)
         if legacy_trial_version(store, spec.trial_id):
             raise ValueError(f"trial {spec.trial_id!r} was recorded by rule-paper v1, whose fills used prices "
                              "from before the decision; its rows are kept, but start a new trial id to continue")
@@ -144,7 +148,8 @@ class RulePaperTrial:
             "symbols": list(spec.symbols), "signal_timeframe": spec.signal_timeframe,
             "start_ms": int(spec.start_ms), "exchange": self.exchange, "price_timeframe": self.price_timeframe,
             "price_source": "bars.open", "fill_rule": FILL_RULE, "latency_ms": self.latency_ms,
-            "max_price_age_ms": self.max_price_age_ms,
+            "max_price_age_ms": self.max_price_age_ms, "funding_interval_hours": self.funding_interval_hours,
+            "funding_check": "funding_coverage_v1",
             "fee_bps_per_side": float(self.costs.fee_bps_per_side),
             "slippage_bps_per_side": float(self.costs.slippage_bps_per_side),
             "sizing": "rule_weights", "schedule": "once_per_closed_signal_bar", "code_hash": _code_hash(),
@@ -240,18 +245,11 @@ class RulePaperTrial:
         return frame
 
     def _funding_sum(self, symbol: str, start_ms: int, end_ms: int) -> Optional[float]:
-        from learning._store_helpers import _canonical_contract_symbol
+        """Long funding settled in (start, end], or None until every settlement is stored."""
+        from learning._store_datasets import realized_funding_between
 
-        with self.store._connect() as conn:
-            covered = conn.execute("SELECT MAX(funding_time_ms) FROM funding_rates WHERE exchange=? AND symbol=?",
-                                   (self.exchange, _canonical_contract_symbol(symbol))).fetchone()[0]
-            if covered is None or int(covered) < end_ms - 9 * _HOUR_MS:
-                return None
-            total = conn.execute(
-                "SELECT COALESCE(SUM(funding_rate), 0) FROM funding_rates WHERE exchange=? AND symbol=? "
-                "AND funding_time_ms>? AND funding_time_ms<=?",
-                (self.exchange, _canonical_contract_symbol(symbol), int(start_ms), int(end_ms))).fetchone()[0]
-        return float(total)
+        return realized_funding_between(self.store, self.exchange, symbol, int(start_ms), int(end_ms),
+                                        self.funding_interval_hours)
 
     def periods(self) -> pd.DataFrame:
         """One row per closed holding period: from one recorded decision to the next.

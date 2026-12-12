@@ -57,7 +57,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
 
     Funding in row t is the sum of settlements in (open_t, open_{t+1}], that is,
     those paid while bar t is open; it is known at the close of bar t. Bars after
-    a contract's last archived settlement are NaN, not zero.
+    a contract's last archived settlement, before its first one, and across a gap
+    in its settlement history are NaN, not zero.
     """
     from learning._store_helpers import _canonical_contract_symbol
 
@@ -91,6 +92,17 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
         funding[symbol] = column
         last = int(series.index.max())
         funding.loc[funding.index >= last, symbol] = np.nan  # not archived yet
+        # A gap in the settlement history is unknown funding, not zero funding. The
+        # schedule is read from the history itself (its typical spacing).
+        stamps = series.index.to_numpy(dtype=np.int64)
+        if len(stamps) >= 2:
+            interval = float(np.median(np.diff(stamps)))
+            opens, closes_at = edges, np.append(edges[1:], np.iinfo(np.int64).max)
+            unknown = opens < stamps[0] - 1.5 * interval  # before the first stored settlement
+            for left, right in zip(stamps[:-1], stamps[1:]):
+                if right - left > 1.5 * interval:
+                    unknown |= (closes_at > left) & (opens < right)
+            funding.loc[unknown, symbol] = np.nan
     return close, funding
 
 

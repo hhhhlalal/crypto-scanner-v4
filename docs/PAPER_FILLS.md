@@ -53,3 +53,35 @@ because their fills used prices from before the decision. v2 trials live in
   the same data.
 
 Rollback: revert the commit. v2 tables can stay; v1 tables were never changed.
+
+# Funding completeness (P0.4)
+
+`learning/_store_datasets.py` `funding_coverage` is the one check that decides
+whether stored funding can be summed over a holding window `(entry, exit]`.
+It is used by labels and replays (`attach_realized_funding`,
+`realized_funding_between`) and by rule-paper periods.
+
+- The contract's schedule is `funding_interval_hours` (8 when unknown). The sum
+  is returned only when a stored settlement lies within 1.5 intervals of both
+  edges and no settlement the schedule expects inside the window is missing:
+  before the first stored one, after the last one, or in a gap between two.
+- A window with no settlement inside, bracketed by stored ones, is a confirmed
+  0. A stored rate of 0 is a settlement. A missing settlement makes the result
+  `None` with `realized_funding_status = "incomplete"`; a contract with no
+  history at all is `"no_history"`.
+- A settlement exactly at entry is outside and one exactly at exit is inside.
+  An expected settlement within 5 minutes of either edge cannot be ordered
+  against the trade, so it counts as missing.
+- `rule_portfolio.load_panel` marks bars inside a gap in a contract's
+  settlement history (and before its first settlement) as unknown funding
+  (NaN), not 0, with the schedule read from the history's typical spacing.
+
+Case C5 (8h schedule, 25h hold, hour 16 missing) now returns "incomplete";
+with hour 16 stored it returns 0.0003.
+
+Not done here: a per-contract, per-period schedule table (listing, delisting,
+interval changes) and a separate "conflicting data" state; the interval still
+comes from the record or the history's spacing. `deploy/paper/paper_momentum.py`
+still relies on whole published monthly funding files.
+
+Rollback: revert the commit; no stored data changes.
