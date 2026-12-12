@@ -137,16 +137,24 @@ def parse_klines(rows: Iterable[Sequence[str]]) -> pd.DataFrame:
 
 
 def parse_funding(rows: Iterable[Sequence[str]]) -> List[Dict[str, float]]:
-    """calc_time is a few ms after the settlement; snap it to the minute."""
+    """calc_time is a few ms after the settlement; snap it to the minute.
+
+    The middle column is the funding interval of the period that ended at this
+    settlement (funding-schedule-v1 keeps it per settlement).
+    """
     parsed = []
     for row in rows:
         if len(row) < 3:
             continue
         calc_ms = _epoch_ms(row[0])
-        parsed.append({
+        item = {
             "funding_time_ms": int(round(calc_ms / 60_000) * 60_000),
             "funding_rate": float(row[2]),
-        })
+        }
+        hours = _float_or_none(row[1])
+        if hours is not None and hours > 0:
+            item["funding_interval_hours"] = hours
+        parsed.append(item)
     return parsed
 
 
@@ -295,7 +303,8 @@ class BinanceVisionCollector:
                         continue
                     result.files_read += 1
                     settled = [row for row in parse_funding(rows) if row["funding_time_ms"] >= since_ms]
-                    inserted += self.store.append_funding_rates(self.exchange, stored, settled)
+                    inserted += self.store.append_funding_rates(self.exchange, stored, settled,
+                                                                source="binance_vision")
                 result.funding_inserted[stored] = inserted
             if metrics:
                 inserted = 0

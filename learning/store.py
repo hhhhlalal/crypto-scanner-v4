@@ -105,9 +105,10 @@ class LearningStore:
         return _store_market_data.record_universe(self, exchange, universe, tail=tail)
 
     def append_funding_rates(
-        self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]
+        self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]],
+        *, source: str = "unknown",
     ) -> int:
-        return _store_market_data.append_funding_rates(self, exchange, symbol, rows)
+        return _store_market_data.append_funding_rates(self, exchange, symbol, rows, source=source)
 
     def append_derivatives_metrics(
         self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]

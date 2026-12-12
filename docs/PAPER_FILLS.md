@@ -79,9 +79,46 @@ It is used by labels and replays (`attach_realized_funding`,
 Case C5 (8h schedule, 25h hold, hour 16 missing) now returns "incomplete";
 with hour 16 stored it returns 0.0003.
 
-Not done here: a per-contract, per-period schedule table (listing, delisting,
-interval changes) and a separate "conflicting data" state; the interval still
-comes from the record or the history's spacing. `deploy/paper/paper_momentum.py`
-still relies on whole published monthly funding files.
+## Per-contract schedule (funding-schedule-v1)
+
+`learning/funding_schedule.py` keeps what is known about each contract's
+funding schedule, next to the stored settlements:
+
+- `contract_lifecycle`: listing and delisting time per contract and source
+  (exchange metadata `onboardDate` / `deliveryDate`, read on every scan; a
+  far-future delivery date means no delisting). The first listing time seen is
+  kept; a delisting time can arrive later.
+- `funding_interval_observations`: the interval a source reported for one
+  settlement (the Binance archive's interval column).
+- `funding_conflicts`: a source that restates a stored settlement with another
+  rate, or reports another interval for it. The stored row is not changed; the
+  disagreement is kept with both values.
+
+`funding_coverage` uses this when a schedule is passed (labels and replays
+always pass it):
+
+- New status `"conflicting"`: a disputed settlement inside the window, sources
+  that disagree on the listed life by more than a day, a stored settlement
+  before listing or more than 2 minutes after delisting, or a settlement that
+  does not fit the observed intervals. The sum is `None`, as for incomplete.
+- A window wholly outside the listed life is a confirmed 0, even with no
+  history. A window is clipped to the listed life, so a hold across a
+  delisting needs no settlement after it.
+- When every settlement near the window has an observed interval, the expected
+  settlements follow those intervals one by one (an 8h to 4h change is
+  followed); otherwise the old rule with one assumed interval is used
+  (`basis = "assumed_interval"`).
+- The paper ledger's FUNDING reconciliation (`funding_settlement.py`) keeps
+  the estimate when a settlement in the hold is disputed, and accepts the
+  delisting time as the end of a hold that closed at delisting.
+
+Not done here: `rule_portfolio.load_panel` still reads the interval from the
+history's spacing, and `deploy/paper/paper_momentum.py` still relies on whole
+published monthly funding files. Exchange-API funding rows carry no interval,
+so contracts fed only from the exchange API keep the assumed-interval rule.
+
+Rollback for funding-schedule-v1: revert the commit. The three new tables can
+stay; with them empty every result is the same as before, except that a
+restated rate now shows as conflicting.
 
 Rollback: revert the commit; no stored data changes.

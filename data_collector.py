@@ -61,6 +61,7 @@ from _collector_models import (
 )
 from _collector_metadata import (
     market_execution_rules,
+    market_lifecycle,
     market_max_leverage,
 )
 from _collector_universe import (
@@ -193,6 +194,9 @@ class DataCollector:
 
     def _market_execution_rules(self, symbol: str) -> Dict[str, Any]:
         return market_execution_rules(self.exchange, symbol)
+
+    def _market_lifecycle(self, symbol: str) -> Dict[str, Any]:
+        return market_lifecycle(self.exchange, symbol)
 
     def _record_http_status(self, status) -> None:
         monitor = getattr(self, "health_monitor", None)

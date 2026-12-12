@@ -75,11 +75,23 @@ def held_base_quantity(position: Any, trade: Any, settlement_ms: int) -> Optiona
 
 
 def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
-    """Settlements in (fill, exit] if the stored history covers the hold, else None."""
+    """Settlements in (fill, exit] if the stored history covers the hold, else None.
+
+    funding-schedule-v1: a conflict recorded for any settlement in the hold keeps
+    the estimate (None). A contract delisted after the exit has no later
+    settlement; its delisting time stands in for one.
+    """
+    from learning import funding_schedule
+
     symbol = str(trade["symbol"]).split(":", 1)[0].upper()
     fill, exit_ms = int(trade["fill_time_ms"]), int(trade["exit_time_ms"])
     interval_ms = float(trade["funding_interval_hours"] or 8.0) * 3_600_000.0
     max_gap = interval_ms * 1.5
+    schedule = funding_schedule.schedule_for(conn, str(trade["exchange"]), [symbol],
+                                             fill - int(max_gap), exit_ms + int(max_gap))
+    if schedule["lifecycle_conflict"] or funding_schedule.window_conflicts(
+            schedule["conflict_ms"], fill, exit_ms, funding_schedule.SAME_SETTLEMENT_MS):
+        return None
     rows = conn.execute(
         """SELECT funding_time_ms, funding_rate, mark_price FROM funding_rates
            WHERE exchange=? AND symbol=? AND funding_time_ms>? AND funding_time_ms<=?
@@ -89,9 +101,14 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
         """SELECT funding_time_ms FROM funding_rates WHERE exchange=? AND symbol=?
            AND funding_time_ms>? ORDER BY funding_time_ms LIMIT 1""",
         (trade["exchange"], symbol, exit_ms)).fetchone()
-    if after is None:
+    delisted = schedule["delisted_at_ms"]
+    if after is not None:
+        last = int(after["funding_time_ms"])
+    elif delisted is not None and exit_ms <= int(delisted):
+        last = int(delisted)
+    else:
         return None
-    points = [fill] + [int(row["funding_time_ms"]) for row in rows] + [int(after["funding_time_ms"])]
+    points = [fill] + [int(row["funding_time_ms"]) for row in rows] + [last]
     if any(b - a > max_gap for a, b in zip(points, points[1:])):
         return None
     if any(row["mark_price"] is None or float(row["mark_price"]) <= 0 for row in rows):

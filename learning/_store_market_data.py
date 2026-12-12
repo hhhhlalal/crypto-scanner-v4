@@ -105,15 +105,31 @@ def record_universe(store: Any, exchange: str, universe: Dict[str, Any], tail: i
         for timeframe, frame in getattr(bundle, "ohlcv", {}).items():
             inserted += store.append_bars(exchange, symbol, timeframe, frame, tail=tail)
         store.append_funding_rates(
-            exchange, symbol, getattr(bundle, "funding_history", None) or []
+            exchange, symbol, getattr(bundle, "funding_history", None) or [],
+            source="exchange_api",
         )
+        life = getattr(bundle, "contract_lifecycle", None)
+        if isinstance(life, dict) and life:
+            from learning import funding_schedule
+
+            with store._connect() as conn:
+                funding_schedule.record_lifecycle(conn, exchange, symbol, **life)
     return inserted
 
 
 def append_funding_rates(
-    store: Any, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]
+    store: Any, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]],
+    *, source: str = "unknown",
 ) -> int:
-    """Lưu settlement funding thật; INSERT OR IGNORE chống trùng."""
+    """Lưu settlement funding thật; INSERT OR IGNORE chống trùng.
+
+    funding-schedule-v1: trước khi chèn, một rate khác với rate đã lưu ở cùng
+    thời điểm được ghi vào ``funding_conflicts`` thay vì bị bỏ qua âm thầm, và
+    chu kỳ funding của từng kỳ (nếu nguồn có) được lưu theo ``source``.
+    """
+    from learning import funding_schedule
+
+    rows = list(rows)
     ingested_at = _now_ms()
     values = []
     for row in rows:
@@ -136,6 +152,8 @@ def append_funding_rates(
     if not values:
         return 0
     with store._connect() as conn:
+        funding_schedule.record_settlements(conn, exchange, symbol, rows, source=source,
+                                            now_ms=ingested_at)
         before = conn.total_changes
         conn.executemany(
             """
