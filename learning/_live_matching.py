@@ -17,6 +17,7 @@ from learning._book_walk_entry import (
     fresh_ladder,
     walkable_depth_notional,
 )
+from learning.fill_quality import exit_label, open_base_quantity, record_touch_entry
 from learning.partial_exit import (
     FULL_AT_TP2,
     PARTIAL,
@@ -288,8 +289,13 @@ def update_with_live_prices(
                             max_slippage_bps=float(EXECUTION.book_walk_max_slippage_bps),
                             max_ladder_age_ms=int(EXECUTION.book_walk_max_ladder_age_ms),
                             now_ms=stamp,
+                            fresh_ladder_age_ms=int(getattr(EXECUTION, "book_walk_fresh_ladder_age_ms", 2000)),
                         )
                         allocation = {**allocation, "book_walk": walk}
+                    elif allocation.get("status") == "opened":
+                        # fill-quality-v1: lần vào không đi sổ vẫn ghi khối lượng có vừa touch hay không.
+                        record_touch_entry(conn, tracker.portfolio.account_id, trade_id,
+                                           ask_qty if side == "LONG" else bid_qty)
                     live_allocations.append(allocation)
                 result["filled"] += 1
                 continue
@@ -297,6 +303,7 @@ def update_with_live_prices(
             if status not in OPEN_LIKE_STATUSES or trade["fill_time_ms"] is None:
                 continue
             price = quote["bid"] if side == "LONG" else quote["ask"]
+            exit_touch_qty = _number(quote.get("bid_qty" if side == "LONG" else "ask_qty"))
             entry = float(trade["actual_entry_price"])
             risk = abs(entry - float(trade["stop_loss"]))
             if risk <= 0:
@@ -340,7 +347,11 @@ def update_with_live_prices(
                              sized["exit_quantity"], sized["remaining_quantity"], sized["reason"],
                              mfe, mae, mfe_r, mae_r, stamp, now, midpoint, trade_id),
                         )
-                        event("PARTIAL_TP", price, cur_r, exit_quantity=sized["exit_quantity"],
+                        base_qty = open_base_quantity(conn, tracker.portfolio.account_id, trade_id)
+                        event("PARTIAL_TP", price, cur_r, **exit_label(
+                                  None if base_qty is None else base_qty * sized["applied_fraction"],
+                                  exit_touch_qty),
+                              exit_quantity=sized["exit_quantity"],
                               remaining_quantity=sized["remaining_quantity"],
                               applied_fraction=sized["applied_fraction"], rounding=sized["reason"])
                         continue
@@ -399,7 +410,9 @@ def update_with_live_prices(
                     (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
                      target_level, funding_part, trade_id),
                 )
-                event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level)
+                base_qty = open_base_quantity(conn, tracker.portfolio.account_id, trade_id)
+                event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level,
+                      **exit_label(None if base_qty is None else base_qty * (1 - fraction), exit_touch_qty))
                 result["exited"] += 1
             else:
                 conn.execute(

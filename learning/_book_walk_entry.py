@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation, ROUND_DOWN
 from typing import Any, Dict, List, Optional, Tuple
 
 from learning.book_fill import FULL, walk_book
+from learning.fill_quality import classify_entry, label, ladder_age_ms
 
 BOOK_WALK_MODEL = "book-walk-v1"
 TOUCH_MODEL = "touch"
@@ -191,6 +192,7 @@ def apply_book_walk_entry(
     max_slippage_bps: float,
     max_ladder_age_ms: int,
     now_ms: int,
+    fresh_ladder_age_ms: int = 2000,
 ) -> Dict[str, Any]:
     """Điều chỉnh vị thế PAPER vừa cấp vốn theo kết quả đi qua sổ lệnh."""
     trade_id = str(trade["paper_trade_id"])
@@ -219,6 +221,9 @@ def apply_book_walk_entry(
         max_slippage_bps=max_slippage_bps,
         quantity_step=_number(rules.get("quantity_step")),
     )
+    age = ladder_age_ms(trade, now_ms) if ladder else None
+    plan = {**plan, **label(classify_entry(plan, age, fresh_ladder_age_ms),
+                            ladder_age_ms=age, fresh_ladder_age_ms=fresh_ladder_age_ms)}
     fill_json = json.dumps(plan, sort_keys=True, separators=(",", ":"))
     if plan["status"] != "BOOK_WALK":
         conn.execute(
