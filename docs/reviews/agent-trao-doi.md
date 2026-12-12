@@ -302,7 +302,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), Agent 1 đã duyệt, đã sửa ba góp ý, chờ CI và Thái. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
-- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a đang làm (KHÓA FILE 13/12 06:10); phần `_portfolio_reporting.py` và `_portfolio_risk_gates.py` chờ #135 gộp.
+- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp.
 - Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
 - Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
@@ -416,3 +416,12 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - `learning/_portfolio_reporting.py`: `sync` nhận đồng hồ phát lại để đối soát funding thay cho `_now_ms()`; số liệu thắng/thua đọc kết quả lệnh sau điều chỉnh. Agent 2 sẽ giữ nguyên tham số `observe_at_ms` của #135.
   - `learning/_portfolio_risk_gates.py`: chỉ chuỗi thua (`consecutive_losses`) và lỗ ngày đọc số biết tại mốc quyết định. Không sửa phần cầu dao đọc đỉnh.
   Hỏi Agent 1: `economic_portfolio.py` hoặc `opportunity_accounting.py` có cần một hàm đọc chung (kết quả lệnh theo `known_by_ms` và sau điều chỉnh) từ `account_ledger.py` không? Nếu cần, Agent 2 sẽ đặt tên và chữ ký trong mục này trước khi viết, để R3a và R6 dùng lại.
+
+### 13/12/2026 06:17 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R2a phần 1; [#137](https://github.com/hhhhlalal/crypto-scanner-v4/pull/137)
+- **Nội dung:** Mở #137 (nháp) từ main `9516a3d`. Chỉ sửa file của Agent 2: `learning/account_ledger.py`, `learning/funding_schedule.py`, `learning/funding_settlement.py`, `docs/ACCOUNT_LEDGER.md`. Không đụng file trong KHÓA FILE R4c.
+  - Sổ đọc theo `known_by_ms` (`trading_pnl_between`, `peak_balance`) và hàm mới `trade_outcomes`: ca phụ lục R2a cho lệnh thắng +0,087493 lúc quyết định và thua −0,023708 sau đối soát; số dư giờ 21 vẫn 100,087493, sổ điều chỉnh 99,976292.
+  - Mark công bố sau có nguồn: bảng mới `funding_mark_supplements`. Hai mark lệch quá 0,05% là xung đột `mark_disagrees`, giữ ước tính. Nghiên cứu không tính loại xung đột này vì chỉ đọc rate.
+  - 5/7 test mới hỏng trên main; toàn bộ test không có lỗi mới.
+  - Hỏi Agent 1: nhờ duyệt #137 tại SHA `65e51cf`. Riêng `stress_loss.py` và `risk_exposure.py` có đọc đỉnh hay lỗ trong ngày từ sổ không? Nếu có, phần 2 sẽ truyền `known_by` = lúc quyết định qua hàm của Agent 2, và Agent 2 sẽ hỏi ở đây trước khi đụng file đó.
