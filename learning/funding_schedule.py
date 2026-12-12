@@ -31,13 +31,17 @@ import math
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-FUNDING_SCHEDULE_VERSION = "funding-schedule-v1"
+# v2 (R2a): table funding_mark_supplements and the conflict kind mark_disagrees,
+# which research does not count (it reads rates) and paper cash does.
+FUNDING_SCHEDULE_VERSION = "funding-schedule-v2"
 # Binance perpetuals that are not being delisted carry deliveryDate 4133404800000
 # (year 2100). Anything past this bound is "no delisting announced".
 _NO_DELIVERY_MS = 4_000_000_000_000
 _RATE_TOLERANCE = 1e-12
 # Archive rows are snapped to the minute; exchange rows are exact.
 SAME_SETTLEMENT_MS = 120_000
+# R2a: two marks for one settlement agree within 0.05% (as delisting settlement prices do).
+MARK_TOLERANCE = 5e-4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS contract_lifecycle (
@@ -58,6 +62,15 @@ CREATE TABLE IF NOT EXISTS funding_interval_observations (
     source TEXT NOT NULL,
     interval_hours REAL NOT NULL,
     recorded_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (exchange, symbol, funding_time_ms, source)
+);
+CREATE TABLE IF NOT EXISTS funding_mark_supplements (
+    exchange TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    funding_time_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    mark_price REAL NOT NULL,
+    known_at_ms INTEGER NOT NULL,
     PRIMARY KEY (exchange, symbol, funding_time_ms, source)
 );
 CREATE TABLE IF NOT EXISTS funding_conflicts (
@@ -164,12 +177,15 @@ def record_settlements(conn: Any, exchange: str, symbol: str, rows: Iterable[Dic
         at = int(at)
         if rate is not None:
             stored = conn.execute(
-                "SELECT funding_rate FROM funding_rates WHERE exchange=? AND symbol=? AND funding_time_ms=?",
-                (exchange, key, at)).fetchone()
+                "SELECT funding_rate, mark_price FROM funding_rates WHERE exchange=? AND symbol=? "
+                "AND funding_time_ms=?", (exchange, key, at)).fetchone()
             if stored is not None and abs(float(stored[0]) - rate) > _RATE_TOLERANCE:
                 _conflict(conn, exchange, key, at, "rate_disagrees",
                           {"stored_rate": float(stored[0]), "incoming_rate": rate, "source": source}, now)
                 found += 1
+            elif stored is not None:
+                found += _record_mark(conn, exchange, key, at, stored[1],
+                                      _number(row.get("mark_price", row.get("markPrice"))), source, now)
         hours = _number(row.get("funding_interval_hours"))
         if hours is None or hours <= 0:
             continue
@@ -190,6 +206,57 @@ def record_settlements(conn: Any, exchange: str, symbol: str, rows: Iterable[Dic
     return found
 
 
+def _marks_agree(a: float, b: float) -> bool:
+    return abs(float(a) - float(b)) <= MARK_TOLERANCE * max(abs(float(a)), abs(float(b)))
+
+
+def _record_mark(conn: Any, exchange: str, key: str, at: int, stored_mark: Any, mark: Optional[float],
+                 source: str, now: int) -> int:
+    """R2a: keep a mark price that arrives after its settlement was stored without one.
+
+    ``funding_rates`` ignores a repeated settlement, so an archive that first gave only
+    the rate never got its mark. The mark is kept here with its source and when it was
+    known; the stored row is not changed. Marks that disagree (more than
+    ``MARK_TOLERANCE`` apart) are a ``mark_disagrees`` conflict and none of them is used.
+    """
+    if mark is None or mark <= 0:
+        return 0
+    if stored_mark is not None:
+        if _marks_agree(stored_mark, mark):
+            return 0
+        _conflict(conn, exchange, key, at, "mark_disagrees",
+                  {"stored_mark": float(stored_mark), "incoming_mark": mark, "source": source}, now)
+        return 1
+    found = 0
+    for other_source, other in conn.execute(
+            """SELECT source, mark_price FROM funding_mark_supplements
+               WHERE exchange=? AND symbol=? AND funding_time_ms=?""", (exchange, key, at)).fetchall():
+        if not _marks_agree(other, mark):
+            _conflict(conn, exchange, key, at, "mark_disagrees",
+                      {"stored_mark": float(other), "stored_source": str(other_source),
+                       "incoming_mark": mark, "source": source}, now)
+            found = 1
+    conn.execute("INSERT OR IGNORE INTO funding_mark_supplements VALUES (?,?,?,?,?,?)",
+                 (exchange, key, at, source, float(mark), now))
+    return found
+
+
+def supplemented_marks(conn: Any, exchange: str, symbol: str, moments: Sequence[int]) -> Dict[int, float]:
+    """Mark prices kept for settlements stored without one, where every source agrees."""
+    if not moments or not _has_table(conn, "funding_mark_supplements"):
+        return {}
+    key = canonical(symbol)
+    out: Dict[int, float] = {}
+    for at in moments:
+        values = [float(r[0]) for r in conn.execute(
+            """SELECT mark_price FROM funding_mark_supplements
+               WHERE exchange=? AND symbol=? AND funding_time_ms=? ORDER BY source""",
+            (exchange, key, int(at))).fetchall()]
+        if values and all(_marks_agree(values[0], v) for v in values):
+            out[int(at)] = values[0]
+    return out
+
+
 def _has_table(conn: Any, name: str) -> bool:
     return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchall())
 
@@ -206,7 +273,7 @@ def schedule_for(conn: Any, exchange: str, symbols: Sequence[str], lower_ms: int
     """
     result: Dict[str, Any] = {"version": FUNDING_SCHEDULE_VERSION, "listed_at_ms": None,
                               "delisted_at_ms": None, "lifecycle_conflict": False,
-                              "intervals": {}, "conflict_ms": []}
+                              "intervals": {}, "conflict_ms": [], "mark_conflict_ms": []}
     names = sorted({canonical(s) for s in symbols} | {str(s) for s in symbols})
     if not names or not _has_table(conn, "contract_lifecycle"):
         return result
@@ -232,10 +299,15 @@ def schedule_for(conn: Any, exchange: str, symbols: Sequence[str], lower_ms: int
             (exchange, *names, int(lower_ms), int(upper_ms))).fetchall():
         observed.setdefault(int(row[0]), set()).add(float(row[1]))
     result["intervals"] = {t: next(iter(h)) for t, h in observed.items() if len(h) == 1}
-    conflicts = {int(r[0]) for r in conn.execute(
-        f"""SELECT funding_time_ms FROM funding_conflicts
-            WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?""",
-        (exchange, *names, int(lower_ms), int(upper_ms))).fetchall()}
+    conflicts = set()
+    mark_conflicts = set()
+    for row in conn.execute(
+            f"""SELECT funding_time_ms, kind FROM funding_conflicts
+                WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?""",
+            (exchange, *names, int(lower_ms), int(upper_ms))).fetchall():
+        # A mark dispute leaves the rate (what research reads) intact; only cash needs the mark.
+        (mark_conflicts if row[1] == "mark_disagrees" else conflicts).add(int(row[0]))
+    result["mark_conflict_ms"] = sorted(mark_conflicts)
     conflicts |= {t for t, h in observed.items() if len(h) > 1}
     lo, hi = result["listed_at_ms"], result["delisted_at_ms"]
     if lo is not None or hi is not None:

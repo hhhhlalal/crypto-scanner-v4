@@ -143,3 +143,38 @@ tất toán). Quy ước này giữ nguyên đến khi có mô hình giải phó
 test riêng.
 
 Rollback: `PAPER_ACCOUNT_FIGURES_FROM_LEDGER=false` đọc bảng vị thế như trước.
+
+## R2a: số biết lúc quyết định và sổ sau điều chỉnh (13/12/2026)
+
+`ledger-reads-v2`, `funding-settlements-v2`, `funding-schedule-v2`.
+
+Sổ ghi hai thời điểm cho mỗi bút toán: lúc nó xảy ra (`occurred_at_ms`) và lúc
+hệ thống biết nó (`known_at_ms`). Từ R2a, mọi phép đọc dùng cho quyết định nhận
+`known_by_ms`:
+
+- `balance(as_of_ms, known_by_ms)` (đã có), `trading_pnl_between(..., known_by_ms=)`
+  và `peak_balance(..., known_by_ms=)` chỉ cộng bút toán đã biết trước mốc đó.
+- `trade_outcomes(as_of_ms, known_by_ms)` cho từng lệnh đã tất toán: tổng tiền
+  của lệnh (PRICE_PNL, COSTS, FEE, FUNDING và ADJUSTMENT không phải số dư mang
+  sang), cờ `adjusted` khi có bút toán biết sau lúc tất toán.
+
+Ví dụ ở phụ lục R2a: LONG đóng giờ 20 với +0,087493 USDT. Funding của sàn
+tới giờ 27 thay ước tính, lệnh thành −0,023708 USDT, tức một lệnh thua. Đọc
+với `known_by` giờ 21 vẫn thấy 100,087493 USDT; sổ sau điều chỉnh là 99,976292.
+
+**Giá mark công bố sau, có nguồn.** `funding_rates` bỏ qua dòng lặp, nên một
+kỳ đã lưu với rate mà chưa có mark thì trước đây không bao giờ có mark, và ước
+tính đứng mãi. Nay `record_settlements` giữ mark tới sau, cùng rate, trong
+bảng `funding_mark_supplements` (nguồn, lúc biết), không sửa dòng gốc.
+`covered_settlements` dùng mark đó khi mọi nguồn khớp trong 0,05%. Hai mark
+lệch nhau quá mức đó thành xung đột `mark_disagrees`: tiền giữ ước tính, còn
+nghiên cứu (chỉ đọc rate) không tính xung đột này. Mark tới sau mà khớp mark đã
+lưu thì không ghi gì.
+
+Phần nối đồng hồ phát lại vào `sync()` và cổng rủi ro (chuỗi thua, lỗ trong
+ngày, đỉnh theo `known_by` = lúc quyết định) làm sau khi R4c (#135) merge, vì
+các file đó đang được Agent 1 khóa.
+
+Rollback: revert PR này. Bảng mới chỉ được thêm; mã cũ không đọc nó. Tham số
+`known_by_ms` mặc định `None` giữ cách đọc cũ. `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false`
+vẫn tắt toàn bộ phần đối soát funding.
