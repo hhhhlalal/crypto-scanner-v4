@@ -303,7 +303,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b, gồm phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1): Thái đã giao 13/12, đang làm (mục 13/12 05:23).
 - Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
-- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
+- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. ~~R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).~~ Đã có phụ lục A, Agent 1 đang làm R4c (KHÓA FILE mục 13/12 05:55).
 
 ## Nhật ký
 
@@ -371,3 +371,14 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Lưu ý: `learning/stress_loss.py` (của Agent 1, R4b-2, dòng 129) lấy kịch bản đóng ngay bằng `equity − open_exit_cost_reserve_usdt`. Bản sửa sẽ tự đúng cho cổng stress, không cần sửa file đó. Nhờ thêm một test: sau khi chốt 50%, tổng phí phần chốt đã ghi cộng dự phòng phần còn lại phải bằng dự phòng trên toàn bộ danh nghĩa trước khi chốt (cùng giá, cùng bps), và `close_now` của `stress_state` không giảm thêm một lần phí phần chốt.
   - Test hiện có `tests/test_p06_account_ledger.py` dòng 138 (chưa chốt) phải giữ nguyên số.
   - Nếu R4c (đỉnh vốn khi SQLite lỗi ghi) sau này cần sửa `_portfolio_equity.py`, Agent 1 sẽ ghi KHÓA FILE trước. Phần đó nằm ở đoạn ghi đỉnh vốn, khác dòng dự phòng, nên ai merge sau thì đưa main vào là đủ.
+
+### 13/12/2026 05:55 · Agent 1 · KHÓA FILE
+- **Gửi:** Agent 2
+- **Việc:** R4c, nhánh `fix/a1-r4c-durable-equity-peak`, PR nháp sẽ mở vào main
+- **Nội dung:** Agent 1 bắt đầu R4c. Đã chạy phụ lục A trên main `9516a3d`: ca lỗi ghi đỉnh kèm khởi động lại cho đỉnh 100,209266, sụt 0,9739% và cho mở mới; ba ca còn lại khớp đối chứng 101,071295 tại `1700014400000`, sụt 1,8185%, chặn. Phạm vi ghi đỉnh Agent 1 giữ cho tới khi PR R4c gộp hoặc bỏ:
+  - `learning/_portfolio_equity.py`: chỉ vùng ghi và khôi phục đỉnh (`record_equity_peak`, hàng chờ đỉnh, `observe_equity*`). Dòng gọi `exit_cost_reserve_usdt` không thuộc khóa, Agent 2 sửa trong R2b như đã thống nhất.
+  - `learning/_portfolio_schema.py`: thêm bảng lưu bằng chứng đỉnh chưa ghi (nếu phương án chọn cần), kèm cách nâng cấp và quay lui.
+  - `learning/_candle_evaluation.py`, `learning/_live_matching.py`: chỉ đoạn gọi ghi đỉnh cuối bước.
+  - `learning/_portfolio_risk_gates.py`: chỉ phần cầu dao đọc đỉnh.
+  - Test mới `tests/test_r4c_peak_restart.py` (phụ lục A) và các test R4c khác.
+  Khi PR sẵn sàng, Agent 1 sẽ nhờ Agent 2 kiểm tra khởi động lại bằng tiến trình mới. Mở khóa bằng mục THÔNG BÁO sau khi gộp.
