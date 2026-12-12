@@ -73,10 +73,28 @@ and a settlement published after the last fill or exit is not reached.
 Rollback: `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false` books one `COSTS` row
 and no reconciliation, as before.
 
+## Margin after a partial take-profit (margin-release-v1)
+
+When a partial take-profit closes part of a position, the margin of that part
+is freed at the partial's time: the position then holds `margin x (1 - applied
+fraction)`, with the applied fraction from the rounded partial (P0.5). `sync()`
+books one `RELEASE` row with leg `partial` at that time, amount 0, with the
+freed and held margin in its metadata. The final close's `RELEASE` then frees
+only the rest, so the two add up to the margin reserved at the fill.
+
+Reserved margin is read at the time asked about. A sizing decision before the
+partial still sees the whole margin, so a later partial never changes an
+earlier decision. The snapshot's `reserved_margin_usdt` and `free_balance_usdt`
+and each open position's `held_margin_usdt` use the held margin.
+
+Open risk at the stop is unchanged by this version.
+
+Rollback: `PAPER_ACCOUNT_RELEASE_MARGIN_ON_PARTIAL=false` keeps the whole margin
+until the final close, as before.
+
 ## Not done yet
 
 - Exchange fees per fill (`FEE` rows); fees are still part of the cost estimate.
-- Margin is released only at the final close, as before.
 
 ## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
 

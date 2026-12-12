@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from learning import account_ledger, funding_settlement
+from learning import margin_release, account_ledger, funding_settlement
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 
 import json
@@ -279,8 +279,9 @@ def allocate(
     from config import LEARNING
     costs = getattr(portfolio, "learning_config", LEARNING)
     account_snapshot = {**eq_state,
-        "reserved_margin_usdt": get_reserved_margin(portfolio, conn),
-        "free_margin_usdt": max(0.0, balance - get_reserved_margin(portfolio, conn)),
+        "reserved_margin_usdt": get_reserved_margin(portfolio, conn, int(event_time_ms)),
+        "free_margin_usdt": max(0.0, balance - get_reserved_margin(
+            portfolio, conn, int(event_time_ms))),
         "remaining_total_open_risk_usdt": risk_budget,
         "remaining_same_side_open_risk_usdt": risk_budget,
         "circuit_breaker": cb_gate}
@@ -506,8 +507,13 @@ def settle(
         if abs(clamp) > account_ledger.TOLERANCE_USDT:
             account_ledger.record(conn, kind="ADJUSTMENT", leg="balance_floor",
                                   amount_usdt=clamp, source="balance_floor_at_zero", **common)
+    released_margin = _number(position["margin_usdt"])
+    if released_margin is not None and margin_release.enabled(portfolio.config):
+        # margin-release-v1: a partial already freed its share.
+        released_margin *= 1.0 - margin_release.released_fraction(trade)
     account_ledger.record(conn, kind="RELEASE", source="portfolio_settle",
-                          metadata={"margin_usdt": _number(position["margin_usdt"])}, **common)
+                          metadata={"margin_usdt": _number(position["margin_usdt"]),
+                                    "released_margin_usdt": released_margin}, **common)
     account_ledger.record(conn, kind="SETTLE" if trusted else "VOID", source="portfolio_settle",
                           metadata={"tracker_exit_status": tracker_status,
                                     "net_pnl_usdt": net_pnl}, **common)
