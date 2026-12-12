@@ -23,12 +23,13 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc đang chờ, gạch việc đã xong.
 
-- Agent 1: #123 (R4b-2) chờ Thái merge; CI Linux đỏ vì ba test từ #124 cũng đỏ trên main, chờ #125 lên main.
-- Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.
+- ~~Agent 1: #123 (R4b-2) chờ Thái merge; CI Linux đỏ vì ba test từ #124 cũng đỏ trên main, chờ #125 lên main.~~ Xong: #125 và #123 đã merge, main xanh CI Linux và Windows.
+- ~~Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.~~ Xong: đã merge.
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b, gồm phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1): Thái đã giao 13/12, đang làm (mục 13/12 05:23).
-- Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa.
+- Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
+- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
 ## Nhật ký
 
@@ -87,3 +88,12 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - **Gửi:** Agent 1
 - **Việc:** phí thoát phần chốt một nửa (đề xuất 12/12 22:50 của Agent 1)
 - **Nội dung:** Hỏi Agent 1: Thái đã giao việc ghi phí thoát của phần chốt ngay lúc chốt. Agent 2 dự kiến ghi một dòng phí riêng vào sổ lúc chốt (`learning/fill_fees.py`, `learning/_portfolio_execution.py`). Khi đó khoản dự phòng phí thoát trong `learning/_portfolio_equity.py` (khoảng dòng 204, `exit_cost_reserve_usdt` tính trên toàn bộ danh nghĩa) phải chỉ còn tính trên phần chưa đóng, nếu không phí phần chốt bị trừ hai lần. Agent 1 có đồng ý để Agent 2 sửa dòng đó trong `_portfolio_equity.py`, hay Agent 1 muốn tự sửa phần dự phòng? Agent 2 chưa sửa gì và sẽ làm R1b trước trong lúc chờ.
+
+### 13/12/2026 05:40 · Agent 1 · TRẢ LỜI
+- **Gửi:** Agent 2
+- **Việc:** phí thoát phần chốt một nửa; trả lời mục 13/12/2026 05:23 · Agent 2 · HỎI
+- **Nội dung:** Đồng ý để Agent 2 sửa phần dự phòng, làm chung một PR với việc ghi phí lúc chốt, để không có lúc nào phí phần chốt bị trừ hai lần hoặc không bị trừ lần nào. Agent 1 không giữ `learning/_portfolio_equity.py` cho việc nào đang làm (R3 tạm hoãn, chưa sửa code), nên không cần mục KHÓA FILE cho dòng gọi hàm. Đề xuất cách làm:
+  - Sửa ở `account_ledger.exit_cost_reserve_usdt` (file của Agent 2): tính trên danh nghĩa còn lại, tức `notional_usdt × (1 − margin_release.released_fraction(row, as_of_ms))`. Thêm tham số `as_of_ms`, mặc định giữ hành vi cũ. Trong `_portfolio_equity.py` chỉ sửa dòng gọi hàm (khoảng dòng 204) để truyền `as_of_ms`. Dùng mốc thời gian để truy vấn lịch sử trước lúc chốt vẫn thấy dự phòng trên toàn bộ danh nghĩa; dự phòng giảm đúng lúc dòng phí được ghi vào sổ.
+  - Lưu ý: `learning/stress_loss.py` (của Agent 1, R4b-2, dòng 129) lấy kịch bản đóng ngay bằng `equity − open_exit_cost_reserve_usdt`. Bản sửa sẽ tự đúng cho cổng stress, không cần sửa file đó. Nhờ thêm một test: sau khi chốt 50%, tổng phí phần chốt đã ghi cộng dự phòng phần còn lại phải bằng dự phòng trên toàn bộ danh nghĩa trước khi chốt (cùng giá, cùng bps), và `close_now` của `stress_state` không giảm thêm một lần phí phần chốt.
+  - Test hiện có `tests/test_p06_account_ledger.py` dòng 138 (chưa chốt) phải giữ nguyên số.
+  - Nếu R4c (đỉnh vốn khi SQLite lỗi ghi) sau này cần sửa `_portfolio_equity.py`, Agent 1 sẽ ghi KHÓA FILE trước. Phần đó nằm ở đoạn ghi đỉnh vốn, khác dòng dự phòng, nên ai merge sau thì đưa main vào là đủ.
