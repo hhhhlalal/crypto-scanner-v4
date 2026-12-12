@@ -613,14 +613,14 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
         counters["evaluated"] += 1
         counters[f"status:{result.get('plan_status', 'UNKNOWN')}"] += 1
 
-    portfolio_update = tracker.portfolio.sync()
+    # R4a review: the candle step records the equity peak at its own clock, as the
+    # live step does. R4c: inside the sync transaction, so a failed peak write is kept
+    # as evidence in that same transaction and survives a restart.
+    portfolio_update = tracker.portfolio.sync(observe_at_ms=now)
+    equity_peak = portfolio_update.pop("equity_peak", None) or {
+        "recorded": False, "reason": "portfolio_disabled", "as_of_ms": now}
     intrabar_reconciliation = tracker._reconcile_intrabar_alerts()
     transitions = tracker.portfolio.enrich_events(transitions)
-    # R4a review: the candle step records the equity peak at its own clock, as the
-    # live step does. Before R4a this happened only because the scanner cycle read
-    # active_board -> snapshot after each step; reads no longer write.
-    from learning._portfolio_equity import observe_equity_after_step
-    equity_peak = observe_equity_after_step(tracker.portfolio, now)
     return {
         "evaluated": int(counters["evaluated"]),
         "changed": int(counters["changed"]),

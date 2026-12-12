@@ -29,6 +29,16 @@ def initialize_schema(portfolio: Any) -> None:
         PRIMARY KEY (account_id, observed_at_ms)
     );
 
+    -- R4c: a peak whose write failed, kept in the step's own transaction until folded.
+    CREATE TABLE IF NOT EXISTS paper_equity_peak_evidence (
+        account_id TEXT NOT NULL,
+        observed_at_ms INTEGER NOT NULL,
+        equity_usdt REAL NOT NULL,
+        reason TEXT,
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (account_id, observed_at_ms)
+    );
+
     CREATE TABLE IF NOT EXISTS paper_portfolio_positions (
         account_id TEXT NOT NULL,
         paper_trade_id TEXT NOT NULL,
@@ -240,6 +250,7 @@ def configure_initial_capital(portfolio: Any, capital: float) -> float:
         if has_history or account["realized_balance_usdt"] != account["initial_balance_usdt"]:
             raise ValueError("Account has trading history; use a separate database for a new experiment")
         conn.execute("DELETE FROM paper_equity_peaks WHERE account_id=?", (portfolio.account_id,))
+        conn.execute("DELETE FROM paper_equity_peak_evidence WHERE account_id=?", (portfolio.account_id,))
         conn.execute(
             "UPDATE paper_accounts SET initial_balance_usdt=?, realized_balance_usdt=?, equity_high_water_mark_usdt=?, circuit_breaker_state='ACTIVE', circuit_breaker_updated_at_ms=NULL, updated_at_ms=? WHERE account_id=?",
             (capital, capital, capital, _now_ms(), portfolio.account_id),

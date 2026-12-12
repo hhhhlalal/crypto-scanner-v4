@@ -97,6 +97,53 @@ Kiểm thử:
 
 Quay lui: hoàn tác commit. Bảng và cột không đổi, nên không cần chuyển dữ liệu.
 
+## R4c · Đỉnh vốn bền qua lỗi ghi và khởi động lại (`equity-peak-on-events-v3`)
+
+Ở v2, khi lần ghi đỉnh cuối bước lỗi, đỉnh chỉ nằm trong hàng chờ trong bộ nhớ. Tiến trình dừng là
+mất. Phụ lục A của `docs/reviews/agent-trao-doi.md` tái hiện: nến 3 đóng 103,5 cho đỉnh 101,071295
+tại `1700014400000`; lần ghi lỗi `database is locked`; tiến trình mới xử lý nến 4 (đóng 98,6) chỉ còn
+đỉnh 100,209266, sụt 0,9739%, cầu dao 1% cho mở mới. Ba ca còn lại cho 1,8185% và chặn.
+
+Không tính lại đỉnh cũ sau khi khởi động lại: tại mốc của nến 3, `equity_state` đọc nến có
+`event_time <= as_of - khung`, trong đó có nến 4 vừa lưu, cùng giá trực tiếp và chi phí hiện tại.
+Kết quả là vốn dưới 100, tức dựng đỉnh cũ từ giá mới
+(`test_the_missed_peak_cannot_be_recomputed_from_later_prices`).
+
+Sau R4c:
+
+- đỉnh cuối bước được ghi trong chính giao dịch ghi cuối của bước, đang giữ khóa ghi
+  (`observe_step_equity`). Đường nến ghi trong giao dịch của `sync`
+  (`portfolio.sync(observe_at_ms=now)`). Đường giá ghi cuối giao dịch khớp lệnh, hoặc trong `sync`
+  khi bước có khớp hay thoát. Khi đã giữ khóa, SQLite không trả `database is locked` nữa;
+- nếu lần ghi đỉnh vẫn lỗi SQLite, chỉ phần ghi đỉnh bị hoàn tác (`SAVEPOINT`). Đỉnh được lưu vào
+  `paper_equity_peak_evidence` (tài khoản, mốc, giá trị đã tính tại bước, lỗi) trong cùng giao dịch,
+  nên còn sau khi khởi động lại và đi cùng bước khi bước bị hoàn tác. Kết quả bước vẫn có
+  `equity_peak.reason="write_failed"` và `kept=true`;
+- `equity_state` đọc đỉnh từ cả `paper_equity_peaks` và bằng chứng, nên cầu dao và báo cáo chỉ đọc
+  thấy đỉnh ngay khi nó được lưu;
+- lần quan sát vốn kế tiếp (cổng vào lệnh, cấp vốn, cuối bước sau) nhập bằng chứng vào
+  `paper_equity_peaks` với đúng mốc và giá trị đã lưu. Cuối bước xóa các dòng đã nhập
+  (`flushed`). Nhập lặp không đổi gì vì chỉ giữ giá trị lớn nhất;
+- khi bằng chứng chưa nhập được, cầu dao chặn mở mới với lý do `EQUITY_PEAK_UNRECONCILED`. Thoát
+  và giảm vị thế không qua cổng này nên vẫn chạy;
+- nếu ghi cả đỉnh lẫn bằng chứng đều lỗi trong giao dịch đang giữ khóa (lỗi đĩa), lỗi văng ra và
+  giao dịch của bước bị hoàn tác, không ghi nửa chừng. Lỗi không phải SQLite vẫn văng ra.
+
+Nâng cấp: `initialize_schema` tạo `paper_equity_peak_evidence` bằng `CREATE TABLE IF NOT EXISTS`, nên
+cơ sở dữ liệu cũ tự có bảng khi khởi động. Quay lui: hoàn tác commit. Mã cũ bỏ qua bảng này; nếu còn
+dòng chưa nhập, chạy một bước trên bản mới trước khi quay lui, hoặc chấp nhận mất các đỉnh đó.
+
+Giới hạn còn lại: trên đường nến, `write_evaluation` chốt từng lệnh trước `sync`. Nếu tiến trình
+dừng, hoặc `BEGIN` của `sync` hết `busy_timeout`, giữa hai bước đó thì bước nến không có lần quan sát
+nào và không có bằng chứng; đỉnh tại mốc đó mất như trước. Muốn đóng khoảng này cần ghi một dấu
+"bước chưa quan sát" ngay trong giao dịch đầu của bước và quyết cách đối soát khi không còn giá trị
+gốc. Việc này để PR riêng.
+
+Kiểm thử: `tests/test_r4c_peak_restart.py` (phụ lục A, bốn tổ hợp lỗi ghi × khởi động lại bằng tiến
+trình mới) và `tests/test_r4c_durable_peak_edges.py` (đường giá qua khởi động lại; chờ đối soát chặn
+mở mới nhưng vẫn cho thoát, rồi cho qua khi dưới ngưỡng; hoàn tác; phát lại trùng; nhiều tài khoản;
+báo cáo chỉ đọc không ghi; không tính lại từ giá mới).
+
 ## R4b · Ký quỹ và danh nghĩa sau chốt một phần (`risk-exposure-v2`)
 
 Trước R4b, báo cáo theo chiều cộng ký quỹ và danh nghĩa ghi lúc vào lệnh. Sau khi chốt một nửa,
