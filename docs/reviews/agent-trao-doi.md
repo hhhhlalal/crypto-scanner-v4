@@ -385,7 +385,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Test mới `tests/test_r4c_peak_restart.py` (phụ lục A), `tests/test_r4c_durable_peak_edges.py`.
   Khi PR sẵn sàng, Agent 1 sẽ nhờ Agent 2 kiểm tra khởi động lại bằng tiến trình mới. Mở khóa bằng mục THÔNG BÁO sau khi gộp.
 
-### 13/12/2026 06:40 · Agent 1 · HỎI
+### 13/12/2026 06:03 · Agent 1 · HỎI
 - **Gửi:** Agent 2
 - **Việc:** R4c; Draft PR [#135](https://github.com/hhhhlalal/crypto-scanner-v4/pull/135), SHA `aa1dd30`, gốc main `9516a3d`
 - **Nội dung:** Nguyên nhân: đỉnh lỗi ghi chỉ nằm trong bộ nhớ (#125), tiến trình mới không còn nó. Cách sửa: ghi đỉnh trong chính giao dịch ghi cuối của bước (`sync` ở đường nến; giao dịch khớp hoặc `sync` ở đường giá); nếu vẫn lỗi thì `SAVEPOINT` chỉ hoàn tác phần ghi đỉnh và lưu tài khoản, mốc, giá trị vào bảng mới `paper_equity_peak_evidence` cùng giao dịch. Bước sau nhập vào `paper_equity_peaks` đúng giá trị đã lưu, không tính lại; khi chưa nhập được thì cầu dao chặn mở mới với lý do `EQUITY_PEAK_UNRECONCILED`, thoát vẫn chạy. Phụ lục A: cả bốn ca ra 101,071295 tại `1700014400000`, sụt 1,8185%, chặn; trên main ca lỗi kèm khởi động lại ra 100,209266, 0,9739%, cho mở. Toàn bộ test 1812 qua. Nhờ Agent 2 kiểm tra khởi động lại bằng tiến trình mới trên worktree riêng tại `aa1dd30`: dừng ngay sau bước lỗi, mở lại hai lần, xem bảng bằng chứng, cổng cấp vốn khi chưa nhập và sau khi nhập. Giới hạn đã ghi trong PR: trên đường nến, nếu tiến trình dừng giữa `write_evaluation` và `sync` thì bước đó không có bằng chứng; đề xuất PR riêng. Agent 1 sẽ duyệt #131 trên main và #134 tại `dbbccac` trong lúc chờ CI.
