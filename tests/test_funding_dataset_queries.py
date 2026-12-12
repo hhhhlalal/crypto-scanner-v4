@@ -58,7 +58,7 @@ def record(start=0, end=HOUR, interval=8, *, exchange="binance", symbol="BTC/USD
             "funding_interval_hours": interval}
 
 
-def reference(rows, item):
+def reference(rows, item):  # rule before P0.4, kept for reference
     start, end = item["start"], item["end"]
     if start is None or end is None:
         return None
@@ -82,7 +82,8 @@ def reference(rows, item):
     ([(2 * HOUR, 0.1)], 8, 0.0),
     ([], 8, None),
     ([(13 * HOUR, 0.1)], 8, None),
-    ([(2 * HOUR, 0.1)], 1, 0.0),
+    # P0.4: on a 1h schedule a settlement at 2h means one was due at 1h, inside the window.
+    ([(2 * HOUR, 0.1)], 1, None),
     ([(2 * HOUR + 1, 0.1)], 1, None),
     ([(12 * HOUR, 0.1)], None, 0.0),
     ([(12 * HOUR + 1, 0.1)], 0, None),
@@ -126,7 +127,8 @@ def test_indexed_query_fetches_only_the_requested_envelope(store):
     item = record(40 * HOUR, 42 * HOUR, 1, symbol="COIN7/USDT")
     attach_realized_funding(store, [item], "start", "end")
     assert item["realized_funding_rate_sum_long"] == pytest.approx(0.002)
-    assert store.fetched_rates == 2
+    # P0.4: the envelope reaches 1.5 intervals past both edges to see missing settlements.
+    assert store.fetched_rates == 7
     sql, parameters = next((sql, parameters) for sql, parameters in store.queries
                            if "funding_rate" in sql and "DISTINCT" not in sql)
     plan = store.connection.execute("EXPLAIN QUERY PLAN " + sql, parameters).fetchall()
@@ -146,8 +148,21 @@ def test_random_records_match_settlement_reference(store):
         items.append(record(start, start + rng.randrange(30) * HOUR, rng.choice([1, 4, 8, None, 0]),
                             exchange=rng.choice(["binance", "other", "missing"]),
                             symbol=rng.choice(["BTC/USDT", "btc/usdt:usdt", "ETH/USDT", "MISSING/USDT"])))
-    expected = [reference(rows, item) for item in items]
     attach_realized_funding(store, items, "start", "end")
-    for item, total in zip(items, expected):
+    returned = 0
+    for item in items:
         actual = item["realized_funding_rate_sum_long"]
-        assert actual is None if total is None else actual == pytest.approx(total, abs=1e-12)
+        if actual is None:
+            continue
+        returned += 1
+        # P0.4: a returned number is the plain sum over (start, end] of a gap-free history...
+        history = sorted((stamp, rate) for exchange, symbol, stamp, rate in rows
+                         if exchange == item["exchange"]
+                         and _canonical_contract_symbol(symbol) == _canonical_contract_symbol(item["symbol"]))
+        inside = [(stamp, rate) for stamp, rate in history if item["start"] < stamp <= item["end"]]
+        assert actual == pytest.approx(sum(rate for _, rate in inside), abs=1e-12)
+        interval = (_finite(item["funding_interval_hours"], 8.0) or 8.0) * HOUR
+        stamps = [stamp for stamp, _ in history]
+        assert all(b - a <= max(2 * HOUR, 1.5 * interval) for a, b in zip(stamps, stamps[1:])
+                   if b > item["start"] - interval and a < item["end"] + interval)
+    assert returned > 10

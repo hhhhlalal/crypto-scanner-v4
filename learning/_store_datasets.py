@@ -14,27 +14,100 @@ from learning.regime import classify_regime, effective_regime_version
 from learning._store_helpers import _finite, _canonical_contract_symbol
 
 
+FUNDING_COMPLETE = "complete"
+FUNDING_INCOMPLETE = "incomplete"
+FUNDING_NO_HISTORY = "no_history"
+
+
+def _max_funding_gap_ms(interval_hours: Any) -> float:
+    interval = _finite(interval_hours, 8.0) or 8.0
+    return max(2.0, interval * 1.5) * 3_600_000
+
+
+_SETTLEMENT_TOLERANCE_MS = 5 * 60_000
+
+
+def funding_coverage(timestamps: Sequence[int], start_ms: int, end_ms: int,
+                     funding_interval_hours: Any = None) -> Dict[str, Any]:
+    """Whether stored settlements account for every settlement in (start, end].
+
+    The contract settles every ``funding_interval_hours`` (8 if unknown). The window
+    is covered when a stored settlement lies within 1.5 intervals of its start and
+    of its end, and no settlement the schedule expects falls inside the window
+    without being stored: none missing before the first stored one, after the last
+    one, or in a gap between two neighbours. An expected settlement within a few
+    minutes of either edge cannot be ordered against the entry or exit, so it also
+    counts as missing; one exactly at the entry is outside and one exactly at the
+    exit is inside, as the ``(entry, exit]`` convention says. A covered window with nothing inside is a confirmed zero; a
+    missing settlement makes the sum unknown, never a smaller number.
+    """
+    interval = int((_finite(funding_interval_hours, 8.0) or 8.0) * 3_600_000)
+    gap = _max_funding_gap_ms(funding_interval_hours)
+    tol = _SETTLEMENT_TOLERANCE_MS
+    start, end = int(start_ms), int(end_ms)
+    near = sorted({int(t) for t in timestamps if start - gap <= int(t) <= end + gap})
+    if not near:
+        return {"status": FUNDING_INCOMPLETE, "reason": "no_settlement_near_window", "missing_ms": []}
+
+    def touches(moment: int) -> bool:
+        # Inside (start, end] by the locked convention, or so close to an edge that the
+        # settlement cannot be ordered against the entry or exit.
+        return start < moment <= end or 0 < abs(moment - start) < tol or 0 < abs(moment - end) < tol
+
+    missing: List[int] = []
+    moment = near[0] - interval
+    while moment > start - tol:
+        if touches(moment):
+            missing.append(moment)
+        moment -= interval
+    for left, right in zip(near, near[1:]):
+        if right - left > gap:
+            moment = left + interval
+            while moment < right - interval // 2:
+                if touches(moment):
+                    missing.append(moment)
+                moment += interval
+    moment = near[-1] + interval
+    while moment <= end + tol:
+        if touches(moment):
+            missing.append(moment)
+        moment += interval
+    if near[0] - start > gap or end - near[-1] > gap:
+        reason = "no_settlement_near_window_edge"
+    elif missing:
+        reason = "expected_settlement_missing"
+    else:
+        reason = None
+    return {"status": FUNDING_INCOMPLETE if reason else FUNDING_COMPLETE, "reason": reason,
+            "missing_ms": sorted(set(missing))}
+
+
 def attach_realized_funding(
     store: Any,
     records: List[Dict[str, Any]],
     start_field: str,
     end_field: str,
 ) -> None:
-    """Gắn tổng funding LONG thực tế trong (entry, exit]."""
+    """Gắn tổng funding LONG thực tế trong (entry, exit].
+
+    Chỉ gắn số khi lịch sử settlement phủ đủ cửa sổ (xem ``funding_coverage``);
+    thiếu một kỳ ở giữa, đầu hoặc cuối thì tổng là None với trạng thái
+    ``incomplete``, không bao giờ là một con số nhỏ hơn.
+    """
     if not records:
         return
     bounds: dict[tuple, tuple] = {}
     for record in records:
         record["realized_funding_rate_sum_long"] = None
+        record["realized_funding_status"] = None
         start, end = record.get(start_field), record.get(end_field)
         if start is None or end is None:
             continue
-        start = int(start)
-        interval_hours = _finite(record.get("funding_interval_hours"), 8.0) or 8.0
-        coverage_end = start + max(2.0, interval_hours * 1.5) * 3_600_000
+        gap = _max_funding_gap_ms(record.get("funding_interval_hours"))
         key = (str(record.get("exchange")), _canonical_contract_symbol(str(record.get("symbol"))))
-        lower, upper = bounds.get(key, (start, coverage_end))
-        bounds[key] = (min(lower, start), max(upper, int(end), coverage_end))
+        low, high = int(start) - int(gap), int(end) + int(gap)
+        lower, upper = bounds.get(key, (low, high))
+        bounds[key] = (min(lower, low), max(upper, high))
     if not bounds:
         return
 
@@ -53,7 +126,7 @@ def attach_realized_funding(
                 rows.extend(conn.execute(
                     """SELECT funding_time_ms, funding_rate FROM funding_rates
                        WHERE exchange=? AND symbol=?
-                         AND funding_time_ms>? AND funding_time_ms<=?
+                         AND funding_time_ms>=? AND funding_time_ms<=?
                        ORDER BY funding_time_ms""",
                     (key[0], alias, lower, upper),
                 ).fetchall())
@@ -69,36 +142,20 @@ def attach_realized_funding(
             cumulative.append(cumulative[-1] + rate)
         indexed_histories[key] = (timestamps, cumulative)
     for record in records:
-        record["realized_funding_rate_sum_long"] = None
         start, end = record.get(start_field), record.get(end_field)
         if start is None or end is None:
             continue
-        indexed = indexed_histories.get(
-            (
-                str(record.get("exchange")),
-                _canonical_contract_symbol(str(record.get("symbol"))),
-            ),
-            [],
-        )
-        if not indexed:
+        key = (str(record.get("exchange")), _canonical_contract_symbol(str(record.get("symbol"))))
+        if not aliases.get(key):
+            record["realized_funding_status"] = FUNDING_NO_HISTORY
             continue
-        timestamps, cumulative = indexed
+        timestamps, cumulative = indexed_histories.get(key, ([], [0.0]))
+        coverage = funding_coverage(timestamps, int(start), int(end), record.get("funding_interval_hours"))
+        record["realized_funding_status"] = coverage["status"]
+        if coverage["status"] != FUNDING_COMPLETE:
+            continue
         first_index = bisect_right(timestamps, int(start))
-        if first_index >= len(timestamps):
-            continue
-        interval_hours = _finite(record.get("funding_interval_hours"), 8.0) or 8.0
-        max_coverage_gap_ms = max(2.0, interval_hours * 1.5) * 3_600_000
-        if timestamps[first_index] - int(start) > max_coverage_gap_ms:
-            continue
         last_index = bisect_right(timestamps, int(end))
-        # Lịch sử funding dừng giữa chừng thì tổng sẽ thiếu: với lệnh giữ lâu
-        # hơn một khoảng cho phép, phải có settlement gần thời điểm thoát.
-        if (
-            int(end) - int(start) > max_coverage_gap_ms
-            and (last_index <= first_index
-                 or int(end) - timestamps[last_index - 1] > max_coverage_gap_ms)
-        ):
-            continue
         record["realized_funding_rate_sum_long"] = (
             cumulative[last_index] - cumulative[first_index]
         )
