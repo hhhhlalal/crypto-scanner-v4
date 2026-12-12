@@ -18,6 +18,7 @@ from learning._tracker_helpers import (
 )
 from learning.regime import classify_regime
 from learning.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
+from learning import signal_clock
 
 
 def register_setups(
@@ -378,22 +379,49 @@ def register_scalp_setups(
 
     strategy_ver = str(strategy_version or "scalp-single-entry-v1")
     now = int(now_ms if now_ms is not None else _now_ms())
+    decisions: List[Dict[str, Any]] = []
+    from config.execution import EXECUTION
+    trading_mode = str(getattr(EXECUTION, "trading_mode", "UNKNOWN"))
+
+    def unusable(index: int, sig: Any, reason: str) -> None:
+        symbol = str(getattr(sig, "symbol", "") or "").upper()
+        decisions.append(dict(
+            intent_id=f"unusable_{exchange}_{symbol.replace('/', '_')}_{now}_{index}",
+            signal_decided_at_ms=now, exchange=exchange, symbol=symbol, side=None,
+            strategy_version=strategy_ver, policy_version=str(tracker.policy.policy_version),
+            trading_mode=trading_mode, feature_available_at_ms=None, signal_age_ms=None,
+            clock_status="missing", outcome="invalid", reason=reason))
     active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     ta_map = ta_by_symbol or {}
 
-    for sig in scalp_signals:
+    for index, sig in enumerate(scalp_signals):
         if not getattr(sig, "ripple_confirmed", False):
             counters["invalid"] += 1
+            unusable(index, sig, "ripple_not_confirmed")
             continue
         plan = getattr(sig, "trade_plan", None)
         symbol = str(getattr(sig, "symbol", "")).upper()
         ta_result = ta_map.get(symbol)
         if plan is None or not symbol:
             counters["invalid"] += 1
+            unusable(index, sig, "missing_plan_or_symbol")
             continue
 
         side = str(getattr(plan, "side", "")).upper()
-        signal_time_ms = int(_number(getattr(ta_result, "as_of_ms", None), now))
+        feature_ms = _number(getattr(ta_result, "as_of_ms", None))
+        feature_ms = int(feature_ms) if feature_ms is not None else None
+        # Without a feature clock the decision time stands in, as before; the
+        # decision log marks it as missing rather than calling it fresh.
+        signal_time_ms = feature_ms if feature_ms is not None else now
+        clock_status, signal_age_ms = signal_clock.classify(feature_ms, now)
+        trade_id = signal_clock.intent_id(exchange, symbol, side, signal_time_ms, strategy_ver,
+                                          str(tracker.policy.policy_version))
+        decision = dict(intent_id=trade_id, signal_decided_at_ms=now, exchange=exchange,
+                        symbol=symbol, side=side, strategy_version=strategy_ver,
+                        policy_version=str(tracker.policy.policy_version),
+                        trading_mode=trading_mode,
+                        feature_available_at_ms=feature_ms, signal_age_ms=signal_age_ms,
+                        clock_status=clock_status)
         planned_entry = float(getattr(plan, "entry", 0.0))
         stop = float(getattr(plan, "stop_loss", 0.0))
         target_1 = float(getattr(plan, "take_profit", 0.0))
@@ -405,9 +433,9 @@ def register_scalp_setups(
 
         if not tracker._valid_geometry(side, planned_entry, stop, target_1):
             counters["invalid"] += 1
+            decisions.append({**decision, "outcome": "invalid", "reason": "invalid_geometry"})
             continue
 
-        trade_id = f"scalp_{exchange}_{symbol.replace('/', '_')}_{signal_time_ms}_{side}"
         with tracker.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
@@ -415,6 +443,8 @@ def register_scalp_setups(
             ).fetchone()
             if existing:
                 counters["duplicate"] += 1
+                decisions.append({**decision, "outcome": "duplicate", "reason": "same_intent",
+                                  "paper_trade_id": trade_id})
                 continue
 
             active_count = conn.execute(
@@ -426,6 +456,8 @@ def register_scalp_setups(
             ).fetchone()["n"]
             if int(active_count) >= int(tracker.config.max_active_per_symbol):
                 counters["blocked_active"] += 1
+                decisions.append({**decision, "outcome": "blocked_active",
+                                  "reason": "max_active_per_symbol"})
                 continue
 
             from learning.scalp_research import bundle_snapshot, capture_plan, snapshot
@@ -479,6 +511,11 @@ def register_scalp_setups(
                 "execution_model": "bid-ask-single-entry-v1",
                 "created_at_ms": now,
                 "updated_at_ms": now,
+                "feature_available_at_ms": feature_ms,
+                "signal_decided_at_ms": now,
+                "fill_eligible_at_ms": now,
+                "signal_clock_status": clock_status,
+                "signal_age_ms": signal_age_ms,
             }
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
@@ -493,13 +530,23 @@ def register_scalp_setups(
                 metadata={"side": side, "basis": getattr(plan, "basis", "atr")},
             )
             counters["registered"] += 1
+            signal_clock.log_decision(conn, **decision, outcome="registered",
+                                      reason=None if clock_status == "fresh" else f"clock_{clock_status}",
+                                      paper_trade_id=trade_id)
             new_setups.append({
                 "paper_trade_id": trade_id,
                 "symbol": symbol,
                 "side": side,
                 "entry": planned_entry,
                 "strategy_type": "SCALP",
+                "signal_clock_status": clock_status,
+                "signal_age_ms": signal_age_ms,
             })
+
+    if decisions:
+        with tracker.store._connect() as conn:
+            for row in decisions:
+                signal_clock.log_decision(conn, **row)
 
     return {
         "registered": int(counters["registered"]),
