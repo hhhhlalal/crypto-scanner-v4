@@ -64,3 +64,24 @@ python learning_cli.py collect-vision --symbols "$SYMBOLS" --timeframes 1d --sin
 python learning_cli.py trend-research --symbols "$SYMBOLS" --universe-top 20 \
   --split 2024-01-01 --measure-from 2021-01-01 --prior-trials 51 --markdown trend.md
 ```
+
+## Selection cutoff (P0.2, rule-portfolio v2 / trend-research v2)
+
+A row's return runs from its close to the next existing close. Parameter
+selection (rule-portfolio and trend-research) now keeps only rows whose outcome
+was known before the split: the last in-sample row, whose return ends at the
+first out-of-sample close, is embargoed. Missing bars are handled by using the
+next existing timestamp, and every symbol on the same timestamp shares one cutoff.
+
+- `selection_slice(result, close_index, split_ms=..., start_ms=...)` in
+  `learning/rule_portfolio.py` is the one place this rule lives.
+- `rule-paper report` cuts its backtest reference at the trial's first recorded
+  forward decision (`first_decision_ms`), and writes the window into
+  `reference.window`.
+- Summaries now carry both `arithmetic_annualized_return_pct` (mean x bars per
+  year, the old `annualized_return_pct`, kept for compatibility) and `cagr_pct`
+  (compounded). Read `cagr_pct` for money; the arithmetic figure can be positive
+  while the account shrinks.
+
+Reports from v1 chose parameters with one out-of-sample close and are reference
+only. Rollback: revert the commit; no stored data changes.

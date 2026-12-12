@@ -34,7 +34,10 @@ import pandas as pd
 
 from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 
-RULE_PORTFOLIO_VERSION = 1
+# 2: parameter selection uses only rows whose outcome (next bar's close and
+# funding) is known before the split; the boundary row is embargoed. Adds CAGR
+# next to the arithmetic annualized mean.
+RULE_PORTFOLIO_VERSION = 2
 _YEAR_MS = 365 * 86_400_000
 
 
@@ -150,6 +153,31 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     return frame.loc[complete]
 
 
+def outcome_known_before(result_index: pd.Index, close_index: pd.Index, cutoff_ms: int) -> np.ndarray:
+    """Rows whose outcome is known before ``cutoff_ms``.
+
+    ``simulate`` row t holds weights set at close t over the next bar, so its
+    return needs the close (and funding) of the *next* row in ``close_index``.
+    Gaps (missing bars) are respected: the outcome time is the next index that
+    exists, not ``t + bar``. The row whose next close is at or after the cutoff
+    straddles the boundary and belongs to neither side.
+    """
+    positions = close_index.get_indexer(result_index)
+    following = np.full(len(close_index), np.iinfo(np.int64).max, dtype=np.int64)
+    if len(close_index) > 1:
+        following[:-1] = close_index.to_numpy(dtype=np.int64)[1:]
+    return following[positions] < int(cutoff_ms)
+
+
+def selection_slice(result: pd.DataFrame, close_index: pd.Index, *, split_ms: int,
+                    start_ms: Optional[int] = None) -> pd.DataFrame:
+    """In-sample rows for choosing parameters: start <= t and outcome known before split."""
+    mask = outcome_known_before(result.index, close_index, split_ms)
+    if start_ms is not None:
+        mask &= result.index.to_numpy() >= int(start_ms)
+    return result.loc[mask]
+
+
 def summarize(returns: pd.Series, bars_per_year: float) -> Dict[str, Any]:
     values = returns.to_numpy(dtype=float)
     if len(values) < 2:
@@ -162,7 +190,11 @@ def summarize(returns: pd.Series, bars_per_year: float) -> Dict[str, Any]:
     return {
         "bars": int(len(values)),
         "mean_pct_per_bar": mean * 100.0,
+        # Arithmetic: mean per bar times bars per year. Not an account growth rate.
         "annualized_return_pct": mean * bars_per_year * 100.0,
+        "arithmetic_annualized_return_pct": mean * bars_per_year * 100.0,
+        "cagr_pct": _cagr_pct(values, bars_per_year),
+        "years": float(len(values) / bars_per_year),
         "sharpe": sharpe,
         "total_return_pct": float((np.prod(1.0 + values) - 1.0) * 100.0),
         "max_drawdown_pct": max_drawdown_pct(pct),
@@ -170,6 +202,13 @@ def summarize(returns: pd.Series, bars_per_year: float) -> Dict[str, Any]:
         "bootstrap_mean_high_pct": boot.get("interval_high_pct"),
         "share_mean_not_positive": boot.get("share_mean_not_positive"),
     }
+
+
+def _cagr_pct(values: np.ndarray, bars_per_year: float) -> Optional[float]:
+    growth = float(np.prod(1.0 + values))
+    if len(values) == 0 or growth <= 0:
+        return None if len(values) == 0 else -100.0
+    return float((growth ** (bars_per_year / len(values)) - 1.0) * 100.0)
 
 
 DEFAULT_GRID: Dict[str, List[Dict[str, int]]] = {
@@ -198,7 +237,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         scored = []
         for params in options:
             result = simulate(rule_weights(name, params, close, funding), close, funding, costs)
-            ins = summarize(result.loc[result.index < split_ms, "net"], bars_per_year)
+            ins = summarize(selection_slice(result, close.index, split_ms=split_ms)["net"], bars_per_year)
             oos_frame = result.loc[result.index >= split_ms]
             scored.append((ins.get("sharpe", -np.inf), dict(params), ins, oos_frame))
         best = max(scored, key=lambda item: item[0])
@@ -218,6 +257,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                           "verdict": "GO" if passed and name != "hold" else ("BENCHMARK" if name == "hold" else "NO_GO")}
     verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
+            "selection": "outcome_known_before_split", 
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
                                                       "slippage_bps_per_side": costs.slippage_bps_per_side},
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,
@@ -227,8 +267,9 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
 
 def render_markdown(report: Mapping[str, Any]) -> str:
     lines = [f"# Rule portfolio research: {report['verdict']}", "",
-             "Each rule's parameters were picked on the in-sample period only; numbers below are out of "
-             "sample, per bar, after fees, slippage and real funding.", "",
+             "Each rule's parameters were picked on in-sample rows whose outcome was known before the split; "
+             "numbers below are out of sample, per bar, after fees, slippage and real funding. "
+             "Ann. return is the arithmetic mean per bar times bars per year, not account growth (see CAGR).", "",
              "| Rule | Params | OOS Sharpe | OOS ann. return % | OOS max DD % | Mean CI low % | Verdict |",
              "|---|---|---|---|---|---|---|"]
     for name, family in report["families"].items():

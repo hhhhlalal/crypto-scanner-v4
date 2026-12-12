@@ -1061,8 +1061,12 @@ def main() -> None:
 
         from learning.binance_vision import contract_symbol
         from learning.data_quality import timeframe_to_milliseconds
-        from learning.rule_paper import RulePaperTrial, TrialSpec, existing_start_ms, render_paper_markdown
-        from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate, summarize
+        from learning.rule_paper import (
+            RulePaperTrial, TrialSpec, existing_start_ms, first_decision_ms, render_paper_markdown,
+        )
+        from learning.rule_portfolio import (
+            Costs, load_panel, rule_weights, selection_slice, simulate, summarize,
+        )
 
         def day_ms(text):
             day = date.fromisoformat(text) if text else datetime.now(timezone.utc).date()
@@ -1085,7 +1089,15 @@ def main() -> None:
             reference = {}
             if not close.empty:
                 result = simulate(rule_weights(args.rule, params, close, funding), close, funding, costs)
-                reference = summarize(result.loc[result.index >= reference_ms, "net"], 365.0)
+                # The backtest reference stops where the forward trial starts: only rows
+                # whose outcome was known before the first forward decision.
+                forward_start = (first_decision_ms(store, args.trial_id)
+                                 or existing_start_ms(store, args.trial_id) or start_ms)
+                reference = summarize(
+                    selection_slice(result, close.index, split_ms=forward_start,
+                                    start_ms=reference_ms)["net"], 365.0)
+                reference["window"] = {"start_ms": int(reference_ms), "end_before_ms": int(forward_start),
+                                       "rule": "outcome_known_before_first_forward_decision"}
             report = trial.report(reference)
             if args.json_path:
                 Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
