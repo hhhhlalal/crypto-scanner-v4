@@ -16,25 +16,17 @@ from learning.research_report import (
     render_markdown,
 )
 from learning.store import LearningStore
+from tests._gate_fixtures import gate_metrics
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _metrics(*, trades=200, expectancy=0.12, low=0.03, pooled=0.08, consistency=1.0,
-             wf_trades=400, auc=0.56, drawdown=-8.0):
-    return {
-        "candidate": {
-            "auc": auc,
-            "economic": {
-                "metrics": {"trades": trades, "average_net_return_pct": expectancy},
-                "portfolio_metrics": {"max_drawdown_pct": drawdown},
-                "robustness": {"expectancy": {"interval_low_pct": low}},
-            },
-        },
-        "walk_forward": {"stability": {
-            "pooled_mean_pct": pooled, "consistency_rate": consistency, "total_trades": wf_trades,
-        }},
-    }
+def _metrics(*, trades=200, expectancy=0.12, low=0.03, pooled=4.0, consistency=1.0,
+             wf_trades=400, auc=0.56, drawdown=-8.0, portfolio_return=6.0):
+    # trades / wf_trades are funded positions (portfolio-gate-v1), not signals.
+    return gate_metrics(positions=trades, expectancy=expectancy, low=low, compounded=pooled,
+                        share=consistency, wf_positions=wf_trades, auc=auc, drawdown=drawdown,
+                        portfolio_return=portfolio_return)
 
 
 def test_all_gates_pass_gives_go():
@@ -43,13 +35,14 @@ def test_all_gates_pass_gives_go():
 
 
 @pytest.mark.parametrize("change, failed", [
-    ({"expectancy": -0.01}, "holdout_net_expectancy_pct"),
-    ({"expectancy": 0.0}, "holdout_net_expectancy_pct"),
-    ({"low": -0.02}, "bootstrap_expectancy_low_pct"),
-    ({"pooled": -0.01}, "walk_forward_pooled_expectancy_pct"),
-    ({"consistency": 1 / 3}, "walk_forward_profitable_fold_share"),
+    ({"expectancy": -0.01}, "holdout_signal_expectancy_pct"),
+    ({"expectancy": 0.0}, "holdout_signal_expectancy_pct"),
+    ({"low": -0.02}, "holdout_daily_bootstrap_low_pct"),
+    ({"pooled": -0.01}, "walk_forward_compounded_return_pct"),
+    ({"consistency": 1 / 3}, "walk_forward_profitable_share_registered"),
     ({"auc": 0.51}, "holdout_auc"),
     ({"drawdown": -35.0}, "holdout_portfolio_max_drawdown_pct"),
+    ({"portfolio_return": -0.5}, "holdout_portfolio_return_pct"),
 ])
 def test_any_failed_edge_gate_gives_no_go(change, failed):
     report = evaluate_go_no_go(_metrics(**change))
@@ -65,12 +58,12 @@ def test_too_few_trades_is_insufficient_not_go():
     report = evaluate_go_no_go(_metrics(trades=30))
     assert report["verdict"] == "INSUFFICIENT_DATA"
     assert evaluate_go_no_go({})["verdict"] == "INSUFFICIENT_DATA"
-    assert evaluate_go_no_go(_metrics(trades=30), GoNoGoCriteria(min_holdout_trades=20))["verdict"] == "GO"
+    assert evaluate_go_no_go(_metrics(trades=30), GoNoGoCriteria(min_holdout_positions=20))["verdict"] == "GO"
 
 
 def test_missing_or_nan_values_fail_the_gate():
     report = evaluate_go_no_go(_metrics(low=float("nan")))
-    assert report["verdict"] == "NO_GO" and "bootstrap_expectancy_low_pct" in report["failed"]
+    assert report["verdict"] == "NO_GO" and "holdout_daily_bootstrap_low_pct" in report["failed"]
 
 
 def test_report_reads_latest_direction_run_and_renders(tmp_path):
@@ -89,7 +82,7 @@ def test_report_reads_latest_direction_run_and_renders(tmp_path):
     assert report["run"]["run_id"] == "new" and report["verdict"] == "GO"
     markdown = render_markdown(report)
     assert markdown.startswith("# Research verdict: GO")
-    assert "| holdout_net_expectancy_pct | 0.12 |" in markdown
+    assert "| economic | holdout_signal_expectancy_pct | 0.12 |" in markdown
     json.dumps(report)
     assert build_research_report(LearningStore(str(tmp_path / "empty.db")))["verdict"] == "INSUFFICIENT_DATA"
 

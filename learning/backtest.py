@@ -160,7 +160,11 @@ def metrics_from_returns(net_returns_pct: Sequence[float]) -> BacktestMetrics:
     )
 
 
-PORTFOLIO_METRICS_VERSION = 2
+# 3 = adds funded-position, settlement-event and active-day counts plus a daily
+# portfolio return series (calendar days, flat days included) so verdicts can be
+# judged on the capital-limited portfolio instead of on every signal.
+PORTFOLIO_METRICS_VERSION = 3
+DAY_MS = 86_400_000
 # 4 = PAPER_ACCOUNT_MAX_TOTAL_OPEN_RISK_PCT (4) / PAPER_ACCOUNT_RISK_PER_TRADE_PCT (1).
 DEFAULT_MAX_OPEN_POSITIONS = 4
 
@@ -172,6 +176,7 @@ def event_portfolio_metrics(
     *,
     max_open_positions: int = DEFAULT_MAX_OPEN_POSITIONS,
     tie_break_keys: Optional[Sequence[object]] = None,
+    bootstrap_draws: int = 0,
 ) -> Dict[str, object]:
     """Equity danh mục theo sự kiện khi các lệnh chồng thời gian.
 
@@ -182,6 +187,13 @@ def event_portfolio_metrics(
     phải thứ tự vào lệnh. Cùng một mốc thời gian: thoát trước rồi mới vào.
     Lệnh vào cùng lúc được xếp theo ``tie_break_keys`` (ví dụ symbol), không
     theo kết quả, để tránh nhìn trước tương lai.
+
+    Từ v3 có thêm ``candidate_signals``, ``accepted_positions``,
+    ``settlement_events``, ``calendar_days``, ``active_days``,
+    ``settlement_days`` và ``daily_return_mean_pct``. Lợi nhuận ngày tính theo
+    ngày UTC từ ngày vào đầu tiên tới ngày thoát cuối, ngày không có quyết toán
+    là 0%. ``bootstrap_draws > 0`` thêm ``daily_bootstrap`` (moving-block
+    bootstrap trên lợi nhuận ngày của danh mục có vốn).
     """
     entries = np.asarray(list(entry_time_ms), dtype=float)
     exits = np.asarray(list(exit_time_ms), dtype=float)
@@ -204,6 +216,8 @@ def event_portfolio_metrics(
     equity = 1.0
     open_positions: list = []  # (exit_ms, stake, net_pct)
     step_returns: list = []
+    step_exit_ms: list = []
+    accepted_spans: list = []  # (entry_ms, exit_ms)
     accepted = 0
     skipped = 0
     max_concurrent = 0
@@ -219,6 +233,7 @@ def event_portfolio_metrics(
             before = equity
             equity += sum(stake * pct / 100.0 for _, stake, pct in closing)
             step_returns.append((equity / before - 1.0) * 100.0 if before > 0 else 0.0)
+            step_exit_ms.append(exit_ms)
 
     for index in order:
         _close_until(entries[index], inclusive=True)
@@ -226,12 +241,14 @@ def event_portfolio_metrics(
             skipped += 1
             continue
         open_positions.append((exits[index], max(equity, 0.0) * fraction, net[index]))
+        accepted_spans.append((entries[index], exits[index]))
         accepted += 1
         max_concurrent = max(max_concurrent, len(open_positions))
     _close_until(float("inf"), inclusive=True)
 
     metrics = metrics_from_returns(step_returns).to_dict()
-    return {
+    daily = portfolio_daily_returns(step_exit_ms, step_returns, accepted_spans)
+    result = {
         **metrics,
         "accepted_trades": int(accepted),
         "skipped_by_capacity": int(skipped),
@@ -239,7 +256,54 @@ def event_portfolio_metrics(
         "max_open_positions": int(capacity),
         "position_fraction": float(fraction),
         "candidate_trades": int(len(order)),
+        "candidate_signals": int(len(order)),
+        "accepted_positions": int(accepted),
+        "settlement_events": int(len(step_returns)),
+        "calendar_days": int(len(daily["returns_pct"])),
+        "active_days": int(daily["active_days"]),
+        "settlement_days": int(daily["settlement_days"]),
+        "daily_return_mean_pct": (
+            float(np.mean(daily["returns_pct"])) if daily["returns_pct"] else None
+        ),
         "portfolio_metrics_version": PORTFOLIO_METRICS_VERSION,
+    }
+    if bootstrap_draws:
+        from learning.robustness import bootstrap_expectancy
+
+        boot = bootstrap_expectancy(daily["returns_pct"], draws=int(bootstrap_draws))
+        boot["days"] = boot.pop("trades", len(daily["returns_pct"]))
+        boot["estimand"] = "mean_portfolio_daily_return_pct"
+        result["daily_bootstrap"] = boot
+    return result
+
+
+def portfolio_daily_returns(
+    step_exit_ms: Sequence[float],
+    step_returns_pct: Sequence[float],
+    accepted_spans: Sequence[tuple],
+) -> Dict[str, object]:
+    """Lợi nhuận danh mục theo ngày UTC, gồm cả ngày không quyết toán (0%).
+
+    Khoảng ngày chạy từ ngày vào lệnh được nhận đầu tiên tới ngày thoát cuối.
+    ``active_days`` là số ngày có ít nhất một vị thế mở; ngày đứng ngoài vẫn
+    nằm trong chuỗi, để không đếm ngày có lệnh như toàn bộ thời gian quan sát.
+    """
+    if not accepted_spans:
+        return {"returns_pct": [], "active_days": 0, "settlement_days": 0}
+    first_day = int(min(span[0] for span in accepted_spans) // DAY_MS)
+    last_day = int(max(span[1] for span in accepted_spans) // DAY_MS)
+    if step_exit_ms:
+        last_day = max(last_day, int(max(step_exit_ms) // DAY_MS))
+    growth = np.ones(last_day - first_day + 1, dtype=float)
+    for exit_ms, pct in zip(step_exit_ms, step_returns_pct):
+        growth[int(exit_ms // DAY_MS) - first_day] *= 1.0 + float(pct) / 100.0
+    active = set()
+    for entry_ms, exit_ms in accepted_spans:
+        active.update(range(int(entry_ms // DAY_MS), int(exit_ms // DAY_MS) + 1))
+    return {
+        "returns_pct": [float(value) for value in (growth - 1.0) * 100.0],
+        "active_days": len(active),
+        "settlement_days": len({int(ms // DAY_MS) for ms in step_exit_ms}),
     }
 
 
@@ -355,6 +419,7 @@ def evaluate_probability_signals(
                 if "symbol" in selected_frame.columns
                 else None
             ),
+            bootstrap_draws=int(robustness_draws),
         )
     else:
         portfolio_metrics = {

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from tests._gate_fixtures import gate_metrics
 from learning.backtest import (
     PORTFOLIO_METRICS_VERSION,
     CostModel,
@@ -197,10 +198,16 @@ class DrawdownGateVersionTests(unittest.TestCase):
 
     def test_mixed_versions_skip_only_the_drawdown_gate(self):
         promoted, reason = self.trainer._promotion_decision(
-            self._report(0.70, -10.0, 2), self._report(0.60, -3.0, None), True
+            self._report(0.70, -10.0, 2), self._report(0.60, -3.0, None), True, gate_metrics()
         )
         self.assertTrue(promoted)
         self.assertEqual(reason, "all_promotion_gates_passed")
+        # Without portfolio-gate evidence the same candidate is not promoted.
+        promoted, reason = self.trainer._promotion_decision(
+            self._report(0.70, -10.0, 2), self._report(0.60, -3.0, None), True
+        )
+        self.assertFalse(promoted)
+        self.assertEqual(reason, "missing_portfolio_gate_evidence")
 
 
 if __name__ == "__main__":

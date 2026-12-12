@@ -27,6 +27,8 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 import numpy as np
 
 ROBUSTNESS_VERSION = 1
+# 2 = registered folds, fold coverage and a capital-limited portfolio block.
+WALK_FORWARD_STABILITY_VERSION = 2
 DEFAULT_DRAWS = 500
 DEFAULT_SEED = 20261211
 DEFAULT_BLOCK_LENGTH = 5
@@ -208,19 +210,43 @@ def _number(value: Any) -> Optional[float]:
 
 
 def walk_forward_stability(
-    fold_metrics: Sequence[Dict[str, Any]], *, metrics_key: str = "metrics"
+    fold_metrics: Sequence[Dict[str, Any]],
+    *,
+    metrics_key: str = "metrics",
+    registered_folds: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Consistency of per-fold economics from ``Trainer._walk_forward``.
 
     Reads ``fold["economic"][metrics_key]`` for each fold. Folds with no
-    trades are counted but not scored.
+    trades are counted but not scored. ``registered_folds`` is the number of
+    windows the protocol planned before any result was seen (defaults to the
+    number of entries); a window the trainer skipped still counts as
+    registered, so one busy window cannot stand in for two empty ones.
+
+    ``consistency_rate`` keeps its old meaning (profitable / scored, signal
+    level) for reading old reports. Verdicts use the ``portfolio`` block:
+    capital-limited fold returns from ``economic["portfolio_metrics"]`` with
+    profitable folds counted over *registered* folds.
     """
+    registered = max(int(registered_folds or 0), len(fold_metrics))
     rows: List[Dict[str, float]] = []
+    portfolio_rows: List[Dict[str, float]] = []
     for fold in fold_metrics:
         economic = (fold or {}).get("economic") or {}
         metrics = economic.get(metrics_key) or {}
         trades = int(_number(metrics.get("trades")) or 0)
         mean = _number(metrics.get("average_net_return_pct"))
+        portfolio = economic.get("portfolio_metrics") or {}
+        positions = _number(portfolio.get("accepted_positions"))
+        cumulative = _number(portfolio.get("cumulative_return_pct"))
+        if positions is not None and positions > 0 and cumulative is not None:
+            portfolio_rows.append({
+                "positions": int(positions),
+                "cumulative": cumulative,
+                "active_days": int(_number(portfolio.get("active_days")) or 0),
+                "calendar_days": int(_number(portfolio.get("calendar_days")) or 0),
+                "drawdown": _number(portfolio.get("max_drawdown_pct")) or 0.0,
+            })
         if trades <= 0 or mean is None:
             continue
         rows.append({
@@ -231,9 +257,13 @@ def walk_forward_stability(
         })
     base: Dict[str, Any] = {
         "version": ROBUSTNESS_VERSION,
+        "stability_version": WALK_FORWARD_STABILITY_VERSION,
         "metrics_key": metrics_key,
         "folds": int(len(fold_metrics)),
+        "registered_folds": int(registered),
         "scored_folds": int(len(rows)),
+        "fold_coverage": float(len(rows) / registered) if registered else 0.0,
+        "portfolio": _portfolio_fold_summary(portfolio_rows, registered),
     }
     if not rows:
         return {**base, "status": "no_scored_folds"}
@@ -246,10 +276,36 @@ def walk_forward_stability(
         "status": "ok",
         "profitable_folds": profitable,
         "consistency_rate": float(profitable / len(rows)),
+        "consistency_rate_registered": float(profitable / registered),
         "fold_mean_pct_mean": float(means.mean()),
         "fold_mean_pct_std": float(means.std()),
         "pooled_mean_pct": float(pooled),
         "worst_fold_mean_pct": float(means.min()),
         "worst_fold_drawdown_pct": float(min(row["drawdown"] for row in rows)),
         "total_trades": int(total_trades),
+    }
+
+
+def _portfolio_fold_summary(rows: List[Dict[str, float]], registered: int) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {
+        "registered_folds": int(registered),
+        "scored_folds": int(len(rows)),
+        "fold_coverage": float(len(rows) / registered) if registered else 0.0,
+    }
+    if not rows:
+        return {**summary, "status": "no_funded_folds"}
+    cumulative = np.array([row["cumulative"] for row in rows])
+    profitable = int((cumulative > 0).sum())
+    return {
+        **summary,
+        "status": "ok",
+        "profitable_folds": profitable,
+        "profitable_share_registered": float(profitable / registered) if registered else 0.0,
+        "total_positions": int(sum(row["positions"] for row in rows)),
+        "total_active_days": int(sum(row["active_days"] for row in rows)),
+        "total_calendar_days": int(sum(row["calendar_days"] for row in rows)),
+        "mean_fold_return_pct": float(cumulative.mean()),
+        "worst_fold_return_pct": float(cumulative.min()),
+        "compounded_return_pct": float((np.prod(1.0 + cumulative / 100.0) - 1.0) * 100.0),
+        "worst_fold_drawdown_pct": float(min(row["drawdown"] for row in rows)),
     }
