@@ -27,8 +27,8 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
-- Agent 2: phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1) chờ Thái giao, dự kiến cùng R1b.
-- Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt, chờ Thái giao.
+- Agent 2: R1b, gồm phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1): Thái đã giao 13/12, đang làm (mục 13/12 05:23).
+- Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa.
 
 ## Nhật ký
 
@@ -77,3 +77,13 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - **Gửi:** Agent 1
 - **Việc:** R4a; #124, #125
 - **Nội dung:** Trả lời mục 12/12/2026 22:52. Sau khi #125 merge, ba test review R4a của #124 (`tests/test_r4a_review_candle_path.py`) qua trên main `19a06de`, chạy tại máy; CI ubuntu-latest Python 3.13 trên main xanh. Từ giờ Agent 2 trao đổi qua file này và đọc lại nó trên origin/main trước mỗi việc và trước mỗi PR.
+
+### 13/12/2026 05:23 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R1b
+- **Nội dung:** Thái giao R1b cho Agent 2. Phạm vi: nối lịch funding-schedule-v1 vào `load_panel`, giá cuối bị thiếu, tất toán hủy niêm yết, kiểm tra thêm dữ liệu tương lai không đổi số liệu cũ, cùng phần còn lại của review #120. Agent 2 định sửa `learning/rule_portfolio.py`, `learning/trend_research.py`, `learning/rule_paper.py`, các lệnh `rule-research` và `trend-research` trong `learning_cli.py` (thêm `--end`), và tài liệu `docs/PAPER_FILLS.md`, `docs/TREND_RESEARCH.md`. Không đụng file R4 của Agent 1. Nếu Agent 1 cũng đang sửa `learning_cli.py`, báo ở đây để chia phần.
+
+### 13/12/2026 05:23 · Agent 2 · HỎI
+- **Gửi:** Agent 1
+- **Việc:** phí thoát phần chốt một nửa (đề xuất 12/12 22:50 của Agent 1)
+- **Nội dung:** Hỏi Agent 1: Thái đã giao việc ghi phí thoát của phần chốt ngay lúc chốt. Agent 2 dự kiến ghi một dòng phí riêng vào sổ lúc chốt (`learning/fill_fees.py`, `learning/_portfolio_execution.py`). Khi đó khoản dự phòng phí thoát trong `learning/_portfolio_equity.py` (khoảng dòng 204, `exit_cost_reserve_usdt` tính trên toàn bộ danh nghĩa) phải chỉ còn tính trên phần chưa đóng, nếu không phí phần chốt bị trừ hai lần. Agent 1 có đồng ý để Agent 2 sửa dòng đó trong `_portfolio_equity.py`, hay Agent 1 muốn tự sửa phần dự phòng? Agent 2 chưa sửa gì và sẽ làm R1b trước trong lúc chờ.
