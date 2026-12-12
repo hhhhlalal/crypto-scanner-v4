@@ -204,8 +204,18 @@ class RulePaperTrial:
             return {"status": "already_recorded", "signal_bar_ms": signal_bar}
         if last is not None and signal_bar < int(last):
             return {"status": "older_than_recorded", "signal_bar_ms": signal_bar}
-        weights = rule_weights(self.spec.rule, self.spec.params, close,
-                               funding.reindex(close.index)).iloc[-1]
+        funding = funding.reindex(close.index)
+        if self.spec.rule == "carry" and len(close) >= 2:
+            # A funding signal needs the signal day's funding complete. That day is
+            # unknown until the settlement due at its close is stored (R1a review,
+            # P1-1); wait for it rather than record a decision on a partial day.
+            # A coin whose funding was already unknown the day before is not waited for.
+            latest, before = funding.iloc[-1], funding.iloc[-2]
+            waiting = sorted(str(s) for s in close.columns
+                             if pd.notna(close[s].iloc[-1]) and pd.isna(latest[s]) and pd.notna(before[s]))
+            if waiting:
+                return {"status": "signal_funding_pending", "signal_bar_ms": signal_bar, "symbols": waiting}
+        weights = rule_weights(self.spec.rule, self.spec.params, close, funding).iloc[-1]
         due = now_ms + self.latency_ms
         rows = [(self.spec.trial_id, signal_bar, symbol, float(weights.get(symbol, 0.0) or 0.0),
                  signal_bar + interval, now_ms, due) for symbol in self.spec.symbols]

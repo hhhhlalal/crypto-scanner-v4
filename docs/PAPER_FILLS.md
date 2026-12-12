@@ -185,6 +185,46 @@ price still changes the cost booked before it (`exit_price_missing` blocks
 
 Rollback for R1a: revert the commit; no stored data changes.
 
+### R1a review fixes (12/12/2026)
+
+Review of #120 found four problems; `RULE_PORTFOLIO_VERSION` 6,
+`TREND_RESEARCH_VERSION` 7:
+
+- P1-1. The bar holding the last stored settlement counted as complete. BTC's
+  November file ends at 30/11 16:00, so the 30/11 bar (which also owns 01/12
+  00:00) summed two of three settlements, and loading December changed it with
+  no flag. `load_panel` now keeps that bar NaN until the settlement due after
+  the last stored one (one latest step later, two minutes of timestamp
+  tolerance) falls after the bar closes. A gap is a step more than 1.5 times
+  the typical step on both sides, so a schedule moving from 4 h to 8 h is no
+  longer read as gaps. A contract with one stored settlement has no schedule
+  and stays unknown.
+- P1-2. Rule research said `PENDING_DATA` for every family on multi-coin data,
+  because prices run past the monthly funding archive and some coins' funding
+  starts after their prices. Both researches now measure inside
+  `evaluation_window` (data-coverage-v1), decided from the data alone and the
+  same for every rule: a coin is tradable from its first known funding, and the
+  window ends at the last bar whose funding is known for every coin still
+  trading at the end. The report shows `evaluation_window` (end, rows after it,
+  late coins). A hole inside the window still leaves a held coin pending.
+- P2. A check no funding value can change (too few out-of-sample bars; an
+  unknown exit, when the parameter choice is not blocked) makes the family
+  `NO_GO` even with pending funding; `certain_failures` names it and the
+  pending bars are still shown. `data_quality` counts whole bars missing from
+  the prices. Side numbers say their basis (`funding_basis`, `net_basis` on
+  stress, one-bar-late, yearly rows and trials). Rows out of time order or
+  duplicated, and funding rows with no price bar, raise `ValueError` instead of
+  giving wrong numbers.
+- Paper trial: a `carry` trial waits (`signal_funding_pending`) while the
+  signal day's funding is incomplete, rather than record a decision on a
+  partial day. A coin whose funding was already unknown the day before is not
+  waited for.
+
+Real BTC and 20-coin archives are not in the repository; the cases are rebuilt
+from their shape in `tests/test_r1a_review.py`. Rerun reports before comparing.
+
+Rollback for the review fixes: revert the commit; no stored data changes.
+
 ## Per-contract schedule (funding-schedule-v1)
 
 `learning/funding_schedule.py` keeps what is known about each contract's

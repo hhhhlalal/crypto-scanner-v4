@@ -56,8 +56,10 @@ def test_funding_lines_up_with_settlement_bars(tmp_path):
     ])
     close, funding = load_panel(store, "binance", ["A/USDT:USDT"], "1d")
     assert np.isclose(funding["A/USDT:USDT"].iloc[0], 0.003)
-    assert np.isclose(funding["A/USDT:USDT"].iloc[1], 0.004)
-    assert funding["A/USDT:USDT"].iloc[2:].isna().all()  # past the last archived settlement
+    # Bar 1 holds the last archived settlement (0.004); the next one, due 8 h later
+    # inside bar 1, is not archived, so bar 1 is unknown, not 0.004 (R1a review, P1-1).
+    # tests/test_r1a_review.py shows the value once that settlement is stored.
+    assert funding["A/USDT:USDT"].iloc[1:].isna().all()
 
 
 def test_random_walk_basket_is_not_a_go():

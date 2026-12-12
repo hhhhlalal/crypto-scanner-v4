@@ -40,11 +40,20 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 4: a held contract with a sourced delisting settlement exits at that price
 # (delisting-settlement-v1); an unknown exit is also scored in a separate
 # adverse scenario, which never certifies.
-RULE_PORTFOLIO_VERSION = 5
+# 6: R1a review. A bar is complete only once the settlement due after the last
+# stored one is in (P1-1); research is measured inside a data-coverage window, so it
+# concludes on the complete part (P1-2); a certain NO_GO is not hidden behind
+# PENDING_DATA; missing bars are reported; rows out of time order are an error.
+RULE_PORTFOLIO_VERSION = 6
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
 _YEAR_MS = 365 * 86_400_000
+# Funding schedule read from the stored history: neighbours compared on each side
+# of a step, and how far a settlement timestamp may sit from the exact time (the
+# same two minutes funding_schedule.SAME_SETTLEMENT_MS allows).
+_SCHEDULE_STEPS = 5
+_SETTLEMENT_TOLERANCE_MS = 120_000
 
 
 @dataclass(frozen=True)
@@ -63,8 +72,9 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
 
     Funding in row t is the sum of settlements in (open_t, open_{t+1}], that is,
     those paid while bar t is open; it is known at the close of bar t. Bars after
-    a contract's last archived settlement, before its first one, and across a gap
-    in its settlement history are NaN, not zero.
+    a contract's last archived settlement, the bar holding it while the next one
+    due in that bar is not stored, bars before its first one and across a gap in
+    its settlement history are NaN, not zero.
 
     Sourced delisting settlements (``learning.contract_settlement``) are put in
     ``close.attrs["contract_settlements"]`` for ``simulate``; conflicting ones in
@@ -94,29 +104,41 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
     edges = close.index.to_numpy(dtype=np.int64)
+    opens, closes_at = edges, np.append(edges[1:], np.iinfo(np.int64).max)
+    raw: Dict[str, np.ndarray] = {}
+    trailing: Dict[str, np.ndarray] = {}
     for symbol, series in funding_rows.items():
         if series.empty:
             continue
         # Settlement at time s belongs to the bar whose open o satisfies o < s <= next open.
-        position = np.searchsorted(edges, series.index.to_numpy(dtype=np.int64), side="left") - 1
+        stamps = series.index.to_numpy(dtype=np.int64)
+        position = np.searchsorted(edges, stamps, side="left") - 1
         valid = position >= 0
         summed = pd.Series(series.to_numpy()[valid]).groupby(position[valid]).sum()
         column = np.zeros(len(edges))
         column[summed.index.to_numpy()] = summed.to_numpy()
-        funding[symbol] = column
-        last = int(series.index.max())
-        funding.loc[funding.index >= last, symbol] = np.nan  # not archived yet
-        # A gap in the settlement history is unknown funding, not zero funding. The
-        # schedule is read from the history itself (its typical spacing).
-        stamps = series.index.to_numpy(dtype=np.int64)
-        if len(stamps) >= 2:
-            interval = float(np.median(np.diff(stamps)))
-            opens, closes_at = edges, np.append(edges[1:], np.iinfo(np.int64).max)
-            unknown = opens < stamps[0] - 1.5 * interval  # before the first stored settlement
-            for left, right in zip(stamps[:-1], stamps[1:]):
-                if right - left > 1.5 * interval:
-                    unknown |= (closes_at > left) & (opens < right)
-            funding.loc[unknown, symbol] = np.nan
+        raw[symbol] = column
+        last = int(stamps[-1])
+        if len(stamps) < 2:
+            # One settlement shows no schedule: no bar can be shown complete.
+            funding[symbol] = np.nan
+            continue
+        steps = np.diff(stamps).astype(float)
+        # A bar is complete only when the settlement due after the last stored one
+        # falls after the bar closes (R1a review, P1-1). BTC's November file ends at
+        # 30/11 16:00, so the 30/11 bar, which also owns 01/12 00:00, is unknown until
+        # that settlement is loaded. The step is the latest one (an interval can
+        # change), and a timestamp may sit a little off the exact second.
+        step = min(float(steps[-1]), float(np.median(steps[-_SCHEDULE_STEPS:])))
+        tail = (opens >= last) | (closes_at >= last + step - _SETTLEMENT_TOLERANCE_MS)
+        # Before the first stored settlement and across a gap in the history,
+        # funding is unknown, not zero. A gap is a step much longer than the steps
+        # on both sides of it, so a schedule that moves from 4 h to 8 h is not one.
+        unknown = opens < stamps[0] - 1.5 * float(np.median(steps[:_SCHEDULE_STEPS]))
+        for i in np.flatnonzero(_gap_steps(steps)):
+            unknown |= (closes_at > stamps[i]) & (opens < stamps[i + 1])
+        trailing[symbol] = tail & ~unknown
+        funding[symbol] = np.where(unknown | tail, np.nan, column)
     known = {symbol: item for symbol, item in found.items() if item["status"] == "known"}
     for symbol, item in known.items():
         series = funding_rows.get(symbol)
@@ -125,11 +147,11 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
         stamps = series.index.to_numpy(dtype=np.int64)
         interval = float(np.median(np.diff(stamps)))
         settled_at = int(item["settled_at_ms"])
-        opens = close.index.to_numpy(dtype=np.int64)
         if settled_at - int(stamps[-1]) <= interval:
-            # No settlement was due between the last archived one and the delisting.
-            after_last = (opens >= int(stamps[-1])) & funding[symbol].isna().to_numpy()
-            funding.loc[after_last, symbol] = 0.0
+            # No settlement was due between the last archived one and the delisting,
+            # so the bars after it are complete: they hold what was stored, or nothing.
+            restore = trailing[symbol]
+            funding.loc[restore, symbol] = raw[symbol][restore]
         funding.loc[opens >= settled_at, symbol] = 0.0  # nothing is owed after settlement
     close.attrs["contract_settlements"] = {
         symbol: {"settled_at_ms": int(item["settled_at_ms"]), "price": float(item["price"]),
@@ -137,6 +159,113 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     close.attrs["contract_settlement_conflicts"] = sorted(
         symbol for symbol, item in found.items() if item["status"] == "conflicting")
     return close, funding
+
+
+def check_panel(close: pd.DataFrame, funding: pd.DataFrame) -> None:
+    """Refuse a panel whose rows are out of time order, duplicated, or whose funding
+    has a row with no price bar.
+
+    Returns are taken from one row to the next, so rows out of order or repeated
+    give wrong numbers with no sign (seen in review, older than R1a). A funding row
+    with no bar would be dropped by the alignment, which books it as nothing.
+    """
+    for name, frame in (("close", close), ("funding", funding)):
+        if not (frame.index.is_monotonic_increasing and frame.index.is_unique):
+            raise ValueError(f"{name} rows must be in strict time order: sorted, no duplicate bar times")
+    extra = funding.index.difference(close.index)
+    if len(extra):
+        raise ValueError(f"funding has {len(extra)} rows with no price bar (first at {int(extra[0])} ms); "
+                         "they would be dropped, not charged")
+
+
+def missing_bars(index: pd.Index, bar_ms: int) -> Dict[str, Any]:
+    """Whole bars absent from the panel: a row is followed by one more than a bar later."""
+    times = index.to_numpy(dtype=np.int64)
+    steps = np.diff(times)
+    gaps = np.flatnonzero(steps > 1.5 * bar_ms)
+    count = int(sum(int(round(steps[i] / bar_ms)) - 1 for i in gaps))
+    return {"missing_bars": count,
+            "first_missing_bar_ms": int(times[gaps[0]] + bar_ms) if len(gaps) else None,
+            "bar_ms": int(bar_ms)}
+
+
+def evaluation_window(close: pd.DataFrame, funding: pd.DataFrame) -> Dict[str, Any]:
+    """The part of the panel whose funding coverage lets a verdict be reached (data-coverage-v1).
+
+    Decided from which data exist, never from weights or results, so every rule
+    and parameter is measured on the same rows:
+
+    * a coin whose prices start before its first known funding is tradable only
+      from that funding on (as ``trend_research.tradable_panel`` does); a coin
+      with no known funding at all is not tradable;
+    * the window ends at the last bar whose funding is known for every coin still
+      trading at the end of the panel. Funding archives are monthly and klines
+      daily, so prices usually run past the funding.
+
+    A hole inside the window is not cut: a held coin's unknown funding there stays
+    pending and blocks GO.
+    """
+    funding = funding.reindex(index=close.index, columns=close.columns)
+    has_price = close.notna().to_numpy()
+    known = funding.notna().to_numpy()
+    tradable_from: Dict[str, Optional[int]] = {}
+    any_price = np.flatnonzero(has_price.any(axis=1))
+    last_row = int(any_price[-1]) if len(any_price) else len(close) - 1
+    end_row = last_row
+    for j, symbol in enumerate(close.columns):
+        prices, coverage = has_price[:, j], known[:, j]
+        if not prices.any():
+            continue
+        if not coverage.any():
+            tradable_from[str(symbol)] = None
+            continue
+        first_known = int(np.argmax(coverage))
+        if first_known > int(np.argmax(prices)):
+            tradable_from[str(symbol)] = int(close.index[first_known])
+        last_price = int(np.flatnonzero(prices)[-1])
+        last_known = int(np.flatnonzero(coverage)[-1])
+        if last_price == last_row and last_known < last_row:
+            end_row = min(end_row, last_known)
+    end_ms = int(close.index[end_row]) if len(close) else None
+    return {"rule": "data-coverage-v1", "tradable_from_ms": tradable_from, "end_ms": end_ms,
+            "rows_after_end": int(len(close) - 1 - end_row) if len(close) else 0}
+
+
+def within_window(close: pd.DataFrame, window: Mapping[str, Any]) -> pd.DataFrame:
+    """Closes blanked before each coin's first known funding, attrs kept for ``simulate``."""
+    out = close.copy()
+    for symbol, start in window["tradable_from_ms"].items():
+        column = out.columns[[str(c) == symbol for c in out.columns]][0]
+        out.loc[out.index < (start if start is not None else np.iinfo(np.int64).max), column] = np.nan
+    out.attrs = dict(close.attrs)
+    return out
+
+
+def window_rows(result: pd.DataFrame, close_index: pd.Index, window: Mapping[str, Any], *,
+                from_ms: Optional[int] = None) -> pd.DataFrame:
+    """Rows from ``from_ms`` on whose outcome (next bar) falls inside the window."""
+    end = window.get("end_ms")
+    mask = np.ones(len(result), dtype=bool) if end is None else \
+        outcome_known_before(result.index, close_index, int(end) + 1)
+    if from_ms is not None:
+        mask &= result.index.to_numpy() >= int(from_ms)
+    return result.loc[mask]
+
+
+def _gap_steps(steps: np.ndarray) -> np.ndarray:
+    """Steps between stored settlements that are gaps in the history.
+
+    A step is a gap when it is more than 1.5 times the typical step both before
+    and after it (the median of up to ``_SCHEDULE_STEPS`` neighbours on each side).
+    A side needs two steps to judge; with one such side it decides alone, with
+    none nothing does.
+    """
+    series = pd.Series(steps)
+    before = series.rolling(_SCHEDULE_STEPS, min_periods=2).median().shift(1)
+    after = series[::-1].rolling(_SCHEDULE_STEPS, min_periods=2).median().shift(1)[::-1]
+    long_before = before.isna() | (series > 1.5 * before)
+    long_after = after.isna() | (series > 1.5 * after)
+    return (long_before & long_after & ~(before.isna() & after.isna())).to_numpy()
 
 
 def _equal(mask: pd.DataFrame, sign: float) -> pd.DataFrame:
@@ -238,6 +367,7 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     adverse scenario for exits that stay unknown: held weight loses that fraction
     (longs fall, shorts rise). Those rows keep ``exit_price_missing``.
     """
+    check_panel(close, funding)
     if settlements is None:
         settlements = close.attrs.get("contract_settlements")
     close, closed, settled = apply_settlements(close, settlements)
@@ -419,21 +549,29 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                    criteria: GoCriteria = GoCriteria()) -> Dict[str, Any]:
     """Pick each family's parameters in-sample (< split_ms), report them out of sample.
 
-    A held coin's unknown funding keeps its bar, with the known price move and
-    cost, and marks it pending. A family with a pending bar in sample cannot pick
-    parameters (they would come from a cut sample), and one with a pending bar out
-    of sample cannot pass; both read ``PENDING_DATA``, which is never ``GO``.
+    Everything is measured inside ``evaluation_window``: the part of the panel
+    whose funding is known, decided from the data alone (R1a review, P1-2). A
+    held coin's unknown funding inside it keeps its bar, with the known price move
+    and cost, and marks it pending. A family with a pending bar in sample cannot
+    pick parameters (they would come from a cut sample), and one with a pending
+    bar out of sample cannot pass; both read ``PENDING_DATA``, which is never
+    ``GO``, unless a check that no funding value can change has already failed:
+    then the family is ``NO_GO`` and still shows what is pending (P2).
     """
+    check_panel(close, funding)
     grid = grid or DEFAULT_GRID
     bars_per_year = _YEAR_MS / bar_ms
     close = with_settlements(close)
+    window = evaluation_window(close, funding)
+    close = within_window(close, window)
+    selection_end = min(int(split_ms), int(window["end_ms"]) + 1) if window["end_ms"] is not None else split_ms
     families: Dict[str, Any] = {}
     for name, options in grid.items():
         scored = []
         for params in options:
             result = simulate(rule_weights(name, params, close, funding), close, funding, costs)
-            ins = known_part_stats(selection_slice(result, close.index, split_ms=split_ms), bars_per_year)
-            oos_frame = result.loc[result.index >= split_ms]
+            ins = known_part_stats(selection_slice(result, close.index, split_ms=selection_end), bars_per_year)
+            oos_frame = window_rows(result, close.index, window, from_ms=split_ms)
             scored.append((ins.get("sharpe", -np.inf), dict(params), ins, oos_frame))
         best = max(scored, key=lambda item: item[0])
         _, params, ins, oos_frame = best
@@ -442,6 +580,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         oos["gross_mean_pct_per_bar"] = float(oos_frame["gross"].mean() * 100.0) if len(oos_frame) else None
         oos["funding_mean_pct_per_bar"] = float(oos_frame["funding_known_part"].mean() * 100.0) \
             if len(oos_frame) else None
+        oos["funding_basis"] = oos["net_basis"]  # funding of held coins that is known
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
@@ -449,9 +588,18 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         if oos["exit_price_missing_bars"]:
             adverse_frame = simulate(rule_weights(name, params, close, funding), close, funding, costs,
                                      unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
-            adverse = adverse_frame.loc[adverse_frame.index >= split_ms]
+            adverse = window_rows(adverse_frame, close.index, window, from_ms=split_ms)
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         pending = bool(oos["funding_pending_bars"]) or bool(blocked)
+        selection_blocked = bool(blocked) and name != "hold"
+        # Checks no funding value can change. The out-of-sample row count is the
+        # same for every parameter; an unknown exit belongs to the chosen one, so
+        # it is certain only when the choice itself is not blocked.
+        certain = []
+        if oos.get("bars", 0) < criteria.min_oos_bars:
+            certain.append("oos_bars")
+        if oos["exit_price_missing_bars"] and not selection_blocked:
+            certain.append("exit_price_missing")
         passed = (not pending
                   and oos["exit_price_missing_bars"] == 0
                   and oos.get("bars", 0) >= criteria.min_oos_bars
@@ -459,18 +607,21 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                   and (oos.get("bootstrap_mean_low_pct") or -1.0) > 0.0)
         if name == "hold":
             verdict = "BENCHMARK"
+        elif certain:
+            verdict = "NO_GO"
         elif pending:
             verdict = "PENDING_DATA"
         else:
             verdict = "GO" if passed else "NO_GO"
-        selection_blocked = bool(blocked) and name != "hold"
         families[name] = {"chosen_params": None if selection_blocked else params, "grid_size": len(options),
                           "in_sample": ins, "out_of_sample": oos,
                           "selection_blocked": selection_blocked,
                           "params_with_pending_in_sample": blocked,
                           "best_on_known_part": params,
+                          "certain_failures": certain,
                           "all_out_of_sample_sharpes": [
-                              {"params": p, "sharpe": known_part_stats(f, bars_per_year).get("sharpe")}
+                              {"params": p, **{k: v for k, v in known_part_stats(f, bars_per_year).items()
+                                               if k in ("sharpe", "net_basis", "funding_pending_bars")}}
                               for _, p, _, f in scored],
                           "verdict": verdict}
     verdicts = [f["verdict"] for f in families.values()]
@@ -478,6 +629,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
             "selection": "outcome_known_before_split",
             "funding_rule": "held_coins_only_pending_not_zero",
+            "evaluation_window": window,
+            "data_quality": missing_bars(close.index, bar_ms),
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
@@ -485,6 +638,26 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,
                          "bootstrap_mean_low_above_zero": True, "funding_known_for_held_coins": True},
             "families": families}
+
+
+def coverage_lines(report: Mapping[str, Any]) -> List[str]:
+    """Plain lines on the evaluation window and missing bars, for both reports."""
+    lines: List[str] = []
+    window = report.get("evaluation_window") or {}
+    if window.get("rows_after_end"):
+        lines.append(f"Measured up to the bar opening at {window['end_ms']} ms: the last "
+                     f"{window['rows_after_end']} bars have no known funding for a coin still trading and are "
+                     "left out until it is loaded.")
+    late = window.get("tradable_from_ms") or {}
+    if late:
+        parts = ", ".join(f"{k} from {v} ms" if v is not None else f"{k} never (no known funding)"
+                          for k, v in sorted(late.items()))
+        lines.append(f"Coins tradable only once their funding is known: {parts}.")
+    quality = report.get("data_quality") or {}
+    if quality.get("missing_bars"):
+        lines.append(f"{quality['missing_bars']} whole bars are missing from the prices (first at "
+                     f"{quality['first_missing_bar_ms']} ms); the move across each is booked on the bar before.")
+    return lines
 
 
 def render_markdown(report: Mapping[str, Any]) -> str:
@@ -507,5 +680,6 @@ def render_markdown(report: Mapping[str, Any]) -> str:
               "A GO earns a forward paper trial, not real money.",
               "PENDING_DATA means a held coin's funding is not known for some bar: the bar is kept with its "
               "known price move and cost, the statistics show that known part, and no GO is possible until "
-              "the funding is known."]
+              "the funding is known, unless a check no funding value can change has already failed (NO_GO)."]
+    lines += coverage_lines(report)
     return "\n".join(lines) + "\n"
