@@ -255,6 +255,18 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         circuit_breaker = circuit_breaker_gate(
             portfolio, conn, snapshot_ms, eq_state
         )
+        ledger_balance = None
+        if eq_state.get("balance_source") == "ledger":
+            # Không truyền now_ms nghĩa là ảnh chụp hiện tại: lấy mọi bút toán
+            # đã ghi, như cột số dư cũ. Có now_ms thì đọc đúng tại thời điểm đó.
+            ledger_as_of = None if now_ms is None else snapshot_ms
+            ledger_balance = account_ledger.balance(
+                conn, portfolio.account_id, float(account["initial_balance_usdt"]),
+                as_of_ms=ledger_as_of)
+            ledger_peak = account_ledger.peak_balance(
+                conn, portfolio.account_id, float(account["initial_balance_usdt"]),
+                snapshot_ms if ledger_as_of is not None else 2**62)
+        ledger_check = account_ledger.reconcile(conn, portfolio.account_id)
 
     open_positions: List[Dict[str, Any]] = []
     valuations = {item["paper_trade_id"]: item for item in eq_state["marks"]}
@@ -321,6 +333,8 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
     missing_marks = sum(item["mark_unavailable"] for item in open_positions) + eq_state.get("orphan_positions", 0)
     initial = float(account["initial_balance_usdt"])
     balance = float(account["realized_balance_usdt"])
+    if ledger_balance is not None:
+        balance = float(ledger_balance)
     unrealized = sum(float(item["unrealized_pnl_usdt"]) for item in open_positions)
     equity = balance + unrealized
     risk_equity = 0.0 if missing_marks else max(0.0, min(balance, equity))
@@ -362,6 +376,9 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         "currency": str(account["currency"]),
         "started_at_ms": int(account["started_at_ms"]),
         "initial_balance_usdt": _round(initial),
+        "balance_source": eq_state.get("balance_source", "positions"),
+        "ledger_reads_version": account_ledger.LEDGER_READS_VERSION,
+        "ledger_reconciled": bool(ledger_check.get("ok")),
         "realized_balance_usdt": _round(balance),
         "unrealized_pnl_usdt": _round(unrealized),
         "realized_pnl_usdt": _round(realized_pnl),
