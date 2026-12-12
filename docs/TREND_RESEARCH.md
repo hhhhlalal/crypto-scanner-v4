@@ -102,7 +102,8 @@ only. Rollback: revert the commit; no stored data changes.
 - With P0.3, blank bars from `tradable_panel` inside a contract's history are
   gaps held through at the last price, not exits decided from the future gap. A
   held contract that stops for good (delisted, zero-volume archive) has no exit
-  price, which fails `oos_exit_prices_known` until a sourced settlement price is
-  added.
+  price, which fails `oos_exit_prices_known`. With a sourced settlement in
+  `contract_settlements` (v5, see `docs/PAPER_FILLS.md`) it exits at the
+  settlement price; without one the report also shows `unknown_exit_adverse`.
 
 Reports from v3 and earlier are reference only. Rollback: revert; no stored data changes.

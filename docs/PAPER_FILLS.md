@@ -1,6 +1,7 @@
 # Paper fills and missing prices (P0.3)
 
-Versions: rule-paper v2, `deploy/paper/paper_momentum.py` v2, rule-portfolio v3, trend-research v3.
+Versions: rule-paper v2, `deploy/paper/paper_momentum.py` v2, rule-portfolio v4, trend-research v5
+(delisting-settlement-v1).
 
 ## Fills
 
@@ -45,10 +46,51 @@ Trials recorded by v1 are kept untouched (old tables `rule_paper_trials` /
 because their fills used prices from before the decision. v2 trials live in
 `rule_paper_v2_trials` / `rule_paper_v2_decisions`.
 
+## Delisted contracts (delisting-settlement-v1)
+
+`learning/contract_settlement.py` keeps settlement events in the table
+`contract_settlements`: contract, settlement time, settlement price, `source`
+(where the time and price come from) and `method`. A settlement without a source
+is refused. Two sources more than 0.05% apart on the price, or more than a minute
+apart on the time, make it `conflicting`, and a conflicting settlement is not used.
+
+- Binance settles delisted USD-M perpetuals at the average index price of the
+  30 minutes before delisting. `derive-index` rebuilds it from the 1m index-price
+  archive on data.binance.vision (method `index_twap_30m`) and refuses when any
+  of the 30 minutes is missing. The delisting time comes from the announcement:
+
+      python -m learning.contract_settlement derive-index --symbol FTT/USDT --settled-at 2022-11-14T08:00
+      python -m learning.contract_settlement record --symbol FTT/USDT --settled-at 2022-11-14T08:00 \
+          --price 1.2345 --source "binance announcement"
+      python -m learning.contract_settlement list
+
+- Backtest (`rule_portfolio.simulate`, rule-portfolio v4, trend-research v5): the
+  settlement price is the close of the bar during which the contract settled (the
+  last bar opening before the settlement time). The contract cannot be held from
+  that bar on, closing it pays the usual cost per unit traded, and the flat,
+  untraded archive bars after it are dropped (counted in `bars_after_settlement`,
+  so a relisting under the same name is visible). Rules compute weights on the
+  settled prices, so the benchmark does not keep a slot for a dead contract.
+  `load_panel` owes no funding after the settlement, and none between the last
+  archived funding settlement and the delisting when that is shorter than one
+  funding interval; otherwise funding stays unknown.
+- An exit that is still unknown blocks certification as before. Reports add a
+  separate adverse scenario, `unknown_exit_adverse`: the held weight loses all of
+  it (a long settles at 0, a short at twice its last price). It is a diagnostic
+  and never certifies.
+- Forward paper (`rule_paper`): a fill due at or after a known settlement is the
+  settlement price at the settlement time (`fill_source = "settlement"`), and the
+  period lists it in `settled_exits`. Funding for that hold ends at the last
+  stored funding settlement, provided the delisting came less than one interval
+  after it; otherwise the period stays `funding_pending`. Only fills that were
+  pending forever change, so running trials keep their lock (`settlement_rule`
+  is in the report).
+
+Rollback for delisting-settlement-v1: revert the commit. The table can stay;
+with it empty every result is the same as before apart from the version numbers.
+
 ## Not done here
 
-- Settlement prices for delisted contracts: the exit stays unknown and blocks
-  certification; no sourced settlement event is used yet.
 - A period-by-period reconciliation of the paper path against the backtest on
   the same data.
 

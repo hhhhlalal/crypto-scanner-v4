@@ -34,11 +34,15 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import Costs, rule_weights, selection_slice, simulate, summarize
+from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, rule_weights,
+                                     selection_slice, settlement_summary, simulate, summarize,
+                                     with_settlements)
 
 # 2: selection rows need their outcome known before the split (see
 # rule_portfolio.selection_slice).
-TREND_RESEARCH_VERSION = 4
+# 5: sourced delisting settlements close held contracts at the settlement price
+# (delisting-settlement-v1); an unknown exit gets a separate adverse scenario.
+TREND_RESEARCH_VERSION = 5
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -241,6 +245,7 @@ def tradable_panel(close: pd.DataFrame, funding: pd.DataFrame,
     clean = close.where(funding.reindex_like(close).notna())
     if dollar_volume is not None:
         clean = clean.where(dollar_volume.reindex_like(close).fillna(0.0) > 0.0)
+    clean.attrs = dict(close.attrs)  # keep load_panel's settlements for simulate
     return clean
 
 
@@ -378,6 +383,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
     bars_per_year = _YEAR_MS / bar_ms
     stress = Costs(costs.fee_bps_per_side * stress_multiplier, costs.slippage_bps_per_side * stress_multiplier)
     start = measure_from_ms if measure_from_ms is not None else int(close.index.min())
+    close = with_settlements(close)
     runs: Dict[str, List[Dict[str, Any]]] = {}
     skipped: Dict[str, List[Dict[str, Any]]] = {}
     in_sample_sharpes: List[float] = []
@@ -442,6 +448,12 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                                       not bool(len(oos_frame) and oos_frame["exit_price_missing"].any())),
         }
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
+        adverse = None
+        if checks["oos_exit_prices_known"][0]:
+            adverse_frame = simulate(best["weights"], close, funding, costs,
+                                     unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
+            adverse = adverse_frame.loc[adverse_frame.index >= split_ms]
+        oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         passed = all(item[2] for item in checks.values())
         families[name] = {
             "chosen_params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},
@@ -466,6 +478,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                 "ever_selected": sorted(str(c) for c in universe.columns if bool(universe[c].any()))},
             "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
                       "slippage_bps_per_side": costs.slippage_bps_per_side},
+            "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
+            "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "criteria": criteria.__dict__, "families": families}
 
 
