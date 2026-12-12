@@ -70,6 +70,7 @@ from .labs import (
 )
 
 from .kronos import KronosFeatureConfig
+from .derivatives_features import DerivativesFeatureConfig
 from .dvol import DeribitDvolConfig
 
 from .governance import (
@@ -169,6 +170,7 @@ TRAINING_APP = TrainingAppConfig()
 MACRO_CORRELATION = MacroCorrelationConfig()
 SESSION_BREAKOUT_LAB = SessionBreakoutLabConfig()
 KRONOS_FEATURES = KronosFeatureConfig()
+DERIVATIVES_FEATURES = DerivativesFeatureConfig()
 DERIBIT_DVOL = DeribitDvolConfig()
 SCANNER_HEALTH = ScannerHealthConfig()
 SAFETY = SafetyConfig()
@@ -196,6 +198,7 @@ TRAINING_APP.validate()
 MACRO_CORRELATION.validate()
 SESSION_BREAKOUT_LAB.validate()
 KRONOS_FEATURES.validate()
+DERIVATIVES_FEATURES.validate()
 SCANNER_HEALTH.validate()
 SAFETY.validate()
 

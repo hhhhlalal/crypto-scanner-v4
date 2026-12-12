@@ -5,7 +5,9 @@ US-hosted servers and CI runners). Binance publishes the same closed klines and
 funding settlements as monthly and daily zip files on data.binance.vision, with
 a SHA-256 checksum next to each file. This collector reads them into the same
 ``bars`` and ``funding_rates`` tables the REST collector fills, so bootstrap,
-labels and training run unchanged.
+labels and training run unchanged. With ``metrics=True`` it also reads the
+daily 5-minute futures metrics (open interest and long/short ratios) into
+``derivatives_metrics`` for the optional research features.
 
 Public data only: no API key, no account, no order endpoints.
 """
@@ -109,7 +111,8 @@ def _verified_csv(fetch: Fetcher, url: str) -> Optional[List[List[str]]]:
             return []
         text = archive.read(names[0]).decode("utf-8", "replace")
     rows = [row for row in csv.reader(io.StringIO(text)) if row]
-    if rows and not rows[0][0].strip().lstrip("-").isdigit():
+    first = rows[0][0].strip() if rows else ""
+    if first and not first[0].isdigit():
         rows = rows[1:]  # newer files carry a header row
     return rows
 
@@ -147,11 +150,64 @@ def parse_funding(rows: Iterable[Sequence[str]]) -> List[Dict[str, float]]:
     return parsed
 
 
+# Daily metrics columns after create_time and symbol, in file order.
+_METRIC_FIELDS = (
+    "open_interest",              # sum_open_interest (contracts)
+    "open_interest_value",        # sum_open_interest_value (USDT)
+    "top_trader_account_ratio",   # count_toptrader_long_short_ratio
+    "top_trader_position_ratio",  # sum_toptrader_long_short_ratio
+    "global_account_ratio",       # count_long_short_ratio
+    "taker_buy_sell_ratio",       # sum_taker_long_short_vol_ratio
+)
+
+
+def _float_or_none(value: str) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def parse_metrics(rows: Iterable[Sequence[str]]) -> List[Dict[str, Optional[float]]]:
+    """create_time (UTC, end of the 5-minute window) plus six metrics per row."""
+    parsed = []
+    for row in rows:
+        if len(row) < 2 + len(_METRIC_FIELDS):
+            continue
+        stamp = row[0].strip()
+        try:
+            if stamp[:1].isdigit() and "-" in stamp:
+                moment = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                event_ms = int(moment.timestamp() * 1000)
+            else:
+                event_ms = _epoch_ms(stamp)
+        except ValueError:
+            continue
+        record: Dict[str, Optional[float]] = {"event_time_ms": event_ms}
+        for offset, name in enumerate(_METRIC_FIELDS):
+            record[name] = _float_or_none(row[2 + offset])
+        parsed.append(record)
+    parsed.sort(key=lambda item: item["event_time_ms"])
+    return parsed
+
+
+def metric_days(since: date, until: date, today: date) -> List[str]:
+    """Metrics are published as daily files only, up to yesterday."""
+    last_day = min(until, today - timedelta(days=1))
+    days, day = [], since
+    while day <= last_day:
+        days.append(day.isoformat())
+        day += timedelta(days=1)
+    return days
+
+
 @dataclass
 class VisionResult:
     symbols: List[str]
     bars_inserted: Dict[str, int] = field(default_factory=dict)
     funding_inserted: Dict[str, int] = field(default_factory=dict)
+    metrics_inserted: Dict[str, int] = field(default_factory=dict)
     files_read: int = 0
     files_missing: int = 0
 
@@ -161,6 +217,7 @@ class VisionResult:
             "symbols": self.symbols,
             "bars_inserted": self.bars_inserted,
             "funding_inserted": self.funding_inserted,
+            "metrics_inserted": self.metrics_inserted,
             "files_read": self.files_read,
             "files_missing": self.files_missing,
         }
@@ -179,6 +236,8 @@ class BinanceVisionCollector:
         if kind == "klines":
             return (f"{self.base_url}/{granularity}/klines/{market}/{interval}/"
                     f"{market}-{interval}-{period}.zip")
+        if kind == "metrics":
+            return f"{self.base_url}/daily/metrics/{market}/{market}-metrics-{period}.zip"
         return f"{self.base_url}/{granularity}/fundingRate/{market}/{market}-fundingRate-{period}.zip"
 
     def collect(
@@ -189,6 +248,7 @@ class BinanceVisionCollector:
         until: Optional[date] = None,
         *,
         funding: bool = True,
+        metrics: bool = False,
         today: Optional[date] = None,
         progress: Optional[Callable[[str], None]] = None,
     ) -> VisionResult:
@@ -237,4 +297,20 @@ class BinanceVisionCollector:
                     settled = [row for row in parse_funding(rows) if row["funding_time_ms"] >= since_ms]
                     inserted += self.store.append_funding_rates(self.exchange, stored, settled)
                 result.funding_inserted[stored] = inserted
+            if metrics:
+                inserted = 0
+                urls = [self._url("metrics", "daily", market, day)
+                        for day in metric_days(since, until, today)]
+                with ThreadPoolExecutor(max_workers=self.workers) as pool:
+                    downloads = list(pool.map(lambda url: _verified_csv(self.fetch, url), urls))
+                for rows in downloads:
+                    if rows is None:
+                        result.files_missing += 1
+                        continue
+                    result.files_read += 1
+                    snapshots = [row for row in parse_metrics(rows) if row["event_time_ms"] >= since_ms]
+                    inserted += self.store.append_derivatives_metrics(self.exchange, stored, snapshots)
+                result.metrics_inserted[stored] = inserted
+                if progress:
+                    progress(f"{stored} metrics: {inserted} snapshots")
         return result
