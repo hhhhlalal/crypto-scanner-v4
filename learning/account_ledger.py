@@ -1,0 +1,247 @@
+"""Append-only account ledger for the paper portfolio (P0.6, account-ledger-v1).
+
+Every money-relevant step of a paper position is written once to
+``paper_account_ledger``: reservation, rejection, fill, price PnL, costs,
+funding, adjustments, release and settlement. Rows are never updated or
+deleted (SQLite triggers refuse it); a correction is a new ``ADJUSTMENT`` row
+that names the row it reverses, so the original stays readable.
+
+Each row carries when it happened (``occurred_at_ms``) and when the system knew
+it (``known_at_ms``). A balance can therefore be read as it stood at decision
+time (``known_by_ms``) or as later settled, and data published late never
+rewrites a decision that already happened.
+
+Row ids are derived from account, trade, kind, leg and time, so replaying the
+same step, restarting, or reprocessing late data in another order cannot book
+money twice. Replaying a step with a different amount is refused: the change
+has to be booked as an adjustment.
+
+Sign convention for USD-M linear contracts: side +1 LONG, -1 SHORT, base
+quantity = contracts x contract size, and a funding payment per settlement is
+``-side x base quantity held x mark at settlement x rate``.
+
+In this version the ledger runs beside the existing balance column and
+``reconcile`` checks the two agree. Costs booked at settlement are the tracker's
+cost-model estimate (fees, slippage not already in the fill price, and the
+funding estimate), marked with that source; exchange funding settlements are
+not yet booked per period.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Dict, Iterable, Optional, Tuple
+
+LEDGER_VERSION = "account-ledger-v1"
+UNIT = "USDT"
+KINDS = frozenset({
+    "RESERVE", "REJECT", "FILL", "REDUCE", "PRICE_PNL", "COSTS", "FEE",
+    "FUNDING", "ADJUSTMENT", "RELEASE", "SETTLE", "VOID",
+})
+TOLERANCE_USDT = 1e-6
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS paper_account_ledger (
+    entry_id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    strategy TEXT,
+    trial_id TEXT,
+    paper_trade_id TEXT,
+    kind TEXT NOT NULL,
+    leg TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,
+    occurred_at_ms INTEGER NOT NULL,
+    known_at_ms INTEGER NOT NULL,
+    side INTEGER,
+    quantity REAL,
+    price REAL,
+    amount_usdt REAL NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'USDT',
+    version TEXT NOT NULL,
+    reverses_entry_id TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_account_time
+    ON paper_account_ledger(account_id, occurred_at_ms);
+CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_trade
+    ON paper_account_ledger(paper_trade_id);
+CREATE TRIGGER IF NOT EXISTS paper_account_ledger_no_update
+    BEFORE UPDATE ON paper_account_ledger
+    BEGIN SELECT RAISE(ABORT, 'paper_account_ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS paper_account_ledger_no_delete
+    BEFORE DELETE ON paper_account_ledger
+    BEGIN SELECT RAISE(ABORT, 'paper_account_ledger is append-only'); END;
+"""
+
+
+class LedgerConflict(ValueError):
+    """A replayed step carried a different amount than the one already booked."""
+
+
+def ensure_schema(conn: Any) -> None:
+    conn.executescript(SCHEMA)
+
+
+def side_sign(side: Any) -> Optional[int]:
+    text = str(side or "").upper()
+    return 1 if text == "LONG" else -1 if text == "SHORT" else None
+
+
+def entry_id(account_id: Any, paper_trade_id: Any, kind: str, leg: str, occurred_at_ms: int) -> str:
+    key = "|".join([LEDGER_VERSION, str(account_id), str(paper_trade_id or ""), kind, leg,
+                    str(int(occurred_at_ms))])
+    return hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
+def record(
+    conn: Any, *, account_id: Any, kind: str, occurred_at_ms: int, source: str,
+    known_at_ms: Optional[int] = None, paper_trade_id: Optional[str] = None,
+    amount_usdt: float = 0.0, leg: str = "", side: Any = None,
+    quantity: Optional[float] = None, price: Optional[float] = None,
+    strategy: Optional[str] = None, trial_id: Optional[str] = None,
+    reverses_entry_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, bool]:
+    """Write one ledger row once. Returns (entry id, whether it was new)."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown ledger kind {kind!r}")
+    amount = float(amount_usdt or 0.0)
+    if amount != amount or amount in (float("inf"), float("-inf")):
+        raise ValueError("ledger amount must be finite")
+    occurred = int(occurred_at_ms)
+    known = max(occurred, int(known_at_ms if known_at_ms is not None else occurred))
+    row_id = entry_id(account_id, paper_trade_id, kind, leg, occurred)
+    sign = side if isinstance(side, int) or side is None else side_sign(side)
+    cursor = conn.execute(
+        """INSERT OR IGNORE INTO paper_account_ledger(
+               entry_id, account_id, strategy, trial_id, paper_trade_id, kind, leg,
+               source, occurred_at_ms, known_at_ms, side, quantity, price,
+               amount_usdt, unit, version, reverses_entry_id, metadata_json)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (row_id, str(account_id), strategy, trial_id, paper_trade_id, kind, leg, source,
+         occurred, known, sign, quantity, price, amount, UNIT, LEDGER_VERSION,
+         reverses_entry_id, json.dumps(metadata or {}, sort_keys=True, separators=(",", ":"))),
+    )
+    if cursor.rowcount:
+        return row_id, True
+    stored = conn.execute("SELECT amount_usdt FROM paper_account_ledger WHERE entry_id=?",
+                          (row_id,)).fetchone()[0]
+    if abs(float(stored) - amount) > TOLERANCE_USDT:
+        raise LedgerConflict(
+            f"ledger entry {kind}/{leg} for {paper_trade_id} already booked {stored}, "
+            f"replay gave {amount}; book an ADJUSTMENT instead")
+    return row_id, False
+
+
+def open_existing_account(conn: Any, account_id: Any, now_ms: int) -> None:
+    """Carry a balance that predates the ledger in as one opening adjustment.
+
+    An account settled by older code has no ledger rows. Without this the
+    ledger would disagree with the stored balance for ever.
+    """
+    account = conn.execute(
+        "SELECT initial_balance_usdt, realized_balance_usdt, updated_at_ms FROM paper_accounts "
+        "WHERE account_id=?", (str(account_id),)).fetchone()
+    if account is None:
+        return
+    if conn.execute("SELECT 1 FROM paper_account_ledger WHERE account_id=? LIMIT 1",
+                    (str(account_id),)).fetchone():
+        return
+    carried = float(account["realized_balance_usdt"]) - float(account["initial_balance_usdt"])
+    if abs(carried) <= TOLERANCE_USDT:
+        return
+    record(conn, account_id=account_id, kind="ADJUSTMENT", leg="opening_balance",
+           occurred_at_ms=int(account["updated_at_ms"]), known_at_ms=int(now_ms),
+           amount_usdt=carried, source="pre_ledger_balance",
+           metadata={"reason": "balance settled before account-ledger-v1"})
+
+
+def compensate(conn: Any, original_entry_id: str, *, known_at_ms: int, reason: str,
+               replacement_usdt: Optional[float] = None) -> Optional[str]:
+    """Reverse a booked amount (and optionally book its replacement) without editing it."""
+    row = conn.execute("SELECT * FROM paper_account_ledger WHERE entry_id=?",
+                       (original_entry_id,)).fetchone()
+    if row is None:
+        raise KeyError(original_entry_id)
+    delta = -float(row["amount_usdt"]) + float(replacement_usdt or 0.0)
+    new_id, _ = record(
+        conn, account_id=row["account_id"], kind="ADJUSTMENT",
+        occurred_at_ms=int(row["occurred_at_ms"]), known_at_ms=known_at_ms,
+        paper_trade_id=row["paper_trade_id"], amount_usdt=delta,
+        leg=f"reverse:{original_entry_id}", source="correction",
+        strategy=row["strategy"], trial_id=row["trial_id"],
+        reverses_entry_id=original_entry_id,
+        metadata={"reason": reason, "replacement_usdt": replacement_usdt})
+    return new_id
+
+
+def balance(conn: Any, account_id: Any, initial_usdt: float, *,
+            as_of_ms: Optional[int] = None, known_by_ms: Optional[int] = None) -> float:
+    """Initial capital plus every booked amount up to ``as_of_ms``.
+
+    With ``known_by_ms`` only rows the system knew by then count: that is the
+    balance as it stood when a decision was made.
+    """
+    sql = "SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger WHERE account_id=?"
+    args: list = [str(account_id)]
+    if as_of_ms is not None:
+        sql += " AND occurred_at_ms<=?"
+        args.append(int(as_of_ms))
+    if known_by_ms is not None:
+        sql += " AND known_at_ms<=?"
+        args.append(int(known_by_ms))
+    return float(initial_usdt) + float(conn.execute(sql, args).fetchone()[0])
+
+
+def funding_cash_flow(side: Any, base_quantity: float, mark_price: float, rate: float) -> float:
+    """Signed USDT the account receives at one funding settlement."""
+    sign = side_sign(side) if not isinstance(side, int) else side
+    if sign is None:
+        raise ValueError("side must be LONG or SHORT")
+    return -sign * float(base_quantity) * float(mark_price) * float(rate)
+
+
+def funding_total(side: Any, settlements: Iterable[Tuple[float, float, float]]) -> float:
+    """Sum funding over (base quantity held, mark, rate) settlements."""
+    return sum(funding_cash_flow(side, q, mark, rate) for q, mark, rate in settlements)
+
+
+def entry_cost_bps(row: Any, config: Any) -> float:
+    """Entry-side cost not already inside the fill price.
+
+    Bid/ask fills already include the spread. A fill that walked the book
+    already includes its slippage, so only the fee is added for it.
+    """
+    keys = row.keys() if hasattr(row, "keys") else ()
+    model = row["entry_fill_model"] if "entry_fill_model" in keys else None
+    fee = float(getattr(config, "fee_bps_per_side", 0.0))
+    slip = float(getattr(config, "slippage_bps_per_side", 0.0))
+    return fee if model == "book-walk-v1" else fee + slip
+
+
+def incurred_entry_cost_usdt(row: Any, config: Any) -> float:
+    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in row.keys() else 0.0
+    return notional * entry_cost_bps(row, config) / 10_000.0
+
+
+def exit_cost_reserve_usdt(row: Any, config: Any) -> float:
+    """Expected exit fee and slippage, kept as a reserve and not booked."""
+    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in row.keys() else 0.0
+    fee = float(getattr(config, "fee_bps_per_side", 0.0))
+    slip = float(getattr(config, "slippage_bps_per_side", 0.0))
+    return notional * (fee + slip) / 10_000.0
+
+
+def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
+    """Compare the ledger balance with the account's stored realized balance."""
+    account = conn.execute(
+        "SELECT initial_balance_usdt, realized_balance_usdt FROM paper_accounts WHERE account_id=?",
+        (str(account_id),)).fetchone()
+    if account is None:
+        return {"ok": False, "reason": "account_missing"}
+    ledger = balance(conn, account_id, float(account["initial_balance_usdt"]))
+    stored = float(account["realized_balance_usdt"])
+    difference = ledger - stored
+    return {"ok": abs(difference) <= TOLERANCE_USDT, "ledger_balance_usdt": ledger,
+            "account_balance_usdt": stored, "difference_usdt": difference,
+            "version": LEDGER_VERSION}

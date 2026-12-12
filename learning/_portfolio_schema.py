@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from learning import account_ledger
+
 import math
 from typing import Any, Optional
 
@@ -199,6 +201,9 @@ def initialize_schema(portfolio: Any) -> None:
                 """,
                 (portfolio.account_id, initial, initial, now_ms, now_ms, initial),
             )
+        account_ledger.ensure_schema(conn)
+        if portfolio.enabled:
+            account_ledger.open_existing_account(conn, portfolio.account_id, now_ms)
         # Legacy scalar peaks have no history: do not backdate them into replay.
         conn.execute("""INSERT OR IGNORE INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
             SELECT account_id, updated_at_ms, equity_high_water_mark_usdt FROM paper_accounts a

@@ -205,11 +205,20 @@ class PortfolioGuardIntrabarTests(unittest.TestCase):
         self.assertEqual(result["blocked_portfolio_risk"], 1)
 
         snapshot = self.tracker.portfolio.snapshot()
-        self.assertAlmostEqual(snapshot["open_risk_usdt"], 1.2, places=6)
+        # P0.6: the second position sizes from equity that already carries the
+        # first position's entry cost, so the 1.2% cap is on slightly less.
+        from learning.account_ledger import incurred_entry_cost_usdt
+        with self.store._connect() as conn:
+            first = conn.execute(
+                """SELECT p.notional_usdt, t.entry_fill_model FROM paper_portfolio_positions p
+                   JOIN paper_trades t USING(paper_trade_id)
+                   WHERE p.allocation_status='OPEN' ORDER BY p.created_at_ms, p.rowid LIMIT 1""").fetchone()
+        equity = 100.0 - incurred_entry_cost_usdt(first, self.tracker.learning_config)
+        self.assertAlmostEqual(snapshot["open_risk_usdt"], 0.012 * equity, places=6)
         self.assertEqual(snapshot["portfolio_risk_scaled_positions"], 1)
         self.assertEqual(snapshot["portfolio_risk_blocked_positions"], 1)
         risks = sorted(row["total_risk_at_stop_usdt"] for row in snapshot["positions"])
-        self.assertAlmostEqual(risks[0], 0.2, places=6)
+        self.assertAlmostEqual(risks[0], 0.012 * equity - 1.0, places=6)
         self.assertAlmostEqual(risks[1], 1.0, places=6)
 
         board = self.tracker.active_board(now_ms=self.start_ms)

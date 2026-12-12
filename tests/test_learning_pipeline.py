@@ -1435,8 +1435,11 @@ class PaperPortfolioTests(unittest.TestCase):
                 (second_id,),
             ).fetchone()
         with self.store._connect() as conn:
-            first_qty = conn.execute("SELECT quantity FROM paper_portfolio_positions WHERE paper_trade_id=?", (first_id,)).fetchone()[0]
-        expected_equity = 100 - first_qty
+            first = conn.execute("SELECT p.quantity, p.notional_usdt, t.entry_fill_model FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id) WHERE paper_trade_id=?", (first_id,)).fetchone()
+        first_qty = first["quantity"]
+        # P0.6: the open first position also carries its entry cost, booked at the fill.
+        from learning.account_ledger import incurred_entry_cost_usdt
+        expected_equity = 100 - first_qty - incurred_entry_cost_usdt(first, self.tracker.learning_config)
         self.assertAlmostEqual(position["equity_at_open_usdt"], expected_equity, places=6)
         self.assertAlmostEqual(position["risk_budget_usdt"], expected_equity * .01, places=6)
 

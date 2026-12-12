@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from config import LEARNING
+from learning import account_ledger
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -117,8 +119,11 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                 if result["status"] in {"closed", "voided"}:
                     settlements.append(result)
 
+    with portfolio.store._connect() as conn:
+        ledger = account_ledger.reconcile(conn, portfolio.account_id)
     return {
         "enabled": True,
+        "ledger": ledger,
         "opened": sum(item["status"] == "opened" for item in allocations),
         "blocked_correlation": sum(
             item["status"] == "blocked_correlation" for item in allocations
@@ -141,7 +146,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
     }
 
 
-def live_metrics(row: Any, valuation=None) -> Dict[str, Any]:
+def live_metrics(row: Any, valuation=None, config: Any = None) -> Dict[str, Any]:
     entry = float(row["entry_price"])
     stop = float(row["stop_loss"])
     direction = 1.0 if row["side"] == "LONG" else -1.0
@@ -159,9 +164,13 @@ def live_metrics(row: Any, valuation=None) -> Dict[str, Any]:
         gross_r = realized_partial_r(row) * fraction + current_r * (1.0 - fraction)
     else:
         gross_r = current_r
-    cost_r = _number(row["tracker_cost_r"], 0.0) or 0.0
-    net_r = gross_r - cost_r
     risk_usdt = float(row["actual_risk_usdt"] or 0.0)
+    cost_r = _number(row["tracker_cost_r"])
+    if cost_r is None:
+        # The entry cost is incurred at the fill; show it at once (P0.6).
+        incurred = account_ledger.incurred_entry_cost_usdt(row, config or LEARNING)
+        cost_r = incurred / risk_usdt if risk_usdt else 0.0
+    net_r = gross_r - cost_r
     return {
         "mark_price": float(mark),
         "mark_source": str(mark_source or "unknown"),
@@ -185,7 +194,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                    t.exchange AS tracker_exchange, t.symbol AS tracker_symbol,
                    t.live_mark_time_ms AS tracker_live_mark_time_ms,
                    t.status AS tracker_status,
-                   t.partial_tp_r, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
+                   t.partial_tp_r, t.entry_fill_model, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
                    t.live_mark_price AS tracker_live_mark_price,
                    t.live_mark_source AS tracker_live_mark_source,
                    t.last_mark_price AS tracker_last_mark_price,
@@ -263,7 +272,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                 row['tracker_live_mark_price'] = quote['price']
                 row['tracker_live_mark_source'] = quote['source']
                 valuation = {"mark_price": quote['price'], "mark_source": quote['source'], "mark_unavailable": False}
-        metrics = live_metrics(row, valuation)
+        metrics = live_metrics(row, valuation, getattr(portfolio, "learning_config", LEARNING))
         metrics["mark_unavailable"] = valuation.get("mark_unavailable", False)
         open_positions.append(
             {

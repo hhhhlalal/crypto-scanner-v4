@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from config import LEARNING
+from learning import account_ledger
 from learning.partial_exit import applied_fraction
 from typing import Any, Dict, List, Optional
 
@@ -121,7 +123,7 @@ def equity_state(
         """
         SELECT p.*, t.exchange, t.timeframe,
                t.status AS tracker_status, t.partial_time_ms,
-               t.partial_tp_r, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
+               t.partial_tp_r, t.entry_fill_model, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
                t.live_mark_price AS tracker_live_mark_price,
                t.live_mark_time_ms AS tracker_live_mark_time_ms,
                t.live_mark_source AS tracker_live_mark_source,
@@ -146,6 +148,8 @@ def equity_state(
         (portfolio.account_id, int(as_of_ms))).fetchone()[0]
     missing_marks = int(orphan_positions)
     marks: List[Dict[str, Any]] = []
+    config = getattr(portfolio, "learning_config", LEARNING)
+    incurred_costs = exit_reserve = 0.0
     for row in rows:
         mark, source, missing = position_mark_at(
             portfolio, conn, row, int(as_of_ms), prefer_live=prefer_live
@@ -165,11 +169,21 @@ def equity_state(
             gross_r = realized_partial_r(row) * fraction + current_r * (1.0 - fraction)
         else:
             gross_r = current_r
-        cost_r = 0.0
+        cost_r = None
         evaluated_ms = _number(row["tracker_last_evaluated_ms"])
         if prefer_live or (evaluated_ms is not None and evaluated_ms <= as_of_ms):
-            cost_r = _number(row["tracker_cost_r"], 0.0) or 0.0
-        pnl = float(row["actual_risk_usdt"] or 0.0) * (gross_r - cost_r)
+            cost_r = _number(row["tracker_cost_r"])
+        risk_usdt = float(row["actual_risk_usdt"] or 0.0)
+        if cost_r is None:
+            # P0.6: the entry cost is incurred at the fill, so an open position
+            # carries it at once; the exit cost stays a reserve and is not booked.
+            incurred = account_ledger.incurred_entry_cost_usdt(row, config)
+            pnl = risk_usdt * gross_r - incurred
+        else:
+            incurred = None
+            pnl = risk_usdt * (gross_r - cost_r)
+        incurred_costs += incurred or 0.0
+        exit_reserve += account_ledger.exit_cost_reserve_usdt(row, config)
         unrealized += pnl
         marks.append(
             {
@@ -207,6 +221,8 @@ def equity_state(
         "reserved_margin_usdt": sum(float(row["margin_usdt"] or 0.0) for row in rows),
         "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
         "missing_marks": missing_marks,
+        "open_incurred_entry_costs_usdt": incurred_costs,
+        "open_exit_cost_reserve_usdt": exit_reserve,
         "orphan_positions": int(orphan_positions),
         "marks": marks,
     }
