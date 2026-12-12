@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from learning.partial_exit import applied_fraction
 from learning import funding_settlement
+from learning import opportunity_accounting
 import copy
 import hashlib
 import json
@@ -442,21 +443,30 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
     labels, fill_received, close_received, latest = {}, {}, {}, {}
     rejections = Counter()
     curve = []
-    for event in events:
+    accounting = opportunity_accounting.Tracker()
+    for index, event in enumerate(events):
         clock = event['received_ms'] + latency_ms
         kind = event['kind']
         if kind in ('setup', 'opportunity'):
+            key = opportunity_accounting.opportunity_key(event, index)
             if kind == 'opportunity' and event.get('status') != 'accepted':
                 rejections['captured_' + str(event.get('status', 'missing_status'))] += 1
                 setup = None
                 reason = 'captured_non_entry_opportunity'
+                accounting.note(key, event, stage='captured_non_entry',
+                                reason=str(event.get('status', 'missing_status')))
             else:
                 reason = _admit(event, branch)
                 setup = _setup(event, branch, depth_multiplier)
+                if reason:
+                    accounting.note(key, event, stage='filtered', reason=reason)
+                elif setup is None:
+                    accounting.note(key, event, stage='missing_geometry', reason='missing_captured_geometry')
             if reason or setup is None:
                 rejections[reason or 'missing_captured_geometry'] += 1
             else:
                 result = register_replay_setup(tracker, setup)
+                accounting.note_registration(key, event, result)
                 for key in ('invalid', 'duplicate', 'blocked_active'):
                     rejections[key] += result.get(key, 0)
                 for row in result.get('new_setups', []):
@@ -505,6 +515,11 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
         if row['allocation_status'] not in ('OPEN', 'CLOSED'):
             rejections[row['allocation_status']] += 1
     metrics = _metrics(ledger, virtual, curve, events, configs['portfolio'].initial_balance_usdt)
+    # opportunity-accounting-v1: one final state per opportunity, money checked
+    # against this branch's own event ledger.
+    opportunities = opportunity_accounting.finalize(accounting, ledger, virtual)
+    with store._connect() as conn:
+        money = opportunity_accounting.reconcile_branch(conn, tracker.portfolio.account_id, ledger)
     funding = _funding_diagnostics(events, ledger, tracker.cost_model)
     blockers = []
     if contract['source'] == 'synthetic_fixture':
@@ -530,9 +545,14 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
             blockers.append('runtime_funding_is_context_estimate')
     if funding['missing_positions']:
         blockers.append('missing_historical_funding_coverage')
+    if not money['ok']:
+        blockers.append('branch_money_does_not_match_ledger')
+    if not opportunities['every_opportunity_has_one_state']:
+        blockers.append('opportunity_without_final_state')
     return {'metrics': metrics, 'ledger': ledger, 'ledger_hash': _hash(ledger),
             'equity_curve': curve, 'virtual_outcomes': virtual,
             'funding_diagnostics': funding,
+            'opportunity_accounting': opportunities, 'money_reconciliation': money,
             'rejections': dict(sorted((k, v) for k, v in rejections.items() if v)),
             'coverage': {'blocking_reasons': blockers, 'eligible_for_economic_evidence': not blockers,
                          'events': len(events), 'setup_events': sum(e['kind'] in ('setup', 'opportunity') for e in events),
@@ -580,11 +600,16 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
             scenario[name]['ledger_provenance'] = {'isolated': True, 'branch_id': _hash(identity),
                 'comparison_hash': report['comparison_hash'], 'branch': name,
                 'extra_roundtrip_bps': extra, 'branch_policy_hash': _hash(branch)}
+        comparison = opportunity_accounting.compare(scenario['baseline'], scenario['candidate'],
+                                                    as_of_ms=contract['as_of_ms'])
         if extra == 0:
             report['branches'] = scenario
+            report['branch_comparison'] = comparison
         else:
             report['stress'].append({'extra_roundtrip_bps': extra, 'latency_ms': latency,
-                                     'depth_multiplier': depth, 'branches': scenario})
+                                     'depth_multiplier': depth, 'branches': scenario,
+                                     'branch_comparison': comparison})
+    report['selection_scope'] = opportunity_accounting.selection_scope(events)
     report['paired_blocks'] = _daily_blocks(events, {k: v['ledger'] for k, v in report['branches'].items()})
     blockers = sorted({reason for branch in report['branches'].values() for reason in branch['coverage']['blocking_reasons']})
     if not events:
