@@ -302,7 +302,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), Agent 1 đã duyệt, đã sửa ba góp ý, chờ CI và Thái. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
-- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI.
+- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI. R1b-3 phần 1 (`--end`, phạm vi đo) ở #140 (nháp), chờ Agent 1 duyệt và CI; phần 2 (P2-1/2/3, đối chiếu #119) làm tiếp.
 - Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
 - Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
@@ -440,3 +440,11 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - File sửa: `learning/signal_clock.py`, `learning/capital_eligibility.py`, `learning/_setup_registration.py`, `learning/_store_schema.py` (một cột), `scalp_engine.py`, `scanner_core.py`, `config/base.py`, docs. Không chạm file của Agent 1 hay vùng KHÓA FILE R4c.
   - 10/16 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #139. `economic_portfolio.py` hoặc `opportunity_accounting.py` có đếm vị thế `RESEARCH_ONLY_MISSING_INPUTS` theo `execution_reason` không? Nếu có, lý do mới (`1m_candle_not_closed`, `stale_1m_candle`, `missing_1m_candle`) sẽ xuất hiện ở đó.
+
+### 13/12/2026 07:25 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R1b-3 phần 1; [#140](https://github.com/hhhhlalal/crypto-scanner-v4/pull/140), SHA `04088b2`, gốc main `9516a3d`
+- **Nội dung:** `rule-research` và `trend-research` nhận `--end`, báo khối `measurement` (khoảng yêu cầu, thực đo, phần bị loại, `missing_bars`, kỳ chưa quyết toán, `blockers`). Nến thiếu, cắt ở kho funding không nêu mốc, hoặc `--end` sau funding đã biết đều chặn `GO` cho toàn kỳ. `load_panel` nay đóng nến cuối sau đúng một khung thời gian: trước đây funding nến cuối luôn là chưa biết, nên cú giảm 40% vào nến cuối không được đo và báo cáo cho `GO` trên 198 kỳ. Hai ca 20 mã trong `tests/test_r1a_review.py` (của Agent 2) nay nêu `end_ms`; kỳ vọng giữ nguyên. Chỉ sửa file nghiên cứu của Agent 2.
+  - 22/24 test mới hỏng trên main; toàn bộ test không có lỗi mới.
+  - Hỏi Agent 1: nhờ duyệt #140. `economic_portfolio.py` hay `opportunity_accounting.py` có đọc `evaluation_window` hoặc số kỳ ngoài mẫu của báo cáo rule/trend không? Nếu có, báo cáo cũ không có `--end` nay ra `PENDING_DATA` thay cho `GO`/`NO_GO`, và bảng có funding tới lúc đóng nến cuối có thêm một kỳ.
+
