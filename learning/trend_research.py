@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, rule_weights,
+from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, known_part_stats, rule_weights,
                                      selection_slice, settlement_summary, simulate, summarize,
                                      with_settlements)
 
@@ -42,7 +42,9 @@ from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, rule_weig
 # rule_portfolio.selection_slice).
 # 5: sourced delisting settlements close held contracts at the settlement price
 # (delisting-settlement-v1); an unknown exit gets a separate adverse scenario.
-TREND_RESEARCH_VERSION = 5
+# 6: a held coin's unknown funding keeps its bar as pending and blocks GO; a coin
+# not held never removes a bar (R1a).
+TREND_RESEARCH_VERSION = 6
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -399,11 +401,12 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                 continue
             frame = simulate(weights, close, funding, costs)
             ins = selection_slice(frame, close.index, split_ms=split_ms, start_ms=start)
-            per_bar = _per_bar_sharpe(ins["net"])
+            per_bar = _per_bar_sharpe(ins["net_known_part"])
             if name != "hold" and per_bar is not None:
                 in_sample_sharpes.append(per_bar)
             runs[name].append({"params": dict(params), "weights": weights, "frame": frame, "ins": ins,
-                               "per_bar_sharpe": per_bar})
+                               "per_bar_sharpe": per_bar,
+                               "ins_pending_bars": int((ins["funding_pending"] > 0).sum())})
     n_trials = prior_trials + sum(len(v) for k, v in grid.items() if k != "hold")
     families: Dict[str, Any] = {}
     for name, options in runs.items():
@@ -414,22 +417,24 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
         best = max(options, key=lambda r: -np.inf if r["per_bar_sharpe"] is None else r["per_bar_sharpe"])
         frame = best["frame"]
         oos_frame = frame.loc[frame.index >= split_ms]
-        ins_stats = summarize(best["ins"]["net"], bars_per_year)
-        ins_stats["deflated_sharpe"] = deflated_sharpe(best["ins"]["net"], in_sample_sharpes, n_trials)
-        ins_stats["probabilistic_sharpe"] = probabilistic_sharpe(best["ins"]["net"])
-        oos = summarize(oos_frame["net"], bars_per_year)
-        for part in ("gross", "funding", "cost"):
-            oos[f"{part}_annual_pct"] = float(oos_frame[part].mean() * bars_per_year * 100.0) if len(oos_frame) else None
+        ins_stats = known_part_stats(best["ins"], bars_per_year)
+        ins_stats["deflated_sharpe"] = deflated_sharpe(best["ins"]["net_known_part"], in_sample_sharpes, n_trials)
+        ins_stats["probabilistic_sharpe"] = probabilistic_sharpe(best["ins"]["net_known_part"])
+        blocked = [r["params"] for r in options if r["ins_pending_bars"]]
+        oos = known_part_stats(oos_frame, bars_per_year)
+        for part, column in (("gross", "gross"), ("funding", "funding_known_part"), ("cost", "cost")):
+            oos[f"{part}_annual_pct"] = float(oos_frame[column].mean() * bars_per_year * 100.0) \
+                if len(oos_frame) else None
         oos["turnover_per_year"] = float(oos_frame["turnover"].mean() * bars_per_year) if len(oos_frame) else None
         oos["avg_gross_exposure"] = float(best["weights"].loc[oos_frame.index].abs().sum(axis=1).mean()) \
             if len(oos_frame) else None
-        oos["probabilistic_sharpe"] = probabilistic_sharpe(oos_frame["net"])
+        oos["probabilistic_sharpe"] = probabilistic_sharpe(oos_frame["net_known_part"])
         stressed = simulate(best["weights"], close, funding, stress)
-        stress_oos = summarize(stressed.loc[stressed.index >= split_ms, "net"], bars_per_year)
+        stress_oos = summarize(stressed.loc[stressed.index >= split_ms, "net_known_part"], bars_per_year)
         # Diagnostic, not a gate: the same weights traded one bar late.
         late = simulate(best["weights"].shift(1).fillna(0.0), close, funding, costs)
-        late_oos = summarize(late.loc[late.index >= split_ms, "net"], bars_per_year)
-        years = _yearly(oos_frame["net"], bars_per_year)
+        late_oos = summarize(late.loc[late.index >= split_ms, "net_known_part"], bars_per_year)
+        years = _yearly(oos_frame["net_known_part"], bars_per_year)
         positive_share = (sum(1 for y in years if (y["sharpe"] or 0.0) > 0) / len(years)) if years else 0.0
         checks = {
             "oos_bars": (oos.get("bars", 0), criteria.min_oos_bars, oos.get("bars", 0) >= criteria.min_oos_bars),
@@ -446,6 +451,10 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             # A held coin whose exit price is unknown cannot be scored, so it cannot pass.
             "oos_exit_prices_known": (int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0, 0,
                                       not bool(len(oos_frame) and oos_frame["exit_price_missing"].any())),
+            # A held coin's unknown funding: the bar is kept but cannot be scored.
+            "oos_funding_known": (oos["funding_pending_bars"], 0, oos["funding_pending_bars"] == 0),
+            # Parameters picked on a sample with pending bars would come from a cut sample.
+            "in_sample_funding_known": (len(blocked), 0, not blocked),
         }
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         adverse = None
@@ -455,21 +464,29 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             adverse = adverse_frame.loc[adverse_frame.index >= split_ms]
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         passed = all(item[2] for item in checks.values())
+        pending = not (checks["oos_funding_known"][2] and checks["in_sample_funding_known"][2])
+        selection_blocked = bool(blocked) and name != "hold"
         families[name] = {
-            "chosen_params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},
+            "chosen_params": None if selection_blocked else
+            {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},
+            "selection_blocked": selection_blocked,
+            "params_with_pending_in_sample": [{k: (list(v) if isinstance(v, tuple) else v) for k, v in p.items()}
+                                              for p in blocked],
             "grid_size": len(options), "in_sample": ins_stats, "out_of_sample": oos,
             "out_of_sample_by_year": years, "stress": {"multiplier": stress_multiplier, **stress_oos},
             "one_bar_late": {"sharpe": late_oos.get("sharpe"),
                              "annualized_return_pct": late_oos.get("annualized_return_pct")},
             "checks": {k: {"value": v[0], "needs": v[1], "pass": bool(v[2])} for k, v in checks.items()},
             "all_trials": [{"params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in r["params"].items()},
-                            "in_sample_sharpe": summarize(r["ins"]["net"], bars_per_year).get("sharpe"),
-                            "out_of_sample_sharpe": summarize(r["frame"].loc[r["frame"].index >= split_ms, "net"],
-                                                              bars_per_year).get("sharpe")} for r in options],
-            "verdict": "BENCHMARK" if name == "hold" else ("GO" if passed else "NO_GO"),
+                            "in_sample_sharpe": known_part_stats(r["ins"], bars_per_year).get("sharpe"),
+                            "out_of_sample_sharpe": known_part_stats(r["frame"].loc[r["frame"].index >= split_ms],
+                                                                     bars_per_year).get("sharpe")} for r in options],
+            "verdict": "BENCHMARK" if name == "hold" else (
+                "PENDING_DATA" if pending else ("GO" if passed else "NO_GO")),
             "skipped": skipped.get(name, []),
         }
-    verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
+    verdicts = [f["verdict"] for f in families.values()]
+    verdict = "GO" if "GO" in verdicts else ("PENDING_DATA" if "PENDING_DATA" in verdicts else "NO_GO")
     return {"version": TREND_RESEARCH_VERSION, "verdict": verdict, "split_ms": int(split_ms),
             "measure_from_ms": int(start), "symbols": [str(c) for c in close.columns], "n_trials": n_trials,
             "universe": None if universe is None else {
@@ -520,5 +537,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     lines += ["", f"GO needs at least {c['min_oos_bars']} out-of-sample days, OOS Sharpe >= {c['min_oos_sharpe']}, "
               "a bootstrap lower bound on the daily mean above zero, an in-sample deflated Sharpe >= "
               f"{c['min_deflated_sharpe']}, a positive Sharpe in at least two thirds of OOS years and a positive "
-              "OOS Sharpe at double costs. A GO earns a forward paper trial, not real money."]
+              "OOS Sharpe at double costs. A GO earns a forward paper trial, not real money.",
+              "PENDING_DATA means a held coin's funding is not known for some bar: the bar is kept with its "
+              "known price move and cost, the statistics show that known part, and no GO is possible until "
+              "the funding is known."]
     return "\n".join(lines) + "\n"
