@@ -21,6 +21,14 @@ from learning.perpetual_risk import (
     isolated_liquidation_price, mark_liquidation_check, stop_before_liquidation,
 )
 from learning.trade_lifecycle import simulate_retest_plan
+from learning.partial_exit import (
+    CANDLE_ROUNDING_POLICY,
+    PARTIAL,
+    REMAINDER_COST_VERSION,
+    plan_partial,
+    remainder_costs_enabled,
+    split_funding_pct,
+)
 
 ENGINE_VERSION = "execution-replay-v1"
 FLAT_FILL_MODEL = "flat"
@@ -378,6 +386,34 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
                 "fill_time_ms": None, "utility_r": 0.0}
     if status not in FILLED:
         return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
+    remainder = remainder_costs_enabled()
+    fraction = float(clean_policy["partial_tp_fraction"])
+    if remainder:
+        # partial-remainder-v1: size the partial in contracts of the simulated
+        # fill; a partial that cannot be rounded is skipped, as in the candle engine.
+        result["partial_remainder_version"] = REMAINDER_COST_VERSION
+        if 0 < fraction < 1:
+            sized = plan_partial(fraction, size.filled_quantity, size.rules)
+            applied = sized["applied_fraction"] if sized["mode"] == PARTIAL else 0.0
+            reason = (sized["reason"] if sized["mode"] == PARTIAL
+                      else str(sized["reason"]).replace("_full_exit", "_no_partial"))
+            result.update(partial_sizing={
+                "configured_fraction": fraction, "applied_fraction": applied,
+                "entry_quantity": sized["entry_quantity"],
+                "exit_quantity": sized["exit_quantity"] if applied else 0.0,
+                "remaining_quantity": sized["remaining_quantity"] if applied else sized["entry_quantity"],
+                "reason": reason, "rounding_policy": CANDLE_ROUNDING_POLICY})
+            if abs(applied - fraction) > 1e-12:
+                fraction = applied
+                simulated = simulate_retest_plan(row, future, interval_ms=interval,
+                    policy=SimpleNamespace(**{**clean_policy, "partial_tp_fraction": applied}),
+                    observation_complete=complete,
+                    execution={"latency_bars": scenario.latency_bars, "entry_slippage_bps": slip,
+                               "price_tick": rules["price_tick"]})
+                status = simulated["plan_status"]
+                result.update(simulated)
+                if status not in FILLED:
+                    return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
     risk = abs(entry - float(plan["stop_loss"]))
     planned = float(plan["planned_entry"])
     intended_risk = scenario.notional_usdt * abs(planned - float(plan["stop_loss"])) / planned
@@ -390,13 +426,36 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     funding_source = ("realized_settlements" if realized_funding is not None
                       else "signal_snapshot_estimate" if finite(plan.get("funding_rate")) is not None
                       else "flat_fallback")
-    funding = CostModel(funding_bps_per_8h=scenario.funding_bps_per_8h).funding_cost_pct(
-        hours, side=plan["side"], funding_rate=plan.get("funding_rate"),
-        funding_rate_mean=plan.get("funding_rate_mean"),
-        funding_interval_hours=plan.get("funding_interval_hours"),
-        next_funding_time_ms=plan.get("next_funding_time_ms"),
-        entry_time_ms=simulated["fill_time_ms"], exit_time_ms=exit_ms,
-        realized_funding_rate_sum_long=realized_funding)
+    fill_ms = int(simulated["fill_time_ms"])
+    partial_ms = simulated.get("partial_time_ms")
+    split = remainder and partial_ms is not None and 0 < fraction < 1
+    before_realized = None
+    if split and realized_funding is not None:
+        before_realized = funding_lookup(plan, fill_ms, min(exit_ms, int(partial_ms) + interval))
+        if before_realized is None:
+            # Both spans must come from the same source.
+            realized_funding = None
+            funding_source = ("signal_snapshot_estimate" if finite(plan.get("funding_rate")) is not None
+                              else "flat_fallback")
+
+    def funding_pct(start_ms: int, end_ms: int) -> float:
+        realized = realized_funding
+        if realized is not None and end_ms < exit_ms:
+            realized = before_realized
+        return CostModel(funding_bps_per_8h=scenario.funding_bps_per_8h).funding_cost_pct(
+            max(0.0, (end_ms - start_ms) / 3_600_000.0), side=plan["side"],
+            funding_rate=plan.get("funding_rate"),
+            funding_rate_mean=plan.get("funding_rate_mean"),
+            funding_interval_hours=plan.get("funding_interval_hours"),
+            next_funding_time_ms=plan.get("next_funding_time_ms"),
+            entry_time_ms=start_ms, exit_time_ms=end_ms,
+            realized_funding_rate_sum_long=realized)
+
+    if split:
+        # Settlements after the partial bar closes are paid on the remainder only.
+        funding = split_funding_pct(funding_pct, fraction, fill_ms, int(partial_ms) + interval, exit_ms)
+    else:
+        funding = funding_pct(fill_ms, exit_ms)
     # Entry slippage is already in the fill price. Exit slip is charged once;
     # fee uses aggregate exit proceeds, including partial exits.
     direction = 1.0 if plan["side"] == "LONG" else -1.0

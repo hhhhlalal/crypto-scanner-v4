@@ -350,7 +350,7 @@ def _funding_diagnostics(events, ledger, cost_model):
         covered = covered_until >= end
         settlements = [(stamp, rate) for (venue, stamp), rate in rates.items()
                        if venue == contract_key and start < stamp <= end]
-        weighted_sum = sum(rate * (1 - row['partial_tp_fraction']
+        weighted_sum = sum(rate * (1 - applied_fraction(row)
                            if row['partial_time_ms'] is not None and stamp > row['partial_time_ms'] else 1)
                            for stamp, rate in settlements)
         funding_pct = cost_model.funding_cost_pct(0, side=row['side'],
