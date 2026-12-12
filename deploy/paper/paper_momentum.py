@@ -35,7 +35,6 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
-import fcntl
 import hashlib
 import io
 import json
@@ -464,6 +463,21 @@ def render(summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+
+def _lock_exclusive(handle) -> None:
+    """Block until this process holds an exclusive lock on handle."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError:  # LK_LOCK gives up after about 10 seconds
+                continue
+    fcntl.flock(handle, fcntl.LOCK_EX)
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", default=str(Path(__file__).resolve().parent),
@@ -472,7 +486,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     root = Path(args.dir)
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # two runs at once wait for each other
+        _lock_exclusive(lock)  # two runs at once wait for each other
         summary = run(root)
     print((root / "report.md").read_text())
     return 0 if summary else 1

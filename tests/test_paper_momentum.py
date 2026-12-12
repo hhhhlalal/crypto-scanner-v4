@@ -28,7 +28,9 @@ def price(symbol, ms):
 def _zip(text):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("x.csv", text)
+        # A fixed timestamp keeps the bytes stable, as a published file is; writestr with a bare name
+        # stamps the current time, so a file and its checksum built a second apart would not match.
+        archive.writestr(zipfile.ZipInfo("x.csv", date_time=(2026, 1, 1, 0, 0, 0)), text)
     return buffer.getvalue()
 
 
