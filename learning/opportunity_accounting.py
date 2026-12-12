@@ -41,6 +41,7 @@ STATES = {
     "filtered": True,
     "missing_geometry": True,
     "rejected_at_registration": True,
+    "ranked_out_by_policy": True,
     "unfilled_expired": True,
     "pending_unfilled": False,
     "filled_not_funded": True,
@@ -52,7 +53,7 @@ STATES = {
 # Khi một mã cơ hội xuất hiện nhiều lần, giữ trạng thái đi xa nhất.
 _PRIORITY = ("funded_closed", "funded_open", "void_untrusted", "filled_not_funded",
              "filled_unallocated", "unfilled_expired", "pending_unfilled",
-             "rejected_at_registration", "missing_geometry", "filtered", "captured_non_entry")
+             "rejected_at_registration", "ranked_out_by_policy", "missing_geometry", "filtered", "captured_non_entry")
 
 
 def opportunity_key(event: Mapping[str, Any], index: int) -> str:
