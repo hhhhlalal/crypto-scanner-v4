@@ -9,6 +9,7 @@ from __future__ import annotations
 from learning.partial_exit import applied_fraction
 from learning import funding_settlement
 from learning import opportunity_accounting
+from learning import opportunity_ranking
 import copy
 import hashlib
 import json
@@ -229,9 +230,11 @@ def _validate(events, contract, branches):
                 and source_time + timeframe_to_milliseconds(event['timeframe']) > received):
             raise ValueError('Only closed causal bars may enter the replay store')
     for branch in branches:
-        unknown = set(branch) - {'allowed_method', 'allowed_regime', 'geometry_key'}
+        unknown = set(branch) - {'allowed_method', 'allowed_regime', 'geometry_key',
+                                 *opportunity_ranking.POLICY_KEYS}
         if unknown:
             raise ValueError('Branch policy cannot change common execution or capital: ' + str(sorted(unknown)))
+        opportunity_ranking.validate_policy(branch)
         for key in ('allowed_method', 'allowed_regime'):
             allowed = branch.get(key)
             if allowed is not None and not (isinstance(allowed, str) or
@@ -444,9 +447,31 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
     rejections = Counter()
     curve = []
     accounting = opportunity_accounting.Tracker()
+    # opportunity-ranking-v1: a branch may hold admitted setups for a window
+    # and take only the best ones; held setups register when the batch closes.
+    ranking = opportunity_ranking.Batcher(branch) if opportunity_ranking.active(branch) else None
+
+    def register(key, event, setup):
+        result = register_replay_setup(tracker, setup)
+        accounting.note_registration(key, event, result)
+        for name in ('invalid', 'duplicate', 'blocked_active'):
+            rejections[name] += result.get(name, 0)
+        for row in result.get('new_setups', []):
+            labels[row['paper_trade_id']] = {'method': event.get('method'), 'regime': setup.get('regime')}
+
+    def flush():
+        close, taken, left = ranking.decide()
+        for key, event, _, position in left:
+            rejections['ranked_out_by_policy'] += 1
+            accounting.note(key, event, stage='ranked_out_by_policy', reason='rank_' + str(position))
+        for key, event, setup, _ in taken:
+            register(key, event, {**setup, 'received_ms': close})
+
     for index, event in enumerate(events):
         clock = event['received_ms'] + latency_ms
         kind = event['kind']
+        if ranking is not None and ranking.due(event['received_ms']):
+            flush()
         if kind in ('setup', 'opportunity'):
             key = opportunity_accounting.opportunity_key(event, index)
             if kind == 'opportunity' and event.get('status') != 'accepted':
@@ -464,13 +489,10 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                     accounting.note(key, event, stage='missing_geometry', reason='missing_captured_geometry')
             if reason or setup is None:
                 rejections[reason or 'missing_captured_geometry'] += 1
+            elif ranking is not None:
+                ranking.add(index, key, event, setup)
             else:
-                result = register_replay_setup(tracker, setup)
-                accounting.note_registration(key, event, result)
-                for key in ('invalid', 'duplicate', 'blocked_active'):
-                    rejections[key] += result.get(key, 0)
-                for row in result.get('new_setups', []):
-                    labels[row['paper_trade_id']] = {'method': event.get('method'), 'regime': setup.get('regime')}
+                register(key, event, setup)
         elif kind in ('bar', 'funding'):
             _feed_context(store, event)
         elif kind == 'quote':
@@ -510,6 +532,8 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                       'reserved_margin_usdt': state['reserved_margin_usdt'],
                       'total_open_risk_usdt': state['open_risk_usdt'],
                       'missing_marks': state['missing_marks']})
+    while ranking is not None and ranking.held:
+        flush()
     ledger, virtual = _ledger(tracker, labels, fill_received, close_received)
     for row in ledger:
         if row['allocation_status'] not in ('OPEN', 'CLOSED'):
@@ -553,6 +577,7 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
             'equity_curve': curve, 'virtual_outcomes': virtual,
             'funding_diagnostics': funding,
             'opportunity_accounting': opportunities, 'money_reconciliation': money,
+            'selection_policy': ranking.summary() if ranking is not None else None,
             'rejections': dict(sorted((k, v) for k, v in rejections.items() if v)),
             'coverage': {'blocking_reasons': blockers, 'eligible_for_economic_evidence': not blockers,
                          'events': len(events), 'setup_events': sum(e['kind'] in ('setup', 'opportunity') for e in events),
@@ -610,6 +635,7 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
                                      'depth_multiplier': depth, 'branches': scenario,
                                      'branch_comparison': comparison})
     report['selection_scope'] = opportunity_accounting.selection_scope(events)
+    report['ranking_comparison'] = opportunity_ranking.policy_note(baseline, candidate)
     report['paired_blocks'] = _daily_blocks(events, {k: v['ledger'] for k, v in report['branches'].items()})
     blockers = sorted({reason for branch in report['branches'].values() for reason in branch['coverage']['blocking_reasons']})
     if not events:

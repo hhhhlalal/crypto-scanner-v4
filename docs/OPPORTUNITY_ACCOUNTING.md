@@ -17,6 +17,7 @@ feed has no id). An id seen several times keeps the furthest state it reached.
 | `filtered` | yes | The branch's admission filter refused it (`filtered_method`, `filtered_regime`) |
 | `missing_geometry` | yes | The branch asked for a plan variant the capture does not hold |
 | `rejected_at_registration` | yes | Invalid, duplicate intent, already active, ranked out |
+| `ranked_out_by_policy` | yes | The branch's ranking policy left it out of its batch; the reason is its rank (`rank_N`). See `OPPORTUNITY_RANKING.md` |
 | `unfilled_expired` | yes | Registered, never filled |
 | `pending_unfilled` | no | Registered, still waiting at the end of the feed |
 | `filled_not_funded` | yes | Filled virtually but the account refused it; the reason is the allocation status. Its outcome stays as counterfactual information and no money is booked |
