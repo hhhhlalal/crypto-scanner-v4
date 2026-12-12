@@ -1127,6 +1127,16 @@ class PaperPortfolioConfig:
     max_consecutive_losses: int = max(
         1, int(os.getenv("PAPER_ACCOUNT_MAX_CONSECUTIVE_LOSSES", "4"))
     )
+    # P1.3a (stress-loss-gate-v1): chặn vào lệnh mới khi đóng hết ngay theo giá
+    # bảo thủ đã vượt lỗ ngày, hoặc khi mọi stop cùng bị xuyên thêm
+    # stress_stop_gap_bps (cộng cả lệnh mới) làm drawdown vượt ngưỡng.
+    # Đặt "false" để quay về hành vi cũ (rollback).
+    stress_loss_gate_enabled: bool = os.getenv(
+        "PAPER_ACCOUNT_STRESS_LOSS_GATE", "true"
+    ).lower() == "true"
+    stress_stop_gap_bps: float = float(
+        os.getenv("PAPER_ACCOUNT_STRESS_STOP_GAP_BPS", "50")
+    )
     leverage_overrides: Dict[str, float] = field(
         default_factory=lambda: _parse_leverage_overrides(
             os.getenv("PAPER_ACCOUNT_LEVERAGE_OVERRIDES", "")

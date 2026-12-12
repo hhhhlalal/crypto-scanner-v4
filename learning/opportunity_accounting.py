@@ -33,7 +33,7 @@ HOUR_MS = 3_600_000
 # (vốn, ngân sách rủi ro, tương quan, ngắt). Lệnh khác đang giữ chỗ.
 ACCOUNT_STATE_REASONS = frozenset({
     "REJECTED_NO_FREE_MARGIN", "BLOCKED_PORTFOLIO_RISK",
-    "BLOCKED_CORRELATION", "BLOCKED_CIRCUIT_BREAKER",
+    "BLOCKED_CORRELATION", "BLOCKED_CIRCUIT_BREAKER", "BLOCKED_STRESS_LOSS",
 })
 # Trạng thái cuối. ``final`` sai nghĩa là kết quả còn chờ thời gian.
 STATES = {

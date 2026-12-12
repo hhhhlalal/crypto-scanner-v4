@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from learning import margin_release, account_ledger, funding_settlement
+from learning import stress_loss
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 
 import json
@@ -131,6 +132,7 @@ def mark_ignored(
         "BLOCKED_PORTFOLIO_RISK": "POSITION_BLOCKED_PORTFOLIO_RISK",
         "REJECTED_EXCHANGE_RULES": "POSITION_REJECTED_EXCHANGE_RULES",
         "BLOCKED_CIRCUIT_BREAKER": "POSITION_BLOCKED_CIRCUIT_BREAKER",
+        "BLOCKED_STRESS_LOSS": "POSITION_BLOCKED_STRESS_LOSS",
         RESEARCH_ONLY_STATUS: "POSITION_RESEARCH_ONLY",
     }.get(reason)
     if inserted.rowcount:
@@ -146,7 +148,7 @@ def mark_ignored(
             else circuit_breaker
             if reason == "BLOCKED_CIRCUIT_BREAKER"
             else portfolio_gate
-            if reason == "BLOCKED_PORTFOLIO_RISK"
+            if reason in ("BLOCKED_PORTFOLIO_RISK", "BLOCKED_STRESS_LOSS")
             else gate
         )
         insert_event(
@@ -243,6 +245,19 @@ def allocate(
         }
 
     risk_fraction = float(getattr(portfolio.config, "risk_per_trade_pct", 1.0)) / 100.0
+    # P1.3a stress-loss-gate-v1: close-now daily loss and all-stops-gapped
+    # drawdown, from the same equity snapshot. Only new entries pass here.
+    stress_gate = stress_loss.stress_loss_gate(
+        portfolio, conn, trade, int(event_time_ms), eq_state, cb_gate,
+        max(0.0, balance * min(0.01, max(0.0, risk_fraction))
+            * float(cb_gate.get("budget_multiplier", 1.0))))
+    if not stress_gate["allowed"]:
+        mark_ignored(portfolio, conn, trade, stress_loss.STATUS, gate=corr_gate,
+                     portfolio_gate=stress_gate, circuit_breaker=cb_gate,
+                     event_time_ms=event_time_ms)
+        return {"status": "blocked_stress_loss", "paper_trade_id": trade_id,
+                "symbol": str(trade["symbol"]), "side": str(trade["side"]),
+                "stress_loss_gate": stress_gate}
     margin_fraction = (
         float(getattr(portfolio.config, "max_margin_per_trade_pct", 1.0)) / 100.0
     )
