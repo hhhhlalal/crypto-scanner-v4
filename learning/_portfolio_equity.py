@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
+
 from config import LEARNING
 from learning import account_ledger, margin_release
 from learning.partial_exit import applied_fraction
@@ -236,7 +239,7 @@ def equity_state(
     }
 
 
-PEAK_RECORDING_VERSION = "equity-peak-on-events-v1"
+PEAK_RECORDING_VERSION = "equity-peak-on-events-v2"
 
 
 def record_equity_peak(portfolio: Any, conn: Any, state: Dict[str, Any]) -> bool:
@@ -262,19 +265,77 @@ def record_equity_peak(portfolio: Any, conn: Any, state: Dict[str, Any]) -> bool
     return True
 
 
+_PENDING_PEAKS_ATTR = "_pending_equity_peaks"
+_log = logging.getLogger(__name__)
+
+
+def pending_equity_peaks(portfolio: Any) -> List[Dict[str, Any]]:
+    """Đỉnh của các bước đã chốt nhưng chưa ghi được (vd. SQLite báo khóa)."""
+    pending = getattr(portfolio, _PENDING_PEAKS_ATTR, None)
+    if pending is None:
+        pending = []
+        setattr(portfolio, _PENDING_PEAKS_ATTR, pending)
+    return pending
+
+
+def flush_pending_equity_peaks(portfolio: Any, conn: Any) -> int:
+    """Ghi các đỉnh còn treo trên ``conn`` của bên gọi, theo đúng mốc của bước sinh ra chúng.
+
+    Ở đường vào lệnh, ``conn`` đang giữ khóa ghi của bước (``BEGIN IMMEDIATE``), nên đỉnh
+    bị lỡ có mặt trước khi cầu dao quyết. Hàm không xóa hàng chờ: giao dịch của bên gọi
+    vẫn có thể bị hoàn tác. ``observe_equity_after_step`` xóa sau khi giao dịch của nó
+    chốt xong. Ghi lặp an toàn vì ``record_equity_peak`` chỉ giữ giá trị lớn nhất.
+    """
+    pending = pending_equity_peaks(portfolio)
+    for item in list(pending):
+        state = item.get("state")
+        if state is None:
+            # equity_state cũng lỗi: tính lại tại mốc cũ từ dữ liệu đã chốt.
+            state = equity_state(portfolio, conn, int(item["as_of_ms"]), prefer_live=True)
+        record_equity_peak(portfolio, conn, state)
+    return len(pending)
+
+
 def observe_equity(
     portfolio: Any, conn: Any, as_of_ms: int, *, prefer_live: bool = False
 ) -> Dict[str, Any]:
-    """Trạng thái vốn tại một sự kiện của tài khoản, kèm ghi đỉnh nếu có đỉnh mới."""
+    """Trạng thái vốn tại một sự kiện của tài khoản, kèm ghi đỉnh nếu có đỉnh mới.
+
+    Ghi trước các đỉnh còn treo từ bước trước, để mốc của cầu dao không thiếu chúng.
+    """
+    flush_pending_equity_peaks(portfolio, conn)
     state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=prefer_live)
     record_equity_peak(portfolio, conn, state)
     return state
 
 
-def observe_equity_after_step(portfolio: Any, as_of_ms: int) -> None:
-    """Cuối mỗi bước xử lý giá: ghi đỉnh tại mốc của bước, dù có ai xem báo cáo hay không."""
-    if not portfolio.enabled:
-        return
-    with portfolio.store._connect() as conn:
-        if get_account(portfolio, conn) is not None:
-            observe_equity(portfolio, conn, int(as_of_ms), prefer_live=True)
+def observe_equity_after_step(portfolio: Any, as_of_ms: int) -> Dict[str, Any]:
+    """Cuối mỗi bước (giá hoặc nến): ghi đỉnh tại mốc của bước, dù có ai xem báo cáo hay không.
+
+    Bước đã chốt sổ trước khi gọi hàm này, nên lỗi ghi đỉnh không được làm mất kết quả
+    của bước. Khi SQLite báo lỗi (vd. ``database is locked`` sau ``busy_timeout``), hàm
+    giữ đỉnh trong hàng chờ của tài khoản, ghi log, trả trạng thái lỗi cho bên gọi, và
+    lần quan sát vốn kế tiếp (cuối bước sau, cổng vào lệnh, cấp vốn) ghi lại nó.
+    Lỗi không phải của SQLite vẫn văng ra để lộ bug.
+    """
+    if not getattr(portfolio, "enabled", False):
+        return {"recorded": False, "reason": "portfolio_disabled", "as_of_ms": int(as_of_ms)}
+    state: Optional[Dict[str, Any]] = None
+    pending = pending_equity_peaks(portfolio)
+    flushed = len(pending)
+    try:
+        with portfolio.store._connect() as conn:
+            if get_account(portfolio, conn) is None:
+                return {"recorded": False, "reason": "account_missing", "as_of_ms": int(as_of_ms)}
+            flush_pending_equity_peaks(portfolio, conn)
+            state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=True)
+            recorded = record_equity_peak(portfolio, conn, state)
+    except sqlite3.Error as exc:
+        pending.append({"as_of_ms": int(as_of_ms), "state": state})
+        _log.warning("Equity peak write failed at %s; kept for retry (%d pending): %s",
+                     int(as_of_ms), len(pending), exc)
+        return {"recorded": False, "reason": "write_failed", "error": str(exc),
+                "as_of_ms": int(as_of_ms), "pending": len(pending), "flushed": 0}
+    del pending[:flushed]  # committed above
+    return {"recorded": bool(recorded), "as_of_ms": int(as_of_ms), "pending": 0, "flushed": flushed,
+            "missing_marks": int(state["missing_marks"])}

@@ -26,7 +26,7 @@ Giới hạn nói thẳng:
 
 Rollback: module chỉ đọc, không ai gọi trong đường khớp; bỏ file là xong. Từ R4a, nó thật sự không ghi gì (xem mục dưới).
 
-## R4a · Đọc báo cáo không ghi đỉnh vốn (`equity-peak-on-events-v1`)
+## R4a · Đọc báo cáo không ghi đỉnh vốn (`equity-peak-on-events-v2`)
 
 Trước R4a, `equity_state` vừa tính vốn vừa ghi đỉnh mới vào `paper_equity_peaks` và
 `paper_accounts.equity_high_water_mark_usdt`. Mọi nơi gọi nó đều ghi, kể cả báo cáo rủi ro
@@ -38,28 +38,62 @@ Sau R4a:
 
 - `equity_state` chỉ đọc. Nó vẫn trả `equity_high_water_mark_usdt` gồm vốn hiện tại để cầu dao
   tính đúng, cùng `recorded_high_water_mark_usdt` là đỉnh đã ghi.
-- Chỉ đường xử lý sự kiện ghi đỉnh, qua `observe_equity`. Có ba chỗ gọi:
+- Chỉ đường xử lý sự kiện ghi đỉnh, qua `observe_equity`. Có bốn chỗ gọi:
   - cuối mỗi bước xử lý giá (`update_with_live_prices`), tại mốc của bước;
+  - cuối mỗi bước khớp theo nến (`update_active`), tại mốc của bước (thêm ở bản v2, xem dưới);
   - cổng dữ liệu trước khi khớp lệnh vào (`entry_data_gate`);
   - lúc cấp vốn (`allocate`).
-- Cả ba cùng dùng `record_equity_peak`: không ghi khi thiếu giá đánh dấu, không kéo đỉnh xuống.
+- Cả bốn cùng dùng `record_equity_peak`: không ghi khi thiếu giá đánh dấu, không kéo đỉnh xuống.
 - `snapshot` gọi cầu dao với `record=False`, nên không đổi trạng thái hay nhật ký cầu dao.
 
-Vì sao ghi ở cuối mỗi bước xử lý giá: trước R4a, bộ phát lại hai tài khoản và vòng chạy thật
-đều gọi `snapshot` sau mỗi bước, nên đỉnh đã được ghi theo từng bước. Ghi đỉnh ngay trong bước
-giữ nguyên kết quả đó, nhưng không còn phụ thuộc vào việc đọc. Ở lần chạy không ai xem, cầu dao
-chỉ có thể chặt hơn trước, không lỏng hơn.
+Vì sao ghi ở cuối mỗi bước: trước R4a, bộ phát lại hai tài khoản và vòng chạy thật đều gọi
+`snapshot` sau mỗi bước (vòng scanner trong `learning/pipeline.py` gọi `active_board` sau
+`update_active`), nên đỉnh đã được ghi theo từng bước. Ghi đỉnh ngay trong bước giữ nguyên kết quả
+đó, nhưng không còn phụ thuộc vào việc đọc.
 
-Đường khớp theo nến (`update_active`) không đổi: đỉnh vẫn ghi lúc cấp vốn, và đọc không ghi.
+### Sửa sau review độc lập của PR #121 (v2)
 
-Kiểm thử ở `tests/test_r4a_read_only_exposure.py`:
+Bản đầu (v1) ghi rằng đường khớp theo nến không đổi và cầu dao chỉ có thể chặt hơn. Điều đó sai.
+Trên đường nến, đỉnh trước đây được ghi nhờ `active_board` gọi `snapshot` mỗi chu kỳ. v1 bỏ việc
+ghi khi đọc nhưng không thêm điểm ghi trên đường nến, nên cầu dao lỏng hơn: với ngưỡng 1%, lệnh
+lên tới giá đóng 103,5 rồi về 98,6 cho drawdown 0,767% (không chặn) thay vì 1,819% (chặn
+`DRAWDOWN_LIMIT`). Bản v2 ghi đỉnh ở cuối mỗi `update_active`, theo mốc của bước, và cho lại đúng
+1,819% với `DRAWDOWN_LIMIT`.
 
-- `exposure` và `snapshot` chạy được trên kết nối `PRAGMA query_only=ON` ngay từ lần đọc đầu;
-- chạy ba cách (không xem, xem một lần, xem sau mỗi bước), cộng một lần khởi động lại, cho cùng
-  sổ, đỉnh, nhật ký cầu dao và quyết định vào lệnh;
-- đối chứng dương: không ai xem, chốt một phần làm vốn tăng thì đỉnh vẫn được ghi và cầu dao chặn
-  lệnh sau;
-- thiếu giá đánh dấu thì không ghi đỉnh, và phát lại không kéo đỉnh xuống.
+Lỗi khi ghi đỉnh cuối bước. Lần ghi này chạy trên kết nối riêng, sau khi bước đã chốt sổ (và sau
+`portfolio.sync`, để giá trị vốn gồm cả vị thế vừa đóng). Ở v1, nếu SQLite báo `database is locked`
+thì lỗi văng ra: sổ đã có `PARTIAL_OPEN` và `PARTIAL_TP` nhưng bên gọi mất danh sách chuyển trạng
+thái và `audit.after_match` bị bỏ qua. Từ v2:
+
+- lỗi SQLite (`sqlite3.Error`) khi ghi đỉnh cuối bước không văng ra. Bước vẫn trả kết quả đủ, và
+  `audit.after_match` vẫn chạy;
+- kết quả của bước có thêm `equity_peak`. Khi lỗi, mục này có `reason="write_failed"`, thông báo
+  lỗi và số đỉnh đang chờ; một dòng cảnh báo được ghi vào log;
+- đỉnh lỡ không bị bỏ. Nó nằm trong hàng chờ của tài khoản cùng mốc thời gian của bước. Lần quan sát
+  vốn kế tiếp ghi nó trước: cổng vào lệnh và cấp vốn ghi trong giao dịch đang giữ khóa của bước, nên
+  cầu dao đã thấy đỉnh này trước khi quyết lệnh mới; cuối bước sau ghi và xóa nó khỏi hàng chờ sau
+  khi giao dịch chốt. Ghi lặp không đổi gì vì chỉ giữ giá trị lớn nhất;
+- lỗi không phải của cơ sở dữ liệu (bug) vẫn văng ra.
+
+Vì sao không ghi đỉnh chung giao dịch với bước: vốn phải tính sau `portfolio.sync`, mà `sync` mở giao
+dịch riêng. Gộp cả hai vào một giao dịch phải viết lại luồng đồng bộ, rộng hơn phạm vi sửa này.
+
+Giới hạn còn lại: hàng chờ nằm trong bộ nhớ của tiến trình. Nếu tiến trình dừng khi còn đỉnh chờ,
+đỉnh đó mất; khi đó cầu dao có thể lỏng hơn cho tới đỉnh kế tiếp. Log cảnh báo cho biết điều này
+đã xảy ra.
+
+Kiểm thử:
+
+- `tests/test_r4a_read_only_exposure.py`: `exposure` và `snapshot` chạy được trên kết nối
+  `PRAGMA query_only=ON`; chạy ba cách (không xem, xem một lần, xem sau mỗi bước), cộng một lần khởi
+  động lại, cho cùng sổ, đỉnh, nhật ký cầu dao và quyết định vào lệnh; đối chứng dương trên đường giá;
+  thiếu giá đánh dấu thì không ghi đỉnh, và phát lại không kéo đỉnh xuống.
+- `tests/test_r4a_review_candle_path.py` (Agent 2 viết): đường nến ghi đỉnh 101,0713 và cầu dao chặn;
+  lỗi ghi đỉnh cuối bước không che bước đã chốt.
+- `tests/test_r4a_candle_peak_fix.py`: đường nến cho cùng bảng đỉnh dù có đọc bảng hay không; đối chứng
+  dương (cầu dao chặn) và âm (giá không vượt giá vào thì không có đỉnh, cầu dao cho vào); lỗi ghi ở
+  bước nến hay bước giá đều cho bảng đỉnh cuối cùng giống hệt lần chạy không lỗi, và bên gọi vẫn
+  nhận đủ kết quả; đỉnh chờ được ghi trước quyết định vào lệnh kế tiếp; lỗi không phải SQLite vẫn văng ra.
 
 Quay lui: hoàn tác commit. Bảng và cột không đổi, nên không cần chuyển dữ liệu.
 
