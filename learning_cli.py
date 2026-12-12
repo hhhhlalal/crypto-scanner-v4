@@ -453,6 +453,17 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--force", action="store_true", help="Cho phép train từ 80 sample để test pipeline")
     train.add_argument("--candidate-only", action="store_true", help="Không thăng hạng active model")
     sub.add_parser("backtest", help="Backtest active model và retest plans")
+    research = sub.add_parser(
+        "research-report",
+        help="Go/no-go từ bằng chứng ngoài mẫu của model mới nhất; không train, không đặt lệnh",
+    )
+    research.add_argument("--json", dest="json_path", help="Ghi báo cáo JSON ra file")
+    research.add_argument("--markdown", dest="markdown_path", help="Ghi báo cáo markdown ra file")
+    research.add_argument("--min-holdout-trades", type=int, default=100)
+    research.add_argument(
+        "--fail-on-no-go", action="store_true",
+        help="Thoát mã 2 khi verdict không phải GO (cho cron/CI)",
+    )
     outcomes = sub.add_parser(
         "analyze-outcomes",
         help="Phân tích MFE/MAE, thời gian, net-R và failure mode của setup",
@@ -908,6 +919,29 @@ def main() -> None:
         from learning.trainer import AdaptiveTrainer
 
         _print(AdaptiveTrainer(store).train(force=args.force, promote=not args.candidate_only))
+    elif args.command == "research-report":
+        from pathlib import Path
+
+        from learning.research_report import GoNoGoCriteria, build_research_report, render_markdown
+
+        if args.min_holdout_trades < 1:
+            parser.error("--min-holdout-trades phải >= 1")
+        criteria = GoNoGoCriteria(
+            min_holdout_trades=args.min_holdout_trades,
+            min_auc=LEARNING.min_candidate_auc,
+        )
+        report = build_research_report(store, LEARNING.strategy_version, criteria)
+        if args.json_path:
+            Path(args.json_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.json_path).write_text(
+                json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+            )
+        if args.markdown_path:
+            Path(args.markdown_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.markdown_path).write_text(render_markdown(report), encoding="utf-8")
+        _print(report)
+        if args.fail_on_no_go and report["verdict"] != "GO":
+            raise SystemExit(2)
     elif args.command == "backtest":
         from learning.trainer import AdaptiveTrainer
 

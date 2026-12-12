@@ -25,14 +25,14 @@ echo "========================================================================"
 show_menu() {
     echo ""
     echo "Chọn giai đoạn muốn thực hiện:"
-    echo "  1) Chạy toàn bộ pipeline chuẩn (Collect -> Bootstrap -> Analyze -> Train)"
+    echo "  1) Chạy trọn chu trình nghiên cứu (Collect -> Bootstrap -> Train -> Labs -> Báo cáo đạt/không đạt)"
     echo "  2) Thu thập dữ liệu lịch sử nến (learning_cli.py collect)"
     echo "  3) Bootstrap chỉ báo kỹ thuật & nhãn (learning_cli.py bootstrap)"
     echo "  4) Tạo outcome OHLCV proxy (learning_cli.py outcome-factory)"
     echo "  5) Phân tích outcome các plan (learning_cli.py analyze-outcomes)"
     echo "  6) Huấn luyện Trend/Direction ML Model (learning_cli.py train)"
     echo "  7) Huấn luyện Economic / Macro Model (learning_cli.py train-economic)"
-    echo "  8) Chạy Entry & Exit Policy Labs (learning_cli.py entry-policy-lab / exit-policy-lab)"
+    echo "  8) Chạy Entry & Exit Policy Labs (learning_cli.py entry-policy-lab / policy-lab)"
     echo "  9) Đánh giá chế độ thị trường (learning_cli.py regime-evaluation)"
     echo " 10) Xem tổng quan trạng thái học (learning_cli.py overview)"
     echo "  0) Thoát"
@@ -57,20 +57,15 @@ fi
 
 case "$CHOICE" in
     1)
-        echo "🚀 Bắt đầu chạy pipeline hoàn chỉnh..."
-        run_step "1/7: Thu thập dữ liệu Top Liquid" learning_cli.py collect --top-liquid 15 --new-only
-        run_step "2/7: Bootstrap Features & Labels" learning_cli.py bootstrap --stride 4
-        run_step "3/7: Phân tích kết quả outcome" learning_cli.py analyze-outcomes
-        run_step "4/7: Huấn luyện Trend Predictor Model (LightGBM/XGBoost)" learning_cli.py train
-        run_step "5/7: Huấn luyện Economic Model" learning_cli.py train-economic
-        run_step "6/7: Tối ưu hóa Entry & Exit Policy" learning_cli.py entry-policy-lab
-        run_step "7/7: Đánh giá Regime & Tổng quan" learning_cli.py overview
-        echo "✅ Pipeline hoàn tất thành công!"
+        echo "🚀 Chạy trọn chu trình nghiên cứu: dữ liệu → huấn luyện → báo cáo đạt/không đạt..."
+        bash "$SCRIPT_DIR/research_cycle.sh"
         ;;
     2)
         read -rp "Số lượng coin top liquid (mặc định 15): " TOP
         TOP=${TOP:-15}
-        run_step "Thu thập dữ liệu" learning_cli.py collect --top-liquid "$TOP" --new-only
+        read -rp "Lấy dữ liệu từ ngày (YYYY-MM-DD, mặc định 365 ngày trước): " SINCE
+        SINCE=${SINCE:-$("$PYTHON_BIN" -c 'import datetime as d; print((d.date.today() - d.timedelta(days=365)).isoformat())')}
+        run_step "Thu thập dữ liệu" learning_cli.py collect --top-liquid "$TOP" --new-only --since "$SINCE"
         ;;
     3)
         read -rp "Stride (bước nhảy nến, mặc định 4): " STRIDE
@@ -92,7 +87,7 @@ case "$CHOICE" in
         ;;
     8)
         run_step "Entry Policy Lab" learning_cli.py entry-policy-lab
-        run_step "Exit Policy Lab" learning_cli.py exit-policy-lab
+        run_step "Exit Policy Lab" learning_cli.py policy-lab
         ;;
     9)
         run_step "Đánh giá Regime" learning_cli.py regime-evaluation
