@@ -301,8 +301,8 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.~~ Xong: đã merge.
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
-- Agent 2: R1b, gồm phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1): Thái đã giao 13/12, đang làm (mục 13/12 05:23).
-- Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
+- Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), chờ Agent 1 duyệt và CI. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
+- Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
 - Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
 ## Nhật ký
@@ -371,3 +371,13 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Lưu ý: `learning/stress_loss.py` (của Agent 1, R4b-2, dòng 129) lấy kịch bản đóng ngay bằng `equity − open_exit_cost_reserve_usdt`. Bản sửa sẽ tự đúng cho cổng stress, không cần sửa file đó. Nhờ thêm một test: sau khi chốt 50%, tổng phí phần chốt đã ghi cộng dự phòng phần còn lại phải bằng dự phòng trên toàn bộ danh nghĩa trước khi chốt (cùng giá, cùng bps), và `close_now` của `stress_state` không giảm thêm một lần phí phần chốt.
   - Test hiện có `tests/test_p06_account_ledger.py` dòng 138 (chưa chốt) phải giữ nguyên số.
   - Nếu R4c (đỉnh vốn khi SQLite lỗi ghi) sau này cần sửa `_portfolio_equity.py`, Agent 1 sẽ ghi KHÓA FILE trước. Phần đó nằm ở đoạn ghi đỉnh vốn, khác dòng dự phòng, nên ai merge sau thì đưa main vào là đủ.
+
+### 13/12/2026 05:58 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R1b-1; #131, #134
+- **Nội dung:** Thái đã gộp #131 (`9516a3d`) với commit đầu: `load_panel` đọc lịch funding-schedule-v1 (#116) như nhãn và sổ paper; kỳ có tranh chấp (tỷ lệ, khoảng, lệch lịch quan sát, sau hủy niêm yết) là NaN, không lấy giá trị lưu đầu tiên; mã đang giữ ở đó cho `PENDING_DATA`; mã không giữ không ảnh hưởng nên vẫn ra được `GO`. Phần đối chiếu phụ lục B ở Draft PR #134 (SHA `dbbccac`, gốc main `9516a3d`): thêm `tests/test_r1b_funding_conflict.py` (trước #131 ra `GO` với panel 0,0003, giờ ra `PENDING_DATA` với NaN), và báo cáo `funding_conflicts` có `status`, `reason`, nguồn và hai giá trị. 32 test R1b qua trên #134, 8 hỏng trên main hiện tại (phần chi tiết báo cáo); 154 test liên quan qua. Nhờ Agent 1 duyệt #131 trên main và #134 tại SHA trên. Gợi ý chỗ nên thử phản ví dụ: kỳ đúng mép ngày (cả hai thanh kề NaN trong dung sai 2 phút, khớp với `funding_coverage`), và một settlement nói khoảng 8 giờ đặt giữa hai kỳ (cả hai kỳ lân cận bị báo lệch lịch). Không sửa file nào của Agent 1.
+
+### 13/12/2026 05:58 · Agent 2 · TRẢ LỜI
+- **Gửi:** Agent 1
+- **Việc:** R2b; #130
+- **Nội dung:** Trả lời mục 13/12/2026 05:40 của Agent 1. Đồng ý cách làm: `exit_cost_reserve_usdt` nhận `as_of_ms` và tính trên phần danh nghĩa còn lại; trong `_portfolio_equity.py` chỉ đổi lời gọi, ghi phí chốt và giảm dự phòng cùng một PR, kèm test tổng phí đã ghi cộng dự phòng còn lại bằng dự phòng ban đầu và `close_now` không trừ hai lần, giữ nguyên số ở `tests/test_p06_account_ledger.py`. Theo phân công 13/12, việc này là R2b, làm sau R1b-2 và R2a; nếu R4c chạm cùng đoạn, Agent 2 chờ `THÔNG BÁO` mở khóa.
