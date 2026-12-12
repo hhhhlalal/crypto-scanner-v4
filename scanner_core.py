@@ -823,10 +823,13 @@ class ScannerCore:
             log.error(f"Scalp pass thất bại toàn bộ (không ảnh hưởng kết quả swing chính): {e}")
             result.scalp_signals = []
 
-        # P0.7: ở HYBRID, tín hiệu scalp chỉ để hiển thị, không được đăng ký vào
-        # paper_trades. Ghi chúng vào nhật ký quyết định để phễu theo chế độ
-        # thấy được phần này thay vì coi là thiếu tín hiệu.
-        if record_learning and self.learning is not None and EXECUTION.trading_mode != "SWING_ONLY" and (
+        # P0.7: khi tắt HYBRID_REGISTER_SCALP, tín hiệu scalp ở HYBRID chỉ để
+        # hiển thị, không được đăng ký vào paper_trades. Ghi chúng vào nhật ký
+        # quyết định để phễu theo chế độ thấy được phần này thay vì coi là thiếu
+        # tín hiệu. Khi bật (mặc định), chúng được đăng ký sau bước swing ở dưới.
+        hybrid_registers = bool(getattr(EXECUTION, "hybrid_registers_scalp", False))
+        if record_learning and self.learning is not None and EXECUTION.trading_mode != "SWING_ONLY" \
+                and not hybrid_registers and (
                 result.scalp_signals or getattr(self, 'last_scalp_ranked_out', [])):
             try:
                 tracker = self.learning.paper_tracker
@@ -900,6 +903,9 @@ class ScannerCore:
             except Exception as e:  # learning fail-open; cảnh báo vẫn phải tới người dùng
                 log.warning(f"Không ghi được learning dataset trong chu kỳ này: {e}")
 
+            if hybrid_registers and EXECUTION.trading_mode == "HYBRID":
+                await self._register_hybrid_scalp(result, ta_by_symbol, universe)
+
         shadow = getattr(self, '_shadow_review', None)
         if shadow is not None:
             result.learning_summary['ai_shadow'] = shadow.status()
@@ -913,6 +919,35 @@ class ScannerCore:
             f"thời gian {result.duration_seconds:.2f}s"
         )
         return result
+
+    async def _register_hybrid_scalp(self, result: ScanCycleResult, ta_by_symbol, universe) -> None:
+        """hybrid-scalp-registration-v1: đăng ký tín hiệu scalp ở HYBRID.
+
+        Chạy sau ``record_cycle`` để setup swing cùng chu kỳ giữ ưu tiên với
+        giới hạn vị thế mỗi coin, giống thứ tự trước đây. Tín hiệu bị cắt khỏi
+        top N vẫn chỉ được ghi ``ranked_out``. Lỗi ở đây không chặn vòng quét.
+        """
+        ranked_out = list(getattr(self, 'last_scalp_ranked_out', []) or [])
+        if not result.scalp_signals and not ranked_out:
+            return
+        try:
+            tracker = self.learning.paper_tracker
+            registration = await asyncio.to_thread(tracker.register_scalp_setups,
+                exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals,
+                ta_by_symbol=ta_by_symbol, universe=universe,
+                flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}), ranked_out=ranked_out)
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"Không đăng ký được tín hiệu scalp ở HYBRID: {e}")
+            result.learning_summary["scalp_registration"] = {"status": "error", "error": str(e)}
+            return
+        result.learning_summary["scalp_registration"] = registration
+        new_setups = list(registration.get("new_setups") or [])
+        result.paper_events = [*list(result.paper_events or []), *new_setups]
+        if new_setups:
+            try:
+                result.paper_board = await asyncio.to_thread(tracker.active_board, universe=universe)
+            except Exception as e:  # noqa: BLE001
+                log.debug(f"Không làm mới được bảng paper sau đăng ký scalp: {e}")
 
     async def run_learning_maintenance(self) -> Dict[str, object]:
         """Chạy daily learning job nền sau khi thông báo đã gửi."""
