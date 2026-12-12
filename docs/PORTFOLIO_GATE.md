@@ -45,6 +45,14 @@ This covers the no-incumbent branch and the direct `train` CLI. Each run stores
 Keep `LEARNING_AUTO_PROMOTE=false` and `train --candidate-only` in research
 environments; `research_cycle.sh` already trains candidate-only.
 
+## Walk-forward windows no longer overlap the holdout
+
+The holdout is the last 15% of timestamps. Walk-forward windows now start at 46%, 59% and
+72% (12% each) and keep only rows whose event time is before the holdout start minus the
+label purge and whose label is known before the holdout starts. Before, the last window
+started at 85% and reused most of the holdout. Each run stores `holdout_start_ms` and
+the tested `windows`.
+
 ## Funnel fields (portfolio metrics v3)
 
 `candidate_signals`, `accepted_positions`, `skipped_by_capacity`, `settlement_events`,

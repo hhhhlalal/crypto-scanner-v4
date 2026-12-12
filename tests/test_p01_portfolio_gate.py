@@ -202,6 +202,14 @@ def test_real_training_run_stores_lock_and_gate_and_does_not_promote_noise(tmp_p
     assert lock["complete"] is True and lock["gate_version"] == GATE_VERSION
     assert metrics["walk_forward"]["registered_folds"] == 3
     assert metrics["walk_forward"]["stability"]["registered_folds"] == 3
+    # Walk-forward windows and their label outcomes end before the holdout starts.
+    wf = metrics["walk_forward"]
+    holdout_start = trainer._chronological_split(frame)[2]["event_time_ms"].min()
+    assert wf["holdout_start_ms"] == holdout_start
+    assert len(wf["windows"]) == 3
+    for window in wf["windows"]:
+        assert window["test_end_ms"] < holdout_start
+        assert window["label_available_end_ms"] < holdout_start
     assert metrics["decision_gate"]["verdict"] != "GO"
     # Random labels: the direct CLI path (promote=True, no incumbent) is still gated.
     assert result["promoted"] is False

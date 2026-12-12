@@ -267,10 +267,15 @@ class AdaptiveTrainer:
         purge_ms = timeframe_to_milliseconds(self.config.label_timeframe) * self.config.label_horizon_bars
         fold_metrics = []
         skipped_folds = []
-        fractions = (0.55, 0.70, 0.85)
-        # Ba cửa sổ test liên tiếp; mọi train sample phải kết thúc label trước test.
-        # Cửa sổ bị bỏ qua vẫn được tính là đã đăng ký (registered) để gate
-        # không coi một cửa sổ có lệnh là đủ thay cho hai cửa sổ rỗng.
+        windows = []
+        # Holdout dùng [85%, cuối] (xem _chronological_split). Ba cửa sổ
+        # walk-forward nằm hoàn toàn trong giai đoạn phát triển, trước holdout
+        # trừ purge, để hai bộ bằng chứng không dùng chung dữ liệu (P0.2).
+        holdout_start = timestamps[max(2, int(len(timestamps) * 0.85))]
+        fractions = (0.46, 0.59, 0.72)
+        # Mọi train sample phải kết thúc label trước test. Cửa sổ bị bỏ qua
+        # vẫn được tính là đã đăng ký (registered) để gate không coi một cửa sổ
+        # có lệnh là đủ thay cho hai cửa sổ rỗng.
         for fraction in fractions:
             start_index = int(len(timestamps) * fraction)
             if start_index >= len(timestamps) - 2:
@@ -289,7 +294,13 @@ class AdaptiveTrainer:
             test = frame[
                 (frame["event_time_ms"] >= test_start)
                 & (frame["event_time_ms"] <= test_end)
+                & (frame["event_time_ms"] < holdout_start - purge_ms)
+                & (available < holdout_start)
             ]
+            if not test.empty:
+                windows.append({"fraction": fraction, "test_start_ms": int(test["event_time_ms"].min()),
+                                "test_end_ms": int(test["event_time_ms"].max()),
+                                "label_available_end_ms": int(available.loc[test.index].max())})
             if len(train) < 50 or len(calibration) < 20 or len(test) < 15 or train["label"].nunique() < 2 or test["label"].nunique() < 2:
                 skipped_folds.append({"fraction": fraction, "reason": "too_few_rows_or_one_class"})
                 continue
@@ -330,12 +341,15 @@ class AdaptiveTrainer:
         stability = walk_forward_stability(fold_metrics, registered_folds=len(fractions))
         if not fold_metrics:
             return {"folds": 0, "registered_folds": len(fractions), "skipped_folds": skipped_folds,
+                    "holdout_start_ms": int(holdout_start), "windows": windows,
                     "auc_mean": None, "auc_std": None, "fold_metrics": [], "stability": stability}
         aucs = np.array([fold["auc"] for fold in fold_metrics])
         return {
             "folds": len(fold_metrics),
             "registered_folds": len(fractions),
             "skipped_folds": skipped_folds,
+            "holdout_start_ms": int(holdout_start),
+            "windows": windows,
             "auc_mean": float(aucs.mean()),
             "auc_std": float(aucs.std()),
             "fold_metrics": fold_metrics,
