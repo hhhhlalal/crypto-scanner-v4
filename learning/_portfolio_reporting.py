@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger
+from learning import account_ledger, funding_settlement
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -121,11 +121,14 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                 if result["status"] in {"closed", "voided"}:
                     settlements.append(result)
 
+        funding = (funding_settlement.reconcile_closed(portfolio, conn, _now_ms())
+                   if funding_settlement.enabled(portfolio.config) else None)
     with portfolio.store._connect() as conn:
         ledger = account_ledger.reconcile(conn, portfolio.account_id)
     return {
         "enabled": True,
         "ledger": ledger,
+        "funding_settlements": funding,
         "opened": sum(item["status"] == "opened" for item in allocations),
         "blocked_correlation": sum(
             item["status"] == "blocked_correlation" for item in allocations
@@ -267,6 +270,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                 conn, portfolio.account_id, float(account["initial_balance_usdt"]),
                 snapshot_ms if ledger_as_of is not None else 2**62)
         ledger_check = account_ledger.reconcile(conn, portfolio.account_id)
+        funding_block = funding_settlement.summary(conn, portfolio.account_id)
 
     open_positions: List[Dict[str, Any]] = []
     valuations = {item["paper_trade_id"]: item for item in eq_state["marks"]}
@@ -379,6 +383,8 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         "balance_source": eq_state.get("balance_source", "positions"),
         "ledger_reads_version": account_ledger.LEDGER_READS_VERSION,
         "ledger_reconciled": bool(ledger_check.get("ok")),
+        "funding": {key: (_round(value) if isinstance(value, float) else value)
+                    for key, value in funding_block.items() if key != "settled_trade_ids"},
         "realized_balance_usdt": _round(balance),
         "unrealized_pnl_usdt": _round(unrealized),
         "realized_pnl_usdt": _round(realized_pnl),

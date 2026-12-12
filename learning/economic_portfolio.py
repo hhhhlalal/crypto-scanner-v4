@@ -7,6 +7,7 @@ existing matcher and portfolio allocator. Synthetic reports cannot be evidence.
 from __future__ import annotations
 
 from learning.partial_exit import applied_fraction
+from learning import funding_settlement
 import copy
 import hashlib
 import json
@@ -520,7 +521,13 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
     if rejections['missing_captured_geometry']:
         blockers.append('missing_captured_geometry')
     if metrics['funded_fills']:
-        blockers.append('runtime_funding_is_context_estimate')
+        # funding-settlements-v1: lifted for this report only when every
+        # funded position's funding came from exchange settlements.
+        with store._connect() as conn:
+            settled = set(funding_settlement.summary(conn, tracker.portfolio.account_id)['settled_trade_ids'])
+        funded = {row['paper_trade_id'] for row in ledger if row['allocation_status'] in ('OPEN', 'CLOSED')}
+        if not funded or not funded <= settled:
+            blockers.append('runtime_funding_is_context_estimate')
     if funding['missing_positions']:
         blockers.append('missing_historical_funding_coverage')
     return {'metrics': metrics, 'ledger': ledger, 'ledger_hash': _hash(ledger),

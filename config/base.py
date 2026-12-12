@@ -1091,6 +1091,11 @@ class PaperPortfolioConfig:
     account_figures_from_ledger: bool = os.getenv(
         "PAPER_ACCOUNT_FIGURES_FROM_LEDGER", "true"
     ).lower() == "true"
+    # funding-settlements-v1: khi có đủ settlement funding của sàn (rate và
+    # mark) cho cả thời gian giữ, thay ước tính funding bằng từng kỳ thật.
+    funding_from_settlements: bool = os.getenv(
+        "PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS", "true"
+    ).lower() == "true"
     # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
     # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
     # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).

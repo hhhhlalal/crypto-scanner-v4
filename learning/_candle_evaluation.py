@@ -178,11 +178,19 @@ def cost_r(
         trading_pct = 2.0 * (
             dynamic_cost_model.fee_bps_per_side + dynamic_cost_model.slippage_bps_per_side
         ) / 100.0
-        cost_pct = trading_pct + split_funding_pct(
+        funding_part = split_funding_pct(
             funding_pct, fraction, int(fill_time_ms), partial_close_ms, funding_exit_ms
         )
+        cost_pct = trading_pct + funding_part
     else:
         cost_pct = dynamic_cost_model.round_trip_cost_pct(
+            holding_hours,
+            entry_time_ms=int(fill_time_ms),
+            exit_time_ms=funding_exit_ms,
+            realized_funding_rate_sum_long=realized_funding,
+            **funding_context,
+        )
+        funding_part = dynamic_cost_model.funding_cost_pct(
             holding_hours,
             entry_time_ms=int(fill_time_ms),
             exit_time_ms=funding_exit_ms,
@@ -196,6 +204,7 @@ def cost_r(
         "cost_r": computed_cost_r,
         "net_r": gross_r - computed_cost_r,
         "realized_funding_rate_sum_long": _number(realized_funding),
+        "funding_cost_pct": funding_part,
     }
 
 
@@ -425,7 +434,8 @@ def write_evaluation(
                 fill_time_ms=?, actual_entry_price=?, partial_time_ms=?,
                 exit_time_ms=?, exit_price=?, wait_bars=?, holding_bars=?,
                 mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, gross_r=?, cost_r=?,
-                net_r=?, realized_funding_rate_sum_long=?, last_mark_price=COALESCE(?, last_mark_price),
+                net_r=?, realized_funding_rate_sum_long=?, funding_cost_pct=?,
+                last_mark_price=COALESCE(?, last_mark_price),
                 active_stop=COALESCE(?, active_stop), break_even_armed=?, last_evaluated_ms=?,
                 updated_at_ms=?
             WHERE paper_trade_id=?
@@ -449,6 +459,7 @@ def write_evaluation(
                 costs["cost_r"],
                 costs["net_r"],
                 costs["realized_funding_rate_sum_long"],
+                costs.get("funding_cost_pct"),
                 result.get("current_price"),
                 result.get("active_stop"),
                 int(bool(result.get("break_even_armed"))),
