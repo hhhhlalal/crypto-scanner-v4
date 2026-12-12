@@ -91,6 +91,8 @@ def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict
                 json_extract(state_json,'$.engine') AS engine,
                 json_extract(state_json,'$.forward') AS forward_window
                 FROM scalp_research_experiments""")
+        from learning.fill_quality import summary as fill_quality_summary
+        fill_quality = fill_quality_summary(conn)
         foreign_keys = [list(row) for row in conn.execute("PRAGMA foreign_key_check")]
     blockers = []
     if integrity != "ok" or foreign_keys:
@@ -99,6 +101,8 @@ def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict
         blockers.append("duplicate_opportunities")
     if any(abs(row["unexplained_balance_delta_usdt"]) > 1e-7 for row in reconciliations):
         blockers.append("ledger_reconciliation")
+    if fill_quality["confidence"] == "blocked":
+        blockers.append("approximate_execution_data")
     scalp = [row for row in cohorts if row["strategy_type"] == "SCALP" and not row["legacy_dca"]]
     if not scalp or not any(row["mature_outcomes"] for row in scalp):
         blockers.append("no_mature_single_entry_scalp_cohort")
@@ -106,7 +110,7 @@ def audit_database(database: str | Path, *, as_of_ms: int | None = None) -> dict
               "as_of_ms": as_of_ms, "database_name": path.name, "read_only": True,
               "integrity": integrity, "foreign_key_errors": foreign_keys,
               "cohorts": cohorts, "funded_positions": funded, "duplicate_opportunities": duplicates,
-              "accounts": reconciliations, "trials": trials, "blocking_reasons": blockers,
+              "accounts": reconciliations, "trials": trials, "fill_quality": fill_quality, "blocking_reasons": blockers,
               "quote_feed_capture": "requires_separate_arrival_ordered_feed",
               "economic_evidence_passed": False}
     return {**report, "manifest_hash": digest(report)}
