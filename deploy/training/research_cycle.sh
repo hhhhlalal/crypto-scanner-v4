@@ -17,6 +17,9 @@
 #                   needs SYMBOLS, since the archive has no liquidity ranking
 #   SYMBOLS     fixed list, e.g. BTC/USDT,ETH/USDT (default for SOURCE=vision:
 #               20 large USD-M perpetuals)
+#   DERIVATIVES_FEATURES_ENABLED=true  with SOURCE=vision, also download the
+#               5-minute open interest / long-short metrics and train with them
+#               (research-only: such a model is never promoted)
 # ==============================================================================
 set -euo pipefail
 
@@ -53,7 +56,11 @@ echo "Research cycle $STAMP (since $SINCE, top $TOP, stride $STRIDE)"
 DEFAULT_SYMBOLS="BTC/USDT,ETH/USDT,SOL/USDT,BNB/USDT,XRP/USDT,DOGE/USDT,ADA/USDT,AVAX/USDT,LINK/USDT,LTC/USDT,DOT/USDT,TRX/USDT,BCH/USDT,SUI/USDT,NEAR/USDT,AAVE/USDT,UNI/USDT,FIL/USDT,ATOM/USDT,APT/USDT"
 if [[ "${SKIP_COLLECT:-0}" != "1" ]]; then
     if [[ "${SOURCE:-rest}" == "vision" ]]; then
-        step collect collect-vision --symbols "${SYMBOLS:-$DEFAULT_SYMBOLS}" --since "$SINCE"
+        VISION_ARGS=()
+        if [[ "${DERIVATIVES_FEATURES_ENABLED:-false}" == "true" ]]; then
+            VISION_ARGS+=(--metrics)
+        fi
+        step collect collect-vision --symbols "${SYMBOLS:-$DEFAULT_SYMBOLS}" --since "$SINCE" ${VISION_ARGS[@]+"${VISION_ARGS[@]}"}
     elif [[ -n "${SYMBOLS:-}" ]]; then
         step collect collect --symbols "$SYMBOLS" --since "$SINCE"
     else

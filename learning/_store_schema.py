@@ -94,6 +94,22 @@ def initialize_schema(store: Any) -> None:
         PRIMARY KEY (exchange, symbol, funding_time_ms)
     );
 
+    -- Public 5-minute futures metrics (data.binance.vision): open interest and
+    -- long/short ratios. event_time_ms is the end of the 5-minute window.
+    CREATE TABLE IF NOT EXISTS derivatives_metrics (
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        event_time_ms INTEGER NOT NULL,
+        open_interest REAL,
+        open_interest_value REAL,
+        top_trader_account_ratio REAL,
+        top_trader_position_ratio REAL,
+        global_account_ratio REAL,
+        taker_buy_sell_ratio REAL,
+        ingested_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (exchange, symbol, event_time_ms)
+    );
+
     -- Nến giá mark (không có volume) chỉ dùng để kiểm tra thanh lý khi replay;
     -- thanh lý trên Binance USD-M theo giá mark, không theo giá khớp cuối.
     CREATE TABLE IF NOT EXISTS mark_price_bars (
