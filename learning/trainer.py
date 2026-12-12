@@ -19,6 +19,15 @@ from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
 from learning.robustness import DEFAULT_DRAWS as ROBUSTNESS_DRAWS, walk_forward_stability
+from learning.decision_gate import (
+    evaluate_gate,
+    evidence_lock,
+    failed_reason,
+    file_sha256,
+    frame_sha256,
+    promotion_criteria,
+    stable_hash,
+)
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
 from learning.derivatives_features import (
     attach_derivatives_features,
@@ -66,6 +75,23 @@ def _json_safe(value: Any) -> Any:
 
 def _uses_kronos(feature_order: Sequence[str]) -> bool:
     return any(name in KRONOS_FEATURE_NAMES for name in feature_order)
+
+
+_LOCK_DATA_COLUMNS = [
+    "event_time_ms", "symbol", "label", "realized_return_pct", "holding_hours",
+    "label_available_at_ms", "outcome_time_ms", "sample_weight",
+]
+
+
+def _config_snapshot(config: Any) -> Dict[str, Any]:
+    try:
+        from dataclasses import asdict, is_dataclass
+
+        if is_dataclass(config):
+            return asdict(config)
+    except TypeError:
+        pass
+    return {key: value for key, value in vars(config).items() if not key.startswith("_")}
 
 
 class AdaptiveTrainer:
@@ -240,10 +266,15 @@ class AdaptiveTrainer:
         timestamps = np.sort(frame["event_time_ms"].unique())
         purge_ms = timeframe_to_milliseconds(self.config.label_timeframe) * self.config.label_horizon_bars
         fold_metrics = []
+        skipped_folds = []
+        fractions = (0.55, 0.70, 0.85)
         # Ba cửa sổ test liên tiếp; mọi train sample phải kết thúc label trước test.
-        for fraction in (0.55, 0.70, 0.85):
+        # Cửa sổ bị bỏ qua vẫn được tính là đã đăng ký (registered) để gate
+        # không coi một cửa sổ có lệnh là đủ thay cho hai cửa sổ rỗng.
+        for fraction in fractions:
             start_index = int(len(timestamps) * fraction)
             if start_index >= len(timestamps) - 2:
+                skipped_folds.append({"fraction": fraction, "reason": "window_after_last_timestamp"})
                 continue
             end_index = min(len(timestamps), start_index + max(2, int(len(timestamps) * 0.12)))
             test_start, test_end = timestamps[start_index], timestamps[end_index - 1]
@@ -260,6 +291,7 @@ class AdaptiveTrainer:
                 & (frame["event_time_ms"] <= test_end)
             ]
             if len(train) < 50 or len(calibration) < 20 or len(test) < 15 or train["label"].nunique() < 2 or test["label"].nunique() < 2:
+                skipped_folds.append({"fraction": fraction, "reason": "too_few_rows_or_one_class"})
                 continue
             X_train = train[self.feature_order].to_numpy(dtype=float)
             y_train = train["label"].to_numpy(dtype=int)
@@ -295,15 +327,19 @@ class AdaptiveTrainer:
             )
             fold_metrics.append({**probability_metrics, "economic": economic})
 
+        stability = walk_forward_stability(fold_metrics, registered_folds=len(fractions))
         if not fold_metrics:
-            return {"folds": 0, "auc_mean": None, "auc_std": None, "fold_metrics": []}
+            return {"folds": 0, "registered_folds": len(fractions), "skipped_folds": skipped_folds,
+                    "auc_mean": None, "auc_std": None, "fold_metrics": [], "stability": stability}
         aucs = np.array([fold["auc"] for fold in fold_metrics])
         return {
             "folds": len(fold_metrics),
+            "registered_folds": len(fractions),
+            "skipped_folds": skipped_folds,
             "auc_mean": float(aucs.mean()),
             "auc_std": float(aucs.std()),
             "fold_metrics": fold_metrics,
-            "stability": walk_forward_stability(fold_metrics),
+            "stability": stability,
         }
 
     def _evaluate_incumbent(self, test: pd.DataFrame) -> Optional[Dict[str, Any]]:
@@ -368,7 +404,12 @@ class AdaptiveTrainer:
         candidate: Dict[str, Any],
         incumbent: Optional[Dict[str, Any]],
         promote_requested: bool,
+        evidence: Optional[Dict[str, Any]] = None,
     ) -> Tuple[bool, str]:
+        """Quyết định promote. Mọi nhánh (có/không có incumbent, CLI ``train``
+        hay lịch huấn luyện) phải qua cùng ``learning.decision_gate`` với
+        ``evidence`` = {candidate, walk_forward, evidence_lock}; thiếu bằng
+        chứng thì không promote."""
         if not promote_requested:
             return False, "candidate_only"
         if self.config.mode == "live":
@@ -413,6 +454,11 @@ class AdaptiveTrainer:
                 < incumbent_portfolio["max_drawdown_pct"] - 2.0
             ):
                 return False, "drawdown_worse_than_incumbent"
+        if evidence is None:
+            return False, "missing_portfolio_gate_evidence"
+        gate = evaluate_gate(evidence, promotion_criteria())
+        if gate["verdict"] != "GO":
+            return False, failed_reason(gate)
         return True, "all_promotion_gates_passed"
 
     def _load_frame(self) -> pd.DataFrame:
@@ -563,9 +609,22 @@ class AdaptiveTrainer:
         with candidate_meta.open("w", encoding="utf-8") as handle:
             json.dump(metadata, handle, ensure_ascii=False, indent=2, allow_nan=False)
 
+        lock = evidence_lock(
+            strategy=stable_hash({"strategy_version": self.config.strategy_version,
+                                  "feature_order": list(self.feature_order)}),
+            config=stable_hash(_config_snapshot(self.config)),
+            costs=stable_hash({"cost_model": vars(self.cost_model),
+                               "max_open_positions": portfolio_max_open_positions(),
+                               "long_threshold": self.config.probability_long_threshold,
+                               "short_threshold": self.config.probability_short_threshold}),
+            data=frame_sha256(frame, _LOCK_DATA_COLUMNS + list(self.feature_order)),
+            model=file_sha256(str(candidate_path)),
+        )
+        evidence = {"candidate": candidate_metrics, "walk_forward": walk_forward, "evidence_lock": lock}
+        decision_gate = evaluate_gate(evidence, promotion_criteria())
         promote_requested = self.config.auto_promote if promote is None else bool(promote)
         promoted, decision_reason = self._promotion_decision(
-            candidate_metrics, incumbent_metrics, promote_requested
+            candidate_metrics, incumbent_metrics, promote_requested, evidence
         )
         if promoted:
             active_path = Path(self.config.active_model_path)
@@ -585,6 +644,8 @@ class AdaptiveTrainer:
             "walk_forward": walk_forward,
             "split": {"train": len(train), "calibration": len(calibration), "test": len(test)},
             "kronos": kronos_report,
+            "evidence_lock": lock,
+            "decision_gate": decision_gate,
         }
         self.store.save_model_run(
             run_id=run_id,

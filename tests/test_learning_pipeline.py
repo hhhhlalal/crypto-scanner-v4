@@ -55,6 +55,7 @@ try:
 except ImportError:
     sys.modules["xgboost"] = types.ModuleType("xgboost")
 
+from tests._gate_fixtures import gate_metrics
 from learning.backtest import CostModel, EventDrivenBacktester, evaluate_probability_signals
 from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
 from learning.execution_simulator import simulate_order_size
@@ -1839,9 +1840,19 @@ class PromotionGuardTests(unittest.TestCase):
 
     def test_paper_candidate_can_pass_but_live_is_blocked(self):
         paper = AdaptiveTrainer(self.store, replace(LEARNING, mode="paper"))
-        promoted, reason = paper._promotion_decision(self._candidate(), None, True)
+        promoted, reason = paper._promotion_decision(self._candidate(), None, True, gate_metrics())
         self.assertTrue(promoted)
         self.assertEqual(reason, "all_promotion_gates_passed")
+        # No incumbent and no portfolio evidence: still blocked.
+        self.assertEqual(paper._promotion_decision(self._candidate(), None, True),
+                         (False, "missing_portfolio_gate_evidence"))
+        losing = gate_metrics(portfolio_return=-10.26)
+        promoted, reason = paper._promotion_decision(self._candidate(), None, True, losing)
+        self.assertFalse(promoted)
+        self.assertEqual(reason, "portfolio_gate_no_go:holdout_portfolio_return_pct")
+        unlocked = gate_metrics(lock=False)
+        self.assertEqual(paper._promotion_decision(self._candidate(), None, True, unlocked),
+                         (False, "portfolio_gate_insufficient_data:evidence_lock_complete"))
 
         live = AdaptiveTrainer(self.store, replace(LEARNING, mode="live"))
         promoted, reason = live._promotion_decision(self._candidate(), None, True)

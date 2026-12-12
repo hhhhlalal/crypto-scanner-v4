@@ -473,7 +473,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     research.add_argument("--json", dest="json_path", help="Ghi báo cáo JSON ra file")
     research.add_argument("--markdown", dest="markdown_path", help="Ghi báo cáo markdown ra file")
-    research.add_argument("--min-holdout-trades", type=int, default=100)
+    research.add_argument(
+        "--min-holdout-positions", "--min-holdout-trades", dest="min_holdout_trades", type=int,
+        default=100, help="Số vị thế được cấp vốn tối thiểu trên tập cuối (không phải số tín hiệu)",
+    )
     research.add_argument(
         "--fail-on-no-go", action="store_true",
         help="Thoát mã 2 khi verdict không phải GO (cho cron/CI)",
@@ -1099,9 +1102,9 @@ def main() -> None:
         from learning.research_report import GoNoGoCriteria, build_research_report, render_markdown
 
         if args.min_holdout_trades < 1:
-            parser.error("--min-holdout-trades phải >= 1")
+            parser.error("--min-holdout-positions phải >= 1")
         criteria = GoNoGoCriteria(
-            min_holdout_trades=args.min_holdout_trades,
+            min_holdout_positions=args.min_holdout_trades,
             min_auc=LEARNING.min_candidate_auc,
         )
         report = build_research_report(store, LEARNING.strategy_version, criteria)
