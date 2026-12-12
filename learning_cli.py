@@ -1083,8 +1083,11 @@ def main() -> None:
             parser.error("--param phải dạng tên=số nguyên; --start/--reference-start là ngày ISO")
         symbols = [contract_symbol(_canonical_symbol(item)) for item in _csv(args.symbols)]
         costs = Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side)
-        trial = RulePaperTrial(store, TrialSpec(args.trial_id, args.rule, params, symbols, "1d", start_ms),
-                               exchange=EXCHANGE.exchange_id, costs=costs)
+        try:
+            trial = RulePaperTrial(store, TrialSpec(args.trial_id, args.rule, params, symbols, "1d", start_ms),
+                                   exchange=EXCHANGE.exchange_id, costs=costs)
+        except ValueError as exc:  # settings changed, or a v1 trial: never continue it silently
+            parser.error(str(exc))
         if args.action == "step":
             _print(trial.step())
         else:

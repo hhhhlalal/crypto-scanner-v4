@@ -96,8 +96,9 @@ def test_periods_wait_for_fill_prices_then_settle(tmp_path):
     rows = list(csv.DictReader((tmp_path / "ledger.csv").open()))
     first = rows[0]
     assert first["status"] == "funding_pending"
-    a = price("AAAUSDT", second // HOUR * HOUR) / price("AAAUSDT", NOW) - 1
-    b = price("BBBUSDT", second // HOUR * HOUR) / price("BBBUSDT", NOW) - 1
+    # Each run fills at the next hour's open: 03:00 + 1 minute fills at 04:00.
+    a = price("AAAUSDT", second + HOUR) / price("AAAUSDT", NOW + HOUR) - 1
+    b = price("BBBUSDT", second + HOUR) / price("BBBUSDT", NOW + HOUR) - 1
     assert float(first["gross_pct"]) == pytest.approx((0.5 * a - 0.5 * b) * 100, rel=1e-6)
     assert float(first["cost_pct"]) == pytest.approx(1.0 * 7 / 10_000 * 100)  # opening trade
     # Long pays and short receives the same rate: funding nets to ~0 here.
@@ -111,3 +112,55 @@ def test_signal_uses_only_published_history(tmp_path):
     cache = pm.Cache(tmp_path)
     newest = max(max(cache.load(s, "1d")) for s in ("AAAUSDT", "BBBUSDT"))
     assert pm.utc_day(newest).isoformat() == "2026-03-08"
+
+
+def test_decision_at_11_37_fills_at_12_00_not_11_00(tmp_path):
+    """P0.3: the fill is the first candle opening after the decision plus latency."""
+    _config(tmp_path)
+    decided = NOW + 8 * HOUR + 37 * 60_000  # 11:37
+    summary = pm.run(tmp_path, decided, fetch=FakeArchive(decided))
+    rows = list(csv.DictReader((tmp_path / "decisions.csv").open()))
+    assert {int(r["fill_hour_ms"]) for r in rows} == {NOW + 9 * HOUR}  # 12:00
+    assert {r["fill_rule"] for r in rows} == {pm.FILL_RULE}
+    assert summary["version"] == 2 and summary["latency_ms"] == 60_000
+    # A decision exactly on the hour still waits for the next candle.
+    assert pm.fill_hour_after(NOW, 60_000) == NOW + HOUR
+    assert pm.fill_hour_after(NOW - 60_000, 60_000) == NOW
+
+
+def test_changed_config_records_nothing(tmp_path):
+    _config(tmp_path)
+    pm.run(tmp_path, NOW, fetch=FakeArchive(NOW))
+    config = json.loads((tmp_path / "config.json").read_text())
+    (tmp_path / "config.json").write_text(json.dumps({**config, "fee_bps_per_side": 10.0}))
+    before = (tmp_path / "decisions.csv").read_text()
+    later = NOW + DAY
+    summary = pm.run(tmp_path, later, fetch=FakeArchive(later))
+    assert summary["action"] == "config_changed_start_new_trial"
+    assert (tmp_path / "decisions.csv").read_text() == before
+
+
+def test_version_1_folder_keeps_its_ledger_but_records_nothing(tmp_path):
+    _config(tmp_path)
+    old = ["signal_day,symbol,weight,recorded_at_utc,recorded_at_ms,fill_hour_ms",
+           f"2026-03-07,AAAUSDT,0.5,x,{NOW - DAY},{NOW - DAY}",
+           f"2026-03-07,BBBUSDT,-0.5,x,{NOW - DAY},{NOW - DAY}"]
+    (tmp_path / "decisions.csv").write_text("\n".join(old) + "\n")
+    summary = pm.run(tmp_path, NOW, fetch=FakeArchive(NOW))
+    assert summary["action"] == "legacy_v1_trial_start_new_folder"
+    assert (tmp_path / "decisions.csv").read_text() == "\n".join(old) + "\n"
+    assert summary["decisions"] == 1
+
+
+def test_two_restarts_add_no_decision_or_cost(tmp_path):
+    _config(tmp_path)
+    pm.run(tmp_path, NOW, fetch=FakeArchive(NOW))
+    pm.run(tmp_path, NOW + DAY, fetch=FakeArchive(NOW + DAY))
+    later = NOW + 3 * DAY + 13 * HOUR
+    pm.run(tmp_path, later, fetch=FakeArchive(later))
+    decisions = (tmp_path / "decisions.csv").read_text()
+    ledger = (tmp_path / "ledger.csv").read_text()
+    for extra in (later + 60_000, later + 2 * 60_000):
+        assert pm.run(tmp_path, extra, fetch=FakeArchive(later))["action"] == "already_recorded"
+    assert (tmp_path / "decisions.csv").read_text() == decisions
+    assert (tmp_path / "ledger.csv").read_text() == ledger

@@ -37,7 +37,7 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 2: parameter selection uses only rows whose outcome (next bar's close and
 # funding) is known before the split; the boundary row is embargoed. Adds CAGR
 # next to the arithmetic annualized mean.
-RULE_PORTFOLIO_VERSION = 2
+RULE_PORTFOLIO_VERSION = 3
 _YEAR_MS = 365 * 86_400_000
 
 
@@ -131,21 +131,38 @@ def rule_weights(name: str, params: Mapping[str, int], close: pd.DataFrame,
 
 def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
              costs: Costs) -> pd.DataFrame:
-    """Per-bar net return of holding ``weights`` (set at close t) over bar t+1."""
-    asset_return = close.shift(-1) / close - 1.0
+    """Per-bar net return of holding ``weights`` (set at close t) over bar t+1.
+
+    A missing close inside a coin's history is a gap, not cash: the position is
+    kept at the weight it had before the gap (no trade at a price that does not
+    exist), it is marked at the last real close, and the move across the gap is
+    booked when the next real close arrives. ``stale_marks`` counts held coins
+    whose end-of-bar mark was carried forward. A held coin with no later price at
+    all sets ``exit_price_missing``: its exit is unknown, so the row cannot be
+    certified.
+    """
+    later = close.bfill().notna()
+    valued = close.ffill().where(later)
+    gap = close.isna() & valued.notna()
+    # Cannot trade where there is no price: hold the weight from before the gap.
+    target = weights.reindex(index=close.index, columns=close.columns).astype(float)
+    target = target.mask(gap).ffill().fillna(0.0)
+    asset_return = valued.shift(-1) / valued - 1.0
     # Funding settled during the next bar is paid by longs, received by shorts.
     next_funding = funding.shift(-1)
-    held = weights.where(asset_return.notna(), 0.0)
+    held = target.where(asset_return.notna(), 0.0)
     gross = (held * asset_return.fillna(0.0)).sum(axis=1)
     funding_pnl = -(held * next_funding.fillna(0.0)).sum(axis=1)
     # Before rebalancing, last bar's weights have drifted with prices.
     previous = held.shift(1)
     drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross.shift(1), axis=0)
-    turnover = (held - drifted.fillna(0.0)).abs().sum(axis=1)
+    turnover = (held - drifted.fillna(0.0)).abs().where(~gap, 0.0).sum(axis=1)
     cost = turnover * costs.per_unit_turnover
     frame = pd.DataFrame({"gross": gross, "funding": funding_pnl, "cost": cost,
                           "turnover": turnover})
     frame["net"] = frame["gross"] + frame["funding"] - frame["cost"]
+    frame["stale_marks"] = ((held != 0.0) & gap.shift(-1, fill_value=False)).sum(axis=1).astype(int)
+    frame["exit_price_missing"] = ((target != 0.0) & valued.notna() & asset_return.isna()).any(axis=1)
     # The last bar has no next return; funding coverage ends where the archive does.
     # A coin that no longer trades (delisted) needs no funding; a live one does.
     funding_known = next_funding.notna() | close.shift(-1).isna()
@@ -246,7 +263,10 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         oos["gross_mean_pct_per_bar"] = float(oos_frame["gross"].mean() * 100.0) if len(oos_frame) else None
         oos["funding_mean_pct_per_bar"] = float(oos_frame["funding"].mean() * 100.0) if len(oos_frame) else None
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
-        passed = (oos.get("bars", 0) >= criteria.min_oos_bars
+        oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
+        oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
+        passed = (oos["exit_price_missing_bars"] == 0
+                  and oos.get("bars", 0) >= criteria.min_oos_bars
                   and (oos.get("sharpe") or 0.0) >= criteria.min_oos_sharpe
                   and (oos.get("bootstrap_mean_low_pct") or -1.0) > 0.0)
         families[name] = {"chosen_params": params, "grid_size": len(options),
@@ -257,7 +277,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                           "verdict": "GO" if passed and name != "hold" else ("BENCHMARK" if name == "hold" else "NO_GO")}
     verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
-            "selection": "outcome_known_before_split", 
+            "selection": "outcome_known_before_split",
             "symbols": list(close.columns), "costs": {"fee_bps_per_side": costs.fee_bps_per_side,
                                                       "slippage_bps_per_side": costs.slippage_bps_per_side},
             "criteria": {"min_oos_bars": criteria.min_oos_bars, "min_oos_sharpe": criteria.min_oos_sharpe,

@@ -18,10 +18,11 @@ How a run works
 2. Signal: for the newest day L with closes for the basket, weight each coin
    sign(close_L / close_{L-20} - 1) / n. A decision is recorded once per signal
    day, with the time it was recorded. Days are never backfilled.
-3. Paper fill: the open of the 1h candle that starts at the top of the hour in
-   which the decision was recorded, a price already traded when the decision
-   was made. That candle is published a day or so later, so a fill is
-   "pending" until then.
+3. Paper fill: the open of the first 1h candle that starts at or after the
+   moment the decision was recorded plus a fixed latency (``latency_ms``,
+   default one minute). A decision at 11:37 fills at the 12:00 open, never at a
+   price from before the decision. That candle is published a day or so later,
+   so a fill is "pending" until then.
 4. Ledger: from one fill to the next, P&L = weights x price change, minus
    (fee + slippage) x traded weight, minus funding paid by longs / plus funding
    received by shorts. Funding comes from monthly files, so the current
@@ -29,6 +30,12 @@ How a run works
 
 Everything is rebuilt from decisions.csv and the cached data on each run, so
 repeating a run changes nothing unless new data arrived.
+
+The trial's settings are locked in trial_lock.json at the first decision. A run
+whose config.json no longer matches the lock records nothing; start a new
+trial in a new folder instead. A folder whose decisions were recorded by
+version 1 (fill at the top of the decision's own hour, a price from before the
+decision) keeps its ledger but records no new decisions.
 """
 from __future__ import annotations
 
@@ -50,7 +57,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-VERSION = 1
+VERSION = 2
+FILL_RULE = "open_of_first_1h_bar_starting_at_or_after_decision_plus_latency"
+DEFAULT_LATENCY_MS = 60_000
 BASE = "https://data.binance.vision/data/futures/um"
 DAY_MS = 86_400_000
 HOUR_MS = 3_600_000
@@ -253,7 +262,31 @@ def latest_signal_day(closes: Dict[str, Dict[int, float]], minimum: int) -> Opti
 
 
 # --------------------------------------------------------------------------- ledger
-DECISION_FIELDS = ["signal_day", "symbol", "weight", "recorded_at_utc", "recorded_at_ms", "fill_hour_ms"]
+DECISION_FIELDS = ["signal_day", "symbol", "weight", "recorded_at_utc", "recorded_at_ms", "fill_hour_ms",
+                   "fill_rule"]
+
+
+def fill_hour_after(decision_ms: int, latency_ms: int) -> int:
+    """Start of the first 1h candle at or after decision + latency."""
+    due = int(decision_ms) + max(1, int(latency_ms))
+    return -(-due // HOUR_MS) * HOUR_MS
+
+
+def config_hash(config: dict, latency_ms: int) -> str:
+    locked = {**{k: v for k, v in config.items() if k != "note"}, "latency_ms": int(latency_ms),
+              "fill_rule": FILL_RULE, "version": VERSION}
+    return hashlib.sha256(json.dumps(locked, sort_keys=True).encode()).hexdigest()
+
+
+def decisions_version(path: Path) -> Optional[int]:
+    """None for no decisions yet, 1 for a version-1 file, else the current version."""
+    if not path.exists():
+        return None
+    with path.open() as handle:
+        header = next(csv.reader(handle), [])
+    if not header:
+        return None
+    return VERSION if "fill_rule" in header else 1
 
 
 def read_decisions(path: Path) -> List[dict]:
@@ -363,6 +396,9 @@ def run(root: Path, now_ms: Optional[int] = None, fetch=http_fetch) -> dict:
     symbols, lookback = config["symbols"], int(config["lookback_days"])
     per_unit_cost = (config["fee_bps_per_side"] + config["slippage_bps_per_side"]) / 10_000
     now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    latency_ms = int(config.get("latency_ms", DEFAULT_LATENCY_MS))
+    lock_path = root / "trial_lock.json"
+    digest = config_hash(config, latency_ms)
     today = utc_day(now_ms)
     cache = Cache(root, fetch=fetch)
     decisions_path = root / "decisions.csv"
@@ -379,11 +415,21 @@ def run(root: Path, now_ms: Optional[int] = None, fetch=http_fetch) -> dict:
     if signal_ms is not None:
         signal_day = utc_day(signal_ms).isoformat()
         last_day = groups[-1][0] if groups else None
-        if last_day is not None and signal_day <= last_day:
+        locked = json.loads(lock_path.read_text()) if lock_path.exists() else None
+        if decisions_version(decisions_path) == 1:
+            action = "legacy_v1_trial_start_new_folder"
+        elif locked is not None and locked.get("config_hash") != digest:
+            action = "config_changed_start_new_trial"
+        elif last_day is not None and signal_day <= last_day:
             action = "already_recorded" if signal_day == last_day else "older_than_recorded"
         else:
+            if locked is None:
+                tmp = lock_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"version": VERSION, "config_hash": digest, "fill_rule": FILL_RULE,
+                                           "latency_ms": latency_ms, "trial_id": config["trial_id"]}, indent=2))
+                os.replace(tmp, lock_path)
             weights = target_weights(closes, signal_ms, lookback)
-            fill_hour = now_ms // HOUR_MS * HOUR_MS
+            fill_hour = fill_hour_after(now_ms, latency_ms)
             new_file = not decisions_path.exists()
             with decisions_path.open("a", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=DECISION_FIELDS)
@@ -393,7 +439,7 @@ def run(root: Path, now_ms: Optional[int] = None, fetch=http_fetch) -> dict:
                     writer.writerow({"signal_day": signal_day, "symbol": symbol,
                                      "weight": repr(weights.get(symbol, 0.0)),
                                      "recorded_at_utc": iso(now_ms), "recorded_at_ms": now_ms,
-                                     "fill_hour_ms": fill_hour})
+                                     "fill_hour_ms": fill_hour, "fill_rule": FILL_RULE})
             action = "recorded"
             # The fill hour's 1h candle is published a day or so later and read by a later run.
             groups = decision_groups(read_decisions(decisions_path))
@@ -414,7 +460,8 @@ def run(root: Path, now_ms: Optional[int] = None, fetch=http_fetch) -> dict:
     reference = stats(daily_close_backtest(cache, symbols, day_ms(reference_start),
                                            day_ms(first_decision), lookback, per_unit_cost))
     summary = {
-        "version": VERSION, "trial_id": config["trial_id"], "run_at_utc": iso(now_ms), "action": action,
+        "version": VERSION, "fill_rule": FILL_RULE, "latency_ms": latency_ms,
+        "trial_id": config["trial_id"], "run_at_utc": iso(now_ms), "action": action,
         "signal_day": utc_day(signal_ms).isoformat() if signal_ms else None, "files_read": files_read,
         "decisions": len(groups), "periods_priced": len(priced), "periods_settled": len(settled),
         "periods_price_pending": sum(p["status"] == "price_pending" for p in periods),
