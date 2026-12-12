@@ -154,6 +154,18 @@ SOURCE=vision SINCE=2025-01-01 bash deploy/training/research_cycle.sh
 python learning_cli.py collect-vision --symbols BTC/USDT,ETH/USDT --since 2025-01-01
 ```
 
+Ngoài model đoán hướng, có thể kiểm tra ngoài mẫu vài quy tắc danh mục đơn giản trên cùng giỏ coin
+(momentum theo chuỗi thời gian, momentum chéo, đảo chiều chéo, funding carry, so với giữ đều):
+
+```bash
+python learning_cli.py rule-research --symbols BTC/USDT,ETH/USDT,SOL/USDT --timeframe 1d --split 2026-01-01 \
+    --markdown reports/research/rules.md
+```
+
+Tham số của mỗi quy tắc chỉ được chọn trên giai đoạn trước `--split`; con số được tính là giai đoạn sau, sau phí,
+trượt giá và funding thật. `GO` cần Sharpe ngoài mẫu từ 0,5, cận dưới bootstrap của lợi nhuận trung bình trên 0
+và ít nhất 120 nến ngoài mẫu.
+
 Kết quả là một trong ba verdict, chỉ dựa trên dữ liệu ngoài mẫu sau phí, trượt giá và funding:
 
 - `GO`: mọi cổng đều đạt (lợi nhuận kỳ vọng holdout > 0, cận dưới bootstrap > 0, walk-forward gộp > 0,
