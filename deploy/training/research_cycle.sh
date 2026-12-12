@@ -12,6 +12,11 @@
 #   REPORT_DIR  where reports go (default reports/research)
 #   STRICT=1    exit with code 2 when the verdict is not GO (for cron alerts)
 #   SKIP_COLLECT=1  reuse the bars already in the database
+#   SOURCE=vision   download from data.binance.vision archives instead of the
+#                   REST API (use when fapi.binance.com answers HTTP 451);
+#                   needs SYMBOLS, since the archive has no liquidity ranking
+#   SYMBOLS     fixed list, e.g. BTC/USDT,ETH/USDT (default for SOURCE=vision:
+#               20 large USD-M perpetuals)
 # ==============================================================================
 set -euo pipefail
 
@@ -45,8 +50,15 @@ step() {
 }
 
 echo "Research cycle $STAMP (since $SINCE, top $TOP, stride $STRIDE)"
+DEFAULT_SYMBOLS="BTC/USDT,ETH/USDT,SOL/USDT,BNB/USDT,XRP/USDT,DOGE/USDT,ADA/USDT,AVAX/USDT,LINK/USDT,LTC/USDT,DOT/USDT,TRX/USDT,BCH/USDT,SUI/USDT,NEAR/USDT,AAVE/USDT,UNI/USDT,FIL/USDT,ATOM/USDT,APT/USDT"
 if [[ "${SKIP_COLLECT:-0}" != "1" ]]; then
-    step collect collect --top-liquid "$TOP" --new-only --since "$SINCE"
+    if [[ "${SOURCE:-rest}" == "vision" ]]; then
+        step collect collect-vision --symbols "${SYMBOLS:-$DEFAULT_SYMBOLS}" --since "$SINCE"
+    elif [[ -n "${SYMBOLS:-}" ]]; then
+        step collect collect --symbols "$SYMBOLS" --since "$SINCE"
+    else
+        step collect collect --top-liquid "$TOP" --new-only --since "$SINCE"
+    fi
 fi
 step bootstrap bootstrap --stride "$STRIDE"
 step train train --candidate-only

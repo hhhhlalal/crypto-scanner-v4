@@ -145,6 +145,15 @@ SINCE=2025-01-01 TOP=20 bash deploy/training/research_cycle.sh
 cat reports/research/LATEST.md
 ```
 
+Nếu máy chủ đặt ở vùng bị Binance chặn (fapi.binance.com trả mã 451, ví dụ máy chủ ở Mỹ),
+lấy dữ liệu từ kho công khai data.binance.vision thay cho API:
+
+```bash
+SOURCE=vision SINCE=2025-01-01 bash deploy/training/research_cycle.sh
+# hoặc chỉ tải dữ liệu:
+python learning_cli.py collect-vision --symbols BTC/USDT,ETH/USDT --since 2025-01-01
+```
+
 Kết quả là một trong ba verdict, chỉ dựa trên dữ liệu ngoài mẫu sau phí, trượt giá và funding:
 
 - `GO`: mọi cổng đều đạt (lợi nhuận kỳ vọng holdout > 0, cận dưới bootstrap > 0, walk-forward gộp > 0,
