@@ -49,3 +49,29 @@ example, LONG 3 units at 100 and 0.01% then 2 units at 110 and 0.02%, is
   read the balance column; the ledger runs beside it and is checked against it.
 - Margin is released only at the final close, as before.
 - A per-report removal of the `runtime_funding_is_context_estimate` block.
+
+## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
+
+Từ `ledger-reads-v1`, sổ `paper_account_ledger` là nguồn của:
+
+- **Số dư đã thực hiện** trong `equity_state` (sizing, equity, risk equity) và
+  trong snapshot/dashboard: `balance(as_of_ms)`. Snapshot không truyền
+  `now_ms` thì cộng mọi bút toán đã ghi, như cột số dư cũ.
+- **Lỗ đã chốt trong ngày UTC** của bộ ngắt: `trading_pnl_between`, gồm
+  PRICE_PNL, COSTS, FEE, FUNDING và các ADJUSTMENT trừ số dư mang sang.
+- **Đỉnh số dư** của drawdown và bộ ngắt: `peak_balance`, cộng dồn theo từng
+  lần tất toán (các bút toán cùng vị thế, cùng thời điểm được gộp trước), nên
+  PnL gộp trước phí không tạo đỉnh giả. Đỉnh dùng giá trị lớn nhất của sổ,
+  bảng vị thế cũ và đỉnh equity, nên không bao giờ thấp hơn trước.
+
+Snapshot có thêm `balance_source` (`ledger` hoặc `positions`),
+`ledger_reads_version` và `ledger_reconciled`.
+
+Với tài khoản có số dư trước khi có sổ (bút toán `opening_balance`), thời điểm
+trước bút toán đó vẫn đọc từ bảng vị thế như cũ, vì sổ chỉ có một dòng gộp.
+
+Ký quỹ vẫn chỉ được giải phóng khi đóng vị thế lần cuối (bút toán RELEASE lúc
+tất toán). Quy ước này giữ nguyên đến khi có mô hình giải phóng từng phần và
+test riêng.
+
+Rollback: `PAPER_ACCOUNT_FIGURES_FROM_LEDGER=false` đọc bảng vị thế như trước.

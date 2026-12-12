@@ -119,6 +119,14 @@ def equity_state(
         (portfolio.account_id, int(as_of_ms)),
     ).fetchone()
     realized_balance = initial + float(realized_row["pnl"] or 0.0)
+    balance_source = "positions"
+    if account_ledger.reads_enabled(portfolio.config) and account_ledger.covers(
+            conn, portfolio.account_id, int(as_of_ms)):
+        # P0.6: the ledger is the source of money; it also carries the
+        # balance-floor adjustment that the sum of closed PnL leaves out.
+        realized_balance = account_ledger.balance(
+            conn, portfolio.account_id, initial, as_of_ms=int(as_of_ms))
+        balance_source = "ledger"
     rows = conn.execute(
         """
         SELECT p.*, t.exchange, t.timeframe,
@@ -214,6 +222,7 @@ def equity_state(
     return {
         "as_of_ms": int(as_of_ms),
         "realized_balance_usdt": realized_balance,
+        "balance_source": balance_source,
         "unrealized_pnl_usdt": unrealized,
         "equity_usdt": equity,
         "risk_equity_usdt": risk_equity,

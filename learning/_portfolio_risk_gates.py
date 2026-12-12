@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+
+from learning import account_ledger
 import math
 from typing import Any, Dict, List
 
@@ -58,6 +60,11 @@ def circuit_breaker_gate(
         (portfolio.account_id, day_start_ms, int(event_time_ms)),
     ).fetchone()
     daily_pnl = float(daily["pnl"] or 0.0)
+    from_ledger = (account_ledger.reads_enabled(portfolio.config)
+                   and account_ledger.covers(conn, portfolio.account_id, day_start_ms))
+    if from_ledger:
+        daily_pnl = account_ledger.trading_pnl_between(
+            conn, portfolio.account_id, day_start_ms, int(event_time_ms))
     realized = float(equity_state["realized_balance_usdt"])
     day_start_balance = max(1e-12, realized - daily_pnl)
     daily_loss_pct = max(0.0, -daily_pnl / day_start_balance * 100.0)
@@ -83,6 +90,11 @@ def circuit_breaker_gate(
         float(peak_row["peak"] or (account["initial_balance_usdt"] if account else 100.0)),
         hwm,
     )
+    if account is not None and account_ledger.reads_enabled(portfolio.config) and \
+            account_ledger.covers(conn, portfolio.account_id, int(event_time_ms)):
+        peak = max(peak, account_ledger.peak_balance(
+            conn, portfolio.account_id, float(account["initial_balance_usdt"]),
+            int(event_time_ms)))
     equity = float(equity_state["equity_usdt"])
     drawdown_pct = max(0.0, (peak - equity) / peak * 100.0) if peak > 0 else 100.0
 

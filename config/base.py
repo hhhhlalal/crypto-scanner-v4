@@ -1080,6 +1080,11 @@ class PaperPortfolioConfig:
     require_rules_and_depth_for_capital: bool = os.getenv(
         "PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH", "true"
     ).lower() == "true"
+    # P0.6 (ledger-reads-v1): số dư, lỗ trong ngày và đỉnh số dư đọc từ sổ
+    # tiền paper_account_ledger. Đặt "false" để đọc bảng vị thế như cũ.
+    account_figures_from_ledger: bool = os.getenv(
+        "PAPER_ACCOUNT_FIGURES_FROM_LEDGER", "true"
+    ).lower() == "true"
     # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
     # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
     # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).

@@ -245,3 +245,63 @@ def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
     return {"ok": abs(difference) <= TOLERANCE_USDT, "ledger_balance_usdt": ledger,
             "account_balance_usdt": stored, "difference_usdt": difference,
             "version": LEDGER_VERSION}
+
+
+# --- P0.6 · ledger-reads-v1: balance, daily loss and peak read from the ledger ---
+
+LEDGER_READS_VERSION = "ledger-reads-v1"
+# Bút toán làm thay đổi tiền do giao dịch (khác số dư mang sang từ trước sổ).
+TRADING_KINDS = ("PRICE_PNL", "COSTS", "FEE", "FUNDING")
+
+
+def reads_enabled(config: Any) -> bool:
+    """Rollback: ``PAPER_ACCOUNT_FIGURES_FROM_LEDGER=false``."""
+    return bool(getattr(config, "account_figures_from_ledger", True))
+
+
+def coverage_start_ms(conn: Any, account_id: Any) -> Optional[int]:
+    """Thời điểm sổ bắt đầu phủ tài khoản đã có trước sổ, hoặc None.
+
+    Trước mốc này số dư nằm trong bút toán ``opening_balance`` gộp, nên phép
+    đọc lịch sử cũ hơn phải dùng bảng vị thế như trước.
+    """
+    row = conn.execute(
+        "SELECT MIN(occurred_at_ms) FROM paper_account_ledger "
+        "WHERE account_id=? AND kind='ADJUSTMENT' AND leg='opening_balance'",
+        (str(account_id),)).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
+def covers(conn: Any, account_id: Any, as_of_ms: int) -> bool:
+    start = coverage_start_ms(conn, account_id)
+    return start is None or int(as_of_ms) >= start
+
+
+def trading_pnl_between(conn: Any, account_id: Any, start_ms: int, end_ms: int) -> float:
+    """Tiền giao dịch đã hạch toán trong [start, end], không gồm số dư mang sang."""
+    marks = ",".join("?" for _ in TRADING_KINDS)
+    row = conn.execute(
+        f"""SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger
+            WHERE account_id=? AND occurred_at_ms>=? AND occurred_at_ms<=?
+              AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance'))""",
+        (str(account_id), int(start_ms), int(end_ms), *TRADING_KINDS)).fetchone()
+    return float(row[0] or 0.0)
+
+
+def peak_balance(conn: Any, account_id: Any, initial_usdt: float, as_of_ms: int) -> float:
+    """Số dư cao nhất sau mỗi lần tất toán đến ``as_of_ms``.
+
+    Các bút toán của cùng một vị thế tại cùng thời điểm (PnL giá rồi chi phí)
+    được gộp trước khi cộng dồn, để đỉnh không tính PnL gộp trước phí.
+    """
+    rows = conn.execute(
+        """SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger
+           WHERE account_id=? AND occurred_at_ms<=?
+           GROUP BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)
+           ORDER BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)""",
+        (str(account_id), int(as_of_ms))).fetchall()
+    running = peak = float(initial_usdt)
+    for row in rows:
+        running += float(row["amount"] if hasattr(row, "keys") else row[0])
+        peak = max(peak, running)
+    return peak
