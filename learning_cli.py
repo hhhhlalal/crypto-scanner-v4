@@ -478,6 +478,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on-no-go", action="store_true",
         help="Thoát mã 2 khi verdict không phải GO (cho cron/CI)",
     )
+    rules = sub.add_parser(
+        "rule-research",
+        help="Kiểm tra ngoài mẫu các quy tắc danh mục đơn giản (momentum, funding carry); không đặt lệnh",
+    )
+    rules.add_argument("--symbols", required=True, help="Danh sách cố định: BTC/USDT,ETH/USDT")
+    rules.add_argument("--timeframe", default="1d", choices=["4h", "1d"])
+    rules.add_argument("--split", required=True, help="Ngày ISO bắt đầu giai đoạn ngoài mẫu, ví dụ 2026-01-01")
+    rules.add_argument("--json", dest="json_path")
+    rules.add_argument("--markdown", dest="markdown_path")
     outcomes = sub.add_parser(
         "analyze-outcomes",
         help="Phân tích MFE/MAE, thời gian, net-R và failure mode của setup",
@@ -951,6 +960,34 @@ def main() -> None:
         from learning.trainer import AdaptiveTrainer
 
         _print(AdaptiveTrainer(store).train(force=args.force, promote=not args.candidate_only))
+    elif args.command == "rule-research":
+        from datetime import date, datetime, timezone
+        from pathlib import Path
+
+        from learning.binance_vision import contract_symbol
+        from learning.data_quality import timeframe_to_milliseconds
+        from learning.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown
+
+        try:
+            split_day = date.fromisoformat(args.split)
+        except ValueError:
+            parser.error("--split phải là ngày ISO, ví dụ 2026-01-01")
+        symbols = [contract_symbol(_canonical_symbol(item)) for item in _csv(args.symbols)]
+        close, funding = load_panel(store, EXCHANGE.exchange_id, symbols, args.timeframe)
+        if close.empty:
+            parser.error("Không có nến cho các symbol này; chạy collect hoặc collect-vision trước")
+        split_ms = int(datetime(split_day.year, split_day.month, split_day.day,
+                                tzinfo=timezone.utc).timestamp() * 1000)
+        report = evaluate_rules(
+            close, funding, split_ms=split_ms, bar_ms=timeframe_to_milliseconds(args.timeframe),
+            costs=Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side),
+        )
+        if args.json_path:
+            Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        markdown = render_markdown(report)
+        if args.markdown_path:
+            Path(args.markdown_path).write_text(markdown, encoding="utf-8")
+        print(markdown)
     elif args.command == "research-report":
         from pathlib import Path
 
