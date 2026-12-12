@@ -1096,6 +1096,11 @@ class PaperPortfolioConfig:
     funding_from_settlements: bool = os.getenv(
         "PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS", "true"
     ).lower() == "true"
+    # margin-release-v1: giải phóng ký quỹ của phần đã chốt
+    # ở chốt lời một phần ngay lúc chốt. Đặt "false" để giữ đến lúc đóng cuối.
+    release_margin_on_partial: bool = os.getenv(
+        "PAPER_ACCOUNT_RELEASE_MARGIN_ON_PARTIAL", "true"
+    ).lower() == "true"
     # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
     # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
     # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).

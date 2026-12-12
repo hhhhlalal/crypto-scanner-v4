@@ -94,7 +94,9 @@ def test_scalp_lifecycle_reconciles_and_survives_restart(tmp_path, side):
     assert pos["allocation_status"] == "CLOSED"
     rows = _ledger(tracker)
     # funding-settlements-v1: the funding part of the cost estimate is its own row.
-    assert [r["kind"] for r in rows] == ["RESERVE", "FILL", "PRICE_PNL", "COSTS", "FUNDING", "RELEASE", "SETTLE"]
+    # margin-release-v1: the partial frees its share of the margin at its own time.
+    assert [r["kind"] for r in rows] == ["RESERVE", "FILL", "RELEASE", "PRICE_PNL", "COSTS",
+                                         "FUNDING", "RELEASE", "SETTLE"]
     assert rows[1]["quantity"] == pytest.approx(pos["filled_contracts"])
     money = sum(r["amount_usdt"] for r in rows)
     assert money == pytest.approx(pos["net_pnl_usdt"], abs=1e-9)

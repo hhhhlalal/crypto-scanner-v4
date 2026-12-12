@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger, funding_settlement
+from learning import account_ledger, funding_settlement, margin_release
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -37,6 +37,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
     allocations: List[Dict[str, Any]] = []
     settlements: List[Dict[str, Any]] = []
     ignored = 0
+    released = 0
     with portfolio.store._connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         account = get_account(portfolio, conn)
@@ -80,6 +81,13 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                     (opened_at, 1, quality_order, "OPEN", trade)
                 )
 
+            if (portfolio_status == "OPEN" or portfolio_status is None) \
+                    and trade["partial_time_ms"] is not None \
+                    and margin_release.enabled(portfolio.config):
+                event_queue.append(
+                    (max(account_started, int(trade["partial_time_ms"])), 0, 0.0, "PARTIAL", trade)
+                )
+
             if not tracker_open:
                 closed_at = int(
                     trade["exit_time_ms"] or trade["last_evaluated_ms"] or _now_ms()
@@ -92,6 +100,13 @@ def sync(portfolio: Any) -> Dict[str, Any]:
             key=lambda item: (item[0], item[1], item[2], item[4]["paper_trade_id"])
         )
         for event_time_ms, _priority, _quality, kind, trade in event_queue:
+            if kind == "PARTIAL":
+                position = get_position(portfolio, conn, str(trade["paper_trade_id"]))
+                if position is not None and position["allocation_status"] == "OPEN":
+                    released += margin_release.book_partial_release(
+                        portfolio, conn, position, trade, _now_ms(),
+                        strategy=trade["strategy_type"] if "strategy_type" in trade.keys() else None)
+                continue
             if kind == "OPEN":
                 result = allocate(portfolio, conn, trade, event_time_ms)
                 if result["status"] in {
@@ -129,6 +144,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
         "enabled": True,
         "ledger": ledger,
         "funding_settlements": funding,
+        "partial_margin_releases": int(released),
         "opened": sum(item["status"] == "opened" for item in allocations),
         "blocked_correlation": sum(
             item["status"] == "blocked_correlation" for item in allocations
@@ -200,6 +216,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                    t.live_mark_time_ms AS tracker_live_mark_time_ms,
                    t.status AS tracker_status,
                    t.partial_tp_r, t.entry_fill_model, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_realized_r, t.partial_exit_price,
+                   t.partial_time_ms,
                    t.live_mark_price AS tracker_live_mark_price,
                    t.live_mark_source AS tracker_live_mark_source,
                    t.last_mark_price AS tracker_last_mark_price,
@@ -319,6 +336,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                 "max_leverage": float(row["max_leverage"]),
                 "leverage_source": str(row["leverage_source"]),
                 "margin_usdt": float(row["margin_usdt"]),
+                "held_margin_usdt": margin_release.held_margin(row, portfolio.config),
                 "notional_usdt": float(row["notional_usdt"]),
                 "risk_budget_usdt": float(row["risk_budget_usdt"]),
                 "actual_risk_usdt": float(row["actual_risk_usdt"]),
@@ -344,7 +362,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
     risk_equity = 0.0 if missing_marks else max(0.0, min(balance, equity))
     realized_pnl = balance - initial
     total_pnl = equity - initial
-    reserved_margin = sum(float(item["margin_usdt"]) for item in open_positions)
+    reserved_margin = sum(float(item["held_margin_usdt"]) for item in open_positions)
     open_risk = sum(float(item["total_risk_at_stop_usdt"]) for item in open_positions)
     long_open_risk = sum(
         float(item["total_risk_at_stop_usdt"])
