@@ -40,15 +40,43 @@ Funding cash per settlement for USD-M linear contracts is
 example, LONG 3 units at 100 and 0.01% then 2 units at 110 and 0.02%, is
 -0.074 USDT.
 
+## Funding from exchange settlements (funding-settlements-v1)
+
+At settlement the funding part of the tracker's cost estimate is booked as its
+own `FUNDING` row, leg `estimate` (`COSTS` then excludes it, so the total is
+unchanged). The tracker now stores that part as `paper_trades.funding_cost_pct`.
+
+Each `sync()` then looks for closed positions whose estimate is still standing.
+When the stored exchange funding history (`funding_rates`, rate and mark price)
+covers the whole hold, the estimate is reversed once by an `ADJUSTMENT` and each
+settlement gets a `FUNDING` row, leg `settlement:<time>`, booked at the
+settlement time:
+
+    cash = -side x base quantity held x mark x rate
+
+The base quantity is the filled contracts times the contract size, and after a
+partial take-profit only the remainder. Coverage needs a settlement after the
+exit (the history was read past it), a mark price on every settlement and no
+gap between the fill, the settlements and that later one longer than 1.5
+funding intervals. Otherwise the estimate stays. The stored balance moves by
+the difference, and the portfolio event `FUNDING_RECONCILED` records it. Rows
+are booked as known when the reconciliation ran, so `balance(known_by_ms=...)`
+at an earlier decision does not change, and a re-run books nothing twice.
+
+Reports: the snapshot has a `funding` block (positions and USDT settled from
+exchange data versus still estimated). The economic replay drops the
+`runtime_funding_is_context_estimate` block for a report only when every funded
+position in it was settled from exchange data; the global check stays. In the
+replay itself this rarely happens yet, because reconciliation runs on `sync()`
+and a settlement published after the last fill or exit is not reached.
+
+Rollback: `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false` books one `COSTS` row
+and no reconciliation, as before.
+
 ## Not done yet
 
-- Per-period `FUNDING` and `FEE` rows from exchange settlements, replacing the
-  cost estimate through one reconciling adjustment. Costs are still booked as
-  one estimate at settlement.
-- Dashboard, high-water mark, drawdown, circuit breaker and allocation still
-  read the balance column; the ledger runs beside it and is checked against it.
+- Exchange fees per fill (`FEE` rows); fees are still part of the cost estimate.
 - Margin is released only at the final close, as before.
-- A per-report removal of the `runtime_funding_is_context_estimate` block.
 
 ## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
 

@@ -549,6 +549,7 @@ def initialize_schema(store: Any) -> None:
             "remaining_quantity": "REAL",
             "partial_rounding_reason": "TEXT",
             "exit_target_level": "INTEGER",
+            "funding_cost_pct": "REAL",
             "feature_available_at_ms": "INTEGER",
             "signal_decided_at_ms": "INTEGER",
             "fill_eligible_at_ms": "INTEGER",

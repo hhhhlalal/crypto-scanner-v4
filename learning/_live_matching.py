@@ -385,18 +385,19 @@ def update_with_live_prices(
                 fill_ms = int(trade["fill_time_ms"])
                 if remainder_costs_enabled() and fraction > 0:
                     # partial-remainder-v1: after the partial only the remainder pays funding.
-                    cost_pct += split_funding_pct(funding_pct, fraction, fill_ms,
-                                                  _number(trade["partial_time_ms"]), stamp)
+                    funding_part = split_funding_pct(funding_pct, fraction, fill_ms,
+                                                     _number(trade["partial_time_ms"]), stamp)
                 else:
-                    cost_pct += funding_pct(fill_ms, stamp)
+                    funding_part = funding_pct(fill_ms, stamp)
+                cost_pct += funding_part
                 cost_r = cost_pct / (risk / entry * 100)
                 net_r = gross_r - cost_r
                 conn.execute(
                     """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
                        mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?,
-                       exit_target_level=? WHERE paper_trade_id=?""",
+                       exit_target_level=?, funding_cost_pct=? WHERE paper_trade_id=?""",
                     (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
-                     target_level, trade_id),
+                     target_level, funding_part, trade_id),
                 )
                 event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level)
                 result["exited"] += 1

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from learning import account_ledger
+from learning import account_ledger, funding_settlement
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 
 import json
@@ -485,9 +485,23 @@ def settle(
         account_ledger.record(conn, kind="PRICE_PNL", amount_usdt=gross_pnl,
                               source="tracker_exit", price=_number(trade["exit_price"]),
                               metadata={"gross_r": gross_r}, **common)
-        account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt,
-                              source="tracker_cost_model_estimate",
-                              metadata={"cost_r": cost_r}, **common)
+        funding_estimate = (funding_settlement.estimate_usdt(position, trade)
+                            if funding_settlement.enabled(portfolio.config) else None)
+        if funding_estimate is None:
+            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt,
+                                  source="tracker_cost_model_estimate",
+                                  metadata={"cost_r": cost_r}, **common)
+        else:
+            # funding-settlements-v1: the funding part of the estimate gets its
+            # own row, so exchange settlements can replace exactly that part.
+            account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt - funding_estimate,
+                                  source="tracker_cost_model_estimate",
+                                  metadata={"cost_r": cost_r, "excludes_funding": True}, **common)
+            account_ledger.record(conn, kind="FUNDING", leg=funding_settlement.ESTIMATE_LEG,
+                                  amount_usdt=funding_estimate,
+                                  source="tracker_funding_estimate",
+                                  metadata={"funding_cost_pct": _number(trade["funding_cost_pct"])},
+                                  **common)
         clamp = balance_after - (balance_before + net_pnl)
         if abs(clamp) > account_ledger.TOLERANCE_USDT:
             account_ledger.record(conn, kind="ADJUSTMENT", leg="balance_floor",
