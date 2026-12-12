@@ -47,7 +47,7 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 7: R1b-1. load_panel reads the contract's funding schedule (funding-schedule-v1),
 # as labels and the paper ledger do: a disputed settlement or listed life is
 # unknown, observed intervals and the listed life decide which settlements were due.
-RULE_PORTFOLIO_VERSION = 7
+RULE_PORTFOLIO_VERSION = 8
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
@@ -126,7 +126,12 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
     edges = close.index.to_numpy(dtype=np.int64)
-    opens, closes_at = edges, np.append(edges[1:], np.iinfo(np.int64).max)
+    # The last bar closes one timeframe after it opens (R1b-3). Leaving its close
+    # open-ended made its funding unknown even when the settlement at its close was
+    # stored, so the move into the last bar was never measured.
+    from learning.data_quality import timeframe_to_milliseconds
+    last_close = int(edges[-1]) + int(timeframe_to_milliseconds(timeframe)) if len(edges) else 0
+    opens, closes_at = edges, np.append(edges[1:], last_close).astype(np.int64)
     raw: Dict[str, np.ndarray] = {}
     trailing: Dict[str, np.ndarray] = {}
     for symbol, series in funding_rows.items():
@@ -135,7 +140,7 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
         # Settlement at time s belongs to the bar whose open o satisfies o < s <= next open.
         stamps = series.index.to_numpy(dtype=np.int64)
         position = np.searchsorted(edges, stamps, side="left") - 1
-        valid = position >= 0
+        valid = (position >= 0) & (stamps <= last_close)
         summed = pd.Series(series.to_numpy()[valid]).groupby(position[valid]).sum()
         column = np.zeros(len(edges))
         column[summed.index.to_numpy()] = summed.to_numpy()
@@ -290,6 +295,96 @@ def evaluation_window(close: pd.DataFrame, funding: pd.DataFrame) -> Dict[str, A
     end_ms = int(close.index[end_row]) if len(close) else None
     return {"rule": "data-coverage-v1", "tradable_from_ms": tradable_from, "end_ms": end_ms,
             "rows_after_end": int(len(close) - 1 - end_row) if len(close) else 0}
+
+
+MEASUREMENT_SCOPE_RULE = "measurement-scope-v1"
+
+
+def cut_to_end(close: pd.DataFrame, funding: pd.DataFrame, end_ms: Optional[int]
+               ) -> Tuple[pd.DataFrame, pd.DataFrame, int]:
+    """Rows up to the stated last bar ``end_ms`` (its open time), and how many were left out."""
+    if end_ms is None:
+        return close, funding, 0
+    keep = close.index <= int(end_ms)
+    cut_close = close.loc[keep].copy()
+    cut_close.attrs = dict(close.attrs)
+    return cut_close, funding.loc[funding.index <= int(end_ms)], int((~keep).sum())
+
+
+def measurement_scope(close: pd.DataFrame, window: Mapping[str, Any], *, bar_ms: int,
+                      requested_start_ms: Optional[int] = None, end_ms: Optional[int] = None,
+                      end_stated: bool = False, rows_after_requested_end: int = 0) -> Dict[str, Any]:
+    """What was asked, what was measured and what keeps a verdict from GO (R1b-3).
+
+    The period runs from the first bar (or ``requested_start_ms``) to ``end_ms``,
+    or to the panel's last row when no end is given. Every bar of that period on
+    the ``bar_ms`` calendar must be in the panel with a price for some coin; one
+    that is absent, or present with no price at all, is a missing bar. A verdict
+    over fewer bars than asked is not the verdict on the period: a profitable run
+    of 198 bars does not stand in for 199 when the 199th lost 40%.
+
+    The window may end before the period only where a cutoff was stated
+    (``end_stated``); a cut that ``evaluation_window`` made at the funding archive
+    is named, with the end that would state it (``suggested_end_ms``), and blocks
+    GO until it is stated. Blockers:
+
+    * ``missing_bars``: a bar of the period is absent or has no price;
+    * ``cutoff_not_stated``: the funding archive ends before the panel, no end stated;
+    * ``requested_end_after_known_funding``: the stated end is after the last bar
+      whose funding is known for the coins still trading.
+    """
+    times = close.index.to_numpy(dtype=np.int64)
+    out: Dict[str, Any] = {"rule": MEASUREMENT_SCOPE_RULE, "bar_ms": int(bar_ms),
+                           "requested_start_ms": None, "requested_end_ms": int(end_ms) if end_stated else None,
+                           "end_stated": bool(end_stated), "expected_last_bar_ms": None,
+                           "measured_from_ms": None, "measured_to_ms": window.get("end_ms"),
+                           "excluded": {"after_requested_end": int(rows_after_requested_end),
+                                        "funding_not_known_at_end": int(window.get("rows_after_end") or 0),
+                                        "before_first_known_funding": dict(window.get("tradable_from_ms") or {})},
+                           "missing_bars": 0, "first_missing_bar_ms": None, "last_missing_bar_ms": None,
+                           "unsettled_funding_bars": {}, "suggested_end_ms": None, "blockers": []}
+    if not len(times):
+        return out
+    start = int(requested_start_ms) if requested_start_ms is not None else int(times[0])
+    start = max(start, int(times[0]))
+    last = int(end_ms) if end_ms is not None else int(times[-1])
+    if last >= start:
+        last = start + (last - start) // int(bar_ms) * int(bar_ms)
+    calendar = start + np.arange(max(0, (last - start) // int(bar_ms) + 1), dtype=np.int64) * int(bar_ms)
+    priced = times[close.notna().any(axis=1).to_numpy()]
+    # Bars that ``trend_research.tradable_panel`` blanked still had a price.
+    blanked = np.asarray(close.attrs.get("priced_bar_ms") or [], dtype=np.int64)
+    priced = np.union1d(priced, blanked[np.isin(blanked, times)])
+    absent = calendar[~np.isin(calendar, priced)]
+    out.update(requested_start_ms=start, expected_last_bar_ms=last,
+               measured_from_ms=int(priced[0]) if len(priced) else None,
+               missing_bars=int(len(absent)),
+               first_missing_bar_ms=int(absent[0]) if len(absent) else None,
+               last_missing_bar_ms=int(absent[-1]) if len(absent) else None)
+    # Rows past the window that have prices: their funding is not known yet.
+    # Rows past it with no price are missing bars, not a funding tail.
+    window_end = window.get("end_ms")
+    tail = int(np.sum((priced > int(window_end)) & (priced <= last))) if window_end is not None else 0
+    out["excluded"]["funding_not_known_at_end"] = tail
+    blockers: List[str] = []
+    if len(absent):
+        blockers.append("missing_bars")
+    if tail:
+        out["suggested_end_ms"] = window.get("end_ms")
+        blockers.append("requested_end_after_known_funding" if end_stated else "cutoff_not_stated")
+    out["blockers"] = blockers
+    return out
+
+
+def scoped_verdict(verdict: str, certain: Sequence[str], scope: Mapping[str, Any]) -> str:
+    """A family's verdict once the period is checked: a blocker keeps it from GO.
+
+    A failure no missing bar can change stays ``NO_GO``; otherwise the verdict
+    waits for the period to be complete (``PENDING_DATA``).
+    """
+    if verdict in ("BENCHMARK",) or not scope.get("blockers"):
+        return verdict
+    return "NO_GO" if certain else "PENDING_DATA"
 
 
 def within_window(close: pd.DataFrame, window: Mapping[str, Any]) -> pd.DataFrame:
@@ -639,7 +734,8 @@ def known_part_stats(frame: pd.DataFrame, bars_per_year: float) -> Dict[str, Any
 
 def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int, bar_ms: int,
                    costs: Costs = Costs(), grid: Optional[Mapping[str, Sequence[Mapping[str, int]]]] = None,
-                   criteria: GoCriteria = GoCriteria()) -> Dict[str, Any]:
+                   criteria: GoCriteria = GoCriteria(), end_ms: Optional[int] = None,
+                   end_stated: Optional[bool] = None) -> Dict[str, Any]:
     """Pick each family's parameters in-sample (< split_ms), report them out of sample.
 
     Everything is measured inside ``evaluation_window``: the part of the panel
@@ -650,12 +746,21 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
     bar out of sample cannot pass; both read ``PENDING_DATA``, which is never
     ``GO``, unless a check that no funding value can change has already failed:
     then the family is ``NO_GO`` and still shows what is pending (P2).
+
+    ``end_ms`` is the last bar of the period (its open time); ``end_stated``
+    (default: an end was given) says it was chosen, so a window that stops there
+    is a stated cutoff. ``measurement_scope`` checks the whole period; any of its
+    blockers keeps every family from GO (R1b-3).
     """
+    stated = end_ms is not None if end_stated is None else bool(end_stated)
+    close, funding, after_end = cut_to_end(close, funding, end_ms)
     check_panel(close, funding)
     grid = grid or DEFAULT_GRID
     bars_per_year = _YEAR_MS / bar_ms
     close = with_settlements(close)
     window = evaluation_window(close, funding)
+    scope = measurement_scope(close, window, bar_ms=bar_ms, end_ms=end_ms, end_stated=stated,
+                              rows_after_requested_end=after_end)
     close = within_window(close, window)
     selection_end = min(int(split_ms), int(window["end_ms"]) + 1) if window["end_ms"] is not None else split_ms
     families: Dict[str, Any] = {}
@@ -706,6 +811,9 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             verdict = "PENDING_DATA"
         else:
             verdict = "GO" if passed else "NO_GO"
+        verdict = scoped_verdict(verdict, certain, scope)
+        if name != "hold" and oos["funding_pending_bars"]:
+            scope["unsettled_funding_bars"][name] = int(oos["funding_pending_bars"])
         families[name] = {"chosen_params": None if selection_blocked else params, "grid_size": len(options),
                           "in_sample": ins, "out_of_sample": oos,
                           "selection_blocked": selection_blocked,
@@ -723,6 +831,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             "selection": "outcome_known_before_split",
             "funding_rule": "held_coins_only_pending_not_zero",
             "evaluation_window": window,
+            "measurement": scope,
             "data_quality": missing_bars(close.index, bar_ms),
             **funding_schedule_report(close),
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
@@ -741,9 +850,51 @@ def funding_schedule_report(close: pd.DataFrame) -> Dict[str, Any]:
             "funding_lifecycle_conflicts": list(close.attrs.get("funding_lifecycle_conflicts", []))}
 
 
+def _day(ms: Optional[int]) -> str:
+    if ms is None:
+        return "n/a"
+    return pd.Timestamp(int(ms), unit="ms", tz="UTC").strftime("%Y-%m-%d %H:%M")
+
+
+_BLOCKER_TEXT = {
+    "missing_bars": "bars of the period are missing or have no price",
+    "cutoff_not_stated": "the funding archive ends before the prices and no end was stated",
+    "requested_end_after_known_funding": "the stated end is after the last bar with known funding",
+}
+
+
+def scope_lines(report: Mapping[str, Any]) -> List[str]:
+    """The requested and measured period, what was left out and what blocks GO."""
+    scope = report.get("measurement") or {}
+    if not scope:
+        return []
+    asked = _day(scope.get("requested_end_ms")) if scope.get("end_stated") else \
+        f"not stated (last expected bar {_day(scope.get('expected_last_bar_ms'))})"
+    lines = [f"Requested period: from {_day(scope.get('requested_start_ms'))}, end {asked}. "
+             f"Measured: {_day(scope.get('measured_from_ms'))} to {_day(scope.get('measured_to_ms'))}."]
+    excluded = scope.get("excluded") or {}
+    if excluded.get("after_requested_end"):
+        lines.append(f"Left out: {excluded['after_requested_end']} bars after the stated end.")
+    if scope.get("missing_bars"):
+        lines.append(f"Missing bars: {scope['missing_bars']} ({_day(scope.get('first_missing_bar_ms'))} to "
+                     f"{_day(scope.get('last_missing_bar_ms'))}).")
+    unsettled = scope.get("unsettled_funding_bars") or {}
+    if unsettled:
+        lines.append("Bars whose funding is not settled for a held coin: "
+                     + ", ".join(f"{k} {v}" for k, v in sorted(unsettled.items())) + ".")
+    blockers = scope.get("blockers") or []
+    if blockers:
+        text = "; ".join(_BLOCKER_TEXT.get(b, b) for b in blockers)
+        line = f"No family can be GO for this period: {text}."
+        if scope.get("suggested_end_ms") is not None:
+            line += f" To measure up to the known funding, state --end {_day(scope['suggested_end_ms'])[:10]}."
+        lines.append(line)
+    return lines
+
+
 def coverage_lines(report: Mapping[str, Any]) -> List[str]:
     """Plain lines on the evaluation window and missing bars, for both reports."""
-    lines: List[str] = []
+    lines: List[str] = scope_lines(report)
     window = report.get("evaluation_window") or {}
     if window.get("rows_after_end"):
         lines.append(f"Measured up to the bar opening at {window['end_ms']} ms: the last "

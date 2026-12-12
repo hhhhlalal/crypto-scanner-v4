@@ -131,9 +131,13 @@ def _cut_by_hand(close, funding):
     return cut_close, funding.iloc[:end]
 
 
+COMPLETE_END = int(IDX20[-LAG - 1])   # last bar whose funding is known
+
+
 def test_twenty_coins_rule_research_reaches_a_verdict_on_complete_part():
+    # R1b-3: the cut at the funding archive counts once it is stated (--end).
     close, funding = _twenty_coins()
-    report = evaluate_rules(close, funding, split_ms=SPLIT20, bar_ms=DAY)
+    report = evaluate_rules(close, funding, split_ms=SPLIT20, bar_ms=DAY, end_ms=COMPLETE_END)
     for name, family in report["families"].items():
         if name != "hold":
             assert family["verdict"] in ("GO", "NO_GO"), (name, family["verdict"])
@@ -141,14 +145,15 @@ def test_twenty_coins_rule_research_reaches_a_verdict_on_complete_part():
             assert family["chosen_params"] is not None
     assert report["verdict"] in ("GO", "NO_GO")
     window = report["evaluation_window"]
-    assert window["end_ms"] == int(IDX20[-LAG - 1])        # last bar whose funding is known
-    assert window["rows_after_end"] == LAG
+    assert window["end_ms"] == COMPLETE_END
+    assert report["measurement"]["excluded"]["after_requested_end"] == LAG
+    assert report["measurement"]["blockers"] == []
     assert window["tradable_from_ms"] == {"C18": int(IDX20[LATE]), "C19": int(IDX20[LATE])}
 
 
 def test_twenty_coins_verdict_equals_the_hand_cut_complete_panel():
     close, funding = _twenty_coins()
-    report = evaluate_rules(close, funding, split_ms=SPLIT20, bar_ms=DAY)
+    report = evaluate_rules(close, funding, split_ms=SPLIT20, bar_ms=DAY, end_ms=COMPLETE_END)
     cut_close, cut_funding = _cut_by_hand(close, funding)
     reference = evaluate_rules(cut_close, cut_funding, split_ms=SPLIT20, bar_ms=DAY)
     for name, family in report["families"].items():
