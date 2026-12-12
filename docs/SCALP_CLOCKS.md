@@ -57,10 +57,29 @@ and moving it to the newest 1m close would give every late signal a fresh
 window and change the ids of intents already registered. The fine clock is
 recorded next to it so the two can be compared, not used to pass a check.
 
-## Not done yet
+## Stale plans in the forward research capture (forward-capture-keeps-stale-v1)
 
-- The scalp research forward capture still leaves out signals 300 s or older;
-  they are now visible in the decision log as `stale`.
+The scalp research forward capture used to skip plans whose trigger candle was
+300 s or more older than the decision (`research_skip_signal_age_300s`). Those
+plans were still paper trades in the forward window, so the forward report
+counted them as missing captures and the whole run ended `incomplete_capture`.
+The historical cohort (`ScalpResearch._rows`) never filtered on age, so the two
+cohorts also differed.
+
+They are now kept: a stale plan is captured like a fresh one. The snapshot is
+still anchored at the trigger candle, so it only uses candles closed before it,
+and taker flow observed after it is rejected (`order_flow` reads
+`missing_flow`, which lowers that filter's coverage rather than borrowing later
+data). The forward report adds `clock_status_counts` (`fresh`, `stale`,
+`missing`, `unknown` for rows from before the clock columns) and
+`capture_policy`. When it compares, it also reports `comparison_fresh_only`,
+the same comparison without stale plans; that is a diagnostic and never the
+verdict.
+
+Changing `learning/scalp_research.py` changes the research engine fingerprint,
+so an experiment started before this version stops with `engine_changed`
+instead of mixing the two capture rules. Rollback: revert the commit; captured
+rows stay as they are (the table is append-only).
 
 ## Phễu quyết định theo chế độ và điểm vào (decision-funnel-v1)
 
@@ -83,7 +102,7 @@ cột khi khởi động.
   (không `execute`) thì ghi `not_registered` với lý do
   `agent_wave_preview_without_execute`.
 - **Thu dữ liệu nghiên cứu**: `capture_plan` trả lý do khi không ghi một plan
-  (ví dụ `research_skip_signal_age_300s`), và lý do đó nằm trong dòng
+  (ví dụ `research_skip_outside_forward_window`), và lý do đó nằm trong dòng
   `registered` của tín hiệu, thay vì bị bỏ âm thầm.
 
 `coverage()` trả thêm `funnel`: số outcome theo chế độ, chiến lược và điểm vào.
