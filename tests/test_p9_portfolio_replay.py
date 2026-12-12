@@ -112,14 +112,18 @@ def test_candidate_admission_releases_capital_for_different_opportunities(tmp_pa
     assert candidate['rejections']['filtered_method'] == 1
 
 
-def test_partial_tp_retains_margin_until_runtime_terminal_settlement(tmp_path):
+def test_partial_tp_frees_its_margin_share_then_the_rest_at_terminal_settlement(tmp_path):
+    # margin-release-v1: before it, the whole margin stayed reserved until the
+    # final close. Rollback PAPER_ACCOUNT_RELEASE_MARGIN_ON_PARTIAL=false.
     initial = setup()
     initial['plan'].update(take_profit=101, take_profit_2=103)
     events = [initial, quote(100, 1), quote(101.5, 2), quote(100, 3)]
     branch = replay(tmp_path, events)['branches']['baseline']
     curve = branch['equity_curve']
     assert curve[1]['reserved_margin_usdt'] > 0
-    assert curve[2]['reserved_margin_usdt'] == curve[1]['reserved_margin_usdt']
+    # The configured half is closed at the partial (rounded to the contract step).
+    held = curve[2]['reserved_margin_usdt'] / curve[1]['reserved_margin_usdt']
+    assert held == pytest.approx(0.5, abs=0.01)
     assert curve[3]['reserved_margin_usdt'] == 0
     assert branch['virtual_outcomes'][0]['partial_time_ms'] == STAMP + 2
     assert branch['ledger'][0]['allocation_status'] == 'CLOSED'
@@ -245,9 +249,15 @@ def test_historical_funding_audit_uses_settlement_boundaries_and_partial_exposur
     row = branch['ledger'][0]
     audit = branch['funding_diagnostics']['positions'][0]
     assert audit['settlement_count'] == 3  # funding exactly at entry is excluded
-    assert audit['realized_funding_rate_sum_long'] == pytest.approx(.0045)
+    # partial-remainder-v1: the remainder is the contracts actually left after
+    # the rounded partial, not the configured 50%.
+    from learning.partial_exit import applied_fraction
+    fraction = applied_fraction(row)
+    assert fraction == pytest.approx(.5, abs=.01)
+    expected = .002 + (1 - fraction) * (.004 + .001)
+    assert audit['realized_funding_rate_sum_long'] == pytest.approx(expected)
     assert audit['historical_funding_cost_usdt'] == pytest.approx(
-        row['notional_usdt'] * .0045 * (1 if side == 'LONG' else -1))
+        row['notional_usdt'] * expected * (1 if side == 'LONG' else -1))
     assert audit['authoritative_for_ledger'] is False
     assert 'runtime_funding_is_context_estimate' in branch['coverage']['blocking_reasons']
     assert 'missing_historical_funding_coverage' not in branch['coverage']['blocking_reasons']

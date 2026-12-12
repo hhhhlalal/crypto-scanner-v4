@@ -147,24 +147,31 @@ def init_schema(conn):
 
 
 def capture_plan(conn, plan, features):
-    """Called inside setup registration transaction, before any fill is possible."""
+    """Called inside setup registration transaction, before any fill is possible.
+
+    Returns why the plan was or was not captured, so the decision log can say
+    so instead of dropping it silently (P0.7). ``None`` when no forward
+    experiment is running for this scope.
+    """
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='scalp_research_experiments'").fetchone():
-        return
+        return None
     scope = VERSION+':'+plan['strategy_version']+':'+plan['policy_version']
     row = conn.execute('SELECT epoch,state_json FROM scalp_research_experiments WHERE scope=? ORDER BY epoch DESC LIMIT 1', (scope,)).fetchone()
     if not row:
-        return
+        return None
     state = json.loads(row['state_json'])
     if state.get('engine') != engine_fingerprint():
-        return
+        return 'research_skip_engine_changed'
     forward = state.get('forward')
-    if (not forward or not forward['start_ms'] <= plan['signal_time_ms'] <= plan['created_at_ms'] < forward['end_ms']
-            or plan['created_at_ms']-plan['signal_time_ms'] >= 300000):
-        return
+    if not forward or not forward['start_ms'] <= plan['signal_time_ms'] <= plan['created_at_ms'] < forward['end_ms']:
+        return 'research_skip_outside_forward_window'
+    if plan['created_at_ms']-plan['signal_time_ms'] >= 300000:
+        return 'research_skip_signal_age_300s'
     if conn.execute('SELECT COUNT(*) FROM scalp_research_captures WHERE scope=? AND epoch=?', (scope,row['epoch'])).fetchone()[0] >= state['config']['max_plans']:
-        return
+        return 'research_skip_max_plans'
     conn.execute('INSERT OR IGNORE INTO scalp_research_captures VALUES (?,?,?,?,?)',
         (scope,row['epoch'],plan['paper_trade_id'],plan['created_at_ms'],encode(features)))
+    return 'research_captured'
 
 
 def observation(plan, *, now_ms, extra_bps):

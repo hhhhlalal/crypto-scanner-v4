@@ -120,7 +120,25 @@ class ScalpSignal:
     vwap_deviation: Optional[float] = None
     confluence_factors: List[str] = field(default_factory=list)
     note: str = ""
+    # P0.7 scalp-clock-v2: close time (ms) of the newest candle used per timeframe.
+    candle_close_ms: Dict[str, int] = field(default_factory=dict)
 
+
+
+def newest_candle_closes(ohlcv_by_tf: Dict[str, pd.DataFrame]) -> Dict[str, int]:
+    """Close time (ms) of the last candle in each frame; index is the candle open time."""
+    from learning.data_quality import timeframe_to_milliseconds
+
+    closes: Dict[str, int] = {}
+    for tf, df in (ohlcv_by_tf or {}).items():
+        try:
+            if df is None or len(df) == 0:
+                continue
+            opened = int(pd.Timestamp(df.index[-1]).timestamp() * 1000)
+            closes[tf] = opened + int(timeframe_to_milliseconds(tf))
+        except (TypeError, ValueError):
+            continue
+    return closes
 
 
 def compute_rsi_snapshot(ohlcv_by_tf: Dict[str, pd.DataFrame]) -> ScalpRSISnapshot:
@@ -468,4 +486,5 @@ def evaluate_scalp_signal(
         vwap_deviation=vwap_deviation,
         confluence_factors=confluence_factors,
         note=note,
+        candle_close_ms=newest_candle_closes(ohlcv_by_tf),
     )

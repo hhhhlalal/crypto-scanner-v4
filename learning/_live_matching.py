@@ -21,6 +21,8 @@ from learning.partial_exit import (
     FULL_AT_TP2,
     PARTIAL,
     applied_fraction,
+    remainder_costs_enabled,
+    split_funding_pct,
     exit_mode,
     plan_partial,
     position_quantity,
@@ -374,19 +376,28 @@ def update_with_live_prices(
                                 and trade["entry_fill_model"] == BOOK_WALK_MODEL)
                 entry_cost_bps = fee_bps if entry_walked else fee_bps + slip_bps
                 cost_pct = (entry_cost_bps + exit_notional_ratio * (fee_bps + slip_bps)) / 100
-                cost_pct += tracker.cost_model.funding_cost_pct(hours, side=side,
-                    funding_rate=trade["funding_rate"], funding_rate_mean=trade["funding_rate_mean"],
-                    funding_interval_hours=trade["funding_interval_hours"],
-                    next_funding_time_ms=trade["next_funding_time_ms"],
-                    entry_time_ms=trade["fill_time_ms"], exit_time_ms=stamp)
+                def funding_pct(start_ms: int, end_ms: int, trade=trade, side=side) -> float:
+                    return tracker.cost_model.funding_cost_pct(max(0, end_ms - start_ms) / 3600000, side=side,
+                        funding_rate=trade["funding_rate"], funding_rate_mean=trade["funding_rate_mean"],
+                        funding_interval_hours=trade["funding_interval_hours"],
+                        next_funding_time_ms=trade["next_funding_time_ms"],
+                        entry_time_ms=start_ms, exit_time_ms=end_ms)
+                fill_ms = int(trade["fill_time_ms"])
+                if remainder_costs_enabled() and fraction > 0:
+                    # partial-remainder-v1: after the partial only the remainder pays funding.
+                    funding_part = split_funding_pct(funding_pct, fraction, fill_ms,
+                                                     _number(trade["partial_time_ms"]), stamp)
+                else:
+                    funding_part = funding_pct(fill_ms, stamp)
+                cost_pct += funding_part
                 cost_r = cost_pct / (risk / entry * 100)
                 net_r = gross_r - cost_r
                 conn.execute(
                     """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
                        mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?,
-                       exit_target_level=? WHERE paper_trade_id=?""",
+                       exit_target_level=?, funding_cost_pct=? WHERE paper_trade_id=?""",
                     (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
-                     target_level, trade_id),
+                     target_level, funding_part, trade_id),
                 )
                 event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level)
                 result["exited"] += 1

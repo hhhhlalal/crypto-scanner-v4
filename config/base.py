@@ -767,6 +767,12 @@ class TradeLifecycleConfig:
     break_even_trigger_r: float = max(
         0.0, float(os.getenv("PLAN_BREAK_EVEN_TRIGGER_R", "1.0"))
     )
+    # partial-remainder-v1: sau chốt một phần, funding chỉ tính trên phần còn
+    # giữ, và engine nến làm tròn phần chốt theo bước lượng như matcher.
+    # Đặt false để quay về cách tính toàn bộ lượng như bản trước.
+    partial_remainder_costs: bool = (
+        os.getenv("PLAN_PARTIAL_REMAINDER_COSTS", "true").lower() == "true"
+    )
     time_stop_bars: int = max(1, int(os.getenv("PLAN_TIME_STOP_BARS", "12")))
     time_stop_min_mfe_r: float = max(
         0.0, float(os.getenv("PLAN_TIME_STOP_MIN_MFE_R", "0.3"))
@@ -1084,6 +1090,16 @@ class PaperPortfolioConfig:
     # tiền paper_account_ledger. Đặt "false" để đọc bảng vị thế như cũ.
     account_figures_from_ledger: bool = os.getenv(
         "PAPER_ACCOUNT_FIGURES_FROM_LEDGER", "true"
+    ).lower() == "true"
+    # funding-settlements-v1: khi có đủ settlement funding của sàn (rate và
+    # mark) cho cả thời gian giữ, thay ước tính funding bằng từng kỳ thật.
+    funding_from_settlements: bool = os.getenv(
+        "PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS", "true"
+    ).lower() == "true"
+    # margin-release-v1: giải phóng ký quỹ của phần đã chốt
+    # ở chốt lời một phần ngay lúc chốt. Đặt "false" để giữ đến lúc đóng cuối.
+    release_margin_on_partial: bool = os.getenv(
+        "PAPER_ACCOUNT_RELEASE_MARGIN_ON_PARTIAL", "true"
     ).lower() == "true"
     # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
     # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ

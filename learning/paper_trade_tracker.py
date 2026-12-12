@@ -158,6 +158,10 @@ class PaperTradeTracker:
         """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades."""
         return _setup_registration.register_scalp_setups(self, **kwargs)
 
+    def log_scalp_decisions(self, **kwargs) -> int:
+        """Ghi tín hiệu scalp đã tạo nhưng không đăng ký, để đo phễu."""
+        return _setup_registration.log_scalp_decisions(self, **kwargs)
+
     # =========================================================================
     # Live Price Matching (→ _live_matching.py)
     # =========================================================================

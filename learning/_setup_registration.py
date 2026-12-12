@@ -40,13 +40,32 @@ def register_setups(
     selected_timeframe = str(timeframe or tracker.config.timeframe).lower()
     now_ms = _now_ms()
     active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
+    # P0.7 decision-funnel-v1: every swing setup handed over gets one row.
+    from config.execution import EXECUTION
+    trading_mode = str(getattr(EXECUTION, "trading_mode", "UNKNOWN"))
+    policy_version = str(tracker.policy.policy_version)
+    decisions: List[Dict[str, Any]] = []
 
-    for score in setups:
+    def decide(index: int, symbol: str, side: Optional[str], feature_ms: Any, outcome: str,
+               reason: Optional[str], trade_id: Optional[str] = None) -> None:
+        feature = int(feature_ms) if feature_ms is not None else None
+        clock_status, age = signal_clock.classify(feature, now_ms)
+        decisions.append(dict(
+            intent_id=trade_id or f"unusable_swing_{exchange}_{symbol.replace('/', '_')}_{now_ms}_{index}",
+            signal_decided_at_ms=now_ms, exchange=exchange, symbol=symbol, side=side,
+            strategy_version=str(strategy_version), policy_version=policy_version,
+            trading_mode=trading_mode, feature_available_at_ms=feature, signal_age_ms=age,
+            clock_status=clock_status, outcome=outcome, reason=reason,
+            paper_trade_id=trade_id if outcome in ("registered", "duplicate") else None,
+            strategy_type="SWING", source="scanner"))
+
+    for index, score in enumerate(setups):
         plan = getattr(score, "trade_plan", None)
         symbol = str(getattr(score, "symbol", "")).upper()
         ta_result = ta_by_symbol.get(getattr(score, "symbol", symbol))
         if plan is None or not symbol or ta_result is None:
             counters["invalid"] += 1
+            decide(index, symbol, None, None, "invalid", "missing_plan_symbol_or_ta")
             continue
 
         side = str(getattr(plan, "side", "")).upper()
@@ -60,6 +79,7 @@ def register_setups(
         required = (signal_time_ms, entry_low, entry_high, planned_entry, stop, target_1)
         if side not in {"LONG", "SHORT"} or any(value is None for value in required):
             counters["invalid"] += 1
+            decide(index, symbol, side or None, signal_time_ms, "invalid", "missing_side_or_prices")
             continue
 
         if entry_low > entry_high:
@@ -69,6 +89,7 @@ def register_setups(
             and tracker._valid_geometry(side, planned_entry, stop, target_1)
         ):
             counters["invalid"] += 1
+            decide(index, symbol, side, signal_time_ms, "invalid", "invalid_geometry")
             continue
 
         trade_id = tracker._trade_id(
@@ -100,6 +121,7 @@ def register_setups(
                 "SELECT 1 FROM paper_trades WHERE paper_trade_id=?", (trade_id,)
             ).fetchone():
                 counters["duplicate"] += 1
+                decide(index, symbol, side, signal_time_ms, "duplicate", "same_intent", trade_id)
                 continue
 
             active_count = conn.execute(
@@ -111,6 +133,8 @@ def register_setups(
             ).fetchone()["n"]
             if int(active_count) >= int(tracker.config.max_active_per_symbol):
                 counters["blocked_active"] += 1
+                decide(index, symbol, side, signal_time_ms, "blocked_active",
+                       "max_active_per_symbol", trade_id)
                 continue
 
             conn.execute(
@@ -327,6 +351,7 @@ def register_setups(
                 },
             )
             counters["registered"] += 1
+            decide(index, symbol, side, signal_time_ms, "registered", None, trade_id)
             new_setups.append({
                 "event_type": "SIGNAL_CREATED",
                 "paper_trade_id": trade_id,
@@ -351,6 +376,11 @@ def register_setups(
                 "net_r": None,
             })
 
+    if decisions:
+        with tracker.store._connect() as conn:
+            for row in decisions:
+                signal_clock.log_decision(conn, **row)
+
     return {
         "registered": int(counters["registered"]),
         "duplicate": int(counters["duplicate"]),
@@ -370,8 +400,15 @@ def register_scalp_setups(
     now_ms: Optional[int] = None,
     universe: Optional[Dict[str, Any]] = None,
     flow_snapshots: Optional[Dict[str, Any]] = None,
+    source: str = "scanner",
+    ranked_out: Optional[Iterable[Any]] = None,
 ) -> Dict[str, Any]:
-    """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh."""
+    """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades để tự động theo dõi và khớp lệnh.
+
+    ``ranked_out`` là các tín hiệu bị cắt khỏi top N trước khi đến đây, dạng
+    ``(rank, ranked_count, signal)``: chúng được ghi vào nhật ký quyết định với
+    outcome ``ranked_out`` và không được đăng ký.
+    """
     counters = Counter()
     new_setups: List[Dict[str, Any]] = []
     if not bool(tracker.config.enabled):
@@ -390,7 +427,7 @@ def register_scalp_setups(
             signal_decided_at_ms=now, exchange=exchange, symbol=symbol, side=None,
             strategy_version=strategy_ver, policy_version=str(tracker.policy.policy_version),
             trading_mode=trading_mode, feature_available_at_ms=None, signal_age_ms=None,
-            clock_status="missing", outcome="invalid", reason=reason))
+            clock_status="missing", outcome="invalid", reason=reason, source=source))
     active_placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     ta_map = ta_by_symbol or {}
 
@@ -421,7 +458,8 @@ def register_scalp_setups(
                         policy_version=str(tracker.policy.policy_version),
                         trading_mode=trading_mode,
                         feature_available_at_ms=feature_ms, signal_age_ms=signal_age_ms,
-                        clock_status=clock_status)
+                        clock_status=clock_status, source=source,
+                        **signal_clock.fine_clock(sig, now))
         planned_entry = float(getattr(plan, "entry", 0.0))
         stop = float(getattr(plan, "stop_loss", 0.0))
         target_1 = float(getattr(plan, "take_profit", 0.0))
@@ -516,11 +554,12 @@ def register_scalp_setups(
                 "fill_eligible_at_ms": now,
                 "signal_clock_status": clock_status,
                 "signal_age_ms": signal_age_ms,
+                **{column: decision[column] for column in signal_clock.FINE_COLUMNS},
             }
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
             conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
-            capture_plan(conn, payload, research)
+            research_status = capture_plan(conn, payload, research)
             tracker._insert_event(
                 conn,
                 trade_id,
@@ -530,8 +569,11 @@ def register_scalp_setups(
                 metadata={"side": side, "basis": getattr(plan, "basis", "atr")},
             )
             counters["registered"] += 1
+            reasons = [] if clock_status == "fresh" else [f"clock_{clock_status}"]
+            if research_status and research_status != "research_captured":
+                reasons.append(research_status)
             signal_clock.log_decision(conn, **decision, outcome="registered",
-                                      reason=None if clock_status == "fresh" else f"clock_{clock_status}",
+                                      reason=",".join(reasons) or None,
                                       paper_trade_id=trade_id)
             new_setups.append({
                 "paper_trade_id": trade_id,
@@ -543,15 +585,82 @@ def register_scalp_setups(
                 "signal_age_ms": signal_age_ms,
             })
 
+    for rank, total, sig in (ranked_out or []):
+        row = scalp_decision(tracker, exchange, sig, ta_map, now, strategy_ver, trading_mode, source)
+        if row is not None:
+            counters["ranked_out"] += 1
+            decisions.append({**row, "outcome": "ranked_out",
+                              "reason": f"rank_{int(rank)}_of_{int(total)}_cut_before_registration",
+                              "signal_rank": int(rank), "ranked_count": int(total)})
+
     if decisions:
         with tracker.store._connect() as conn:
             for row in decisions:
                 signal_clock.log_decision(conn, **row)
 
     return {
+        "ranked_out": int(counters["ranked_out"]),
         "registered": int(counters["registered"]),
         "duplicate": int(counters["duplicate"]),
         "blocked_active": int(counters["blocked_active"]),
         "invalid": int(counters["invalid"]),
         "new_setups": new_setups,
     }
+
+
+def scalp_decision(tracker: Any, exchange: str, sig: Any, ta_map: Dict[str, Any], now: int,
+                   strategy_ver: str, trading_mode: str, source: str) -> Optional[Dict[str, Any]]:
+    """Dòng nhật ký cho một tín hiệu scalp không đi qua bước đăng ký."""
+    plan = getattr(sig, "trade_plan", None)
+    symbol = str(getattr(sig, "symbol", "") or "").upper()
+    if plan is None or not symbol:
+        return None
+    side = str(getattr(plan, "side", "")).upper()
+    feature_ms = _number(getattr(ta_map.get(symbol), "as_of_ms", None))
+    feature_ms = int(feature_ms) if feature_ms is not None else None
+    trigger = feature_ms if feature_ms is not None else now
+    clock_status, age = signal_clock.classify(feature_ms, now)
+    return dict(intent_id=signal_clock.intent_id(exchange, symbol, side, trigger, strategy_ver,
+                                                 str(tracker.policy.policy_version)),
+                signal_decided_at_ms=now, exchange=exchange, symbol=symbol, side=side,
+                strategy_version=strategy_ver, policy_version=str(tracker.policy.policy_version),
+                trading_mode=trading_mode, feature_available_at_ms=feature_ms,
+                signal_age_ms=age, clock_status=clock_status, source=source,
+                **signal_clock.fine_clock(sig, now))
+
+
+def log_scalp_decisions(
+    tracker: Any,
+    *,
+    exchange: str,
+    signals: Iterable[Any],
+    ta_by_symbol: Optional[Dict[str, Any]],
+    outcome: str,
+    reason: str,
+    source: str,
+    now_ms: Optional[int] = None,
+    strategy_version: Optional[str] = None,
+) -> int:
+    """Ghi tín hiệu scalp đã tạo nhưng không được đăng ký (vd. chế độ HYBRID).
+
+    Không tạo paper_trades; chỉ để đo phễu theo chế độ và điểm vào.
+    """
+    if not bool(tracker.config.enabled):
+        return 0
+    from config.execution import EXECUTION
+    trading_mode = str(getattr(EXECUTION, "trading_mode", "UNKNOWN"))
+    now = int(now_ms if now_ms is not None else _now_ms())
+    strategy_ver = str(strategy_version or "scalp-single-entry-v1")
+    rows = []
+    for item in signals:
+        rank, total, sig = item if isinstance(item, tuple) else (None, None, item)
+        row = scalp_decision(tracker, exchange, sig, ta_by_symbol or {}, now, strategy_ver,
+                             trading_mode, source)
+        if row is not None:
+            rows.append({**row, "outcome": outcome, "reason": reason,
+                         "signal_rank": rank, "ranked_count": total})
+    if rows:
+        with tracker.store._connect() as conn:
+            for row in rows:
+                signal_clock.log_decision(conn, **row)
+    return len(rows)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger
+from learning import account_ledger, margin_release
 from learning.partial_exit import applied_fraction
 from typing import Any, Dict, List, Optional
 
@@ -22,16 +22,19 @@ def get_position(portfolio: Any, conn: Any, trade_id: str) -> Optional[Any]:
     ).fetchone()
 
 
-def get_reserved_margin(portfolio: Any, conn: Any) -> float:
-    row = conn.execute(
+def get_reserved_margin(portfolio: Any, conn: Any, as_of_ms: Optional[int] = None) -> float:
+    """Margin held by open positions; margin-release-v1 frees a partial known by ``as_of_ms``."""
+    rows = conn.execute(
         """
-        SELECT COALESCE(SUM(margin_usdt), 0.0) AS total
-        FROM paper_portfolio_positions
-        WHERE account_id=? AND allocation_status='OPEN'
+        SELECT p.margin_usdt, t.partial_time_ms, t.partial_tp_fraction,
+               t.partial_fraction_applied
+        FROM paper_portfolio_positions AS p
+        LEFT JOIN paper_trades AS t ON t.paper_trade_id=p.paper_trade_id
+        WHERE p.account_id=? AND p.allocation_status='OPEN'
         """,
         (portfolio.account_id,),
-    ).fetchone()
-    return float(row["total"] or 0.0)
+    ).fetchall()
+    return sum(margin_release.held_margin(row, portfolio.config, as_of_ms) for row in rows)
 
 
 def get_open_risk(portfolio: Any, conn: Any, side: Optional[str] = None) -> float:
@@ -227,7 +230,8 @@ def equity_state(
         "equity_usdt": equity,
         "risk_equity_usdt": risk_equity,
         "equity_high_water_mark_usdt": current_hwm,
-        "reserved_margin_usdt": sum(float(row["margin_usdt"] or 0.0) for row in rows),
+        "reserved_margin_usdt": sum(margin_release.held_margin(row, portfolio.config, int(as_of_ms))
+                                   for row in rows),
         "open_risk_usdt": sum(float(row["actual_risk_usdt"] or 0.0) for row in rows),
         "missing_marks": missing_marks,
         "open_incurred_entry_costs_usdt": incurred_costs,

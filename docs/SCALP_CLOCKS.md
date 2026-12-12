@@ -35,11 +35,52 @@ so replaying the same call adds nothing. `signal_clock.coverage(conn)` reports
 counts by trading mode, outcome, clock status and minute within the 15-minute
 cycle.
 
+## Newest 1m and 5m candle used (scalp-clock-v2)
+
+The feature clock above is the trigger candle of the main TA pass. The scalp
+screens also read 1m and 5m candles fetched afterwards, so they can be newer.
+Each scalp signal now carries `candle_close_ms`, the close of the last candle in
+every frame it read (open time plus the timeframe), and registration stores:
+
+| column | meaning |
+|---|---|
+| `fine_1m_close_ms`, `fine_5m_close_ms` | close of the newest 1m and 5m candle the screens used |
+| `fine_age_ms`, `fine_clock_status` | decision minus the newer of the two; `fresh` under 300 s, `stale` from 300 s, `future` if a candle had not closed at the decision, `missing` without 1m or 5m data |
+
+They are on `paper_trades` and on every scalp row of `paper_signal_decisions`,
+including signals cut before registration. `coverage()` counts them per mode as
+`fine_clock`.
+
+The entry window and the intent id still count from the trigger candle. That
+origin is kept on purpose: the setup is defined by the tide and trigger candle,
+and moving it to the newest 1m close would give every late signal a fresh
+window and change the ids of intents already registered. The fine clock is
+recorded next to it so the two can be compared, not used to pass a check.
+
 ## Not done yet
 
-- Logging the swing (`register_setups`) and agent wave paths into the same
-  table, so `SCALP_ONLY`, `HYBRID` and `SWING_ONLY` funnels can be compared at
-  every entry point.
-- Recording every opportunity before the scanner's top-5 cut.
 - The scalp research forward capture still leaves out signals 300 s or older;
   they are now visible in the decision log as `stale`.
+
+## Phễu quyết định theo chế độ và điểm vào (decision-funnel-v1)
+
+`paper_signal_decisions` có thêm `strategy_type` (`SCALP`, `SWING`), `source`
+(`scanner`, `agent_wave`), `signal_rank` và `ranked_count`. Bảng cũ được thêm
+cột khi khởi động.
+
+- **Swing**: mọi setup đưa vào `register_setups` có một dòng: `registered`,
+  `duplicate`, `blocked_active` hoặc `invalid` với lý do.
+- **Trước khi cắt top N**: `_run_scalp_pass` giữ các tín hiệu bị cắt ở
+  `last_scalp_ranked_out` cùng thứ hạng. Chúng được ghi `ranked_out`, lý do
+  `rank_<r>_of_<n>_cut_before_registration`, không tạo `paper_trades`.
+- **HYBRID**: tín hiệu scalp được tính nhưng không được đăng ký vào
+  `paper_trades` (chỉ `SCALP_ONLY` đăng ký). Chúng được ghi `not_registered`,
+  lý do `scalp_not_registered_in_hybrid`, để phễu không coi đó là thiếu tín hiệu.
+- **Agent-wave**: đăng ký với `source = agent_wave`; khi chỉ xem trước
+  (không `execute`) thì ghi `not_registered` với lý do
+  `agent_wave_preview_without_execute`.
+- **Thu dữ liệu nghiên cứu**: `capture_plan` trả lý do khi không ghi một plan
+  (ví dụ `research_skip_signal_age_300s`), và lý do đó nằm trong dòng
+  `registered` của tín hiệu, thay vì bị bỏ âm thầm.
+
+`coverage()` trả thêm `funnel`: số outcome theo chế độ, chiến lược và điểm vào.
