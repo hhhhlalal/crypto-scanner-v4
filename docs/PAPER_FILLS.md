@@ -225,6 +225,45 @@ from their shape in `tests/test_r1a_review.py`. Rerun reports before comparing.
 
 Rollback for the review fixes: revert the commit; no stored data changes.
 
+### R1b-1: research reads the same funding schedule (13/12/2026)
+
+Labels, replays and the paper ledger already read funding-schedule-v1, but
+`rule_portfolio.load_panel` (rule research, trend research, the rule-paper
+signal panel and `paper_backtest_reconcile`) read only the stored rates. When a
+second source restated a held coin's settlement, research charged the first
+stored value and could still say `GO`: on a two-coin panel with a 3% dispute on
+day 300, both rule research (`tsmom`) and trend research said `GO`, LONG and
+SHORT, with no pending bar. Now (`RULE_PORTFOLIO_VERSION` 7,
+`TREND_RESEARCH_VERSION` 8) `load_panel` applies the contract's schedule:
+
+- A bar holding a disputed settlement (rate, interval, or one stored after
+  delisting) is NaN, never the first stored value; a held coin there makes the
+  family `PENDING_DATA`. A coin not held is not affected, so `GO` stays
+  reachable. Sources that disagree on the listed life leave the whole column
+  NaN.
+- Where a source gave a settlement's interval, the settlement before it must
+  be stored one interval earlier; otherwise the bars between are NaN (a missing
+  settlement after a move to 4 h, or one off the observed schedule). The last
+  stored settlement's observed interval decides when the next one is due.
+- No settlement is due before listing or after delisting: bars outside the
+  listed life owe 0, the first bar after listing is complete when the first
+  stored settlement is the one due after it, and the bars after the last
+  stored settlement are complete when the delisting comes before the next one
+  was due.
+- Every research bar now equals `realized_funding_between` over the same
+  `(open, next open]` (paper and labels), or is NaN where that returns None
+  (tested for a rate dispute, an interval dispute, an off-schedule settlement
+  and clean data).
+- Reports show `funding_conflicts` and `funding_lifecycle_conflicts`, with a
+  line in the markdown.
+
+Not in R1b-1: a held coin's missing exit price still changes earlier cost when
+prices are appended, and the exit fee on a partial take-profit (separate PR).
+
+Rollback for R1b-1: revert the commit; no stored data changes. Reports from
+version 6 and 7 can differ only where the schedule tables hold a conflict,
+an interval or a listed life.
+
 ## Per-contract schedule (funding-schedule-v1)
 
 `learning/funding_schedule.py` keeps what is known about each contract's
