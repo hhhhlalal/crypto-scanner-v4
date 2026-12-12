@@ -38,7 +38,7 @@ from learning.rule_portfolio import Costs, rule_weights, selection_slice, simula
 
 # 2: selection rows need their outcome known before the split (see
 # rule_portfolio.selection_slice).
-TREND_RESEARCH_VERSION = 3
+TREND_RESEARCH_VERSION = 4
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -89,43 +89,50 @@ def realized_vol(close: pd.DataFrame, window: int, bars_per_year: float) -> pd.D
     return returns.rolling(window, min_periods=window).std() * math.sqrt(bars_per_year)
 
 
+class MissingRegimeInput(ValueError):
+    """A required filter input (the BTC regime) is not in the panel."""
+
+
 def apply_band(target: pd.DataFrame, signal: pd.DataFrame, close: pd.DataFrame, band: float) -> pd.DataFrame:
     """Skip volatility-only resizes smaller than ``band`` relative to the current holding.
 
-    A signal change trades at once. Otherwise the coin's sleeve keeps its drifted
-    weight ``w(1+r)/(1+wr)`` unless the new target differs from it by more than
-    ``band`` times that weight.
+    One shared account: every leg drifts as its value divided by the same account
+    value, ``w_j (1 + r_j) / (1 + sum_k w_k r_k)``. A signal change trades at once.
+    Otherwise a leg keeps its drifted weight unless the new target differs from it
+    by more than ``band`` times that weight. A missing price is no return for the bar.
     """
     if band <= 0:
         return target
     returns = (close / close.shift(1) - 1.0).fillna(0.0).to_numpy(dtype=float)
-    goal = target.to_numpy(dtype=float)
+    goal = np.nan_to_num(target.to_numpy(dtype=float), nan=0.0)
     sig = signal.to_numpy(dtype=float)
     out = np.zeros_like(goal)
-    for col in range(goal.shape[1]):
-        held = 0.0
-        last_signal = np.nan
-        for i in range(goal.shape[0]):
-            r = returns[i, col]
-            denominator = 1.0 + held * r
-            drifted = held * (1.0 + r) / denominator if denominator > 1e-12 else 0.0
-            desired = goal[i, col] if np.isfinite(goal[i, col]) else 0.0
-            changed = not (sig[i, col] == last_signal)
-            if changed or abs(drifted) <= 1e-12:
-                held = desired
-            elif abs(desired - drifted) > band * abs(drifted):
-                held = desired
-            else:
-                held = drifted
-            out[i, col] = held
-            last_signal = sig[i, col]
+    held = np.zeros(goal.shape[1])
+    last_signal = np.full(goal.shape[1], np.nan)
+    for i in range(goal.shape[0]):
+        r = returns[i]
+        account = 1.0 + float(np.dot(held, r))
+        drifted = held * (1.0 + r) / account if account > 1e-12 else np.zeros_like(held)
+        desired = goal[i]
+        changed = ~(sig[i] == last_signal)
+        breach = np.abs(desired - drifted) > band * np.abs(drifted)
+        held = np.where(changed | (np.abs(drifted) <= 1e-12) | breach, desired, drifted)
+        out[i] = held
+        last_signal = sig[i]
     return pd.DataFrame(out, index=target.index, columns=target.columns)
 
 
-def _btc_filter(close: pd.DataFrame, sma: int) -> Optional[pd.Series]:
-    btc = next((c for c in close.columns if str(c).upper().startswith("BTC")), None)
+def _is_btc(column: Any) -> bool:
+    base = str(column).upper().split(":")[0].split("/")[0]
+    return base in ("BTC", "BTCUSDT")
+
+
+def _btc_filter(close: pd.DataFrame, sma: int) -> pd.Series:
+    """1.0 where BTC closes above its ``sma``-bar average, else 0.0 (also while unknown)."""
+    btc = next((c for c in close.columns if _is_btc(c)), None)
     if btc is None:
-        return None
+        raise MissingRegimeInput(f"btc_sma={sma} needs a BTC contract in the panel; none of "
+                                 f"{[str(c) for c in close.columns][:5]} is BTC")
     series = close[btc]
     return (series > series.rolling(sma, min_periods=sma).mean()).astype(float)
 
@@ -143,10 +150,11 @@ def _vol_sized(direction: pd.DataFrame, close: pd.DataFrame, params: Mapping[str
     target = (direction * scalar).div(sleeves, axis=0).fillna(0.0)
     regime = params.get("btc_sma")
     if regime:
+        # Longs only while BTC is known to be above its average: a short or stale BTC
+        # history blocks longs, and no BTC at all is refused, never silently skipped.
         on = _btc_filter(close, int(regime))
-        if on is not None:
-            longs = target.clip(lower=0.0).mul(on.fillna(0.0), axis=0)
-            target = longs + target.clip(upper=0.0)
+        longs = target.clip(lower=0.0).mul(on.fillna(0.0), axis=0)
+        target = longs + target.clip(upper=0.0)
     return apply_band(target, direction, close, float(params.get("band", 0.2)))
 
 
@@ -371,12 +379,18 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
     stress = Costs(costs.fee_bps_per_side * stress_multiplier, costs.slippage_bps_per_side * stress_multiplier)
     start = measure_from_ms if measure_from_ms is not None else int(close.index.min())
     runs: Dict[str, List[Dict[str, Any]]] = {}
+    skipped: Dict[str, List[Dict[str, Any]]] = {}
     in_sample_sharpes: List[float] = []
     for name, options in grid.items():
         runs[name] = []
+        skipped.setdefault(name, [])
         for params in options:
-            weights = trend_weights(name, params, close, funding, bars_per_year=bars_per_year,
-                                    universe=universe)
+            try:
+                weights = trend_weights(name, params, close, funding, bars_per_year=bars_per_year,
+                                        universe=universe)
+            except MissingRegimeInput:
+                skipped[name].append({"params": dict(params), "reason": "btc_filter_needs_btc"})
+                continue
             frame = simulate(weights, close, funding, costs)
             ins = selection_slice(frame, close.index, split_ms=split_ms, start_ms=start)
             per_bar = _per_bar_sharpe(ins["net"])
@@ -387,6 +401,10 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
     n_trials = prior_trials + sum(len(v) for k, v in grid.items() if k != "hold")
     families: Dict[str, Any] = {}
     for name, options in runs.items():
+        if not options:
+            families[name] = {"chosen_params": None, "grid_size": len(grid[name]), "verdict": "INSUFFICIENT_DATA",
+                              "skipped": skipped.get(name, [])}
+            continue
         best = max(options, key=lambda r: -np.inf if r["per_bar_sharpe"] is None else r["per_bar_sharpe"])
         frame = best["frame"]
         oos_frame = frame.loc[frame.index >= split_ms]
@@ -437,6 +455,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                             "out_of_sample_sharpe": summarize(r["frame"].loc[r["frame"].index >= split_ms, "net"],
                                                               bars_per_year).get("sharpe")} for r in options],
             "verdict": "BENCHMARK" if name == "hold" else ("GO" if passed else "NO_GO"),
+            "skipped": skipped.get(name, []),
         }
     verdict = "GO" if any(f["verdict"] == "GO" for f in families.values()) else "NO_GO"
     return {"version": TREND_RESEARCH_VERSION, "verdict": verdict, "split_ms": int(split_ms),
@@ -462,17 +481,23 @@ def render_markdown(report: Mapping[str, Any]) -> str:
              "Costs %/yr | 2x costs Sharpe | 1 day late Sharpe | Verdict |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, family in report["families"].items():
-        ins, oos = family["in_sample"], family["out_of_sample"]
+        ins, oos = family.get("in_sample", {}), family.get("out_of_sample", {})
+        if family["verdict"] == "INSUFFICIENT_DATA":
+            reasons = sorted({item["reason"] for item in family.get("skipped", [])})
+            lines.append(f"| {name} | " + " | ".join(["n/a"] * 9) + f" | INSUFFICIENT_DATA ({', '.join(reasons)}) |")
+            continue
         lines.append(
             f"| {name} | {fmt(ins.get('sharpe'))} | {fmt(ins.get('deflated_sharpe'))} | {fmt(oos.get('sharpe'))} | "
             f"{fmt(oos.get('annualized_return_pct'), 1)} | {fmt(oos.get('max_drawdown_pct'), 1)} | "
             f"{fmt(oos.get('funding_annual_pct'), 1)} | {fmt(-(oos.get('cost_annual_pct') or 0.0), 1)} | "
             f"{fmt(family['stress'].get('sharpe'))} | {fmt(family['one_bar_late'].get('sharpe'))} | "
             f"{family['verdict']} |")
+    scored = {name: f for name, f in report["families"].items() if "out_of_sample_by_year" in f}
+    first_years = next(iter(scored.values()))["out_of_sample_by_year"] if scored else []
     lines += ["", "Out-of-sample Sharpe by year:", "", "| Rule | " + " | ".join(
-        str(y["year"]) for y in next(iter(report["families"].values()))["out_of_sample_by_year"]) + " |"]
-    lines.append("|---" * (1 + len(next(iter(report["families"].values()))["out_of_sample_by_year"])) + "|")
-    for name, family in report["families"].items():
+        str(y["year"]) for y in first_years) + " |"]
+    lines.append("|---" * (1 + len(first_years)) + "|")
+    for name, family in scored.items():
         lines.append(f"| {name} | " + " | ".join(fmt(y["sharpe"]) for y in family["out_of_sample_by_year"]) + " |")
     lines += ["", "Chosen parameters:", ""]
     for name, family in report["families"].items():
