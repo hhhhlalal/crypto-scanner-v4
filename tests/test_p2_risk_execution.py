@@ -6,7 +6,7 @@ import pytest
 
 from config.execution import ExecutionConfig
 from learning.execution_quotes import executable_quote
-from learning._portfolio_equity import equity_state
+from learning._portfolio_equity import equity_state, observe_equity
 from learning._portfolio_risk_gates import circuit_breaker_gate
 from learning._portfolio_execution import allocate
 from learning._live_matching import update_with_live_prices, universe_mark_map
@@ -122,7 +122,8 @@ def test_peak_is_causal_and_historical_inspection_cannot_rewind_breaker(fx):
     fx.tick(100)
     with fx.store._connect() as conn:
         conn.execute("UPDATE paper_trades SET live_mark_price=120,live_mark_time_ms=?", (fx.stamp+100,))
-        future = equity_state(fx.tracker.portfolio, conn, fx.stamp+100, prefer_live=True)
+        # An account event at +100 records the peak (R4a: reads alone never do).
+        future = observe_equity(fx.tracker.portfolio, conn, fx.stamp+100, prefer_live=True)
         assert future['equity_high_water_mark_usdt'] > 100
         old = equity_state(fx.tracker.portfolio, conn, fx.stamp+1)
         assert old['equity_high_water_mark_usdt'] == 100

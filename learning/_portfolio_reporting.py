@@ -273,7 +273,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             portfolio, conn, snapshot_ms, prefer_live=True
         )
         circuit_breaker = circuit_breaker_gate(
-            portfolio, conn, snapshot_ms, eq_state
+            portfolio, conn, snapshot_ms, eq_state, record=False
         )
         ledger_balance = None
         if eq_state.get("balance_source") == "ledger":

@@ -24,4 +24,41 @@ Giới hạn nói thẳng:
 
 Đã có từ trước và không lặp lại ở đây: thiếu mark chặn lệnh mới (`test_missing_marks_block_allocation_even_with_breaker_disabled`), cổng lỗ khi căng vẫn cho thoát (#109).
 
-Rollback: module chỉ đọc, không ai gọi trong đường khớp; bỏ file là xong.
+Rollback: module chỉ đọc, không ai gọi trong đường khớp; bỏ file là xong. Từ R4a, nó thật sự không ghi gì (xem mục dưới).
+
+## R4a · Đọc báo cáo không ghi đỉnh vốn (`equity-peak-on-events-v1`)
+
+Trước R4a, `equity_state` vừa tính vốn vừa ghi đỉnh mới vào `paper_equity_peaks` và
+`paper_accounts.equity_high_water_mark_usdt`. Mọi nơi gọi nó đều ghi, kể cả báo cáo rủi ro
+(`exposure`) và bảng tài khoản (`snapshot`). Bảng tài khoản còn gọi cầu dao ở chế độ ghi,
+nên mở bảng có thể thêm dòng nhật ký cầu dao. Đỉnh là mốc của cầu dao drawdown, nên việc
+có ai mở báo cáo hay không làm đổi được quyết định vào lệnh.
+
+Sau R4a:
+
+- `equity_state` chỉ đọc. Nó vẫn trả `equity_high_water_mark_usdt` gồm vốn hiện tại để cầu dao
+  tính đúng, cùng `recorded_high_water_mark_usdt` là đỉnh đã ghi.
+- Chỉ đường xử lý sự kiện ghi đỉnh, qua `observe_equity`. Có ba chỗ gọi:
+  - cuối mỗi bước xử lý giá (`update_with_live_prices`), tại mốc của bước;
+  - cổng dữ liệu trước khi khớp lệnh vào (`entry_data_gate`);
+  - lúc cấp vốn (`allocate`).
+- Cả ba cùng dùng `record_equity_peak`: không ghi khi thiếu giá đánh dấu, không kéo đỉnh xuống.
+- `snapshot` gọi cầu dao với `record=False`, nên không đổi trạng thái hay nhật ký cầu dao.
+
+Vì sao ghi ở cuối mỗi bước xử lý giá: trước R4a, bộ phát lại hai tài khoản và vòng chạy thật
+đều gọi `snapshot` sau mỗi bước, nên đỉnh đã được ghi theo từng bước. Ghi đỉnh ngay trong bước
+giữ nguyên kết quả đó, nhưng không còn phụ thuộc vào việc đọc. Ở lần chạy không ai xem, cầu dao
+chỉ có thể chặt hơn trước, không lỏng hơn.
+
+Đường khớp theo nến (`update_active`) không đổi: đỉnh vẫn ghi lúc cấp vốn, và đọc không ghi.
+
+Kiểm thử ở `tests/test_r4a_read_only_exposure.py`:
+
+- `exposure` và `snapshot` chạy được trên kết nối `PRAGMA query_only=ON` ngay từ lần đọc đầu;
+- chạy ba cách (không xem, xem một lần, xem sau mỗi bước), cộng một lần khởi động lại, cho cùng
+  sổ, đỉnh, nhật ký cầu dao và quyết định vào lệnh;
+- đối chứng dương: không ai xem, chốt một phần làm vốn tăng thì đỉnh vẫn được ghi và cầu dao chặn
+  lệnh sau;
+- thiếu giá đánh dấu thì không ghi đỉnh, và phát lại không kéo đỉnh xuống.
+
+Quay lui: hoàn tác commit. Bảng và cột không đổi, nên không cần chuyển dữ liệu.

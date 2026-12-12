@@ -1,6 +1,6 @@
 """P1.3b · risk-exposure-v1: what the open paper book is exposed to right now.
 
-Read-only. It changes no gate and no position. For each side it reports open
+Read-only (R4a: it also writes no equity peak). It changes no gate and no position. For each side it reports open
 risk at stop, notional and margin. For the book it reports:
 
 * the margin ratio (reserved margin over equity);

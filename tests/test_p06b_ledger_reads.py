@@ -72,7 +72,15 @@ def test_account_figures_come_from_the_ledger_and_reconcile(tmp_path, side):
     snap = snapshot(tracker.portfolio, now_ms=stamp)
     assert snap["balance_source"] == "ledger" and snap["ledger_reconciled"]
     assert snap["realized_balance_usdt"] == pytest.approx(booked, abs=1e-6)
-    assert snap["peak_balance_usdt"] == pytest.approx(max(100.0, booked), abs=1e-6)
+    # The settled peak comes from the ledger. The account peak also counts the
+    # mark-to-market equity peak that the matching step records (R4a); before R4a
+    # that peak was written only when someone happened to open a report.
+    with tracker.store._connect() as conn:
+        settled_peak = L.peak_balance(conn, tracker.portfolio.account_id, 100.0, stamp)
+        equity_peak = conn.execute("SELECT MAX(equity_usdt) FROM paper_equity_peaks "
+                                   "WHERE observed_at_ms<=?", (stamp,)).fetchone()[0] or 100.0
+    assert settled_peak == pytest.approx(max(100.0, booked), abs=1e-6)
+    assert snap["peak_balance_usdt"] == pytest.approx(max(settled_peak, equity_peak), abs=1e-6)
 
 
 def test_a_ledger_correction_moves_the_balance_and_rollback_ignores_it(tmp_path):

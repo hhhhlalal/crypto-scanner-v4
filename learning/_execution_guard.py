@@ -1,6 +1,6 @@
 """Fail-closed entry data gate. Exits never depend on this gate."""
 from learning._portfolio_helpers import _number
-from learning._portfolio_equity import equity_state
+from learning._portfolio_equity import observe_equity
 
 
 def entry_data_gate(portfolio, conn, now_ms, max_age_ms):
@@ -16,7 +16,7 @@ def entry_data_gate(portfolio, conn, now_ms, max_age_ms):
             missing.append(row["paper_trade_id"])
     if missing:
         return {"allowed": False, "reason": "missing_or_stale_portfolio_quotes", "trade_ids": missing}
-    state = equity_state(portfolio, conn, int(now_ms), prefer_live=True)
+    state = observe_equity(portfolio, conn, int(now_ms), prefer_live=True)
     if state["missing_marks"]:
         return {"allowed": False, "reason": "unavailable_portfolio_equity"}
     return {"allowed": True, "reason": "fresh_portfolio_marks"}
