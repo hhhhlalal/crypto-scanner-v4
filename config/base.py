@@ -1074,6 +1074,12 @@ class PaperPortfolioConfig:
     max_depth_participation_pct: float = float(
         os.getenv("PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT", "1")
     )
+    # P0.5 (capital-eligibility-v1): tín hiệu thiếu rule contract hoặc thiếu
+    # độ sâu phía khớp chỉ được ghi để nghiên cứu, không được cấp vốn paper.
+    # Đặt "false" để quay về hành vi cũ (rollback).
+    require_rules_and_depth_for_capital: bool = os.getenv(
+        "PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH", "true"
+    ).lower() == "true"
     # Ký quỹ isolated phải đủ để giá thanh lý nằm sau SL. Bậc maintenance thật
     # của từng symbol cần endpoint riêng của tài khoản, nên dùng một tỉ lệ
     # mặc định thận trọng (Binance tier 1 thường 0.4% đến 1%).

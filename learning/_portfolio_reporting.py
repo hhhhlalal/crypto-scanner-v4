@@ -101,6 +101,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                     "blocked_circuit_breaker",
                     "blocked_missing_marks",
                     "rejected_exchange_rules",
+                    "research_only",
                 }:
                     allocations.append(result)
             else:
@@ -113,6 +114,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
                         "blocked_circuit_breaker",
                         "blocked_missing_marks",
                         "rejected_exchange_rules",
+                        "research_only",
                     }:
                         allocations.append(opened)
                 result = settle(portfolio, conn, trade, event_time_ms)
@@ -228,6 +230,8 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
                     THEN 1 ELSE 0 END) AS circuit_breaker_blocked_positions,
                 SUM(CASE WHEN allocation_status='REJECTED_EXCHANGE_RULES'
                     THEN 1 ELSE 0 END) AS exchange_rule_rejected_positions,
+                SUM(CASE WHEN allocation_status='RESEARCH_ONLY_MISSING_INPUTS'
+                    THEN 1 ELSE 0 END) AS research_only_positions,
                 SUM(CASE WHEN allocation_status='OPEN'
                               AND portfolio_risk_status='SCALED_PORTFOLIO_RISK'
                     THEN 1 ELSE 0 END) AS portfolio_risk_scaled_positions
@@ -403,6 +407,10 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         ),
         "exchange_rule_rejected_positions": int(
             position_stats["exchange_rule_rejected_positions"] or 0
+        ),
+        # Tín hiệu thiếu rule/độ sâu: tracker vẫn theo dõi, tài khoản không cấp vốn.
+        "research_only_positions": int(
+            position_stats["research_only_positions"] or 0
         ),
         "portfolio_risk_scaled_positions": int(
             position_stats["portfolio_risk_scaled_positions"] or 0
