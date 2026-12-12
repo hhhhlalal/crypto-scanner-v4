@@ -90,10 +90,34 @@ apart on the time, make it `conflicting`, and a conflicting settlement is not us
 Rollback for delisting-settlement-v1: revert the commit. The table can stay;
 with it empty every result is the same as before apart from the version numbers.
 
-## Not done here
+## Paper against backtest, per period (paper-backtest-reconcile-v1)
 
-- A period-by-period reconciliation of the paper path against the backtest on
-  the same data.
+`python -m learning.paper_backtest_reconcile --trial-id ID [--db PATH] [--json out.json]`
+reopens a recorded trial with its locked settings and compares each closed paper
+period, from one decision to the next, with the backtest on the same data. It
+reads only; it records nothing and places no order.
+
+- **accounting**: the backtest engine (`rule_portfolio.simulate`) replayed on the
+  paper's own fill prices, recorded weights and funding sums. Gross, funding,
+  turnover (with drift since the last rebalance), cost and net must agree to
+  0.000001 per settled period. `accounting_failures` lists the periods that do
+  not; the command exits 1 when there is one.
+- **timing**: the backtest as researched (daily closes, rebalanced every bar,
+  flat before the trial's first decision) over the bars the paper position was
+  held, compounded. `timing_difference_net` is paper net minus that. It is what
+  next-open fills with latency and skipped days change, not an error.
+- **weights**: the rule run on today's data must give the weights the trial
+  recorded; `weight_mismatches` lists the decisions that differ, usually data
+  that arrived after the decision.
+- Periods that are `price_pending`, `cost_pending` or `funding_pending` are listed
+  but not compared. A skipped day lengthens the period it falls in
+  (`skipped_signal_bars`); it is never a period of zero return.
+- Annualized returns use only the time held in settled periods.
+  `opening_cost` is the first period's cost on each path; `closing_cost` is what
+  closing the latest weights would cost now on each path, which neither books.
+
+Rollback for paper-backtest-reconcile-v1: revert the commit. It adds a module and
+changes no stored data and no existing result.
 
 Rollback: revert the commit. v2 tables can stay; v1 tables were never changed.
 
