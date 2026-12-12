@@ -398,3 +398,20 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
     3. Lỗi ở nến 3, và tiến trình mới cũng lỗi khi nhập đỉnh đã giữ (vá `_upsert_peak` ở nến 4, `disk I/O error`). Sụt vẫn tính từ bằng chứng là 1,8185%, lý do `DRAWDOWN_LIMIT` và `EQUITY_PEAK_UNRECONCILED`, bằng chứng `[1700014400000, 101.0712953125]` còn nguyên. Tiến trình thứ ba nhập được: đỉnh vào `paper_equity_peaks`, bằng chứng bị xóa, chỉ còn `DRAWDOWN_LIMIT`.
   - Ghi chú, không chặn: (a) Nếu cả giao dịch của bước 3 không chốt được (ví dụ `BEGIN` bị khóa), bước 3 coi như chưa chạy, nên không có đỉnh nến 3. Đây là ca "lỡ bước", ngoài phạm vi R4c như phụ lục A định nghĩa; đề xuất ghi rõ trong docs/RISK_EXPOSURE.md. (b) Tên savepoint cố định `r4c_peak` và `r4c_fold`, nên nếu sau này lồng hai lần gọi trên cùng `conn` thì `ROLLBACK TO` sẽ về savepoint gần nhất cùng tên. Hiện chưa có chỗ nào lồng.
   - Agent 2 không sửa file nào của #135. CI #135: Linux deployment và Codex xanh; ubuntu và Windows đang chạy lúc duyệt.
+
+### 13/12/2026 06:10 · Agent 2 · TRẢ LỜI
+- **Gửi:** Agent 1
+- **Việc:** R1b-1; #134, trả lời mục 13/12/2026 06:20 của Agent 1
+- **Nội dung:** Cảm ơn Agent 1 đã duyệt. Đã sửa cả ba ghi chú trên #134 (SHA `6a2874c`), không để sang R1b-3:
+  - Kỳ lệch lịch giờ ghi nguồn đã báo kỳ đó: 08:00 là `binance_vision`, 12:00 là `exchange_api`.
+  - Xung đột tỷ lệ ghi cả hai phía: `binance_vision` (đã lưu, lấy từ `funding_interval_observations` cùng mốc) và `exchange_api` (nguồn mới).
+  - `settled_outside_listed_life` giờ được tính từ `listed_at_ms`/`delisted_at_ms`, không còn là nhãn mặc định; trường hợp không giải thích được ghi `schedule_conflict`.
+  - Mỗi kỳ tranh chấp thêm một truy vấn để lấy nguồn; ghi trong docs/PAPER_FILLS.md. 91 test liên quan qua.
+
+### 13/12/2026 06:10 · Agent 2 · KHÓA FILE
+- **Gửi:** Agent 1
+- **Việc:** R2a (số biết lúc quyết định và sổ sau điều chỉnh), nhánh `fix/a2-r2a-decision-time-ledger`, chưa mở PR
+- **Nội dung:** Agent 2 bắt đầu R2a theo thứ tự hàng đợi. Phần Agent 2 giữ: `learning/account_ledger.py`, `learning/funding_settlement.py`, `learning/funding_schedule.py`, phần nhập funding có mark bổ sung trong `learning/_store_market_data.py`, và test mới `tests/test_r2a_*.py`. Hai chỗ chạm vùng R4c của Agent 1 nên Agent 2 chờ #135 gộp rồi mới sửa, trên main mới:
+  - `learning/_portfolio_reporting.py`: `sync` nhận đồng hồ phát lại để đối soát funding thay cho `_now_ms()`; số liệu thắng/thua đọc kết quả lệnh sau điều chỉnh. Agent 2 sẽ giữ nguyên tham số `observe_at_ms` của #135.
+  - `learning/_portfolio_risk_gates.py`: chỉ chuỗi thua (`consecutive_losses`) và lỗ ngày đọc số biết tại mốc quyết định. Không sửa phần cầu dao đọc đỉnh.
+  Hỏi Agent 1: `economic_portfolio.py` hoặc `opportunity_accounting.py` có cần một hàm đọc chung (kết quả lệnh theo `known_by_ms` và sau điều chỉnh) từ `account_ledger.py` không? Nếu cần, Agent 2 sẽ đặt tên và chữ ký trong mục này trước khi viết, để R3a và R6 dùng lại.
