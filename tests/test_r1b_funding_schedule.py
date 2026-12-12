@@ -245,6 +245,14 @@ def test_settlement_after_delisting_is_unknown(tmp_path):
     _life(store, delisted=START + 6 * DAY + 12 * HOUR)
     _, funding = load_panel(store, EX, [A], "1d")
     assert np.isnan(funding.loc[START + 6 * DAY, A])               # 16:00 settled after delisting
+    # The reason is read from the listed life, not used as a default label (review of #134).
+    (late, *_rest) = [c for c in funding_conflicts_of(store) if c["funding_time_ms"] > START + 6 * DAY + 12 * HOUR]
+    assert late["reason"] == "settled_outside_listed_life"
+
+
+def funding_conflicts_of(store):
+    close, _ = load_panel(store, EX, [A], "1d")
+    return close.attrs["funding_conflicts"].get(A, [])
 
 
 # -- one rule for every caller: the panel agrees with labels and the paper ledger ------
@@ -297,9 +305,13 @@ def test_report_names_the_sources_and_reason(tmp_path, side):
     assert rate["status"] == "conflicting" and rate["reason"] == "rate_disagrees"
     assert rate["sources"] == ["exchange_api"] and rate["incoming_rate"] == 0.0003 and rate["stored_rate"] == 0.0
     # 08:00, 12:00 and 16:00 all say 8 h: either 08:00 or 12:00 is off the schedule.
+    # Each names the source that reported it (review of #134): the archive for 08:00,
+    # the second source for 12:00.
     assert report["funding_conflicts"][B] == [
-        {"funding_time_ms": moment, "status": "conflicting", "reason": "settlement_off_observed_schedule",
-         "sources": []} for moment in (DISPUTED, DISPUTED + 4 * HOUR)]
+        {"funding_time_ms": DISPUTED, "status": "conflicting", "reason": "settlement_off_observed_schedule",
+         "sources": ["binance_vision"]},
+        {"funding_time_ms": DISPUTED + 4 * HOUR, "status": "conflicting",
+         "reason": "settlement_off_observed_schedule", "sources": ["exchange_api"]}]
     assert "disagree" in render_markdown(report)
 
 

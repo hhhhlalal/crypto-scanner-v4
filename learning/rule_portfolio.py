@@ -219,12 +219,13 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                         & (closes_at > moment - _SETTLEMENT_TOLERANCE_MS), symbol] = np.nan
         if disputed:
             known_reasons = reasons.get(symbol, {})
+            unexplained = [m for m in disputed if m not in known_reasons]
+            sources = _observed_sources(store, exchange, symbol, unexplained) if unexplained else {}
             conflicts[str(symbol)] = [{
                 "funding_time_ms": moment, "status": "conflicting",
                 **(known_reasons.get(moment)
-                   or ({"reason": "settlement_off_observed_schedule", "sources": []}
-                       if moment in off_schedule.get(symbol, []) else
-                       {"reason": "settled_outside_listed_life", "sources": []}))}
+                   or {"reason": _unexplained_reason(moment, sched, off_schedule.get(symbol, [])),
+                       "sources": sources.get(moment, [])})}
                 for moment in disputed]
     close.attrs["funding_conflicts"] = conflicts
     close.attrs["funding_lifecycle_conflicts"] = lifecycle_conflicts
@@ -361,6 +362,36 @@ def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> Tuple[np.ndarray, np
     early = seen & (expected > stamps[:-1] + _SETTLEMENT_TOLERANCE_MS)
     late = seen & (expected < stamps[:-1] - _SETTLEMENT_TOLERANCE_MS)
     return early, late
+
+
+def _unexplained_reason(moment: int, schedule: Mapping[str, Any], off_schedule: Sequence[int]) -> str:
+    """Why a settlement with no stored conflict row is disputed, read from the schedule itself."""
+    from learning import funding_schedule
+
+    listed, delisted = schedule.get("listed_at_ms"), schedule.get("delisted_at_ms")
+    if (listed is not None and moment <= int(listed)) or (
+            delisted is not None and moment > int(delisted) + funding_schedule.SAME_SETTLEMENT_MS):
+        return "settled_outside_listed_life"
+    if moment in off_schedule:
+        return "settlement_off_observed_schedule"
+    return "schedule_conflict"
+
+
+def _observed_sources(store: Any, exchange: str, symbol: str, moments: Sequence[int]) -> Dict[int, List[str]]:
+    """Sources that reported an interval for each of ``moments`` (the funding rows keep no source)."""
+    from learning import funding_schedule
+    from learning.funding_schedule import canonical
+
+    names = sorted({canonical(symbol), str(symbol)})
+    found: Dict[int, List[str]] = {}
+    with store._connect() as conn:
+        for moment in moments:
+            rows = conn.execute(
+                f"SELECT DISTINCT source FROM funding_interval_observations WHERE exchange=? "
+                f"AND symbol IN ({','.join('?' for _ in names)}) AND ABS(funding_time_ms-?)<=? ORDER BY source",
+                (exchange, *names, int(moment), funding_schedule.SAME_SETTLEMENT_MS)).fetchall()
+            found[int(moment)] = [str(r[0]) for r in rows]
+    return found
 
 
 def _conflict_reasons(conn: Any, exchange: str, symbol: str) -> Dict[int, Dict[str, Any]]:
