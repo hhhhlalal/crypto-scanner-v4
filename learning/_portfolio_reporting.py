@@ -432,6 +432,8 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         "current_drawdown_pct": _round(drawdown_pct, 4),
         "reserved_margin_usdt": _round(reserved_margin),
         "free_balance_usdt": _round(max(0.0, risk_equity - reserved_margin)),
+        # capital-efficiency-v1: phí thoát dự phòng của các vị thế mở (không ghi sổ).
+        "open_exit_cost_reserve_usdt": _round(eq_state.get("open_exit_cost_reserve_usdt", 0.0)),
         "total_exposure_pct": _round(sum(float(item["notional_usdt"]) for item in open_positions) / equity * 100.0 if equity > 0 else 0.0),
         "open_risk_usdt": _round(open_risk),
         "open_risk_pct": _round(
