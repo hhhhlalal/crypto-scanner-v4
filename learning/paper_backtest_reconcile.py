@@ -168,6 +168,8 @@ def _backtest_period(frame: pd.DataFrame, opened: int, closed: int, bar_ms: int)
     rows = frame.loc[(frame.index >= opened) & (frame.index < closed)]
     if len(rows) != bars or bool(rows["exit_price_missing"].any()):
         return None
+    if "unpriced_held" in rows and bool((rows["unpriced_held"] > 0).any()):
+        return None  # still holding a coin whose exit has no price (R1b-2)
     if "funding_pending" in rows and bool((rows["funding_pending"] > 0).any()):
         return None  # a held coin's funding is unknown (R1a): never summed as zero
     out = {part: float(rows[part].sum()) for part in ("gross", "funding", "cost", "turnover")}

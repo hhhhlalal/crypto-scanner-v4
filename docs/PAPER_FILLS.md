@@ -271,11 +271,53 @@ SHORT, with no pending bar. Now (`RULE_PORTFOLIO_VERSION` 7,
   `PENDING_DATA` after.
 
 Not in R1b-1: a held coin's missing exit price still changes earlier cost when
-prices are appended, and the exit fee on a partial take-profit (separate PR).
+prices are appended (fixed in R1b-2 below), and the exit fee on a partial
+take-profit (separate PR).
 
 Rollback for R1b-1: revert the commit; no stored data changes. Reports from
 version 6 and 7 can differ only where the schedule tables hold a conflict,
 an interval or a listed life.
+
+### R1b-2: a bar's result never reads a later price (13/12/2026)
+
+`simulate` used `close.bfill()` to decide whether a held coin had a later price.
+Without one, the coin was dropped from the position on the very bar it was
+bought, so the entry fee was not booked and the bar counted as known. Loading
+the later prices changed that bar's cost and result after the fact, and the
+parameter choice and certification read those bars.
+
+Example (spec in docs/reviews/agent-trao-doi.md): A closes 100, 100, -, -, 95, 95
+and B stays at 100; the rule holds all in A from bar 1. With the first 3 or 4
+bars, bar 1 booked cost 0 and net 0.0; with all 6 it booked the 7 basis points.
+On the appendix B series for A and B (funding 0), with A deleted from row 150,
+`tsmom` lookback 10 and 20 both hold A at bar 149: rule and trend research chose
+lookback 20 and said `GO`, and bar 149 booked a sale of A (cost 0.035%) that
+the full data never makes.
+
+Now (`RULE_PORTFOLIO_VERSION` 8, `TREND_RESEARCH_VERSION` 9):
+
+- Holdings, turnover and cost use only closes up to the bar (`close.ffill()`).
+  The entry fee is booked on the bar of the trade, whatever comes after. A value
+  that is known never changes when prices are appended.
+- A held coin with no later close in the data cannot be marked: the bar's
+  `gross` and `net` are unknown (NaN), `net_known_part` keeps the known part,
+  and `unpriced_held` counts such coins. The coin stays held (it cannot be sold
+  without a price), so later bars stay unknown until a price or a sourced
+  settlement (#117) arrives. `exit_price_missing` still marks the first such bar.
+- A parameter with an unpriced holding in sample cannot be chosen
+  (`params_with_unpriced_exit_in_sample`; trend check
+  `in_sample_exit_prices_known`): the family reads `PENDING_DATA`, never `GO`.
+  Out of sample, `unpriced_held_bars` must be 0 to pass.
+- The adverse scenario (`unknown_exit_move`) sells the coin on its first unknown
+  bar at the adverse price and holds nothing after it.
+- With a verified settlement price the exit is known: the choice and the
+  verdict are made as before.
+- `paper_backtest_reconcile` skips a period that still holds an unpriced coin.
+
+Tests: tests/test_r1b2_no_future_prices.py (7 of 8 fail on main 9516a3d).
+
+Rollback for R1b-2: revert the commit; no stored data changes. Reports from
+version 7 and 8 differ only where a held coin has no later close.
 
 ## Per-contract schedule (funding-schedule-v1)
 
