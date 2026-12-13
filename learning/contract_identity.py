@@ -40,33 +40,40 @@ def declared(market: Optional[Mapping[str, Any]]) -> Optional[dict]:
     found = dict(spot=None, side=None, term=None)
     if not market:
         return found
-    kind = _text(market.get("market_type")) or _text(market.get("type"))
-    kind = kind.lower() if kind else None
-    if kind in _KINDS:
+    statements = []
+    for field in ("market_type", "type"):
+        if market.get(field) is None:
+            continue
+        kind = (_text(market[field]) or "").lower()
         if kind == "spot":
-            found["spot"] = True
+            statements.append(("spot", True))
+        elif kind in _KINDS:
+            side, term = kind.split("_")
+            statements.extend([("side", side), ("term", term)])
+        elif kind == "swap":
+            statements.append(("term", "perpetual"))
+        elif kind in ("future", "delivery"):
+            statements.append(("term", "delivery"))
         else:
-            found.update(spot=False, side=kind.split("_")[0], term=kind.split("_")[1])
-    elif kind == "spot":
-        found["spot"] = True
-    elif kind == "swap":
-        found.update(spot=False, term="perpetual")
-    elif kind in ("future", "delivery"):
-        found.update(spot=False, term="delivery")
-    elif kind is not None:
-        return None
-    statements = [("spot", True if market.get("spot") is True else None),
-                  ("side", "linear" if market.get("linear") is True else None),
-                  ("side", "inverse" if market.get("inverse") is True else None)]
-    if market.get("spot") is False or market.get("contract") is True:
-        statements.append(("spot", False))
+            return None
+    for flag in ("spot", "contract", "linear", "inverse", "swap", "future"):
+        if market.get(flag) is not None and not isinstance(market[flag], bool):
+            return None
+    if market.get("spot") is not None:
+        statements.append(("spot", market["spot"]))
+    if market.get("contract") is not None:
+        statements.append(("spot", not market["contract"]))
+    for flag, key, value in (("linear", "side", "linear"), ("inverse", "side", "inverse"),
+                             ("swap", "term", "perpetual"), ("future", "term", "delivery")):
+        if market.get(flag):
+            statements.append((key, value))
     for key, value in statements:
         if value is None:
             continue
         if found[key] not in (None, value):
             return None
         found[key] = value
-    if found["side"] is not None and found["spot"] is None:
+    if (found["side"] or found["term"]) and found["spot"] is None:
         found["spot"] = False
     if found["spot"] is True and (found["side"] or found["term"]):
         return None
@@ -126,6 +133,10 @@ def contract_identity(exchange: Any, symbol: Any,
             return None
         kind = side + ("_delivery" if expiry else "_perpetual")
         contract = f"{base}/{quote}:{settle}" + (f"-{expiry}" if expiry else "")
+    if kind != "spot" and market:
+        term_flag = "future" if expiry else "swap"
+        if market.get(side) is False or market.get(term_flag) is False:
+            return None
     if not _agrees(kind, stated):
         return None
     if stated_settle and (kind == "spot" or stated_settle.upper() != settle):

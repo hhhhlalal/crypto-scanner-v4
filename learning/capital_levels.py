@@ -95,6 +95,19 @@ def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optiona
     """
     if not rules:
         return None, "missing_rules", []
+    # A known identity conflict outranks absent sizing data or a missing clock.
+    # A partial identity may disprove a match, but never confirms it.
+    expected = contract_identity(exchange, symbol) if exchange is not None else None
+    if expected is not None:
+        probe_venue = rules.get("exchange") or exchange
+        probe_name = rules.get("symbol") or symbol
+        found = contract_identity(probe_venue, probe_name, rules)
+        if found is None:
+            return None, "unidentified_contract", ["exchange", "symbol", "market_type", "settle"]
+        problem = identity_mismatch(expected, found)
+        if problem:
+            return None, problem, {"wrong_exchange": ["exchange"], "wrong_symbol": ["symbol"]}.get(
+                problem, ["market_type", "settle"])
     decision = as_of_ms if as_of_ms is not None else rules.get("as_of_ms")
     if isinstance(decision, bool) or not isinstance(decision, int) or decision < 0:
         return None, "missing_decision_time", ["as_of_ms"]
@@ -111,18 +124,10 @@ def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optiona
         absent.update(key for key in ("exchange", "symbol") if not _inputs._text(rules.get(key)))
         if absent:
             return None, ("missing_identity" if absent <= {"exchange", "symbol"} else "invalid_rule"), sorted(absent)
-        expected = contract_identity(exchange, symbol)
+        if not _inputs._text(exchange):
+            return None, "missing_identity", ["trade.exchange"]
         if expected is None:
-            if not _inputs._text(exchange):
-                return None, "missing_identity", ["trade.exchange"]
             return None, "unidentified_contract", ["trade.exchange", "trade.symbol"]
-        found = contract_identity(rules["exchange"], rules["symbol"], rules)
-        if found is None:
-            return None, "unidentified_contract", ["exchange", "symbol", "market_type", "settle"]
-        problem = identity_mismatch(expected, found)
-        if problem:
-            return None, problem, {"wrong_exchange": ["exchange"], "wrong_symbol": ["symbol"]}.get(
-                problem, ["market_type", "settle"])
         venue, name = rules["exchange"], rules["symbol"]
     else:
         venue = rules.get("exchange") or "unspecified"

@@ -54,7 +54,7 @@ RULE_REASONS = {
 # A rule of another contract is wrong input, not missing input: it blocks even
 # in the rollback mode (require_rules_and_depth_for_capital=False).
 WRONG_CONTRACT = frozenset({"exchange_rules_wrong_exchange", "exchange_rules_wrong_symbol",
-                            "exchange_rules_wrong_contract_type"})
+                            "exchange_rules_wrong_contract_type", "exchange_rules_unidentified_contract"})
 
 
 def _positive(value: Any) -> Optional[float]:
@@ -111,18 +111,19 @@ def capital_eligibility(config: Any, trade: Any) -> Dict[str, Any]:
     checked: Optional[Dict[str, Any]] = None
     rule_fields: List[str] = []
     decision = _decision_ms(trade)
-    if _positive(rules.get("quantity_step")) is None:
-        reasons.append("missing_exchange_rules")
-    else:
+    if rules:
         from learning.capital_levels import check_contract_rule
 
-        # The trade names the contract; the rule is checked against it, never
-        # against its own exchange or symbol.
         checked, problem, rule_fields = check_contract_rule(
             str(_field(trade, "symbol") or ""), rules, decision,
             exchange=str(_field(trade, "exchange") or ""))
         if checked is None:
-            reasons.append(RULE_REASONS.get(problem, "incomplete_exchange_rules"))
+            reason = RULE_REASONS.get(problem, "incomplete_exchange_rules")
+            if reason not in WRONG_CONTRACT and _positive(rules.get("quantity_step")) is None:
+                reason = "missing_exchange_rules"
+            reasons.append(reason)
+    else:
+        reasons.append("missing_exchange_rules")
     if depth is None:
         reasons.append("missing_fill_side_depth")
     enforced = bool(getattr(config, "require_rules_and_depth_for_capital", True))
