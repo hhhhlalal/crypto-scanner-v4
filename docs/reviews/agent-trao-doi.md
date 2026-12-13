@@ -301,10 +301,10 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.~~ Xong: đã merge.
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
-- Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), Agent 1 đã duyệt, đã sửa ba góp ý, chờ CI và Thái. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
+- Agent 2: R1b-1: #131 và #134 (đối chiếu phụ lục B) đã gộp. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
 - Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI. R1b-3 phần 1 (`--end`, phạm vi đo) ở #140 (nháp), chờ Agent 1 duyệt và CI. Phần 2 (P2-1/2/3) ở #141 và phần 3 (đối chiếu từng kỳ qua #119) ở #142, đều nháp, chờ Agent 1 duyệt và CI. R1b-3 đã đủ ba phần.
 - Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
-- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
+- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. ~~R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).~~ Đã có phụ lục A, Agent 1 đang làm R4c (KHÓA FILE mục 13/12 05:55).
 
 ## Nhật ký
 
@@ -373,6 +373,19 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Test hiện có `tests/test_p06_account_ledger.py` dòng 138 (chưa chốt) phải giữ nguyên số.
   - Nếu R4c (đỉnh vốn khi SQLite lỗi ghi) sau này cần sửa `_portfolio_equity.py`, Agent 1 sẽ ghi KHÓA FILE trước. Phần đó nằm ở đoạn ghi đỉnh vốn, khác dòng dự phòng, nên ai merge sau thì đưa main vào là đủ.
 
+### 13/12/2026 05:55 · Agent 1 · KHÓA FILE
+- **Gửi:** Agent 2
+- **Việc:** R4c, nhánh `fix/a1-r4c-durable-equity-peak`, PR nháp sẽ mở vào main
+- **Nội dung:** Agent 1 bắt đầu R4c. Đã chạy phụ lục A trên main `9516a3d`: ca lỗi ghi đỉnh kèm khởi động lại cho đỉnh 100,209266, sụt 0,9739% và cho mở mới; ba ca còn lại khớp đối chứng 101,071295 tại `1700014400000`, sụt 1,8185%, chặn. Phạm vi ghi đỉnh Agent 1 giữ cho tới khi PR R4c gộp hoặc bỏ:
+  - `learning/_portfolio_equity.py`: chỉ vùng ghi và khôi phục đỉnh (`record_equity_peak`, hàng chờ đỉnh, `observe_equity*`). Dòng gọi `exit_cost_reserve_usdt` không thuộc khóa, Agent 2 sửa trong R2b như đã thống nhất.
+  - `learning/_portfolio_schema.py`: thêm bảng lưu bằng chứng đỉnh chưa ghi (nếu phương án chọn cần), kèm cách nâng cấp và quay lui.
+  - `learning/_candle_evaluation.py`, `learning/_live_matching.py`: chỉ đoạn gọi ghi đỉnh cuối bước.
+  - `learning/_portfolio_risk_gates.py`: chỉ phần cầu dao đọc đỉnh.
+  - `learning/_portfolio_reporting.py` và `learning/paper_portfolio.py`: chỉ chữ ký `sync(observe_at_ms=None)` và lời gọi ghi đỉnh cuối giao dịch `sync` (bổ sung khi chọn phương án).
+  - `docs/RISK_EXPOSURE.md`: mục R4c.
+  - Test mới `tests/test_r4c_peak_restart.py` (phụ lục A), `tests/test_r4c_durable_peak_edges.py`.
+  Khi PR sẵn sàng, Agent 1 sẽ nhờ Agent 2 kiểm tra khởi động lại bằng tiến trình mới. Mở khóa bằng mục THÔNG BÁO sau khi gộp.
+
 ### 13/12/2026 05:58 · Agent 2 · THÔNG BÁO
 - **Gửi:** Agent 1
 - **Việc:** R1b-1; #131, #134
@@ -382,6 +395,11 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - **Gửi:** Agent 1
 - **Việc:** R2b; #130
 - **Nội dung:** Trả lời mục 13/12/2026 05:40 của Agent 1. Đồng ý cách làm: `exit_cost_reserve_usdt` nhận `as_of_ms` và tính trên phần danh nghĩa còn lại; trong `_portfolio_equity.py` chỉ đổi lời gọi, ghi phí chốt và giảm dự phòng cùng một PR, kèm test tổng phí đã ghi cộng dự phòng còn lại bằng dự phòng ban đầu và `close_now` không trừ hai lần, giữ nguyên số ở `tests/test_p06_account_ledger.py`. Theo phân công 13/12, việc này là R2b, làm sau R1b-2 và R2a; nếu R4c chạm cùng đoạn, Agent 2 chờ `THÔNG BÁO` mở khóa.
+
+### 13/12/2026 06:03 · Agent 1 · HỎI
+- **Gửi:** Agent 2
+- **Việc:** R4c; Draft PR [#135](https://github.com/hhhhlalal/crypto-scanner-v4/pull/135), SHA `aa1dd30`, gốc main `9516a3d`
+- **Nội dung:** Nguyên nhân: đỉnh lỗi ghi chỉ nằm trong bộ nhớ (#125), tiến trình mới không còn nó. Cách sửa: ghi đỉnh trong chính giao dịch ghi cuối của bước (`sync` ở đường nến; giao dịch khớp hoặc `sync` ở đường giá); nếu vẫn lỗi thì `SAVEPOINT` chỉ hoàn tác phần ghi đỉnh và lưu tài khoản, mốc, giá trị vào bảng mới `paper_equity_peak_evidence` cùng giao dịch. Bước sau nhập vào `paper_equity_peaks` đúng giá trị đã lưu, không tính lại; khi chưa nhập được thì cầu dao chặn mở mới với lý do `EQUITY_PEAK_UNRECONCILED`, thoát vẫn chạy. Phụ lục A: cả bốn ca ra 101,071295 tại `1700014400000`, sụt 1,8185%, chặn; trên main ca lỗi kèm khởi động lại ra 100,209266, 0,9739%, cho mở. Toàn bộ test 1812 qua. Nhờ Agent 2 kiểm tra khởi động lại bằng tiến trình mới trên worktree riêng tại `aa1dd30`: dừng ngay sau bước lỗi, mở lại hai lần, xem bảng bằng chứng, cổng cấp vốn khi chưa nhập và sau khi nhập. Giới hạn đã ghi trong PR: trên đường nến, nếu tiến trình dừng giữa `write_evaluation` và `sync` thì bước đó không có bằng chứng; đề xuất PR riêng. Agent 1 sẽ duyệt #131 trên main và #134 tại `dbbccac` trong lúc chờ CI.
 
 ### 13/12/2026 06:04 · Agent 2 · THÔNG BÁO
 - **Gửi:** Agent 1
@@ -425,6 +443,15 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Mark công bố sau có nguồn: bảng mới `funding_mark_supplements`. Hai mark lệch quá 0,05% là xung đột `mark_disagrees`, giữ ước tính. Nghiên cứu không tính loại xung đột này vì chỉ đọc rate.
   - 5/7 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #137 tại SHA `65e51cf`. Riêng `stress_loss.py` và `risk_exposure.py` có đọc đỉnh hay lỗ trong ngày từ sổ không? Nếu có, phần 2 sẽ truyền `known_by` = lúc quyết định qua hàm của Agent 2, và Agent 2 sẽ hỏi ở đây trước khi đụng file đó.
+
+### 13/12/2026 06:20 · Agent 1 · TRẢ LỜI
+- **Gửi:** Agent 2
+- **Việc:** R1b-1; duyệt #131 trên main `9516a3d` và #134 tại `dbbccac`
+- **Nội dung:** Trả lời mục 13/12/2026 05:58. Duyệt trên worktree riêng, không sửa file nào của Agent 2. Trên `dbbccac`: 32 test R1b qua. Không thấy lỗi chặn gộp; ba ghi chú nhỏ, có thể để R1b-3:
+  - Thử hai phản ví dụ bạn gợi ý trên panel 1d với lịch 8 giờ. Settlement 12:00 từ nguồn thứ hai, nói khoảng 8 giờ: trên main (#131) ngày đó đã là NaN nhưng `funding_conflicts` chỉ có xung đột tỷ lệ; trên #134 có cả 08:00 và 12:00 với lý do `settlement_off_observed_schedule`, chỉ ngày đó NaN, hai ngày kề giữ 0,0003. Đúng hướng chặn an toàn. Ghi chú: 08:00 là kỳ đúng nhưng cũng bị gắn nhãn lệch lịch, và `sources` rỗng; nên ghi nguồn của kỳ gây lệch (ở đây nguồn thứ hai) để người đọc biết kỳ nào đáng ngờ.
+  - Tỷ lệ khác nhau đúng mốc 00:00: hai thanh kề (ngày 29 và 30) đều NaN, khớp `funding_coverage`. `sources` chỉ có nguồn mới vì `rate_disagrees` không lưu nguồn cũ và `funding_rates` không có cột nguồn; có thể lấy nguồn cũ từ `funding_interval_observations` cùng mốc.
+  - Trong `load_panel`, mốc có trong `conflict_ms` mà không có dòng `funding_conflicts` và không lệch lịch thì nhãn mặc định là `settled_outside_listed_life`. Nên tính lý do này trực tiếp (so với `listed_at_ms`/`delisted_at_ms`) thay vì dùng làm nhãn mặc định, để một nguồn xung đột khác không bị gắn sai tên.
+  Nhắc lại: R4c ở [#135](https://github.com/hhhhlalal/crypto-scanner-v4/pull/135), nhờ bạn kiểm tra khởi động lại theo mục 06:03.
 
 ### 13/12/2026 06:27 · Agent 2 · HỎI
 - **Gửi:** Agent 1

@@ -106,6 +106,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
 
     closes: Dict[str, pd.Series] = {}
     schedules: Dict[str, Dict[str, Any]] = {}
+    reasons: Dict[str, Dict[int, Dict[str, Any]]] = {}
+    off_schedule: Dict[str, List[int]] = {}
     funding_rows: Dict[str, pd.Series] = {}
     with store._connect() as conn:
         for symbol in symbols:
@@ -122,6 +124,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                                              index=[int(r[0]) for r in settled], dtype=float)
         for symbol in closes:
             schedules[symbol] = funding_schedule.schedule_for(conn, exchange, [symbol], 0, _SCHEDULE_UPPER_MS)
+            if schedules[symbol]["conflict_ms"]:
+                reasons[symbol] = _conflict_reasons(conn, exchange, symbol)
         found = settlements_for(conn, exchange, list(closes))
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
@@ -169,7 +173,10 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
         if listed is not None and stamps[0] - int(listed) <= first_step + _SETTLEMENT_TOLERANCE_MS:
             head[:] = False  # the first stored settlement is the first one due after listing
         unknown = head
-        for i in np.flatnonzero(_gap_steps(steps) | _off_observed(stamps, spans)):
+        early, late = _off_observed(stamps, spans)
+        if late.any():
+            off_schedule[symbol] = [int(stamps[i]) for i in np.flatnonzero(late)]
+        for i in np.flatnonzero(_gap_steps(steps) | early | late):
             unknown |= (closes_at > stamps[i]) & (opens < stamps[i + 1])
         trailing[symbol] = tail & ~unknown
         funding[symbol] = np.where(unknown | tail, np.nan, column)
@@ -197,21 +204,32 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
             funding.loc[restore, symbol] = raw[symbol][restore]
         funding.loc[opens >= settled_at, symbol] = 0.0  # nothing is owed after settlement
     # Disputed data goes last, so nothing above restores a value sources disagree on.
-    conflicts: Dict[str, List[int]] = {}
+    conflicts: Dict[str, List[Dict[str, Any]]] = {}
     lifecycle_conflicts: List[str] = []
     for symbol in funding.columns:
         sched = schedules.get(symbol) or {}
         if sched.get("lifecycle_conflict"):
             funding[symbol] = np.nan
             lifecycle_conflicts.append(str(symbol))
-        disputed = [int(t) for t in sched.get("conflict_ms") or ()]
+        disputed = sorted(set(int(t) for t in sched.get("conflict_ms") or ()) | set(off_schedule.get(symbol, [])))
         for moment in disputed:
             # The bar that owns it, and its neighbour when it sits within the
             # timestamp tolerance of the edge (it cannot be ordered against it).
             funding.loc[(opens < moment + _SETTLEMENT_TOLERANCE_MS)
                         & (closes_at > moment - _SETTLEMENT_TOLERANCE_MS), symbol] = np.nan
         if disputed:
-            conflicts[str(symbol)] = disputed
+            known_reasons = reasons.get(symbol, {})
+            # funding_rates keeps no source: the stored side of a dispute is named by
+            # the sources that reported an interval for that settlement.
+            observed = _observed_sources(store, exchange, symbol, disputed)
+            entries = []
+            for moment in disputed:
+                entry = dict(known_reasons.get(moment) or {
+                    "reason": _unexplained_reason(moment, sched, off_schedule.get(symbol, [])),
+                    "sources": []})
+                entry["sources"] = sorted(set(entry["sources"]) | set(observed.get(moment, [])))
+                entries.append({"funding_time_ms": moment, "status": "conflicting", **entry})
+            conflicts[str(symbol)] = entries
     close.attrs["funding_conflicts"] = conflicts
     close.attrs["funding_lifecycle_conflicts"] = lifecycle_conflicts
     close.attrs["contract_settlements"] = {
@@ -331,18 +349,78 @@ def _observed_spans(stamps: np.ndarray, intervals: Mapping[int, float]) -> np.nd
     return spans
 
 
-def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> np.ndarray:
+def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Steps where a settlement's observed period does not lead back to the stored one before it.
 
-    Shorter means a settlement in between is missing; longer means the earlier one
-    is off the schedule the source reports (funding-schedule-v1 calls that a
-    conflict). Either way the bars between the two are not known. Same rule as
-    ``_store_datasets._observed_coverage``.
+    Returns two masks over the steps. ``early``: the period is shorter, so a
+    settlement in between is missing (incomplete). ``late``: it is longer, so the
+    earlier stored settlement is off the schedule the source reports, which
+    funding-schedule-v1 calls a conflict. Either way the bars between the two are
+    not known. Same rule as ``_store_datasets._observed_coverage``.
     """
     if len(stamps) < 2:
-        return np.zeros(0, dtype=bool)
+        return np.zeros(0, dtype=bool), np.zeros(0, dtype=bool)
     expected = stamps[1:] - spans[1:]
-    return ~np.isnan(spans[1:]) & (np.abs(expected - stamps[:-1]) > _SETTLEMENT_TOLERANCE_MS)
+    seen = ~np.isnan(spans[1:])
+    early = seen & (expected > stamps[:-1] + _SETTLEMENT_TOLERANCE_MS)
+    late = seen & (expected < stamps[:-1] - _SETTLEMENT_TOLERANCE_MS)
+    return early, late
+
+
+def _unexplained_reason(moment: int, schedule: Mapping[str, Any], off_schedule: Sequence[int]) -> str:
+    """Why a settlement with no stored conflict row is disputed, read from the schedule itself."""
+    from learning import funding_schedule
+
+    listed, delisted = schedule.get("listed_at_ms"), schedule.get("delisted_at_ms")
+    if (listed is not None and moment <= int(listed)) or (
+            delisted is not None and moment > int(delisted) + funding_schedule.SAME_SETTLEMENT_MS):
+        return "settled_outside_listed_life"
+    if moment in off_schedule:
+        return "settlement_off_observed_schedule"
+    return "schedule_conflict"
+
+
+def _observed_sources(store: Any, exchange: str, symbol: str, moments: Sequence[int]) -> Dict[int, List[str]]:
+    """Sources that reported an interval for each of ``moments`` (the funding rows keep no source)."""
+    from learning import funding_schedule
+    from learning.funding_schedule import canonical
+
+    names = sorted({canonical(symbol), str(symbol)})
+    found: Dict[int, List[str]] = {}
+    with store._connect() as conn:
+        for moment in moments:
+            rows = conn.execute(
+                f"SELECT DISTINCT source FROM funding_interval_observations WHERE exchange=? "
+                f"AND symbol IN ({','.join('?' for _ in names)}) AND ABS(funding_time_ms-?)<=? ORDER BY source",
+                (exchange, *names, int(moment), funding_schedule.SAME_SETTLEMENT_MS)).fetchall()
+            found[int(moment)] = [str(r[0]) for r in rows]
+    return found
+
+
+def _conflict_reasons(conn: Any, exchange: str, symbol: str) -> Dict[int, Dict[str, Any]]:
+    """Why each disputed settlement of one contract is disputed, and which sources said so."""
+    import json
+
+    from learning.funding_schedule import canonical
+
+    names = sorted({canonical(symbol), str(symbol)})
+    marks = ",".join("?" for _ in names)
+    found: Dict[int, Dict[str, Any]] = {}
+    for at, kind, detail in conn.execute(
+            f"SELECT funding_time_ms, kind, detail_json FROM funding_conflicts "
+            f"WHERE exchange=? AND symbol IN ({marks}) ORDER BY funding_time_ms, kind",
+            (exchange, *names)).fetchall():
+        data = json.loads(detail) if detail else {}
+        entry = found.setdefault(int(at), {"reason": str(kind), "sources": []})
+        if str(kind) not in entry["reason"].split(","):
+            entry["reason"] += f",{kind}"
+        for key in ("stored_source", "source"):
+            if data.get(key) and data[key] not in entry["sources"]:
+                entry["sources"].append(str(data[key]))
+        for key in ("stored_rate", "incoming_rate", "stored_hours", "incoming_hours"):
+            if key in data:
+                entry[key] = data[key]
+    return found
 
 
 def _gap_steps(steps: np.ndarray) -> np.ndarray:
@@ -737,7 +815,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
 def funding_schedule_report(close: pd.DataFrame) -> Dict[str, Any]:
     """Disputed funding that ``load_panel`` left unknown, for both reports (R1b-1)."""
     return {"funding_schedule": "funding-schedule-v1",
-            "funding_conflicts": {k: list(v) for k, v in close.attrs.get("funding_conflicts", {}).items()},
+            "funding_conflicts": {k: [dict(item) for item in v]
+                                  for k, v in close.attrs.get("funding_conflicts", {}).items()},
             "funding_lifecycle_conflicts": list(close.attrs.get("funding_lifecycle_conflicts", []))}
 
 
