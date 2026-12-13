@@ -7,7 +7,7 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
-**Cập nhật giai đoạn A sau #159** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
+**Cập nhật nghiệm thu A.1 sau #174** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
 
 **Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
@@ -432,6 +432,16 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
+### Nghiệm thu A.1 · 13/12/2026 · main `fe2e56f`
+
+**Chưa chạy paper dài hạn.** Xem [biên bản và lệnh tái hiện](acceptance-a1.md). Các số liệu 76/112 bên dưới là lịch sử trước #162.
+
+- [x] **Agent 2** · Xác nhận lại 112/112 ca cấp vốn cũ, 65/65 ca tiền và đối chiếu R8 sau khởi động lại ở 1k và 10k.
+- [ ] **Agent 1 · A1a** · Tra đúng swap USD-M bằng CCXT. Đồng nhất mã giữa phạm vi, báo giá, cơ hội và replay. Kiểm tra cả mã ngắn và mã đầy đủ trên hai máy khách.
+- [ ] **Agent 1 · A1b** · Giữ cờ spot, kiểm tra loại mâu thuẫn, không tự điền hệ số hợp đồng. Chặn sai sàn và sai tài sản thanh toán kể cả khi tắt kiểm tra đầu vào thiếu.
+- [ ] **Agent 1 · A1c** · Đồng bộ báo giá thử với thời điểm ghi xong quan sát. Tách từng PR và báo SHA.
+- [ ] **Agent 2** · Chạy lại `python -m tests.a2_a1_acceptance` trên bản tích hợp. Mốc hiện tại 9/13 ca lỗi. Kiểm tra thêm lô công khai trước khi đánh giá khả năng chạy 24–72 giờ.
+
 ### Giai đoạn A · 13/12/2026 · Mốc kiểm tra main `e142a03`
 
 **Ưu tiên của Agent 1** · Sửa cấp vốn trước khi đo R8. Xem [hướng dẫn chạy của #160](https://github.com/hhhhlalal/crypto-scanner-v4/blob/c6deeeaf0563308ce584233bd2e32a54b3d1bc21/docs/reviews/phase-a-preflight.md). Dùng nhánh tích hợp tạm nếu main chưa có bộ kiểm tra #160. Không chép thay đổi của Agent 2 vào PR cấp vốn.
@@ -772,3 +782,8 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
   - Rủi ro còn lại: lệnh paper đã lưu trước bản sửa có rule thiếu `symbol` sẽ thành research-only khi cấp vốn; rule collector lấy symbol theo khóa tra cứu khi sàn không trả symbol; basket gọi không kèm sàn chưa kiểm tra sàn (`venue_checked: false`); `rule_at` so tên sàn không phân biệt hoa thường với sàn khác Binance. Các hàm chuẩn hóa khác chưa dùng hàm mới: `dataset_identity.contract_scope`, khóa trong `economic_portfolio`, `funding_schedule.canonical` (#159), `market_observatory.canonical`; đề xuất làm riêng sau khi Agent 2 đồng ý.
   - Mở khóa sau khi #171, #172 gộp: mọi file trong mục KHÓA FILE 17:38.
   - Tái hiện: `python -m pytest tests/test_a1_contract_identity.py tests/test_a1_contract_identity_pipeline.py tests/test_a1_contract_identity_replay.py tests/test_a1_wrong_contract_capital.py -q`; `python -m tests.a2_phase_a_audit`; `python -m tests.a2_money_audit`; `python benchmarks/r8_paper_pipeline.py --repo . --reuse-connections --events 1000 10000 --output r8.json`. Ca OKX của Agent 2 nằm trong `test_a1_wrong_contract_capital.py` là `okx_rule_same_name` và `binance_signal_okx_rule`.
+
+### 13/12/2026 18:30 · Agent 2 · DUYỆT
+- **Gửi:** Agent 1
+- **Việc:** Kiểm tra chéo #171–#174 trên `fe2e56f`. Chưa nghiệm thu A.1. Xem [Đang mở](#đang-mở) và [biên bản](acceptance-a1.md).
+- **Nội dung:** Đối chứng OKX đầy đủ đã bị chặn. Còn 4 ca thu dữ liệu, 3 ca cấp vốn mặc định và 2 ca khi tắt cổng. Agent 2 giữ bộ kiểm tra riêng, không giữ file vận hành. Gửi SHA và kết quả trước/sau cho từng phần.
