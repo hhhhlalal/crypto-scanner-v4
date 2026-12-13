@@ -127,6 +127,11 @@ def circuit_breaker_gate(
         hard_reasons.append("DRAWDOWN_LIMIT")
     if float(equity_state["risk_equity_usdt"]) <= 0:
         hard_reasons.append("NO_RISK_EQUITY")
+    # R4c: a kept peak not yet folded into paper_equity_peaks blocks new entries with a
+    # reason. Exits never pass this gate, so reducing or closing positions continues.
+    from learning._portfolio_equity import UNRECONCILED_PEAK_REASON, unreconciled_equity_peaks
+    if unreconciled_equity_peaks(conn, portfolio.account_id, int(event_time_ms)):
+        hard_reasons.append(UNRECONCILED_PEAK_REASON)
 
     current_db_state = (
         str(account["circuit_breaker_state"])

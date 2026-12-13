@@ -221,9 +221,9 @@ class PaperPortfolio:
     # Synchronization & Reporting (→ _portfolio_reporting.py)
     # =========================================================================
 
-    def sync(self) -> Dict[str, Any]:
+    def sync(self, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
         """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL."""
-        return _portfolio_reporting.sync(self)
+        return _portfolio_reporting.sync(self, observe_at_ms=observe_at_ms)
 
     @staticmethod
     def _live_metrics(row: Any) -> Dict[str, Any]:
