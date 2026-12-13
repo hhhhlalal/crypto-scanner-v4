@@ -15,3 +15,22 @@ Mã được đăng ký đúng hợp đồng: `requested_symbols` BTC/USDT, ETH/
 BTC/USDT:USDT, ETH/USDT:USDT. Công cụ thu thoát mã 0 dù không có báo giá; `capture_quality`
 trả mã 1 và trạng thái quarantine như thiết kế. Không có dữ liệu giả, không ghép lô.
 Nguyên nhân gốc ở `00-environment-check.md`. Dữ liệu các lô này nằm ngoài repo.
+
+## Lô kiểm tra độc lập trên máy Dot · 13/12/2026, 19:40:11 ICT
+
+Tại SHA [`68927989f97e8dda35ceea6bc78e8dc81c8a799d`](https://github.com/hhhhlalal/crypto-scanner-v4/commit/68927989f97e8dda35ceea6bc78e8dc81c8a799d), chạy lệnh capture 60 giây bằng một thư mục mới cho BTC/USDT, ETH/USDT. Luồng lỗi DNS và trả sớm; không đủ 60 giây dữ liệu. Lệnh capture trả 0, nhưng `ops.capture_quality` trả **1 / quarantine**.
+
+| Chỉ số | BTC/USDT | ETH/USDT |
+|---|---:|---:|
+| Báo giá hợp lệ | 0 | 0 |
+| Quan sát | 0 | 0 |
+| Báo giá sau quan sát | 0 | 0 |
+
+Lý do chặn: `ClientConnectorDNSError`, `incomplete_capture`, `recorded_gap`, thiếu tập ứng viên và quan sát, không có báo giá. Không dùng dữ liệu thay thế. `eligible_for_economic_evidence=false`, `funding_settlement_coverage=not_claimed`, `paper_capital_changed=false`.
+
+Mã băm đối chiếu lô:
+
+- Dataset: `2dd558ee080beaad3d3ecda5f4d793e6390484ead71bd41180bf8193507c932c`
+- Cohort: `15c1ae55e7289144203616689c5e1c553cd405bbec97707dbb20d2035aeceecf`
+
+Không có số đo độ trễ nhận, tỷ lệ thiếu, reconnect, funding, mark hay spread. Không chạy 60 phút; không mở tài khoản, không có PID service hay database paper của Giai đoạn B. Giữ bằng chứng thô ngoài Git. Chỉ đặt mốc 60 phút, 6 giờ, 24 giờ và 72 giờ sau khi bắt đầu lượt đo tương ứng trên máy đạt.
