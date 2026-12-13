@@ -68,7 +68,8 @@ def stream(count, symbols, setup_every, seed):
                             'take_profit': round(price + 1.2 * sign, 3), 'take_profit_2': round(price + 2.4 * sign, 3),
                             'risk_reward': 1.5, 'entry_low': round(price - .5, 3), 'entry_high': round(price + .5, 3)},
                    'metadata': {'observed_at_ms': received, 'source': 'benchmark_fixture', 'max_leverage': 20,
-                                'execution_rules': dict(RULES), 'spread_bps': 1,
+                                # capital-eligibility-v4: the rule names its own contract.
+                                'execution_rules': dict(RULES, exchange='binance', symbol=name), 'spread_bps': 1,
                                 'bid_depth_notional': 1_000_000, 'ask_depth_notional': 1_000_000,
                                 'funding_rate': 0, 'funding_interval_hours': 8}}
         else:

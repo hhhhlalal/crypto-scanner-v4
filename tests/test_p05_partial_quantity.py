@@ -19,7 +19,7 @@ from learning.partial_exit import (
 )
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from tests.contract_rules import known_rule
+from tests.contract_rules import for_contract, known_rule
 
 # v3 gate: the rule states its minimum notional, source and capture time (tests/contract_rules.py).
 RULES = known_rule(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001)
@@ -99,7 +99,7 @@ def _register(tracker, side, rules=RULES, depth=1000.):
                basis="synthetic")
     symbol = "AAA/USDT:USDT"
     sig = Obj(symbol=symbol, ripple_confirmed=True, confluence_factors=[], trade_plan=plan)
-    universe = {symbol: Obj(execution_rules=rules, max_leverage=20, ohlcv={})}
+    universe = {symbol: Obj(execution_rules=for_contract(rules, symbol), max_leverage=20, ohlcv={})}
     tracker.register_scalp_setups(exchange="binance", scalp_signals=[sig], universe=universe,
                                   ta_by_symbol={symbol: Obj(as_of_ms=NOW)}, now_ms=NOW)
     return symbol, d, plan

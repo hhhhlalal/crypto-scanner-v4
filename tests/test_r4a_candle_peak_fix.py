@@ -4,7 +4,7 @@ write neither hides a committed step nor loses the peak.
 Agent 2's checks are in tests/test_r4a_review_candle_path.py; these add the
 read-independence of the candle path, recovery of a failed write, and the controls.
 """
-from tests.contract_rules import known_rule
+from tests.contract_rules import for_contract, known_rule
 import json
 import pathlib
 import sqlite3
@@ -55,7 +55,7 @@ def _candle_run(*, show_board=False, fail_cycle=None, rows=ROWS):
                          price_tick=.01, source="fixture")
             conn.execute("UPDATE paper_trades SET exchange_rules_json=?, "
                          "ask_depth_notional_at_signal=1e6 WHERE paper_trade_id=?",
-                         (json.dumps(rules), trade_id))
+                         (json.dumps(for_contract(rules, score.symbol)), trade_id))
             conn.execute("UPDATE paper_accounts SET started_at_ms=?", (fx.start_ms - H,))
         steps = []
         now = fx.start_ms

@@ -14,6 +14,7 @@ from learning._portfolio_equity import equity_state
 from learning._portfolio_reporting import snapshot
 from learning._portfolio_risk_gates import circuit_breaker_gate
 from learning.risk_exposure import exposure
+from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import NOW, RULES, _quote, _register as _register_one, _tracker as _tracker_one
 from tests.test_p11c_replay_acceptance import STEPS, Obj, _register, _state, _step, _tracker
 
@@ -110,7 +111,7 @@ def _register_late(tracker):
     signal = Obj(symbol=LATE, ripple_confirmed=True, confluence_factors=[], trade_plan=plan)
     tracker.register_scalp_setups(
         exchange="binance", scalp_signals=[signal],
-        universe={LATE: Obj(execution_rules=RULES, max_leverage=20, ohlcv={})},
+        universe={LATE: Obj(execution_rules=for_contract(RULES, LATE), max_leverage=20, ohlcv={})},
         ta_by_symbol={LATE: Obj(as_of_ms=NOW + LATE_STEP * 1000)}, now_ms=NOW + LATE_STEP * 1000)
 
 

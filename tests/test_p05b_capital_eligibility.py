@@ -10,6 +10,7 @@ from learning.capital_eligibility import (
     RESEARCH_ONLY_STATUS,
     capital_eligibility,
 )
+from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import NOW, RULES, _quote, _register, _trade, _tracker
 
 ON = Obj(require_rules_and_depth_for_capital=True)
@@ -19,8 +20,9 @@ OFF = Obj(require_rules_and_depth_for_capital=False)
 def _row(side="LONG", rules=None, ask=None, bid=None):
     import json
     # v3: the gate checks the rule for this symbol at the signal's decision time.
-    return {"side": side, "symbol": "AAA/USDT:USDT", "signal_decided_at_ms": NOW,
-            "exchange_rules_json": json.dumps(rules or {}),
+    # v4: the rule names the contract it was captured for, as a stored trade does.
+    return {"side": side, "symbol": "AAA/USDT:USDT", "exchange": "binance", "signal_decided_at_ms": NOW,
+            "exchange_rules_json": json.dumps(for_contract(rules, "AAA/USDT:USDT") if rules else {}),
             "ask_depth_notional_at_signal": ask, "bid_depth_notional_at_signal": bid}
 
 

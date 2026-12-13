@@ -12,13 +12,17 @@ from tests.test_p05_partial_quantity import NOW, LEARNING, TRADE_LIFECYCLE, _quo
 
 ON = type("Cfg", (), {"require_rules_and_depth_for_capital": True})()
 SEEN = NOW - 60_000
+# v4: the rule names its contract the way the collector stamps it (binanceusdm,
+# the ccxt symbol); the trade row is binance AAA/USDT:USDT, the same contract.
 FULL = dict(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001, min_notional=5.,
-            source="exchange_metadata", event_ms=SEEN, received_ms=SEEN, effective_at_ms=SEEN)
+            source="exchange_metadata", event_ms=SEEN, received_ms=SEEN, effective_at_ms=SEEN,
+            exchange="binanceusdm", symbol="AAA/USDT:USDT")
 STEP_ONLY = {"quantity_step": .01}
 
 
 def _row(rules, side="LONG", decided=NOW):
-    return {"symbol": "AAA/USDT:USDT", "side": side, "exchange_rules_json": json.dumps(rules),
+    return {"symbol": "AAA/USDT:USDT", "exchange": "binance", "side": side,
+            "exchange_rules_json": json.dumps(rules),
             "ask_depth_notional_at_signal": 1e4, "bid_depth_notional_at_signal": 1e4,
             "signal_decided_at_ms": decided, "created_at_ms": decided}
 
@@ -123,7 +127,8 @@ def test_timestamps_right_at_the_decision(change, eligible):
 @pytest.mark.parametrize("side", ["LONG", "SHORT"])
 def test_rule_for_another_symbol_is_refused(side):
     result = capital_eligibility(ON, _row(dict(FULL, symbol="BBB/USDT:USDT"), side))
-    assert result["reasons"] == ["incomplete_exchange_rules"] and result["rule_fields"] == ["symbol"]
+    # v4: a rule of another contract has its own reason (contract-identity-v1).
+    assert result["reasons"] == ["exchange_rules_wrong_symbol"] and result["rule_fields"] == ["symbol"]
 
 
 # --- Không đạt mức tối thiểu của sàn: bị từ chối, không cấp vốn ----------------------------

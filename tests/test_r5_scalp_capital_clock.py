@@ -21,6 +21,7 @@ from config.execution import ExecutionConfig
 from learning import signal_clock
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 from tests.test_a2_hybrid_scalp_registration import OTHER, _scanner
+from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import NOW, RULES, _quote, _trade, _tracker
 from tests.test_p07b_decision_funnel import SYMBOL, _scalp, _swing
 
@@ -42,7 +43,7 @@ def _signal(closes, cutoff=None):
 
 
 def _register(tracker, closes, decided=NOW, cutoff=None):
-    universe = {SYMBOL: Obj(execution_rules=RULES, max_leverage=20, ohlcv={})}
+    universe = {SYMBOL: Obj(execution_rules=for_contract(RULES, SYMBOL), max_leverage=20, ohlcv={})}
     return tracker.register_scalp_setups(exchange="binance", scalp_signals=[_signal(closes, cutoff)],
                                          universe=universe, ta_by_symbol={SYMBOL: Obj(as_of_ms=NOW)},
                                          now_ms=decided)
@@ -114,9 +115,9 @@ def test_rollback_funds_as_before(tmp_path):
 
 
 def test_eligibility_is_pure_and_names_the_clock():
-    row = {"strategy_type": "SCALP", "side": "LONG", "symbol": SYMBOL, "signal_decided_at_ms": NOW,
-           "fine_1m_close_ms": NOW + M1, "fine_5m_close_ms": NOW,
-           "exchange_rules_json": json.dumps(RULES), "ask_depth_notional_at_signal": 1e5}
+    row = {"strategy_type": "SCALP", "side": "LONG", "symbol": SYMBOL, "exchange": "binance",
+           "signal_decided_at_ms": NOW, "fine_1m_close_ms": NOW + M1, "fine_5m_close_ms": NOW,
+           "exchange_rules_json": json.dumps(for_contract(RULES, SYMBOL)), "ask_depth_notional_at_signal": 1e5}
     config = Obj(require_rules_and_depth_for_capital=True, require_closed_1m_for_capital=True)
     result = capital_eligibility(config, row)
     assert not result["eligible"] and result["reasons"] == ["1m_candle_not_closed"]

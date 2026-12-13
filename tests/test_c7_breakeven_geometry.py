@@ -10,7 +10,7 @@ These figures are the economics of the fixed geometry, not a defect: they are
 locked so a later change to fills, costs or partial exits shows up here.
 """
 
-from tests.contract_rules import known_rule
+from tests.contract_rules import for_contract, known_rule
 from dataclasses import replace
 from types import SimpleNamespace as Obj
 
@@ -39,7 +39,7 @@ def _net_pct(tmp_path, side, fill, extra, path):
     tracker.register_scalp_setups(
         exchange="binance", now_ms=NOW,
         scalp_signals=[Obj(symbol=symbol, ripple_confirmed=True, confluence_factors=[], trade_plan=plan)],
-        universe={symbol: Obj(execution_rules=RULES, max_leverage=20, ohlcv={})},
+        universe={symbol: Obj(execution_rules=for_contract(RULES, symbol), max_leverage=20, ohlcv={})},
         ta_by_symbol={symbol: Obj(as_of_ms=NOW)})
     prices = [fill, stop] if path == "sl" else [fill, tp1, fill if path == "be" else tp2]
     for step, price in enumerate(prices, 1):
