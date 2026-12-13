@@ -19,7 +19,7 @@ from tests.test_p11c_replay_acceptance import STEPS, Obj, _register, _state, _st
 
 LATE = "DDD/USDT:USDT"
 LATE_STEP = len(STEPS)        # mốc của lệnh vào sau cùng, sau khi cả ba lệnh đầu đã đóng
-GAINED_PEAK = 100.057         # vốn sau khi C chốt một nửa ở bước 2, đo trên chuỗi P1.1c
+GAINED_PEAK = 100.057         # vốn sau khi C chốt một nửa ở bước 2, chưa trừ phí phần chốt (chuỗi P1.1c)
 
 
 def partial_book(tmp_path):
@@ -159,8 +159,9 @@ def _book(tracker):
         }
 
 
-def _replay(path, view):
+def _replay(path, view, *, at_partial=True):
     tracker = _tracker(path)
+    tracker.portfolio.config = replace(tracker.portfolio.config, ledger_fee_at_partial=at_partial)
     _register(tracker)
     for index in range(len(STEPS)):
         if view == "restart" and index == 2:
@@ -188,11 +189,30 @@ def test_looking_at_the_report_changes_no_book_peak_breaker_or_entry(tmp_path, v
 def test_event_path_records_the_peak_when_equity_really_rises(tmp_path):
     """Đối chứng dương: không ai xem, chốt một phần làm vốn tăng thì sự kiện vẫn ghi đỉnh."""
     book = _replay(tmp_path, "none")
-    assert book["peaks"] == [(NOW + 2000, pytest.approx(GAINED_PEAK, abs=1e-9))]
-    assert book["hwm"] == [(pytest.approx(GAINED_PEAK, abs=1e-9),)]
+    # R2b: phí sàn của phần chốt được ghi ngay ở bước 2 (một dòng FEE fill:partial),
+    # nên đỉnh thấp hơn GAINED_PEAK đúng bằng khoản phí đó. Tính phí độc lập từ
+    # lượng, giá chốt và 5 bps rồi đối chiếu với sổ, không lấy số đo lại.
+    with _tracker(tmp_path).store._connect() as conn:
+        fees = [dict(r) for r in conn.execute(
+            "SELECT occurred_at_ms, quantity, price, amount_usdt FROM paper_account_ledger "
+            "WHERE kind='FEE' AND leg='fill:partial'")]
+    assert len(fees) == 1 and fees[0]["occurred_at_ms"] == NOW + 2000
+    assert fees[0]["quantity"] == pytest.approx(0.2)
+    assert fees[0]["price"] == pytest.approx(100.25)
+    fee = fees[0]["quantity"] * fees[0]["price"] * 5 / 10_000
+    assert fees[0]["amount_usdt"] == pytest.approx(-fee, abs=1e-9)
+    peak = GAINED_PEAK - fee
+    assert book["peaks"] == [(NOW + 2000, pytest.approx(peak, abs=1e-9))]
+    assert book["hwm"] == [(pytest.approx(peak, abs=1e-9),)]
     # Đỉnh này là mốc của cầu dao: vốn sau đó 99,916 cách đỉnh hơn 0,1% nên lệnh vào cuối bị chặn.
     assert book["gate"][0] is False and "DRAWDOWN_LIMIT" in book["gate"][1]
     assert book["late_entry"] is None or book["late_entry"][0] != "OPEN"
+
+
+def test_deferred_fee_preserves_the_pre_fee_peak(tmp_path):
+    book = _replay(tmp_path, "none", at_partial=False)
+    assert book["peaks"] == [(NOW + 2000, pytest.approx(GAINED_PEAK, abs=1e-9))]
+    assert book["hwm"] == [(pytest.approx(GAINED_PEAK, abs=1e-9),)]
 
 
 def test_event_path_writes_no_peak_while_a_mark_is_missing(tmp_path):

@@ -187,7 +187,8 @@ def _day_start_balance(portfolio: Any, conn: Any, as_of_ms: int, eq_state: Mappi
     daily = cb_gate.get("daily_realized_pnl_usdt")
     if daily is None:
         day_start = int(as_of_ms) // 86_400_000 * 86_400_000
-        daily = account_ledger.trading_pnl_between(conn, portfolio.account_id, day_start, int(as_of_ms))
+        daily = account_ledger.trading_pnl_between(
+            conn, portfolio.account_id, day_start, int(as_of_ms), known_by_ms=int(as_of_ms))
     return max(1e-12, realized - float(daily))
 
 

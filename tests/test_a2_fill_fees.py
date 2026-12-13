@@ -30,7 +30,10 @@ def _close_with_partial(tracker, side):
 def test_each_fill_pays_its_own_fee_on_its_own_notional(tmp_path, side):
     tracker = _tracker(tmp_path, 0.5)
     trade, pos = _close_with_partial(tracker, side)
-    fees = _rows(tracker, "FEE")
+    # fill-fees-v2 (R2b): the partial's fee is booked at its own step, before the
+    # close books the others, so read the fees in fill order.
+    fees = sorted(_rows(tracker, "FEE"),
+                  key=lambda r: __import__("json").loads(r["metadata_json"])["fill_time_ms"])
     assert [r["leg"] for r in fees] == ["fill:entry", "fill:partial", "fill:exit"]
     quantity = pos["filled_contracts"]  # contract size 1
     partial_qty = quantity - trade["remaining_quantity"]
@@ -44,7 +47,7 @@ def test_each_fill_pays_its_own_fee_on_its_own_notional(tmp_path, side):
         assert row["amount_usdt"] == pytest.approx(-qty * price * FEE_BPS / 10_000, abs=1e-12)
         meta = __import__("json").loads(row["metadata_json"])
         assert meta["fill_time_ms"] == at and meta["liquidity"] == "taker_assumed"
-        assert meta["version"] == "fill-fees-v1"
+        assert meta["version"] == "fill-fees-v2"
         assert row["source"] == "fee_schedule_config"
 
 

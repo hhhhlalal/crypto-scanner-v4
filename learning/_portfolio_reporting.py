@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger, funding_settlement, margin_release
+from learning import account_ledger, fill_fees, funding_settlement, margin_release
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -30,7 +30,7 @@ from learning._portfolio_execution import (
 )
 
 
-def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
+def sync(portfolio: Any, observe_at_ms: Optional[int] = None, *, closes_step: bool = False) -> Dict[str, Any]:
     """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL.
 
     R4c: với ``observe_at_ms``, đỉnh vốn cuối bước được ghi trong chính giao dịch này
@@ -39,6 +39,7 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
     if not portfolio.enabled:
         return {"enabled": False, "opened": 0, "closed": 0, "voided": 0}
 
+    clock_ms = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
     allocations: List[Dict[str, Any]] = []
     settlements: List[Dict[str, Any]] = []
     ignored = 0
@@ -48,6 +49,12 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
         account = get_account(portfolio, conn)
         if account is None:
             return {"enabled": False, "error": "paper_account_missing"}
+        if closes_step and observe_at_ms is not None:
+            # R4d: this step's own mark is closed inside the transaction that finishes the
+            # step (its entries, exits and peak). Closed first so the entry gate below never
+            # counts the running step as one that stopped; a failed transaction keeps it.
+            from learning._portfolio_equity import close_step_marks
+            close_step_marks(portfolio, conn, int(observe_at_ms))
         rows = conn.execute(
             """
             SELECT t.*, p.allocation_status AS portfolio_status
@@ -88,14 +95,15 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
 
             if (portfolio_status == "OPEN" or portfolio_status is None) \
                     and trade["partial_time_ms"] is not None \
-                    and margin_release.enabled(portfolio.config):
+                    and (margin_release.enabled(portfolio.config)
+                         or fill_fees.partial_fee_enabled(portfolio.config)):
                 event_queue.append(
                     (max(account_started, int(trade["partial_time_ms"])), 0, 0.0, "PARTIAL", trade)
                 )
 
             if not tracker_open:
                 closed_at = int(
-                    trade["exit_time_ms"] or trade["last_evaluated_ms"] or _now_ms()
+                    trade["exit_time_ms"] or trade["last_evaluated_ms"] or clock_ms
                 )
                 event_queue.append(
                     (max(account_started, closed_at), 2, 0.0, "CLOSE", trade)
@@ -108,9 +116,13 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
             if kind == "PARTIAL":
                 position = get_position(portfolio, conn, str(trade["paper_trade_id"]))
                 if position is not None and position["allocation_status"] == "OPEN":
+                    strategy = trade["strategy_type"] if "strategy_type" in trade.keys() else None
                     released += margin_release.book_partial_release(
-                        portfolio, conn, position, trade, _now_ms(),
-                        strategy=trade["strategy_type"] if "strategy_type" in trade.keys() else None)
+                        portfolio, conn, position, trade, event_time_ms, strategy=strategy)
+                    # R2b: the partial pays its exchange fee now, not at the close.
+                    observed = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
+                    fill_fees.book_partial_fee(portfolio, conn, position, trade, observed,
+                                               strategy=strategy)
                 continue
             if kind == "OPEN":
                 result = allocate(portfolio, conn, trade, event_time_ms)
@@ -137,11 +149,14 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
                         "research_only",
                     }:
                         allocations.append(opened)
-                result = settle(portfolio, conn, trade, event_time_ms)
+                # Without an explicit step, sync replays the ordered paper events.
+                # External funding evidence has its own observation clock below.
+                observed = clock_ms if observe_at_ms is not None else event_time_ms
+                result = settle(portfolio, conn, trade, event_time_ms, known_at_ms=observed)
                 if result["status"] in {"closed", "voided"}:
                     settlements.append(result)
 
-        funding = (funding_settlement.reconcile_closed(portfolio, conn, _now_ms())
+        funding = (funding_settlement.reconcile_closed(portfolio, conn, clock_ms, replay=observe_at_ms is not None)
                    if funding_settlement.enabled(portfolio.config) else None)
         equity_peak = (observe_step_equity(portfolio, conn, int(observe_at_ms))
                        if observe_at_ms is not None else None)
@@ -239,15 +254,6 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         position_stats = conn.execute(
             """
             SELECT
-                SUM(CASE WHEN allocation_status='CLOSED' THEN 1 ELSE 0 END)
-                    AS closed_positions,
-                SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt>0
-                    THEN 1 ELSE 0 END) AS winning_positions,
-                SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt<0
-                    THEN 1 ELSE 0 END) AS losing_positions,
-                SUM(CASE WHEN allocation_status='CLOSED'
-                              AND COALESCE(net_pnl_usdt, 0)=0
-                    THEN 1 ELSE 0 END) AS breakeven_positions,
                 SUM(CASE WHEN allocation_status NOT IN ('OPEN', 'CLOSED')
                     THEN 1 ELSE 0 END) AS ignored_positions,
                 SUM(CASE WHEN allocation_status='BLOCKED_CORRELATION'
@@ -268,6 +274,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             """,
             (portfolio.account_id,),
         ).fetchone()
+        outcomes = account_ledger.closed_results(portfolio, conn, now_ms)
         ledger_peak = conn.execute(
             """
             SELECT MAX(balance_after_usdt) AS peak_balance
@@ -290,12 +297,12 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             ledger_as_of = None if now_ms is None else snapshot_ms
             ledger_balance = account_ledger.balance(
                 conn, portfolio.account_id, float(account["initial_balance_usdt"]),
-                as_of_ms=ledger_as_of)
+                as_of_ms=ledger_as_of, known_by_ms=ledger_as_of)
             ledger_peak = account_ledger.peak_balance(
                 conn, portfolio.account_id, float(account["initial_balance_usdt"]),
-                snapshot_ms if ledger_as_of is not None else 2**62)
+                snapshot_ms if ledger_as_of is not None else 2**62, known_by_ms=ledger_as_of)
         ledger_check = account_ledger.reconcile(conn, portfolio.account_id)
-        funding_block = funding_settlement.summary(conn, portfolio.account_id)
+        funding_block = funding_settlement.summary(conn, portfolio.account_id, known_by_ms=now_ms)
 
     open_positions: List[Dict[str, Any]] = []
     valuations = {item["paper_trade_id"]: item for item in eq_state["marks"]}
@@ -440,10 +447,10 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         "max_same_side_open_risk_pct": max_same_side_open_risk_pct,
         "max_same_side_open_risk_usdt": _round(max_same_side_open_risk),
         "open_positions": len(open_positions),
-        "closed_positions": int(position_stats["closed_positions"] or 0),
-        "winning_positions": int(position_stats["winning_positions"] or 0),
-        "losing_positions": int(position_stats["losing_positions"] or 0),
-        "breakeven_positions": int(position_stats["breakeven_positions"] or 0),
+        "closed_positions": len(outcomes),
+        "winning_positions": sum(r["net_usdt"] > 0 for r in outcomes),
+        "losing_positions": sum(r["net_usdt"] < 0 for r in outcomes),
+        "breakeven_positions": sum(r["net_usdt"] == 0 for r in outcomes),
         "ignored_positions": int(position_stats["ignored_positions"] or 0),
         "correlation_blocked_positions": int(
             position_stats["correlation_blocked_positions"] or 0

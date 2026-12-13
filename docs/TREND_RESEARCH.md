@@ -112,6 +112,16 @@ only. Rollback: revert the commit; no stored data changes.
 
 Reports from v3 and earlier are reference only. Rollback: revert; no stored data changes.
 
+## Period and cutoff (R1b-3, trend-research v10)
+
+`trend-research` takes `--end YYYY-MM-DD` like `rule-research`, and its report
+has the same `measurement` block: requested and measured period, what was left
+out, missing bars, unsettled funding and blockers. A missing bar, or a cut at
+the funding archive that no `--end` states, keeps every family from `GO`. The
+bars `tradable_panel` blanks for unknown funding count as the funding tail,
+not as missing bars. Details in `docs/PAPER_FILLS.md`, section R1b-3.
+
+
 ## Gaps inside the period and report notes (R1b-3, trend-research v9)
 
 - A held coin with no price at the end of a bar inside the period is held at

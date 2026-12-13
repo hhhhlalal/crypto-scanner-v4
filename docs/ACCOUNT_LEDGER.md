@@ -118,6 +118,39 @@ counting the incurred entry cost separately; it is not done here.
 
 Rollback: `PAPER_LEDGER_FEE_PER_FILL=false` books one `COSTS` row as before.
 
+## Phí phần chốt ghi ngay lúc chốt (R2b, fill-fees-v2, 13/12/2026)
+
+Trước R2b, phí sàn của lần chốt một phần chỉ được ghi khi vị thế đóng hẳn, với
+thời điểm là lúc đóng. Ví dụ ở kế hoạch: LONG 0,4 ở 100, bán 0,2 ở 100,24 lúc
+giờ 4, phí 5 điểm cơ bản. Dòng `fill:partial` −0,010024 USDT chỉ xuất hiện lúc
+đóng giờ 20. Từ giờ 4 tới giờ 20, số dư chưa trừ phí đó, còn dự phòng phí
+thoát vẫn tính phí trên toàn bộ danh nghĩa.
+
+Từ R2b:
+
+- `sync()` ghi dòng `FEE` `fill:partial` một lần, tại thời điểm chốt, cùng lúc
+  giải phóng ký quỹ phần chốt, và cộng nó vào số dư đã lưu. Đường giá trực tiếp
+  gọi `sync()` cả sau bước chốt một phần, nên dòng được ghi ngay ở bước đó.
+- Khi tất toán, đọc khoản phí đã trả theo tài khoản và mã lệnh ngay cả khi
+  một trong hai cờ phí đã tắt sau lúc chốt. Không tạo thêm dòng phí lúc
+  đóng và loại khoản đã trả khỏi phần chi phí còn lại trong `COSTS`.
+  Đối chiếu cả biến động số dư với PnL từng lệnh. Chỉ so số dư với sổ
+  có thể bỏ sót trường hợp cả hai cùng trừ trùng.
+  Tổng FEE + COSTS + FUNDING của vị thế không đổi.
+- Chỉ phí sàn được ghi sớm. Trượt giá của phần đã chốt vẫn là ước tính trong
+  `COSTS` lúc đóng.
+- `exit_cost_reserve_usdt(row, config, as_of_ms=, partial_fee_booked=)`: khi số
+  dư đọc từ sổ và dòng phí chốt đã có trước `as_of_ms`, phần phí của dự phòng
+  chỉ tính trên phần còn mở, `notional × (1 − released_fraction(row, as_of_ms))`.
+  Phần trượt giá vẫn tính trên toàn bộ danh nghĩa vì chưa được ghi. Cùng giá
+  và cùng mức phí, phí đã ghi cộng dự phòng còn lại bằng dự phòng ban đầu, nên
+  `close_now` của `stress_state` không trừ phí phần chốt hai lần.
+- Lỗ trong ngày UTC tính phí chốt vào ngày chốt, không phải ngày đóng.
+
+Rollback: `PAPER_LEDGER_FEE_AT_PARTIAL=false` ghi phí chốt lúc đóng như trước và
+giữ dự phòng trên toàn bộ danh nghĩa. `PAPER_LEDGER_FEE_PER_FILL=false` tắt cả
+dòng FEE riêng.
+
 ## Đọc số liệu tài khoản từ sổ (ledger-reads-v1)
 
 Từ `ledger-reads-v1`, sổ `paper_account_ledger` là nguồn của:
@@ -171,10 +204,41 @@ lệch nhau quá mức đó thành xung đột `mark_disagrees`: tiền giữ ư
 nghiên cứu (chỉ đọc rate) không tính xung đột này. Mark tới sau mà khớp mark đã
 lưu thì không ghi gì.
 
-Phần nối đồng hồ phát lại vào `sync()` và cổng rủi ro (chuỗi thua, lỗ trong
-ngày, đỉnh theo `known_by` = lúc quyết định) làm sau khi R4c (#135) merge, vì
-các file đó đang được Agent 1 khóa.
+### R2a phần 2 · Đồng hồ phát lại
+
+Khi có `observe_at_ms`, `sync` dùng mốc đó để ghi thời điểm biết kết quả
+và đối soát các lệnh đã đóng, kể cả khi không có lệnh mới. Chỉ dùng kỳ
+sau lúc thoát khi kỳ đó đã tới và dữ liệu cùng giá mark đã được nhận.
+Khi phát lại kho lịch sử, nạp dữ liệu theo đồng hồ phát lại. Dòng lưu
+với thời gian nhập muộn sẽ giữ trạng thái ước tính cho đến mốc đó.
+
+Với `ledger-reads-v3`, số dư, thống kê kết quả, chuỗi thua, lỗ ngày và
+kiểm tra stress dùng các bút toán đã biết ở mốc xét. Thống kê hiện tại
+không truyền mốc phản ánh các điều chỉnh mới nhất. `trade_outcomes` cộng
+theo lệnh trong một truy vấn, chỉ trả lệnh đã có SETTLE. `closed_results`
+bổ sung vị thế cũ chưa có sổ và trả lệnh mới nhất trước. Không ghi đè
+PnL gốc trên vị thế. Ảnh chụp tài khoản không dựng lại lịch sử các giá
+đánh dấu đã mất. Khi cần kiểm tra vị thế mở trong quá khứ, phát lại
+chuỗi báo giá đến đúng thời điểm đó.
 
 Rollback: revert PR này. Bảng mới chỉ được thêm; mã cũ không đọc nó. Tham số
 `known_by_ms` mặc định `None` giữ cách đọc cũ. `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false`
 vẫn tắt toàn bộ phần đối soát funding.
+
+#### Đối soát theo lệnh cho hai nhánh
+
+Dùng `account_ledger.trade_evidence(conn, account_id, as_of_ms=t, known_by_ms=t)`
+để đọc các sự kiện đã biết lúc quyết định. Bỏ `known_by_ms` để lấy bản đã điều chỉnh
+của cùng khoảng. Đây là truy vấn kiểm toán theo tài khoản, không gọi trên từng báo giá.
+Mỗi dòng giữ khóa chống trùng `entry_id`, `account_id`, `paper_trade_id`, `kind`,
+`leg`, `amount_usdt` có dấu, `occurred_at_ms`, `known_at_ms`, nguồn, metadata và
+`reverses_entry_id`. Không tính số dư chuyển tiếp chưa gắn với lệnh.
+
+Trong ca 2, ở giờ 21 dòng `FUNDING/estimate` là −0,009999861 USDT, trạng thái
+`estimated`, lý do `awaiting_funding_reconciliation`. Sau giờ 27, dòng đó là
+`reversed`. Khi cộng tiền vẫn giữ cả dòng gốc, dòng đảo dương và ba kỳ funding.
+Các dòng đã ghi khác có trạng thái `booked`. Lý do chờ cho biết ước tính chưa được
+đảo, không suy đoán nguyên nhân thiếu dữ liệu. So kết quả từng lệnh với phép tính
+độc lập của nhánh, dung sai 0,000001 USDT. `observed_net_r` từ `paper_tracker`
+vẫn là nhãn lúc đóng theo đơn vị R. Dùng `trade_outcomes` để báo cáo số USDT
+điều chỉnh. Kiểm thử mẫu nằm trong `tests/test_r2a_reporting_clock.py`.

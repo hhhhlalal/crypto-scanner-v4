@@ -258,6 +258,24 @@ def _bootstrap(args, store: LearningStore) -> None:
     _print({"samples_written": per_symbol, "labels": resolution})
 
 
+def research_end_ms(text: Optional[str], bar_ms: int, *, now_ms: Optional[int] = None) -> int:
+    """Open time of the last bar of a research period (R1b-3).
+
+    ``--end YYYY-MM-DD`` includes the bars that open on that day (UTC). Without
+    it the period runs to the last bar closed now, so a panel that stops earlier
+    reports the bars it lacks instead of measuring a shorter period unnoticed.
+    """
+    from datetime import date, datetime, timezone
+
+    day_ms = 86_400_000
+    if text:
+        day = date.fromisoformat(text)
+        start = int(datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() * 1000)
+        return start + max(day_ms, int(bar_ms)) - int(bar_ms)
+    now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    return now // int(bar_ms) * int(bar_ms) - int(bar_ms)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Crypto Scanner Learning & Backtest")
     parser.add_argument(
@@ -488,6 +506,9 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--symbols", required=True, help="Danh sách cố định: BTC/USDT,ETH/USDT")
     rules.add_argument("--timeframe", default="1d", choices=["4h", "1d"])
     rules.add_argument("--split", required=True, help="Ngày ISO bắt đầu giai đoạn ngoài mẫu, ví dụ 2026-01-01")
+    rules.add_argument("--end", default=None,
+                       help="Ngày ISO của nến cuối cần đo (gồm các nến mở trong ngày đó, UTC). Bỏ trống = tới nến đã đóng gần nhất; "
+                           "khi đó đuôi chưa có funding hay nến thiếu sẽ chặn GO và báo mốc --end nên dùng")
     rules.add_argument("--json", dest="json_path")
     rules.add_argument("--markdown", dest="markdown_path")
     paper_rule = sub.add_parser(
@@ -510,6 +531,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     trend.add_argument("--symbols", required=True, help="Danh sách cố định: BTC/USDT,ETH/USDT")
     trend.add_argument("--split", required=True, help="Ngày ISO bắt đầu ngoài mẫu, ví dụ 2024-01-01")
+    trend.add_argument("--end", default=None,
+                       help="Ngày ISO của nến cuối cần đo (gồm các nến mở trong ngày đó, UTC). Bỏ trống = tới nến đã đóng gần nhất; "
+                           "khi đó đuôi chưa có funding hay nến thiếu sẽ chặn GO và báo mốc --end nên dùng")
     trend.add_argument("--measure-from", default=None,
                        help="Ngày ISO bắt đầu đo trong mẫu (nến trước đó chỉ để khởi động chỉ báo)")
     trend.add_argument("--prior-trials", type=int, default=25,
@@ -1018,11 +1042,16 @@ def main() -> None:
         universe = None
         if args.universe_top > 0:
             universe = point_in_time_universe(close, volume, top=args.universe_top)
+        try:
+            end_ms = research_end_ms(args.end, 86_400_000)
+        except ValueError:
+            parser.error(f"--end phải là ngày ISO, ví dụ 2026-11-29, không phải {args.end!r}")
         report = evaluate_trend_rules(
             close, funding, split_ms=_day_ms(args.split),
             measure_from_ms=_day_ms(args.measure_from) if args.measure_from else None,
             costs=Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side),
             prior_trials=args.prior_trials, universe=universe,
+            end_ms=end_ms, end_stated=args.end is not None,
         )
         if args.json_path:
             Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
@@ -1048,9 +1077,15 @@ def main() -> None:
             parser.error("Không có nến cho các symbol này; chạy collect hoặc collect-vision trước")
         split_ms = int(datetime(split_day.year, split_day.month, split_day.day,
                                 tzinfo=timezone.utc).timestamp() * 1000)
+        bar_ms = timeframe_to_milliseconds(args.timeframe)
+        try:
+            end_ms = research_end_ms(args.end, bar_ms)
+        except ValueError:
+            parser.error(f"--end phải là ngày ISO, ví dụ 2026-11-29, không phải {args.end!r}")
         report = evaluate_rules(
-            close, funding, split_ms=split_ms, bar_ms=timeframe_to_milliseconds(args.timeframe),
+            close, funding, split_ms=split_ms, bar_ms=bar_ms,
             costs=Costs(LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side),
+            end_ms=end_ms, end_stated=args.end is not None,
         )
         if args.json_path:
             Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")

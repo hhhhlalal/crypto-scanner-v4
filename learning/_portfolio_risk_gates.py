@@ -65,7 +65,7 @@ def circuit_breaker_gate(
                    and account_ledger.covers(conn, portfolio.account_id, day_start_ms))
     if from_ledger:
         daily_pnl = account_ledger.trading_pnl_between(
-            conn, portfolio.account_id, day_start_ms, int(event_time_ms))
+            conn, portfolio.account_id, day_start_ms, int(event_time_ms), known_by_ms=int(event_time_ms))
     realized = float(equity_state["realized_balance_usdt"])
     day_start_balance = max(1e-12, realized - daily_pnl)
     daily_loss_pct = max(0.0, -daily_pnl / day_start_balance * 100.0)
@@ -95,24 +95,16 @@ def circuit_breaker_gate(
             account_ledger.covers(conn, portfolio.account_id, int(event_time_ms)):
         peak = max(peak, account_ledger.peak_balance(
             conn, portfolio.account_id, float(account["initial_balance_usdt"]),
-            int(event_time_ms)))
+            int(event_time_ms), known_by_ms=int(event_time_ms)))
     equity = float(equity_state["equity_usdt"])
     drawdown_pct = max(0.0, (peak - equity) / peak * 100.0) if peak > 0 else 100.0
 
     # Consecutive loss calculation
-    losses = conn.execute(
-        """
-        SELECT net_pnl_usdt, closed_at_ms FROM paper_portfolio_positions
-        WHERE account_id=? AND allocation_status='CLOSED'
-          AND closed_at_ms IS NOT NULL AND closed_at_ms<=?
-        ORDER BY closed_at_ms DESC, paper_trade_id DESC
-        """,
-        (portfolio.account_id, int(event_time_ms)),
-    ).fetchall()
+    losses = account_ledger.closed_results(portfolio, conn, int(event_time_ms))
     consecutive_losses = 0
     last_loss_time_ms = 0
     for row in losses:
-        if float(row["net_pnl_usdt"] or 0.0) < 0:
+        if float(row["net_usdt"] or 0.0) < 0:
             consecutive_losses += 1
             if not last_loss_time_ms and row["closed_at_ms"]:
                 last_loss_time_ms = int(row["closed_at_ms"])
@@ -129,8 +121,12 @@ def circuit_breaker_gate(
         hard_reasons.append("NO_RISK_EQUITY")
     # R4c: a kept peak not yet folded into paper_equity_peaks blocks new entries with a
     # reason. Exits never pass this gate, so reducing or closing positions continues.
-    from learning._portfolio_equity import UNRECONCILED_PEAK_REASON, unreconciled_equity_peaks
-    if unreconciled_equity_peaks(conn, portfolio.account_id, int(event_time_ms)):
+    # R4d: so does a candle step that stopped between its writes and its sync, until the
+    # next candle step replays it at its own clock.
+    from learning._portfolio_equity import (UNRECONCILED_PEAK_REASON, unreconciled_equity_peaks,
+                                            unreconciled_step_marks)
+    if (unreconciled_equity_peaks(conn, portfolio.account_id, int(event_time_ms))
+            or unreconciled_step_marks(conn, portfolio.account_id, int(event_time_ms))):
         hard_reasons.append(UNRECONCILED_PEAK_REASON)
 
     current_db_state = (

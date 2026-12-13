@@ -224,12 +224,25 @@ def incurred_entry_cost_usdt(row: Any, config: Any) -> float:
     return notional * entry_cost_bps(row, config) / 10_000.0
 
 
-def exit_cost_reserve_usdt(row: Any, config: Any) -> float:
-    """Expected exit fee and slippage, kept as a reserve and not booked."""
-    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in row.keys() else 0.0
+def exit_cost_reserve_usdt(row: Any, config: Any, *, as_of_ms: Optional[int] = None,
+                           partial_fee_booked: bool = False) -> float:
+    """Expected exit fee and slippage, kept as a reserve and not booked.
+
+    R2b: when the partial take-profit's fee is already in the balance
+    (``partial_fee_booked``), the fee part covers only what is still open at
+    ``as_of_ms``. Slippage stays on the whole notional: the closed part's
+    slippage is booked with ``COSTS`` at the close. Defaults keep the old figure.
+    """
+    keys = row.keys()
+    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in keys else 0.0
     fee = float(getattr(config, "fee_bps_per_side", 0.0))
     slip = float(getattr(config, "slippage_bps_per_side", 0.0))
-    return notional * (fee + slip) / 10_000.0
+    open_share = 1.0
+    if partial_fee_booked:
+        from learning import margin_release
+
+        open_share -= margin_release.released_fraction(row, as_of_ms)
+    return notional * (fee * open_share + slip) / 10_000.0
 
 
 def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
@@ -251,7 +264,7 @@ def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
 
 # v2 (R2a): reads take known_by_ms, and trade_outcomes gives each trade before and
 # after later adjustments.
-LEDGER_READS_VERSION = "ledger-reads-v2"
+LEDGER_READS_VERSION = "ledger-reads-v3"
 # Bút toán làm thay đổi tiền do giao dịch (khác số dư mang sang từ trước sổ).
 TRADING_KINDS = ("PRICE_PNL", "COSTS", "FEE", "FUNDING")
 
@@ -337,23 +350,71 @@ def trade_outcomes(conn: Any, account_id: Any, *, as_of_ms: int,
     as a loss. ``adjusted`` says whether any row known after the close moved it.
     """
     known, known_args = _known_clause(known_by_ms)
-    settled = conn.execute(
-        f"""SELECT paper_trade_id, MIN(occurred_at_ms) AS closed_at_ms, MIN(known_at_ms) AS settled_known_ms
-            FROM paper_account_ledger
-            WHERE account_id=? AND kind='SETTLE' AND paper_trade_id IS NOT NULL
-              AND occurred_at_ms<=?{known}
-            GROUP BY paper_trade_id ORDER BY closed_at_ms, paper_trade_id""",
-        (str(account_id), int(as_of_ms), *known_args)).fetchall()
     marks = ",".join("?" for _ in TRADING_KINDS)
-    out: List[Dict[str, Any]] = []
-    for trade_id, closed_at, settled_known in settled:
-        rows = conn.execute(
-            f"""SELECT amount_usdt, known_at_ms FROM paper_account_ledger
-                WHERE account_id=? AND paper_trade_id=?
-                  AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')){known}""",
-            (str(account_id), trade_id, *TRADING_KINDS, *known_args)).fetchall()
-        out.append({"paper_trade_id": str(trade_id), "closed_at_ms": int(closed_at),
-                    "net_usdt": float(sum(float(r[0]) for r in rows)),
-                    "adjusted": any(int(r[1]) > int(settled_known) for r in rows),
-                    "basis": "known_by" if known_by_ms is not None else "adjusted"})
-    return out
+    # Aggregate once per account. A SETTLE row is required even if fees
+    # or funding payments were already recorded while a trade was open.
+    rows = conn.execute(
+        f"""WITH entries AS (
+                SELECT paper_trade_id, occurred_at_ms, known_at_ms, kind,
+                       CASE WHEN kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')
+                            THEN amount_usdt END AS flow
+                FROM paper_account_ledger
+                WHERE account_id=? AND paper_trade_id IS NOT NULL AND occurred_at_ms<=?{known}
+            )
+            SELECT paper_trade_id, MIN(CASE WHEN kind='SETTLE' THEN occurred_at_ms END) AS closed,
+                   COALESCE(SUM(flow), 0),
+                   MAX(CASE WHEN flow IS NOT NULL THEN known_at_ms END)
+                       > MIN(CASE WHEN kind='SETTLE' THEN known_at_ms END)
+            FROM entries GROUP BY paper_trade_id HAVING closed IS NOT NULL
+            ORDER BY closed, paper_trade_id""",
+        (*TRADING_KINDS, str(account_id), int(as_of_ms), *known_args))
+    return [{"paper_trade_id": str(tid), "closed_at_ms": int(closed), "net_usdt": float(net),
+             "adjusted": bool(adjusted), "basis": "known_by" if known_by_ms is not None else "adjusted"}
+            for tid, closed, net, adjusted in rows]
+
+
+def closed_results(portfolio: Any, conn: Any, at_ms: Optional[int]) -> List[Dict[str, Any]]:
+    """Newest first. Only use position PnL for legacy trades without a SETTLE row."""
+    cutoff = int(at_ms) if at_ms is not None else 2**62
+    account = str(portfolio.account_id)
+    results = []
+    legacy = ""
+    if reads_enabled(portfolio.config) and covers(conn, account, cutoff):
+        results = trade_outcomes(conn, account, as_of_ms=cutoff, known_by_ms=at_ms)
+        legacy = """AND NOT EXISTS (SELECT 1 FROM paper_account_ledger l
+                    WHERE l.account_id=p.account_id AND l.paper_trade_id=p.paper_trade_id
+                    AND l.kind='SETTLE')"""
+    rows = conn.execute(
+        f"""SELECT paper_trade_id, closed_at_ms, net_pnl_usdt FROM paper_portfolio_positions p
+            WHERE account_id=? AND allocation_status='CLOSED' AND closed_at_ms<=? {legacy}""",
+        (account, cutoff))
+    results.extend({"paper_trade_id": str(tid), "closed_at_ms": int(closed), "net_usdt": float(net or 0)}
+                   for tid, closed, net in rows)
+    return sorted(results, key=lambda r: (r["closed_at_ms"], r["paper_trade_id"]), reverse=True)
+
+
+def trade_evidence(conn: Any, account_id: Any, *, as_of_ms: int,
+                   known_by_ms: Optional[int] = None) -> List[Dict[str, Any]]:
+    """For branch audits, one query for all trade events, including signed reversals.
+
+    Keep both a reversed amount and its compensation when summing. A reversal
+    learned later must not change the status shown at the original decision.
+    """
+    known, args = _known_clause(known_by_ms)
+    cursor = conn.execute(
+        f"""SELECT * FROM paper_account_ledger WHERE account_id=?
+            AND paper_trade_id IS NOT NULL AND occurred_at_ms<=?{known}
+            ORDER BY occurred_at_ms, known_at_ms, entry_id""",
+        (str(account_id), int(as_of_ms), *args))
+    names = [column[0] for column in cursor.description]
+    rows = [dict(zip(names, row)) for row in cursor]
+    reversed_ids = {r["reverses_entry_id"] for r in rows if r["reverses_entry_id"]}
+    for row in rows:
+        row["status"] = "booked"
+        row["pending_reason"] = None
+        if row["entry_id"] in reversed_ids:
+            row["status"] = "reversed"
+        elif row["kind"] == "FUNDING" and row["leg"] == "estimate":
+            row["status"] = "estimated"
+            row["pending_reason"] = "awaiting_funding_reconciliation"
+    return rows

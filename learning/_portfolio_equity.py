@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import sqlite3
+from contextlib import contextmanager
 
 from config import LEARNING
-from learning import account_ledger, margin_release
+from learning import account_ledger, fill_fees, margin_release
 from learning.partial_exit import applied_fraction
 from typing import Any, Dict, List, Optional
 
@@ -55,6 +57,23 @@ def get_open_risk(portfolio: Any, conn: Any, side: Optional[str] = None) -> floa
     return float(row["total"] or 0.0)
 
 
+# R4d: while a stopped candle step is replayed at its own clock, a candle counts as a
+# mark only once it closed ``candle_close_grace_ms`` before that clock, the rule the step
+# used to evaluate its bars. A candle stored after the stop (closing at the clock or
+# later) is never read back into the stopped step's peak.
+_REPLAY_CLOSED_BY: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "r4d_replay_closed_by", default=None)
+
+
+@contextmanager
+def replaying_step(as_of_ms: int, grace_ms: int):
+    token = _REPLAY_CLOSED_BY.set(int(as_of_ms) - max(0, int(grace_ms)))
+    try:
+        yield
+    finally:
+        _REPLAY_CLOSED_BY.reset(token)
+
+
 def position_mark_at(
     portfolio: Any, conn: Any, row: Any, as_of_ms: int, *, prefer_live: bool
 ) -> tuple[float, str, bool]:
@@ -70,6 +89,9 @@ def position_mark_at(
 
     timeframe = str(row["timeframe"])
     cutoff_ms = int(as_of_ms) - timeframe_to_milliseconds(timeframe)
+    closed_by = _REPLAY_CLOSED_BY.get()
+    if closed_by is not None:
+        cutoff_ms = min(cutoff_ms, closed_by - timeframe_to_milliseconds(timeframe))
     canonical = _canonical_symbol(row["symbol"])
     candidates = list(
         dict.fromkeys(
@@ -135,7 +157,7 @@ def equity_state(
         # P0.6: the ledger is the source of money; it also carries the
         # balance-floor adjustment that the sum of closed PnL leaves out.
         realized_balance = account_ledger.balance(
-            conn, portfolio.account_id, initial, as_of_ms=int(as_of_ms))
+            conn, portfolio.account_id, initial, as_of_ms=int(as_of_ms), known_by_ms=int(as_of_ms))
         balance_source = "ledger"
     rows = conn.execute(
         """
@@ -201,7 +223,11 @@ def equity_state(
             incurred = None
             pnl = risk_usdt * (gross_r - cost_r)
         incurred_costs += incurred or 0.0
-        exit_reserve += account_ledger.exit_cost_reserve_usdt(row, config)
+        exit_reserve += account_ledger.exit_cost_reserve_usdt(
+            row, config, as_of_ms=int(as_of_ms),
+            partial_fee_booked=row["partial_time_ms"] is not None and balance_source == "ledger"
+            and fill_fees.partial_fee_booked(
+                conn, portfolio.account_id, row["paper_trade_id"], int(as_of_ms)))
         unrealized += pnl
         marks.append(
             {
@@ -243,13 +269,21 @@ def equity_state(
     }
 
 
-PEAK_RECORDING_VERSION = "equity-peak-on-events-v3"
+PEAK_RECORDING_VERSION = "equity-peak-on-events-v4"
 # R4c: when the peak write fails, the step's own write transaction keeps the peak as a row
 # of this table (account, time, value), so it survives a restart. Upgrade: the table is
 # created by ``initialize_schema`` (CREATE TABLE IF NOT EXISTS). Rollback: older code ignores
 # the table; fold first (any later step does it) or the kept peaks are not read.
 PEAK_EVIDENCE_TABLE = "paper_equity_peak_evidence"
 UNRECONCILED_PEAK_REASON = "EQUITY_PEAK_UNRECONCILED"
+# R4d: a candle step writes its evaluations in per-trade transactions and observes the
+# peak in sync. A stop between the two lost the step's peak, and the next step measured
+# with later prices. The step first stores this mark in a transaction of its own; sync
+# deletes it in the transaction that observes the peak. A mark left by a stop makes the
+# next candle step replay the stopped step at its own clock (bars up to that clock, the
+# marks it wrote) before going on, and keeps new entries blocked until then.
+# Upgrade: ``initialize_schema`` creates the table. Rollback: older code ignores it.
+STEP_MARK_TABLE = "paper_equity_step_marks"
 
 _log = logging.getLogger(__name__)
 
@@ -356,6 +390,39 @@ def unreconciled_equity_peaks(conn: Any, account_id: Any, as_of_ms: int) -> int:
             SELECT 1 FROM paper_equity_peaks AS p WHERE p.account_id=e.account_id
               AND p.observed_at_ms=e.observed_at_ms AND p.equity_usdt>=e.equity_usdt)""",
         (str(account_id), int(as_of_ms))).fetchone()[0])
+
+
+def open_step_mark(portfolio: Any, as_of_ms: int) -> None:
+    """Store the step's clock before it writes anything; a failure here aborts the step."""
+    if not getattr(portfolio, "enabled", False):
+        return
+    with portfolio.store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(f"""INSERT OR IGNORE INTO {STEP_MARK_TABLE}(account_id, observe_at_ms, created_at_ms)
+            VALUES (?,?,?)""", (portfolio.account_id, int(as_of_ms), _now_ms()))
+
+
+def close_step_marks(portfolio: Any, conn: Any, as_of_ms: int) -> int:
+    """In the step's sync transaction: its peak is observed, so its mark (and older ones) go."""
+    return int(conn.execute(f"DELETE FROM {STEP_MARK_TABLE} WHERE account_id=? AND observe_at_ms<=?",
+                            (portfolio.account_id, int(as_of_ms))).rowcount)
+
+
+def open_step_marks(portfolio: Any, before_ms: Optional[int] = None) -> List[int]:
+    """Clocks of candle steps that stopped before their sync, oldest first."""
+    if not getattr(portfolio, "enabled", False):
+        return []
+    with portfolio.store._connect() as conn:
+        rows = conn.execute(f"""SELECT observe_at_ms FROM {STEP_MARK_TABLE}
+            WHERE account_id=? AND observe_at_ms<? ORDER BY observe_at_ms""",
+            (portfolio.account_id, int(before_ms) if before_ms is not None else 2 ** 62)).fetchall()
+    return [int(r[0]) for r in rows]
+
+
+def unreconciled_step_marks(conn: Any, account_id: Any, as_of_ms: int) -> int:
+    """Stopped candle steps before ``as_of_ms``: their peak is not known yet."""
+    return int(conn.execute(f"""SELECT COUNT(*) FROM {STEP_MARK_TABLE}
+        WHERE account_id=? AND observe_at_ms<?""", (str(account_id), int(as_of_ms))).fetchone()[0])
 
 
 def flush_pending_equity_peaks(portfolio: Any, conn: Any) -> int:

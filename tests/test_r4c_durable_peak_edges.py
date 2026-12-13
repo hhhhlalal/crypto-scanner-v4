@@ -126,13 +126,22 @@ def test_pending_peak_blocks_new_entries_with_a_reason_but_not_exits(tmp_path):
         status = conn.execute("SELECT status FROM paper_trades").fetchone()[0]
         position = conn.execute("SELECT allocation_status FROM paper_portfolio_positions").fetchone()[0]
     assert status not in {"OPEN", "PARTIAL_OPEN"} and position == "CLOSED"
-    assert _evidence(restarted.store) == kept
+    # The kept value is never lost. Since R2b pays the partial's fee at step 2, the
+    # close at TP2 is a real new peak; its write is refused too, so it is kept as
+    # well, with the same account, time and value as the clean run's close peak.
+    after_exit = _evidence(restarted.store)
+    clean_peaks = _peaks(clean.store)
+    new_peaks = [p for p in clean_peaks if p[1] > kept[0][1]]
+    assert after_exit[:1] == kept
+    assert [(a, t) for a, t, _ in after_exit[1:]] == [(a, t) for a, t, _ in new_peaks]
+    for got, want in zip(after_exit[1:], new_peaks):
+        assert got[2] == pytest.approx(want[2], abs=1e-9)
     # once SQLite accepts the write, the next step folds it and the gate passes under its limit
     with restarted.store._connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         step = observe_step_equity(restarted.portfolio, conn, as_of + 2000)
         state, gate = _gate(restarted.portfolio, conn, as_of + 2000)
-    assert step["flushed"] == 1 and step["pending"] == 0
+    assert step["flushed"] == len(after_exit) and step["pending"] == 0
     assert gate["allowed"] is True and gate["reasons"] == []
     assert _peaks(restarted.store) == _peaks(clean.store)
 
