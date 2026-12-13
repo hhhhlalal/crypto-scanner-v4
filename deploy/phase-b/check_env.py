@@ -22,6 +22,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
@@ -156,17 +157,17 @@ async def _ws(seconds: float) -> dict:
 def sqlite_check() -> dict:
     with tempfile.TemporaryDirectory() as folder:
         path, copy = Path(folder) / "probe.db", Path(folder) / "restore.db"
-        with sqlite3.connect(path) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("CREATE TABLE t (k INTEGER PRIMARY KEY, v TEXT)")
-            conn.executemany("INSERT INTO t VALUES (?, ?)", [(i, str(i)) for i in range(1000)])
-        source = sqlite3.connect(path)
-        target = sqlite3.connect(copy)
-        source.backup(target)
-        source.close()
-        rows = target.execute("SELECT COUNT(*), SUM(k) FROM t").fetchone()
-        check = target.execute("PRAGMA integrity_check").fetchone()[0]
-        target.close()
+        # A connection's context manager ends the transaction, but does not
+        # close the file. Release both handles before Windows deletes the folder.
+        with closing(sqlite3.connect(path)) as source:
+            with source:
+                source.execute("PRAGMA journal_mode=WAL")
+                source.execute("CREATE TABLE t (k INTEGER PRIMARY KEY, v TEXT)")
+                source.executemany("INSERT INTO t VALUES (?, ?)", [(i, str(i)) for i in range(1000)])
+            with closing(sqlite3.connect(copy)) as target:
+                source.backup(target)
+                rows = target.execute("SELECT COUNT(*), SUM(k) FROM t").fetchone()
+                check = target.execute("PRAGMA integrity_check").fetchone()[0]
         return {"ok": rows == (1000, 499500) and check == "ok", "rows": rows[0], "integrity": check}
 
 
