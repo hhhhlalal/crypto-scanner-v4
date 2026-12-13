@@ -203,7 +203,8 @@ def equity_state(
         incurred_costs += incurred or 0.0
         exit_reserve += account_ledger.exit_cost_reserve_usdt(
             row, config, as_of_ms=int(as_of_ms),
-            partial_fee_booked=balance_source == "ledger" and fill_fees.partial_fee_booked(
+            partial_fee_booked=row["partial_time_ms"] is not None and balance_source == "ledger"
+            and fill_fees.partial_fee_booked(
                 conn, portfolio.account_id, row["paper_trade_id"], int(as_of_ms)))
         unrealized += pnl
         marks.append(

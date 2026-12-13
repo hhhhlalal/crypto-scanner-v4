@@ -131,8 +131,11 @@ Từ R2b:
 - `sync()` ghi dòng `FEE` `fill:partial` một lần, tại thời điểm chốt, cùng lúc
   giải phóng ký quỹ phần chốt, và cộng nó vào số dư đã lưu. Đường giá trực tiếp
   gọi `sync()` cả sau bước chốt một phần, nên dòng được ghi ngay ở bước đó.
-- Khi tất toán, dòng `fill:partial` mang thời điểm chốt nên trùng khóa với dòng
-  đã ghi và không ghi lần hai. Số dư lúc tất toán chỉ cộng phần chưa ghi.
+- Khi tất toán, đọc khoản phí đã trả theo tài khoản và mã lệnh ngay cả khi
+  một trong hai cờ phí đã tắt sau lúc chốt. Không tạo thêm dòng phí lúc
+  đóng và loại khoản đã trả khỏi phần chi phí còn lại trong `COSTS`.
+  Đối chiếu cả biến động số dư với PnL từng lệnh. Chỉ so số dư với sổ
+  có thể bỏ sót trường hợp cả hai cùng trừ trùng.
   Tổng FEE + COSTS + FUNDING của vị thế không đổi.
 - Chỉ phí sàn được ghi sớm. Trượt giá của phần đã chốt vẫn là ước tính trong
   `COSTS` lúc đóng.

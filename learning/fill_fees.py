@@ -171,8 +171,8 @@ def partial_fee_booked(conn: Any, account_id: Any, paper_trade_id: Any, as_of_ms
     """Whether the partial's fee is in the ledger at or before ``as_of_ms``."""
     row = conn.execute(
         "SELECT 1 FROM paper_account_ledger WHERE account_id=? AND paper_trade_id=? "
-        "AND kind='FEE' AND leg=? AND occurred_at_ms<=? LIMIT 1",
-        (str(account_id), str(paper_trade_id), PARTIAL_LEG, int(as_of_ms))).fetchone()
+        "AND kind='FEE' AND leg=? AND occurred_at_ms<=? AND known_at_ms<=? LIMIT 1",
+        (str(account_id), str(paper_trade_id), PARTIAL_LEG, int(as_of_ms), int(as_of_ms))).fetchone()
     return row is not None
 
 
@@ -183,6 +183,8 @@ def book_partial_fee(portfolio: Any, conn: Any, position: Any, trade: Any, now_m
     from learning import account_ledger
 
     if not partial_fee_enabled(portfolio.config) or _get(trade, "partial_time_ms") is None:
+        return False
+    if partial_fee_booked(conn, portfolio.account_id, trade["paper_trade_id"], 2**62):
         return False
     row = partial_fee_row(position, trade, fee_bps(portfolio))
     if row is None:

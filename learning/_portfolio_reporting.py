@@ -111,9 +111,10 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
                 if position is not None and position["allocation_status"] == "OPEN":
                     strategy = trade["strategy_type"] if "strategy_type" in trade.keys() else None
                     released += margin_release.book_partial_release(
-                        portfolio, conn, position, trade, _now_ms(), strategy=strategy)
+                        portfolio, conn, position, trade, event_time_ms, strategy=strategy)
                     # R2b: the partial pays its exchange fee now, not at the close.
-                    fill_fees.book_partial_fee(portfolio, conn, position, trade, _now_ms(),
+                    observed = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
+                    fill_fees.book_partial_fee(portfolio, conn, position, trade, observed,
                                                strategy=strategy)
                 continue
             if kind == "OPEN":

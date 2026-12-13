@@ -439,15 +439,14 @@ def allocate(
     }
 
 
-def _prepaid_partial_fee(portfolio: Any, conn: Any, trade_id: str) -> float:
+def _prepaid_partial_fee(portfolio: Any, conn: Any, trade_id: str) -> Optional[float]:
     """Fee of the partial already booked at its own time (R2b), as a negative amount."""
-    if not fill_fees.partial_fee_enabled(portfolio.config):
-        return 0.0
+    # A restart can change both fee flags. Only the immutable row proves payment.
     row = conn.execute(
-        "SELECT COALESCE(SUM(amount_usdt), 0.0) FROM paper_account_ledger "
+        "SELECT SUM(amount_usdt) FROM paper_account_ledger "
         "WHERE account_id=? AND paper_trade_id=? AND kind='FEE' AND leg=?",
         (portfolio.account_id, trade_id, fill_fees.PARTIAL_LEG)).fetchone()
-    return float(row[0] or 0.0)
+    return None if row[0] is None else float(row[0])
 
 
 def settle(
@@ -471,7 +470,8 @@ def settle(
     account = get_account(portfolio, conn)
     balance_before = float(account["realized_balance_usdt"])
     # R2b: a fee booked at the partial already moved the stored balance.
-    prepaid = _prepaid_partial_fee(portfolio, conn, trade_id) if trusted else 0.0
+    paid = _prepaid_partial_fee(portfolio, conn, trade_id) if trusted else None
+    prepaid = paid or 0.0
     balance_after = max(0.0, balance_before + net_pnl - prepaid)
     now_ms = _now_ms()
     allocation_status = "CLOSED" if trusted else "VOID_UNTRUSTED_OUTCOME"
@@ -525,7 +525,10 @@ def settle(
             # COSTS keeps the rest of the estimate, so the total is unchanged.
             fee_bps = float(getattr(getattr(portfolio, "learning_config", LEARNING), "fee_bps_per_side", 0.0))
             fees = fill_fees.fee_rows(position, trade, fee_bps, occurred)
-        fee_total = sum(row["amount_usdt"] for row in fees)
+        if paid is not None:
+            fees = [row for row in fees if row["leg"] != fill_fees.PARTIAL_LEG]
+        # Exclude the prepaid amount from residual COSTS even after fee-per-fill rollback.
+        fee_total = prepaid + sum(row["amount_usdt"] for row in fees)
         at_partial = fill_fees.partial_fee_enabled(portfolio.config)
         for row in fees:
             when = occurred
@@ -538,7 +541,7 @@ def settle(
                                   **{**common, "occurred_at_ms": when,
                                      "price": row["price"], "quantity": row["quantity"]})
         cost_metadata: Dict[str, Any] = {"cost_r": cost_r}
-        if fees:
+        if fees or paid is not None:
             cost_metadata.update({"excludes_fees": True, "fees_usdt": fee_total})
         if funding_estimate is None:
             account_ledger.record(conn, kind="COSTS", amount_usdt=-cost_usdt - fee_total,

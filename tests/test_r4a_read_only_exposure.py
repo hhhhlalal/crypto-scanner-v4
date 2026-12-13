@@ -159,8 +159,9 @@ def _book(tracker):
         }
 
 
-def _replay(path, view):
+def _replay(path, view, *, at_partial=True):
     tracker = _tracker(path)
+    tracker.portfolio.config = replace(tracker.portfolio.config, ledger_fee_at_partial=at_partial)
     _register(tracker)
     for index in range(len(STEPS)):
         if view == "restart" and index == 2:
@@ -196,6 +197,7 @@ def test_event_path_records_the_peak_when_equity_really_rises(tmp_path):
             "SELECT occurred_at_ms, quantity, price, amount_usdt FROM paper_account_ledger "
             "WHERE kind='FEE' AND leg='fill:partial'")]
     assert len(fees) == 1 and fees[0]["occurred_at_ms"] == NOW + 2000
+    assert fees[0]["quantity"] == pytest.approx(0.2)
     assert fees[0]["price"] == pytest.approx(100.25)
     fee = fees[0]["quantity"] * fees[0]["price"] * 5 / 10_000
     assert fees[0]["amount_usdt"] == pytest.approx(-fee, abs=1e-9)
@@ -205,6 +207,12 @@ def test_event_path_records_the_peak_when_equity_really_rises(tmp_path):
     # Đỉnh này là mốc của cầu dao: vốn sau đó 99,916 cách đỉnh hơn 0,1% nên lệnh vào cuối bị chặn.
     assert book["gate"][0] is False and "DRAWDOWN_LIMIT" in book["gate"][1]
     assert book["late_entry"] is None or book["late_entry"][0] != "OPEN"
+
+
+def test_deferred_fee_preserves_the_pre_fee_peak(tmp_path):
+    book = _replay(tmp_path, "none", at_partial=False)
+    assert book["peaks"] == [(NOW + 2000, pytest.approx(GAINED_PEAK, abs=1e-9))]
+    assert book["hwm"] == [(pytest.approx(GAINED_PEAK, abs=1e-9),)]
 
 
 def test_event_path_writes_no_peak_while_a_mark_is_missing(tmp_path):
