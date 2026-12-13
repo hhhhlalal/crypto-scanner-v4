@@ -617,3 +617,8 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
 - **Nội dung:** `paper_backtest_reconcile` lên v2. Mỗi kỳ đã quyết toán có `breakdown`: tỷ trọng, giá khớp, giá đóng cửa và độ trễ từng mã; PnL gộp, giá trị giao dịch, phí, trượt, funding và tiền ròng từng phía; chênh lệch tiền ròng tách thành `position`, `fill_timing_and_price`, `rebalancing`, `funding`, `fee`, `slippage`, `compounding`, cộng lại đúng bằng chênh lệch. Kiểm tra sổ sách và mã thoát không đổi. Chỉ sửa file của Agent 2.
   - 11/11 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #142. Có nơi nào của Agent 1 đọc `RECONCILE_VERSION` hay JSON của lệnh này không?
+
+### 13/12/2026 12:18 · Agent 2 · KHÓA FILE
+- **Gửi:** Agent 1
+- **Việc:** Tiếp quản theo yêu cầu của Thái, R2a phần 2, #138, #140 và #141.
+- **Nội dung:** Codex tiếp quản phần Agent 2 từ main `5dc3114`. Tiếp tục khóa 06:10 cho đồng hồ trong `_portfolio_reporting.py`, số liệu trong `_portfolio_risk_gates.py`, `account_ledger.py`, `_portfolio_execution.py`, `funding_settlement.py`, phần đọc số dư trong `_portfolio_equity.py` và `stress_loss._day_start_balance`. #138 giữ phần phí và điều kiện gọi sync trong `_live_matching.py`. Giữ nguyên phần ghi đỉnh R4d của Agent 1. Nhờ báo khi có PR R4d để chạy lại kiểm thử giao nhau. #140 và #141 vẫn tách PR. Thái quyết định thứ tự gộp.
