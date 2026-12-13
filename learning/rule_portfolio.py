@@ -47,7 +47,7 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 7: R1b-1. load_panel reads the contract's funding schedule (funding-schedule-v1),
 # as labels and the paper ledger do: a disputed settlement or listed life is
 # unknown, observed intervals and the listed life decide which settlements were due.
-RULE_PORTFOLIO_VERSION = 7
+RULE_PORTFOLIO_VERSION = 8
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
@@ -527,38 +527,59 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     kept at the weight it had before the gap (no trade at a price that does not
     exist), it is marked at the last real close, and the move across the gap is
     booked when the next real close arrives. ``stale_marks`` counts held coins
-    whose end-of-bar mark was carried forward. A held coin with no later price at
-    all sets ``exit_price_missing``: its exit is unknown, so the row cannot be
-    certified.
+    whose end-of-bar mark was carried forward.
+
+    Nothing booked for a bar reads a price after it (R1b-2). Holdings, turnover
+    and cost come from prices up to the bar, so adding later prices never changes
+    a value already known. A held coin with no later price yet cannot be marked:
+    the bar's ``gross`` and ``net`` are unknown (NaN), ``net_known_part`` keeps
+    what is known, and ``unpriced_held`` counts such coins. The position stays
+    held (it cannot be sold without a price), so every following bar stays
+    unknown until a price, or a sourced settlement, arrives.
+    ``exit_price_missing`` marks the first of those bars for each coin: the exit
+    whose price is missing.
 
     A contract with a sourced delisting settlement (``settlements``, or
     ``close.attrs["contract_settlements"]`` from ``load_panel``) exits at the
     settlement price on the bar it settled in; it cannot be held from that bar on,
     and closing it pays the usual cost per unit traded. ``unknown_exit_move`` is the
     adverse scenario for exits that stay unknown: held weight loses that fraction
-    (longs fall, shorts rise). Those rows keep ``exit_price_missing``.
+    (longs fall, shorts rise) on the first unknown bar and is gone after it. Those
+    rows keep ``exit_price_missing``.
     """
     check_panel(close, funding)
     if settlements is None:
         settlements = close.attrs.get("contract_settlements")
     close, closed, settled = apply_settlements(close, settlements)
-    later = close.bfill().notna()
-    valued = close.ffill().where(later)
-    gap = close.isna() & valued.notna()
+    valued = close.ffill()           # the last real close, never a later one
+    listed = valued.notna()
+    gap = close.isna() & listed
     # Cannot trade where there is no price: hold the weight from before the gap.
     target = weights.reindex(index=close.index, columns=close.columns).astype(float)
     target = target.mask(gap).ffill().fillna(0.0)
     target = target.mask(closed, 0.0)  # a settled contract can no longer be held
-    asset_return = valued.shift(-1) / valued - 1.0
-    exit_missing = (target != 0.0) & valued.notna() & asset_return.isna()
+    # A mark carried past the coin's last real close in the data says nothing
+    # about the move: which marks those are is known only once a later price
+    # exists, so they never carry a value (a later price turns them into an
+    # ordinary gap whose move is booked when it arrives).
+    unpriced_mark = gap & close.bfill().isna()
+    asset_return = (valued.shift(-1) / valued - 1.0).mask(unpriced_mark.shift(-1, fill_value=False))
+    if unknown_exit_move is not None:
+        # Adverse scenario: the coin is sold on its first unknown bar at an adverse
+        # price and is not held after it.
+        target = target.mask(unpriced_mark, 0.0)
+    exit_missing = (target != 0.0) & listed & asset_return.isna()
     if unknown_exit_move is not None:
         move = abs(float(unknown_exit_move))
         adverse = pd.DataFrame(np.where(target > 0.0, -move, move), index=target.index, columns=target.columns)
         asset_return = asset_return.mask(exit_missing, adverse)
     # Funding settled during the next bar is paid by longs, received by shorts.
     next_funding = funding.reindex(index=close.index, columns=close.columns).shift(-1)
-    held = target.where(asset_return.notna(), 0.0)
-    gross = (held * asset_return.fillna(0.0)).sum(axis=1)
+    held = target.where(listed, 0.0)
+    unknown_move = (held != 0.0) & asset_return.isna()
+    first_unknown = unknown_move & ~unknown_move.shift(1, fill_value=False)
+    gross_known = (held * asset_return.fillna(0.0)).sum(axis=1)
+    gross = gross_known.where(~unknown_move.any(axis=1))
     # Funding is owed only on what is held over the bar. A coin not held owes
     # nothing, whatever its funding data says; a held coin whose funding is
     # unknown leaves that bar pending (R1a), never charged as zero.
@@ -566,9 +587,10 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     funding_known_part = -(held * next_funding.fillna(0.0)).sum(axis=1)
     pending_count = pending.sum(axis=1).astype(int)
     funding_pnl = funding_known_part.where(pending_count == 0)
-    # Before rebalancing, last bar's weights have drifted with prices.
+    # Before rebalancing, last bar's weights have drifted with prices. A move that
+    # is not known yet does not drift its weight.
     previous = held.shift(1)
-    drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross.shift(1), axis=0)
+    drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross_known.shift(1), axis=0)
     turnover = (held - drifted.fillna(0.0)).abs().where(~gap, 0.0).sum(axis=1)
     cost = turnover * costs.per_unit_turnover
     frame = pd.DataFrame({"gross": gross, "funding": funding_pnl, "cost": cost,
@@ -579,16 +601,19 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     # What is known on a pending bar: price move, cost and the funding of the
     # other held coins. Never a substitute for ``net`` in a verdict.
     frame["funding_known_part"] = funding_known_part
-    frame["net_known_part"] = frame["gross"] + funding_known_part - frame["cost"]
+    frame["net_known_part"] = gross_known + funding_known_part - frame["cost"]
     frame["stale_marks"] = ((held != 0.0) & gap.shift(-1, fill_value=False)).sum(axis=1).astype(int)
-    frame["exit_price_missing"] = exit_missing.any(axis=1)
+    frame["exit_price_missing"] = first_unknown.any(axis=1)
+    frame["unpriced_held"] = unknown_move.sum(axis=1).astype(int)
     frame["settled_exits"] = (closed & ~closed.shift(1, fill_value=False)
                               & drifted.fillna(0.0).ne(0.0)).sum(axis=1).astype(int)
     frame.attrs["settled_contracts"] = settled
-    # Only rows with no next return at all (the last bar, by design) are left out.
+    # Only rows with no next mark at all (the last bar, by design) are left out.
     # Missing funding no longer removes a row: before R1a one unknown cell in any
-    # coin, held or not, dropped the whole bar and could drop a loss day.
-    result = frame.loc[asset_return.notna().any(axis=1)]
+    # coin, held or not, dropped the whole bar and could drop a loss day. A row
+    # whose held coin cannot be marked stays, flagged (R1b-2).
+    has_next_bar = pd.Series(np.arange(len(frame)) < len(frame) - 1, index=frame.index)
+    result = frame.loc[asset_return.notna().any(axis=1) | (unknown_move.any(axis=1) & has_next_bar)]
     result.attrs["settled_contracts"] = settled
     return result
 
@@ -741,12 +766,19 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         scored = []
         for params in options:
             result = simulate(rule_weights(name, params, close, funding), close, funding, costs)
-            ins = known_part_stats(selection_slice(result, close.index, split_ms=selection_end), bars_per_year)
+            ins_frame = selection_slice(result, close.index, split_ms=selection_end)
+            ins = known_part_stats(ins_frame, bars_per_year)
+            ins["exit_price_missing_bars"] = int(ins_frame["exit_price_missing"].sum()) if len(ins_frame) else 0
+            ins["unpriced_held_bars"] = int((ins_frame["unpriced_held"] > 0).sum()) if len(ins_frame) else 0
             oos_frame = window_rows(result, close.index, window, from_ms=split_ms)
             scored.append((ins.get("sharpe", -np.inf), dict(params), ins, oos_frame))
         best = max(scored, key=lambda item: item[0])
         _, params, ins, oos_frame = best
-        blocked = [p for _, p, i, _ in scored if i["funding_pending_bars"]]
+        pending_funding = [p for _, p, i, _ in scored if i["funding_pending_bars"]]
+        # A position held in sample whose exit has no price yet: its in-sample
+        # result is not known, so neither is the choice made on it (R1b-2).
+        unpriced_exit = [p for _, p, i, _ in scored if i["unpriced_held_bars"]]
+        blocked = [p for _, p, _, _ in scored if p in pending_funding or p in unpriced_exit]
         oos = known_part_stats(oos_frame, bars_per_year)
         oos["gross_mean_pct_per_bar"] = float(oos_frame["gross"].mean() * 100.0) if len(oos_frame) else None
         oos["funding_mean_pct_per_bar"] = float(oos_frame["funding_known_part"].mean() * 100.0) \
@@ -755,6 +787,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
         oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
+        # Bars held through an exit with no price: their result is unknown (R1b-2).
+        oos["unpriced_held_bars"] = int((oos_frame["unpriced_held"] > 0).sum()) if len(oos_frame) else 0
         adverse = None
         if oos["exit_price_missing_bars"]:
             adverse_frame = simulate(rule_weights(name, params, close, funding), close, funding, costs,
@@ -773,6 +807,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             certain.append("exit_price_missing")
         passed = (not pending
                   and oos["exit_price_missing_bars"] == 0
+                  and oos["unpriced_held_bars"] == 0
                   and oos.get("bars", 0) >= criteria.min_oos_bars
                   and (oos.get("sharpe") or 0.0) >= criteria.min_oos_sharpe
                   and (oos.get("bootstrap_mean_low_pct") or -1.0) > 0.0)
@@ -787,7 +822,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         families[name] = {"chosen_params": None if selection_blocked else params, "grid_size": len(options),
                           "in_sample": ins, "out_of_sample": oos,
                           "selection_blocked": selection_blocked,
-                          "params_with_pending_in_sample": blocked,
+                          "params_with_pending_in_sample": pending_funding,
+                          "params_with_unpriced_exit_in_sample": unpriced_exit,
                           "best_on_known_part": params,
                           "certain_failures": certain,
                           "all_out_of_sample_sharpes": [

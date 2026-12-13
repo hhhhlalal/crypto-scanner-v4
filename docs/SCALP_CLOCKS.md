@@ -106,3 +106,61 @@ cột khi khởi động.
   `registered` của tín hiệu, thay vì bị bỏ âm thầm.
 
 `coverage()` trả thêm `funnel`: số outcome theo chế độ, chiến lược và điểm vào.
+
+## Capital needs a closed, current 1m candle (scalp-clock-v3, R5)
+
+The fine clock above only recorded the 1m and 5m closes. Its age counted from
+the newer of the two, so a valid 5m candle hid a 1m candle that had not closed
+at the decision, or one that was a minute or more behind, and the signal was
+funded anyway. The 1m RSI-2 candle is the one that confirms the entry and gives
+its price, so the 5m candle cannot stand in for it.
+
+Each scalp signal now also carries `data_as_of_ms`, the exchange-time cutoff the
+scanner fetched its 1m and 5m frames at (`ScanCycleResult.as_of_ms`). It is
+stored as `fine_data_cutoff_ms` on `paper_trades` and on scalp rows of
+`paper_signal_decisions`. `signal_clock.capital_clock` then refuses capital with:
+
+| reason | when |
+|---|---|
+| `1m_candle_not_closed` | the 1m close is after the decision or after the cutoff |
+| `stale_1m_candle` | cutoff minus the 1m close is over 60 s plus the close grace (`DATA_CANDLE_CLOSE_GRACE_MS`, 2 s), so a newer 1m candle had closed when the frame was fetched; or the decision is 300 s or more after the 1m close |
+| `missing_1m_candle` | the signal has a 5m close but no 1m close |
+
+The cutoff, not the registration time, is the reference for the 60 s test. A
+full scan can take minutes between fetching the 1m frame and registering the
+signal, and that latency says nothing about whether the 1m frame was current.
+`sanitize_closed_ohlcv` already keeps only bars with `open + 1m <= cutoff -
+grace`, so on live data the newest 1m candle closes at most 62 s before the
+cutoff and the rule only fires on frames that really lagged or held an unclosed
+bar. Rows from before this version have no cutoff; for them only the 300 s test
+applies, so an open row is not refused for latency it never measured. A signal
+with neither close (input from before scalp-clock-v2) keeps the old rule.
+
+Research is kept apart from capital: the signal is still registered and tracked
+to its close. The account position is written as
+`RESEARCH_ONLY_MISSING_INPUTS` with the reason (see
+[CAPITAL_ELIGIBILITY.md](CAPITAL_ELIGIBILITY.md)), and the decision log adds
+`capital_blocked:<reason>` to the `registered` row at the decision, so the
+refusal is visible before any quote fills it.
+
+The same intent handed over again (for example 120 s later with a closed 1m
+candle) is still `duplicate` / `same_intent`: it opens nothing twice and does
+not turn the research-only position into a funded one.
+
+## Swing failure mid HYBRID cycle
+
+In HYBRID, scalp registration runs after the swing step so the swing setup keeps
+the coin's slot. If the swing step raised, the cycle cannot tell whether the
+swing setup was written. A scalp signal on a coin that had a swing setup in that
+cycle is now not registered and is logged `not_registered` /
+`swing_cycle_failed_same_symbol`; the summary lists it under `held_for_swing`.
+Other coins register as usual. The next cycle retries in the normal order, so
+the swing setup takes the coin and the scalp there is `blocked_active` /
+`max_active_per_symbol` instead of silently overlapping it.
+
+## Rollback
+
+`PAPER_ACCOUNT_REQUIRE_CLOSED_1M=false` funds these signals as before. The
+reasons are still listed (`clock_enforced = false`) and the cutoff is still
+stored. The HYBRID hold has no flag: it only changes which signal registers
+first after a failed swing step and never opens a position.
