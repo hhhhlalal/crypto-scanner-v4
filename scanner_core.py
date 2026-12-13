@@ -353,7 +353,10 @@ class ScannerCore:
                 ohlcv_by_tf = dict(fine)
                 if bundle and SCALP.tide_timeframe in bundle.ohlcv:
                     ohlcv_by_tf[SCALP.tide_timeframe] = bundle.ohlcv[SCALP.tide_timeframe]
-                return evaluate_scalp_signal(symbol, ta_result, ohlcv_by_tf)
+                signal = evaluate_scalp_signal(symbol, ta_result, ohlcv_by_tf)
+                if signal is not None and as_of_ms is not None:
+                    signal.data_as_of_ms = int(as_of_ms)
+                return signal
             except Exception as e:  # noqa: BLE001
                 log.debug(f"[{symbol}] Lỗi scalp pass: {e}")
                 return None
@@ -852,6 +855,7 @@ class ScannerCore:
 
         # Ghi point-in-time snapshot sau khi setup đã được finalize. Chạy ở
         # thread riêng để SQLite không block event loop/network scanner.
+        swing_failed = False
         if record_learning and self.learning is not None:
             try:
                 from learning.market_observations import capture_observations_safely
@@ -902,9 +906,11 @@ class ScannerCore:
                 ]
             except Exception as e:  # learning fail-open; cảnh báo vẫn phải tới người dùng
                 log.warning(f"Không ghi được learning dataset trong chu kỳ này: {e}")
+                swing_failed = True
 
             if hybrid_registers and EXECUTION.trading_mode == "HYBRID":
-                await self._register_hybrid_scalp(result, ta_by_symbol, universe)
+                await self._register_hybrid_scalp(result, ta_by_symbol, universe,
+                                                  swing_failed=swing_failed)
 
         shadow = getattr(self, '_shadow_review', None)
         if shadow is not None:
@@ -920,26 +926,47 @@ class ScannerCore:
         )
         return result
 
-    async def _register_hybrid_scalp(self, result: ScanCycleResult, ta_by_symbol, universe) -> None:
+    async def _register_hybrid_scalp(self, result: ScanCycleResult, ta_by_symbol, universe,
+                                     swing_failed: bool = False) -> None:
         """hybrid-scalp-registration-v1: đăng ký tín hiệu scalp ở HYBRID.
 
         Chạy sau ``record_cycle`` để setup swing cùng chu kỳ giữ ưu tiên với
         giới hạn vị thế mỗi coin, giống thứ tự trước đây. Tín hiệu bị cắt khỏi
         top N vẫn chỉ được ghi ``ranked_out``. Lỗi ở đây không chặn vòng quét.
+
+        R5: nếu bước swing của chu kỳ lỗi, không biết setup swing đã được ghi hay
+        chưa. Scalp trên coin có setup swing trong chu kỳ đó không được đăng ký
+        (ghi ``not_registered`` với lý do), để không chiếm chỗ của swing; chu kỳ
+        sau thử lại theo thứ tự bình thường. Coin khác vẫn đăng ký.
         """
         ranked_out = list(getattr(self, 'last_scalp_ranked_out', []) or [])
         if not result.scalp_signals and not ranked_out:
             return
+        signals = list(result.scalp_signals)
+        held: List[ScalpSignal] = []
+        if swing_failed:
+            swing_symbols = {str(getattr(s, "symbol", "") or "").upper()
+                             for s in (result.trade_setups or [])}
+            held = [s for s in signals if str(getattr(s, "symbol", "") or "").upper() in swing_symbols]
+            signals = [s for s in signals if s not in held]
         try:
             tracker = self.learning.paper_tracker
+            if held:
+                await asyncio.to_thread(tracker.log_scalp_decisions,
+                    exchange=EXCHANGE.exchange_id, signals=held, ta_by_symbol=ta_by_symbol,
+                    outcome="not_registered", reason="swing_cycle_failed_same_symbol",
+                    source="scanner")
             registration = await asyncio.to_thread(tracker.register_scalp_setups,
-                exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals,
+                exchange=EXCHANGE.exchange_id, scalp_signals=signals,
                 ta_by_symbol=ta_by_symbol, universe=universe,
                 flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}), ranked_out=ranked_out)
         except Exception as e:  # noqa: BLE001
             log.warning(f"Không đăng ký được tín hiệu scalp ở HYBRID: {e}")
             result.learning_summary["scalp_registration"] = {"status": "error", "error": str(e)}
             return
+        if held:
+            registration = {**registration,
+                            "held_for_swing": sorted({str(s.symbol).upper() for s in held})}
         result.learning_summary["scalp_registration"] = registration
         new_setups = list(registration.get("new_setups") or [])
         result.paper_events = [*list(result.paper_events or []), *new_setups]

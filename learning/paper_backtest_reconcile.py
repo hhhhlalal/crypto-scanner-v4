@@ -1,4 +1,4 @@
-"""Period-by-period reconciliation of a rule-paper trial against the backtest (paper-backtest-reconcile-v1).
+"""Period-by-period reconciliation of a rule-paper trial against the backtest (paper-backtest-reconcile-v2).
 
 The forward paper trial (``rule_paper``) and the backtest simulator
 (``rule_portfolio.simulate``) are two separate pieces of code that should book
@@ -30,6 +30,25 @@ Annualized figures use only time covered by settled periods: the product of
 ``1 + net`` raised to one year over the summed holding time. A skipped day
 lengthens a holding period; it is never counted as a period of zero return.
 
+``breakdown`` (v2, R1b-3) puts both books side by side for each settled
+period that has a backtest: per coin the paper and backtest weights, the entry
+and exit fills with their times, and the signal and exit closes; per side the
+gross P&L, traded value (turnover as a share of equity), fee, slippage, funding
+and net, with the funding windows. The net difference is split into causes that
+add up to it exactly:
+
+* ``position``: the recorded weights differ from the rule on today's data
+  (sum of weight difference times the close-to-close move);
+* ``fill_timing_and_price``: paper fills at the open of the first bar after
+  decision plus latency, the backtest at the close (paper weight times the fill
+  move minus the close move);
+* ``rebalancing``: paper holds one set of weights between decisions, the
+  backtest rebalances every bar, including bars the paper trial skipped;
+* ``funding``: paper sums settlements between its fills, the backtest those in
+  (open of the bar after the signal bar, open of the bar after the exit bar];
+* ``fee`` and ``slippage``: the difference in traded value at each rate;
+* ``compounding``: the backtest compounds bar by bar, paper books one period.
+
 Paper and research only: nothing here places an order.
 
 Command line:
@@ -49,10 +68,25 @@ import pandas as pd
 from learning.data_quality import timeframe_to_milliseconds
 from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate, with_settlements
 
-RECONCILE_VERSION = "paper-backtest-reconcile-v1"
+# v2 (R1b-3, 13/12/2026): per-period breakdown by side and by cause.
+RECONCILE_VERSION = "paper-backtest-reconcile-v2"
 TOLERANCE = 1e-6
 _YEAR_MS = 365 * 86_400_000
 _PARTS = ("gross", "funding", "cost", "turnover", "net")
+CAUSES = ("position", "fill_timing_and_price", "rebalancing", "funding", "fee", "slippage", "compounding")
+EXPLANATIONS = {
+    "position": "Recorded weights differ from the rule on today's data, usually data that arrived after the "
+                "decision.",
+    "fill_timing_and_price": "Paper fills at the open of the first bar after decision plus latency; the backtest "
+                             "trades at the signal bar's close.",
+    "rebalancing": "Paper holds one set of weights from one decision to the next; the backtest rebalances every "
+                   "bar, including bars the paper trial skipped.",
+    "funding": "Paper sums settlements between its own fills; the backtest sums those in each bar's "
+               "(open, next open].",
+    "fee": "Traded value differs between the two paths, at the fee rate.",
+    "slippage": "Traded value differs between the two paths, at the slippage rate.",
+    "compounding": "The backtest compounds bar by bar; paper books the period as one return.",
+}
 
 
 def trial_from_store(store: Any, trial_id: str) -> Any:
@@ -111,7 +145,7 @@ def _paper_panels(trial: Any) -> Dict[str, pd.DataFrame]:
             start, end = fill_time.iat[i, column], fill_time.iat[i + 1, column]
             paid = None if pd.isna(start) or pd.isna(end) else trial._funding_sum(symbol, int(start), int(end))
             funding.iat[i + 1, column] = np.nan if paid is None else float(paid)
-    return {"price": price, "weight": weight, "funding": funding}
+    return {"price": price, "weight": weight, "funding": funding, "fill_time": fill_time}
 
 
 def _replay_on_fills(trial: Any, panels: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
@@ -139,12 +173,12 @@ def _research(trial: Any, first_bar: Optional[int]) -> Dict[str, Any]:
     """The rule as researched on daily closes, flat before the trial's first decision."""
     close, funding = load_panel(trial.store, trial.exchange, list(trial.spec.symbols), trial.spec.signal_timeframe)
     if close.empty or first_bar is None:
-        return {"weights": pd.DataFrame(), "frame": pd.DataFrame()}
+        return {"weights": pd.DataFrame(), "frame": pd.DataFrame(), "close": close}
     weights = rule_weights(trial.spec.rule, trial.spec.params, with_settlements(close),
                            funding.reindex(close.index))
     flat_before = weights.copy()
     flat_before.loc[flat_before.index < first_bar] = 0.0
-    return {"weights": weights, "frame": simulate(flat_before, close, funding, trial.costs)}
+    return {"weights": weights, "frame": simulate(flat_before, close, funding, trial.costs), "close": close}
 
 
 def _weight_mismatches(paper: pd.DataFrame, research: pd.DataFrame) -> List[Dict[str, Any]]:
@@ -168,12 +202,76 @@ def _backtest_period(frame: pd.DataFrame, opened: int, closed: int, bar_ms: int)
     rows = frame.loc[(frame.index >= opened) & (frame.index < closed)]
     if len(rows) != bars or bool(rows["exit_price_missing"].any()):
         return None
+    if "unpriced_held" in rows and bool((rows["unpriced_held"] > 0).any()):
+        return None  # still holding a coin whose exit has no price (R1b-2)
     if "funding_pending" in rows and bool((rows["funding_pending"] > 0).any()):
         return None  # a held coin's funding is unknown (R1a): never summed as zero
-    out = {part: float(rows[part].sum()) for part in ("gross", "funding", "cost", "turnover")}
+    out: Dict[str, Any] = {part: float(rows[part].sum()) for part in ("gross", "funding", "cost", "turnover")}
     out["net"] = float(np.prod(1.0 + rows["net"].to_numpy()) - 1.0)  # compounded over the bars
     out["bars"] = bars
     return out
+
+
+def _book(gross: float, turnover: float, funding: float, net: float, costs: Costs) -> Dict[str, float]:
+    return {"gross": gross, "traded_value": turnover, "fee": turnover * costs.fee_bps_per_side / 10_000.0,
+            "slippage": turnover * costs.slippage_bps_per_side / 10_000.0, "funding": funding, "net": net}
+
+
+def _breakdown(trial: Any, panels: Mapping[str, pd.DataFrame], research: Mapping[str, Any],
+               paper: Mapping[str, Optional[float]], backtest: Mapping[str, Any], opened: int, closed: int,
+               bar_ms: int) -> Optional[Dict[str, Any]]:
+    """Both books of one settled period, per coin and per part, and the net difference by cause."""
+    close, weights = research["close"], research["weights"]
+    symbols = list(panels["weight"].columns)
+    if close.empty or opened not in close.index or closed not in close.index or opened not in weights.index:
+        return None
+    w_paper = panels["weight"].loc[opened].astype(float)
+    w_back = weights.loc[opened].reindex(symbols).fillna(0.0).astype(float)
+    signal_close = close.loc[opened].reindex(symbols)
+    exit_close = close.loc[closed].reindex(symbols)
+    move_close = (exit_close / signal_close - 1.0)
+    held = (w_paper != 0.0) | (w_back != 0.0)
+    if bool(move_close[held].isna().any()):
+        return None  # a held coin has no daily close at one end: nothing to compare against
+    move_close = move_close.where(held, 0.0)
+    entry, exit_ = panels["price"].loc[opened], panels["price"].loc[closed]
+    move_fill = (exit_ / entry - 1.0).where(w_paper != 0.0, 0.0)
+    positions: Dict[str, Any] = {}
+    paper_windows: Dict[str, Any] = {}
+    for symbol in symbols:
+        entry_ms, exit_ms = panels["fill_time"].at[opened, symbol], panels["fill_time"].at[closed, symbol]
+        row = {"paper_weight": float(w_paper[symbol]), "backtest_weight": float(w_back[symbol]),
+               "signal_close": _finite(signal_close[symbol]), "exit_close": _finite(exit_close[symbol])}
+        if w_paper[symbol] != 0.0:
+            row.update({"entry_fill_price": _finite(entry[symbol]), "exit_fill_price": _finite(exit_[symbol]),
+                        "entry_fill_ms": int(entry_ms), "exit_fill_ms": int(exit_ms),
+                        "entry_fill_delay_ms": int(entry_ms) - (opened + bar_ms),
+                        "exit_fill_delay_ms": int(exit_ms) - (closed + bar_ms)})
+            if row["signal_close"] and row["exit_close"]:
+                row["entry_fill_vs_close_pct"] = (row["entry_fill_price"] / row["signal_close"] - 1.0) * 100.0
+                row["exit_fill_vs_close_pct"] = (row["exit_fill_price"] / row["exit_close"] - 1.0) * 100.0
+            paper_windows[symbol] = {"after_ms": int(entry_ms), "until_ms": int(exit_ms)}
+        positions[symbol] = row
+    costs = trial.costs
+    paper_book = _book(paper["gross"], paper["turnover"], paper["funding"], paper["net"], costs)
+    back_book = _book(backtest["gross"], backtest["turnover"], backtest["funding"], backtest["net"], costs)
+    back_book["bars"] = backtest["bars"]
+    held_on_closes = float((w_back * move_close).sum())
+    causes = {
+        "position": float(((w_paper - w_back) * move_close).sum()),
+        "fill_timing_and_price": float((w_paper * (move_fill - move_close)).sum()),
+        "rebalancing": held_on_closes - back_book["gross"],
+        "funding": paper_book["funding"] - back_book["funding"],
+        "fee": back_book["fee"] - paper_book["fee"],
+        "slippage": back_book["slippage"] - paper_book["slippage"],
+        "compounding": (back_book["gross"] + back_book["funding"] - backtest["cost"]) - back_book["net"],
+    }
+    difference = paper_book["net"] - back_book["net"]
+    return {"positions": positions, "paper": paper_book, "backtest": back_book,
+            "funding_windows": {"paper": paper_windows,
+                                "backtest": {"after_ms": opened + bar_ms, "until_ms": closed + bar_ms}},
+            "difference_net": difference, "difference_by_cause": causes,
+            "unexplained": difference - sum(causes.values())}
 
 
 def reconcile(trial: Any) -> Dict[str, Any]:
@@ -203,8 +301,14 @@ def reconcile(trial: Any) -> Dict[str, Any]:
             diff = {part: replayed[part] - paper[part] for part in _PARTS if paper[part] is not None}
             record["accounting_difference"] = diff
             record["accounting_ok"] = all(abs(v) <= TOLERANCE for v in diff.values())
+        record["breakdown"], record["breakdown_missing"] = None, None
         if settled and backtest is not None and paper["net"] is not None:
             record["timing_difference_net"] = paper["net"] - backtest["net"]
+            record["breakdown"] = _breakdown(trial, panels, research, paper, backtest, opened, closed_bar, bar_ms)
+            if record["breakdown"] is None:
+                record["breakdown_missing"] = "close_missing"
+        else:
+            record["breakdown_missing"] = "paper_not_settled" if not settled else "backtest_unknown"
         records.append(record)
 
     settled = [r for r in records if r["paper_status"] == "settled"]
@@ -212,6 +316,8 @@ def reconcile(trial: Any) -> Dict[str, Any]:
     timed = [r for r in settled if r["backtest"] is not None]
     mismatches = _weight_mismatches(panels["weight"], research["weights"])
     paper_held = float(sum(r["held_ms"] for r in settled))
+    broken = [r["breakdown"] for r in settled if r["breakdown"] is not None]
+    by_cause = {cause: float(sum(b["difference_by_cause"][cause] for b in broken)) for cause in CAUSES}
     summary: Dict[str, Any] = {
         "periods_closed": len(records), "periods_settled": len(settled), "periods_compared": len(compared),
         "accounting_ok": bool(compared) and all(r["accounting_ok"] for r in compared),
@@ -225,6 +331,11 @@ def reconcile(trial: Any) -> Dict[str, Any]:
         "backtest_annualized_return_pct": _annualized([r["backtest"]["net"] for r in timed],
                                                       float(sum(r["held_ms"] for r in timed))),
         "timing_difference_net_total": float(sum(r["timing_difference_net"] for r in timed)) if timed else None,
+        "periods_broken_down": len(broken),
+        "difference_by_cause": by_cause if broken else None,
+        "largest_cause": max(CAUSES, key=lambda c: abs(by_cause[c])) if broken else None,
+        "max_unexplained": max((abs(b["unexplained"]) for b in broken), default=None),
+        "explanations": dict(EXPLANATIONS),
         "opening_cost": {"paper": records[0]["paper"]["cost"] if records else None,
                          "backtest": (records[0]["backtest"] or {}).get("cost") if records else None},
         "closing_cost": _closing_costs(trial, panels, research["weights"]),

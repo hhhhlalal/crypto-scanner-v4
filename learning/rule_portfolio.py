@@ -47,10 +47,13 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 7: R1b-1. load_panel reads the contract's funding schedule (funding-schedule-v1),
 # as labels and the paper ledger do: a disputed settlement or listed life is
 # unknown, observed intervals and the listed life decide which settlements were due.
-# 8: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
+# 8: R1b-2. A bar's holdings, cost and result never read a later price; a held
+# coin with no later close leaves its bars unknown.
+# 9: R1b-3 (1/3), PR #140: the verdict covers the period asked for.
+# 10: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
 # (its mark carried forward) keeps GO out, like a pending funding bar; an early
 # NO_GO still lists what waits; Markdown marks the known part and says why.
-RULE_PORTFOLIO_VERSION = 8
+RULE_PORTFOLIO_VERSION = 10
 PRICE_GAP_RULE = "held-price-gap-v1"
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
@@ -110,6 +113,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
 
     closes: Dict[str, pd.Series] = {}
     schedules: Dict[str, Dict[str, Any]] = {}
+    reasons: Dict[str, Dict[int, Dict[str, Any]]] = {}
+    off_schedule: Dict[str, List[int]] = {}
     funding_rows: Dict[str, pd.Series] = {}
     with store._connect() as conn:
         for symbol in symbols:
@@ -126,6 +131,8 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
                                              index=[int(r[0]) for r in settled], dtype=float)
         for symbol in closes:
             schedules[symbol] = funding_schedule.schedule_for(conn, exchange, [symbol], 0, _SCHEDULE_UPPER_MS)
+            if schedules[symbol]["conflict_ms"]:
+                reasons[symbol] = _conflict_reasons(conn, exchange, symbol)
         found = settlements_for(conn, exchange, list(closes))
     close = pd.DataFrame(closes).sort_index()
     funding = pd.DataFrame(index=close.index, columns=close.columns, dtype=float)
@@ -173,7 +180,10 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
         if listed is not None and stamps[0] - int(listed) <= first_step + _SETTLEMENT_TOLERANCE_MS:
             head[:] = False  # the first stored settlement is the first one due after listing
         unknown = head
-        for i in np.flatnonzero(_gap_steps(steps) | _off_observed(stamps, spans)):
+        early, late = _off_observed(stamps, spans)
+        if late.any():
+            off_schedule[symbol] = [int(stamps[i]) for i in np.flatnonzero(late)]
+        for i in np.flatnonzero(_gap_steps(steps) | early | late):
             unknown |= (closes_at > stamps[i]) & (opens < stamps[i + 1])
         trailing[symbol] = tail & ~unknown
         funding[symbol] = np.where(unknown | tail, np.nan, column)
@@ -201,21 +211,32 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
             funding.loc[restore, symbol] = raw[symbol][restore]
         funding.loc[opens >= settled_at, symbol] = 0.0  # nothing is owed after settlement
     # Disputed data goes last, so nothing above restores a value sources disagree on.
-    conflicts: Dict[str, List[int]] = {}
+    conflicts: Dict[str, List[Dict[str, Any]]] = {}
     lifecycle_conflicts: List[str] = []
     for symbol in funding.columns:
         sched = schedules.get(symbol) or {}
         if sched.get("lifecycle_conflict"):
             funding[symbol] = np.nan
             lifecycle_conflicts.append(str(symbol))
-        disputed = [int(t) for t in sched.get("conflict_ms") or ()]
+        disputed = sorted(set(int(t) for t in sched.get("conflict_ms") or ()) | set(off_schedule.get(symbol, [])))
         for moment in disputed:
             # The bar that owns it, and its neighbour when it sits within the
             # timestamp tolerance of the edge (it cannot be ordered against it).
             funding.loc[(opens < moment + _SETTLEMENT_TOLERANCE_MS)
                         & (closes_at > moment - _SETTLEMENT_TOLERANCE_MS), symbol] = np.nan
         if disputed:
-            conflicts[str(symbol)] = disputed
+            known_reasons = reasons.get(symbol, {})
+            # funding_rates keeps no source: the stored side of a dispute is named by
+            # the sources that reported an interval for that settlement.
+            observed = _observed_sources(store, exchange, symbol, disputed)
+            entries = []
+            for moment in disputed:
+                entry = dict(known_reasons.get(moment) or {
+                    "reason": _unexplained_reason(moment, sched, off_schedule.get(symbol, [])),
+                    "sources": []})
+                entry["sources"] = sorted(set(entry["sources"]) | set(observed.get(moment, [])))
+                entries.append({"funding_time_ms": moment, "status": "conflicting", **entry})
+            conflicts[str(symbol)] = entries
     close.attrs["funding_conflicts"] = conflicts
     close.attrs["funding_lifecycle_conflicts"] = lifecycle_conflicts
     close.attrs["contract_settlements"] = {
@@ -335,18 +356,78 @@ def _observed_spans(stamps: np.ndarray, intervals: Mapping[int, float]) -> np.nd
     return spans
 
 
-def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> np.ndarray:
+def _off_observed(stamps: np.ndarray, spans: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Steps where a settlement's observed period does not lead back to the stored one before it.
 
-    Shorter means a settlement in between is missing; longer means the earlier one
-    is off the schedule the source reports (funding-schedule-v1 calls that a
-    conflict). Either way the bars between the two are not known. Same rule as
-    ``_store_datasets._observed_coverage``.
+    Returns two masks over the steps. ``early``: the period is shorter, so a
+    settlement in between is missing (incomplete). ``late``: it is longer, so the
+    earlier stored settlement is off the schedule the source reports, which
+    funding-schedule-v1 calls a conflict. Either way the bars between the two are
+    not known. Same rule as ``_store_datasets._observed_coverage``.
     """
     if len(stamps) < 2:
-        return np.zeros(0, dtype=bool)
+        return np.zeros(0, dtype=bool), np.zeros(0, dtype=bool)
     expected = stamps[1:] - spans[1:]
-    return ~np.isnan(spans[1:]) & (np.abs(expected - stamps[:-1]) > _SETTLEMENT_TOLERANCE_MS)
+    seen = ~np.isnan(spans[1:])
+    early = seen & (expected > stamps[:-1] + _SETTLEMENT_TOLERANCE_MS)
+    late = seen & (expected < stamps[:-1] - _SETTLEMENT_TOLERANCE_MS)
+    return early, late
+
+
+def _unexplained_reason(moment: int, schedule: Mapping[str, Any], off_schedule: Sequence[int]) -> str:
+    """Why a settlement with no stored conflict row is disputed, read from the schedule itself."""
+    from learning import funding_schedule
+
+    listed, delisted = schedule.get("listed_at_ms"), schedule.get("delisted_at_ms")
+    if (listed is not None and moment <= int(listed)) or (
+            delisted is not None and moment > int(delisted) + funding_schedule.SAME_SETTLEMENT_MS):
+        return "settled_outside_listed_life"
+    if moment in off_schedule:
+        return "settlement_off_observed_schedule"
+    return "schedule_conflict"
+
+
+def _observed_sources(store: Any, exchange: str, symbol: str, moments: Sequence[int]) -> Dict[int, List[str]]:
+    """Sources that reported an interval for each of ``moments`` (the funding rows keep no source)."""
+    from learning import funding_schedule
+    from learning.funding_schedule import canonical
+
+    names = sorted({canonical(symbol), str(symbol)})
+    found: Dict[int, List[str]] = {}
+    with store._connect() as conn:
+        for moment in moments:
+            rows = conn.execute(
+                f"SELECT DISTINCT source FROM funding_interval_observations WHERE exchange=? "
+                f"AND symbol IN ({','.join('?' for _ in names)}) AND ABS(funding_time_ms-?)<=? ORDER BY source",
+                (exchange, *names, int(moment), funding_schedule.SAME_SETTLEMENT_MS)).fetchall()
+            found[int(moment)] = [str(r[0]) for r in rows]
+    return found
+
+
+def _conflict_reasons(conn: Any, exchange: str, symbol: str) -> Dict[int, Dict[str, Any]]:
+    """Why each disputed settlement of one contract is disputed, and which sources said so."""
+    import json
+
+    from learning.funding_schedule import canonical
+
+    names = sorted({canonical(symbol), str(symbol)})
+    marks = ",".join("?" for _ in names)
+    found: Dict[int, Dict[str, Any]] = {}
+    for at, kind, detail in conn.execute(
+            f"SELECT funding_time_ms, kind, detail_json FROM funding_conflicts "
+            f"WHERE exchange=? AND symbol IN ({marks}) ORDER BY funding_time_ms, kind",
+            (exchange, *names)).fetchall():
+        data = json.loads(detail) if detail else {}
+        entry = found.setdefault(int(at), {"reason": str(kind), "sources": []})
+        if str(kind) not in entry["reason"].split(","):
+            entry["reason"] += f",{kind}"
+        for key in ("stored_source", "source"):
+            if data.get(key) and data[key] not in entry["sources"]:
+                entry["sources"].append(str(data[key]))
+        for key in ("stored_rate", "incoming_rate", "stored_hours", "incoming_hours"):
+            if key in data:
+                entry[key] = data[key]
+    return found
 
 
 def _gap_steps(steps: np.ndarray) -> np.ndarray:
@@ -453,38 +534,59 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     kept at the weight it had before the gap (no trade at a price that does not
     exist), it is marked at the last real close, and the move across the gap is
     booked when the next real close arrives. ``stale_marks`` counts held coins
-    whose end-of-bar mark was carried forward. A held coin with no later price at
-    all sets ``exit_price_missing``: its exit is unknown, so the row cannot be
-    certified.
+    whose end-of-bar mark was carried forward.
+
+    Nothing booked for a bar reads a price after it (R1b-2). Holdings, turnover
+    and cost come from prices up to the bar, so adding later prices never changes
+    a value already known. A held coin with no later price yet cannot be marked:
+    the bar's ``gross`` and ``net`` are unknown (NaN), ``net_known_part`` keeps
+    what is known, and ``unpriced_held`` counts such coins. The position stays
+    held (it cannot be sold without a price), so every following bar stays
+    unknown until a price, or a sourced settlement, arrives.
+    ``exit_price_missing`` marks the first of those bars for each coin: the exit
+    whose price is missing.
 
     A contract with a sourced delisting settlement (``settlements``, or
     ``close.attrs["contract_settlements"]`` from ``load_panel``) exits at the
     settlement price on the bar it settled in; it cannot be held from that bar on,
     and closing it pays the usual cost per unit traded. ``unknown_exit_move`` is the
     adverse scenario for exits that stay unknown: held weight loses that fraction
-    (longs fall, shorts rise). Those rows keep ``exit_price_missing``.
+    (longs fall, shorts rise) on the first unknown bar and is gone after it. Those
+    rows keep ``exit_price_missing``.
     """
     check_panel(close, funding)
     if settlements is None:
         settlements = close.attrs.get("contract_settlements")
     close, closed, settled = apply_settlements(close, settlements)
-    later = close.bfill().notna()
-    valued = close.ffill().where(later)
-    gap = close.isna() & valued.notna()
+    valued = close.ffill()           # the last real close, never a later one
+    listed = valued.notna()
+    gap = close.isna() & listed
     # Cannot trade where there is no price: hold the weight from before the gap.
     target = weights.reindex(index=close.index, columns=close.columns).astype(float)
     target = target.mask(gap).ffill().fillna(0.0)
     target = target.mask(closed, 0.0)  # a settled contract can no longer be held
-    asset_return = valued.shift(-1) / valued - 1.0
-    exit_missing = (target != 0.0) & valued.notna() & asset_return.isna()
+    # A mark carried past the coin's last real close in the data says nothing
+    # about the move: which marks those are is known only once a later price
+    # exists, so they never carry a value (a later price turns them into an
+    # ordinary gap whose move is booked when it arrives).
+    unpriced_mark = gap & close.bfill().isna()
+    asset_return = (valued.shift(-1) / valued - 1.0).mask(unpriced_mark.shift(-1, fill_value=False))
+    if unknown_exit_move is not None:
+        # Adverse scenario: the coin is sold on its first unknown bar at an adverse
+        # price and is not held after it.
+        target = target.mask(unpriced_mark, 0.0)
+    exit_missing = (target != 0.0) & listed & asset_return.isna()
     if unknown_exit_move is not None:
         move = abs(float(unknown_exit_move))
         adverse = pd.DataFrame(np.where(target > 0.0, -move, move), index=target.index, columns=target.columns)
         asset_return = asset_return.mask(exit_missing, adverse)
     # Funding settled during the next bar is paid by longs, received by shorts.
     next_funding = funding.reindex(index=close.index, columns=close.columns).shift(-1)
-    held = target.where(asset_return.notna(), 0.0)
-    gross = (held * asset_return.fillna(0.0)).sum(axis=1)
+    held = target.where(listed, 0.0)
+    unknown_move = (held != 0.0) & asset_return.isna()
+    first_unknown = unknown_move & ~unknown_move.shift(1, fill_value=False)
+    gross_known = (held * asset_return.fillna(0.0)).sum(axis=1)
+    gross = gross_known.where(~unknown_move.any(axis=1))
     # Funding is owed only on what is held over the bar. A coin not held owes
     # nothing, whatever its funding data says; a held coin whose funding is
     # unknown leaves that bar pending (R1a), never charged as zero.
@@ -492,9 +594,10 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     funding_known_part = -(held * next_funding.fillna(0.0)).sum(axis=1)
     pending_count = pending.sum(axis=1).astype(int)
     funding_pnl = funding_known_part.where(pending_count == 0)
-    # Before rebalancing, last bar's weights have drifted with prices.
+    # Before rebalancing, last bar's weights have drifted with prices. A move that
+    # is not known yet does not drift its weight.
     previous = held.shift(1)
-    drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross.shift(1), axis=0)
+    drifted = (previous * (1.0 + asset_return.shift(1).fillna(0.0))).div(1.0 + gross_known.shift(1), axis=0)
     turnover = (held - drifted.fillna(0.0)).abs().where(~gap, 0.0).sum(axis=1)
     cost = turnover * costs.per_unit_turnover
     frame = pd.DataFrame({"gross": gross, "funding": funding_pnl, "cost": cost,
@@ -505,18 +608,21 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     # What is known on a pending bar: price move, cost and the funding of the
     # other held coins. Never a substitute for ``net`` in a verdict.
     frame["funding_known_part"] = funding_known_part
-    frame["net_known_part"] = frame["gross"] + funding_known_part - frame["cost"]
+    frame["net_known_part"] = gross_known + funding_known_part - frame["cost"]
     stale = (held != 0.0) & gap.shift(-1, fill_value=False)
     frame["stale_marks"] = stale.sum(axis=1).astype(int)
     frame["stale_mark_symbols"] = [",".join(str(c) for c in stale.columns[row]) for row in stale.to_numpy()]
-    frame["exit_price_missing"] = exit_missing.any(axis=1)
+    frame["exit_price_missing"] = first_unknown.any(axis=1)
+    frame["unpriced_held"] = unknown_move.sum(axis=1).astype(int)
     frame["settled_exits"] = (closed & ~closed.shift(1, fill_value=False)
                               & drifted.fillna(0.0).ne(0.0)).sum(axis=1).astype(int)
     frame.attrs["settled_contracts"] = settled
-    # Only rows with no next return at all (the last bar, by design) are left out.
+    # Only rows with no next mark at all (the last bar, by design) are left out.
     # Missing funding no longer removes a row: before R1a one unknown cell in any
-    # coin, held or not, dropped the whole bar and could drop a loss day.
-    result = frame.loc[asset_return.notna().any(axis=1)]
+    # coin, held or not, dropped the whole bar and could drop a loss day. A row
+    # whose held coin cannot be marked stays, flagged (R1b-2).
+    has_next_bar = pd.Series(np.arange(len(frame)) < len(frame) - 1, index=frame.index)
+    result = frame.loc[asset_return.notna().any(axis=1) | (unknown_move.any(axis=1) & has_next_bar)]
     result.attrs["settled_contracts"] = settled
     return result
 
@@ -664,6 +770,8 @@ def verdict_note(family: Mapping[str, Any]) -> str:
         parts.append(f"{waiting} bar waits for funding" if waiting == 1 else f"{waiting} bars wait for funding")
     if "funding_pending_in_sample" in reasons:
         parts.append("in-sample funding pending, no parameters picked")
+    if "exit_price_missing_in_sample" in reasons:
+        parts.append("an in-sample exit price is unknown, no parameters picked")
     if oos.get("stale_marks"):
         parts.append(price_gap_text(oos.get("stale_mark_symbols") or [], int(oos["stale_marks"])))
     return "; ".join(parts)
@@ -709,12 +817,19 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         scored = []
         for params in options:
             result = simulate(rule_weights(name, params, close, funding), close, funding, costs)
-            ins = known_part_stats(selection_slice(result, close.index, split_ms=selection_end), bars_per_year)
+            ins_frame = selection_slice(result, close.index, split_ms=selection_end)
+            ins = known_part_stats(ins_frame, bars_per_year)
+            ins["exit_price_missing_bars"] = int(ins_frame["exit_price_missing"].sum()) if len(ins_frame) else 0
+            ins["unpriced_held_bars"] = int((ins_frame["unpriced_held"] > 0).sum()) if len(ins_frame) else 0
             oos_frame = window_rows(result, close.index, window, from_ms=split_ms)
             scored.append((ins.get("sharpe", -np.inf), dict(params), ins, oos_frame))
         best = max(scored, key=lambda item: item[0])
         _, params, ins, oos_frame = best
-        blocked = [p for _, p, i, _ in scored if i["funding_pending_bars"]]
+        pending_funding = [p for _, p, i, _ in scored if i["funding_pending_bars"]]
+        # A position held in sample whose exit has no price yet: its in-sample
+        # result is not known, so neither is the choice made on it (R1b-2).
+        unpriced_exit = [p for _, p, i, _ in scored if i["unpriced_held_bars"]]
+        blocked = [p for _, p, _, _ in scored if p in pending_funding or p in unpriced_exit]
         oos = known_part_stats(oos_frame, bars_per_year)
         oos["gross_mean_pct_per_bar"] = float(oos_frame["gross"].mean() * 100.0) if len(oos_frame) else None
         oos["funding_mean_pct_per_bar"] = float(oos_frame["funding_known_part"].mean() * 100.0) \
@@ -723,6 +838,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
         oos.update(price_gap_summary(oos_frame))
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
+        # Bars held through an exit with no price: their result is unknown (R1b-2).
+        oos["unpriced_held_bars"] = int((oos_frame["unpriced_held"] > 0).sum()) if len(oos_frame) else 0
         adverse = None
         if oos["exit_price_missing_bars"]:
             adverse_frame = simulate(rule_weights(name, params, close, funding), close, funding, costs,
@@ -730,13 +847,16 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             adverse = window_rows(adverse_frame, close.index, window, from_ms=split_ms)
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         # What keeps GO out until data arrives: a held coin's funding (out of
-        # sample, or in sample where it blocks the choice), or a held coin's price
+        # sample, or in sample where it blocks the choice), an in-sample exit with
+        # no price (R1b-2, it blocks the choice too), or a held coin's price
         # at the end of a bar inside the period (R1b-3, P2-2).
         pending_reasons = []
         if oos["funding_pending_bars"]:
             pending_reasons.append("funding_pending_out_of_sample")
-        if blocked:
+        if pending_funding:
             pending_reasons.append("funding_pending_in_sample")
+        if unpriced_exit:
+            pending_reasons.append("exit_price_missing_in_sample")
         if oos["stale_marks"]:
             pending_reasons.append("held_price_missing")
         pending = bool(pending_reasons)
@@ -751,6 +871,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             certain.append("exit_price_missing")
         passed = (not pending
                   and oos["exit_price_missing_bars"] == 0
+                  and oos["unpriced_held_bars"] == 0
                   and oos.get("bars", 0) >= criteria.min_oos_bars
                   and (oos.get("sharpe") or 0.0) >= criteria.min_oos_sharpe
                   and (oos.get("bootstrap_mean_low_pct") or -1.0) > 0.0)
@@ -765,7 +886,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
         families[name] = {"chosen_params": None if selection_blocked else params, "grid_size": len(options),
                           "in_sample": ins, "out_of_sample": oos,
                           "selection_blocked": selection_blocked,
-                          "params_with_pending_in_sample": blocked,
+                          "params_with_pending_in_sample": pending_funding,
+                          "params_with_unpriced_exit_in_sample": unpriced_exit,
                           "best_on_known_part": params,
                           "certain_failures": certain,
                           "pending_reasons": pending_reasons,
@@ -795,7 +917,8 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
 def funding_schedule_report(close: pd.DataFrame) -> Dict[str, Any]:
     """Disputed funding that ``load_panel`` left unknown, for both reports (R1b-1)."""
     return {"funding_schedule": "funding-schedule-v1",
-            "funding_conflicts": {k: list(v) for k, v in close.attrs.get("funding_conflicts", {}).items()},
+            "funding_conflicts": {k: [dict(item) for item in v]
+                                  for k, v in close.attrs.get("funding_conflicts", {}).items()},
             "funding_lifecycle_conflicts": list(close.attrs.get("funding_lifecycle_conflicts", []))}
 
 

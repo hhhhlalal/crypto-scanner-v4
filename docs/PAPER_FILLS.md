@@ -90,7 +90,7 @@ apart on the time, make it `conflicting`, and a conflicting settlement is not us
 Rollback for delisting-settlement-v1: revert the commit. The table can stay;
 with it empty every result is the same as before apart from the version numbers.
 
-## Paper against backtest, per period (paper-backtest-reconcile-v1)
+## Paper against backtest, per period (paper-backtest-reconcile-v1, v2)
 
 `python -m learning.paper_backtest_reconcile --trial-id ID [--db PATH] [--json out.json]`
 reopens a recorded trial with its locked settings and compares each closed paper
@@ -118,6 +118,39 @@ reads only; it records nothing and places no order.
 
 Rollback for paper-backtest-reconcile-v1: revert the commit. It adds a module and
 changes no stored data and no existing result.
+
+### Breakdown by side and by cause (paper-backtest-reconcile-v2, R1b-3 3/3, 13/12/2026)
+
+v1 gave one number per period, `timing_difference_net`, with fee and slippage
+as one cost and nothing per coin, so a weight mismatch, a fill away from the
+close and a skipped day all landed in the same number. Each settled period that
+has a backtest now carries `breakdown`:
+
+- `positions`, per coin: paper and backtest weight; entry and exit fill price
+  and time; the signal bar's close and the exit bar's close; how long after the
+  bar closed each fill came (`entry_fill_delay_ms`, `exit_fill_delay_ms`); and
+  how far each fill was from its close (`entry_fill_vs_close_pct`,
+  `exit_fill_vs_close_pct`).
+- `paper` and `backtest`: gross P&L, traded value (turnover as a share of
+  equity), fee, slippage (each at the trial's own rate), funding and net. The
+  backtest side also shows its bars. `funding_windows`: paper sums settlements
+  in (entry fill, exit fill] per coin, the backtest in (open of the bar after the
+  signal bar, open of the bar after the exit bar].
+- `difference_by_cause`: paper net minus backtest net split into `position`
+  (weight difference times the close-to-close move), `fill_timing_and_price`
+  (paper weight times the fill move minus the close move), `rebalancing` (the
+  backtest rebalances every bar, paper holds between decisions, including
+  skipped days), `funding`, `fee`, `slippage` and `compounding` (the backtest
+  compounds per bar). They add up to the difference exactly; `unexplained` is
+  the rounding left (about 1e-17 in the tests).
+- The summary totals each cause over the periods (`difference_by_cause`), names
+  the `largest_cause`, gives `max_unexplained`, and carries one plain line per
+  cause in `explanations`. A period with no breakdown says why in
+  `breakdown_missing` (`paper_not_settled`, `backtest_unknown`, `close_missing`).
+
+The accounting check and its exit code are unchanged. Tests:
+`tests/test_r1b3_reconcile_breakdown.py`. Rollback: revert the commit; it reads
+only and changes no stored data.
 
 Rollback: revert the commit. v2 tables can stay; v1 tables were never changed.
 
@@ -254,19 +287,75 @@ SHORT, with no pending bar. Now (`RULE_PORTFOLIO_VERSION` 7,
   `(open, next open]` (paper and labels), or is NaN where that returns None
   (tested for a rate dispute, an interval dispute, an off-schedule settlement
   and clean data).
-- Reports show `funding_conflicts` and `funding_lifecycle_conflicts`, with a
-  line in the markdown.
+- Reports show `funding_conflicts` (per contract: each disputed settlement
+  with `status` `conflicting`, the `reason` (`rate_disagrees`,
+  `interval_disagrees`, `settlement_off_observed_schedule` or
+  `settled_outside_listed_life`, read from the listed life, or
+  `schedule_conflict`), the sources on both sides (the stored side is named by
+  the sources that reported an interval for that settlement, since
+  `funding_rates` keeps no source) and both values where stored) and
+  `funding_lifecycle_conflicts`, with a line in the markdown. Reading the
+  sources adds one query per disputed settlement.
+  The stored rows are not changed.
+- The schedule is read once per contract (a fixed number of queries), not per
+  bar. Appendix B of `docs/reviews/agent-trao-doi.md` is
+  `tests/test_r1b_funding_conflict.py`: BTC, 0.0001 and 0.0003 for day 310
+  08:00, labels `conflicting`, the panel 0.0003 and `GO` before, NaN and
+  `PENDING_DATA` after.
 
 Not in R1b-1: a held coin's missing exit price still changes earlier cost when
-prices are appended, and the exit fee on a partial take-profit (separate PR).
+prices are appended (fixed in R1b-2 below), and the exit fee on a partial
+take-profit (separate PR).
 
 Rollback for R1b-1: revert the commit; no stored data changes. Reports from
 version 6 and 7 can differ only where the schedule tables hold a conflict,
 an interval or a listed life.
 
+### R1b-2: a bar's result never reads a later price (13/12/2026)
+
+`simulate` used `close.bfill()` to decide whether a held coin had a later price.
+Without one, the coin was dropped from the position on the very bar it was
+bought, so the entry fee was not booked and the bar counted as known. Loading
+the later prices changed that bar's cost and result after the fact, and the
+parameter choice and certification read those bars.
+
+Example (spec in docs/reviews/agent-trao-doi.md): A closes 100, 100, -, -, 95, 95
+and B stays at 100; the rule holds all in A from bar 1. With the first 3 or 4
+bars, bar 1 booked cost 0 and net 0.0; with all 6 it booked the 7 basis points.
+On the appendix B series for A and B (funding 0), with A deleted from row 150,
+`tsmom` lookback 10 and 20 both hold A at bar 149: rule and trend research chose
+lookback 20 and said `GO`, and bar 149 booked a sale of A (cost 0.035%) that
+the full data never makes.
+
+Now (`RULE_PORTFOLIO_VERSION` 8, `TREND_RESEARCH_VERSION` 9):
+
+- Holdings, turnover and cost use only closes up to the bar (`close.ffill()`).
+  The entry fee is booked on the bar of the trade, whatever comes after. A value
+  that is known never changes when prices are appended.
+- A held coin with no later close in the data cannot be marked: the bar's
+  `gross` and `net` are unknown (NaN), `net_known_part` keeps the known part,
+  and `unpriced_held` counts such coins. The coin stays held (it cannot be sold
+  without a price), so later bars stay unknown until a price or a sourced
+  settlement (#117) arrives. `exit_price_missing` still marks the first such bar.
+- A parameter with an unpriced holding in sample cannot be chosen
+  (`params_with_unpriced_exit_in_sample`; trend check
+  `in_sample_exit_prices_known`): the family reads `PENDING_DATA`, never `GO`.
+  Out of sample, `unpriced_held_bars` must be 0 to pass.
+- The adverse scenario (`unknown_exit_move`) sells the coin on its first unknown
+  bar at the adverse price and holds nothing after it.
+- With a verified settlement price the exit is known: the choice and the
+  verdict are made as before.
+- `paper_backtest_reconcile` skips a period that still holds an unpriced coin.
+
+Tests: tests/test_r1b2_no_future_prices.py (7 of 8 fail on main 9516a3d).
+
+Rollback for R1b-2: revert the commit; no stored data changes. Reports from
+version 7 and 8 differ only where a held coin has no later close.
+
 ### R1b-3 (2/3): gaps inside the period, early NO_GO and the known part (13/12/2026)
 
-`RULE_PORTFOLIO_VERSION` 8, `TREND_RESEARCH_VERSION` 9, `price_gap_rule`
+`RULE_PORTFOLIO_VERSION` 10, `TREND_RESEARCH_VERSION` 11 (9 and 10 are
+R1b-3 (1/3), PR #140), `price_gap_rule`
 held-price-gap-v1, rule-paper `reference_rule` known-part-reference-v1.
 
 - P2-2. A held coin with no price at the end of a bar inside the period, while
@@ -287,7 +376,8 @@ held-price-gap-v1, rule-paper `reference_rule` known-part-reference-v1.
   choice is not blocked), as in #127. No funding cap is assumed: a pending bar
   whose known part loses money still reads `PENDING_DATA`. Every family now has
   `pending_reasons` (`funding_pending_out_of_sample`,
-  `funding_pending_in_sample`, `held_price_missing`), filled for an early
+  `funding_pending_in_sample`, `exit_price_missing_in_sample` for R1b-2's
+  unpriced in-sample exit, `held_price_missing`), filled for an early
   `NO_GO` too, and the Markdown verdict says what decided it and what waits,
   for example `NO_GO (too few out-of-sample bars; 1 bar waits for funding)`.
 - P2-3. Numbers on the known part are marked `*` in both research Markdowns,

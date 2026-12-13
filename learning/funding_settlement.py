@@ -24,7 +24,9 @@ from typing import Any, Dict, List, Optional
 
 from learning import account_ledger
 
-FUNDING_SETTLEMENTS_VERSION = "funding-settlements-v1"
+# v2 (R2a): a mark published later by another source, with that source and when it
+# was known, completes a settlement stored without one; marks that disagree keep the estimate.
+FUNDING_SETTLEMENTS_VERSION = "funding-settlements-v2"
 ESTIMATE_LEG = "estimate"
 
 
@@ -101,6 +103,9 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
         """SELECT funding_time_ms FROM funding_rates WHERE exchange=? AND symbol=?
            AND funding_time_ms>? ORDER BY funding_time_ms LIMIT 1""",
         (trade["exchange"], symbol, exit_ms)).fetchone()
+    if funding_schedule.window_conflicts(schedule.get("mark_conflict_ms", []), fill, exit_ms,
+                                         funding_schedule.SAME_SETTLEMENT_MS):
+        return None  # sources disagree on a mark the cash depends on
     delisted = schedule["delisted_at_ms"]
     if after is not None:
         last = int(after["funding_time_ms"])
@@ -111,9 +116,19 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
     points = [fill] + [int(row["funding_time_ms"]) for row in rows] + [last]
     if any(b - a > max_gap for a, b in zip(points, points[1:])):
         return None
-    if any(row["mark_price"] is None or float(row["mark_price"]) <= 0 for row in rows):
+    # R2a: a mark that arrived after the rate, with its source, completes the row.
+    supplied = funding_schedule.supplemented_marks(
+        conn, str(trade["exchange"]), symbol,
+        [int(row["funding_time_ms"]) for row in rows if row["mark_price"] is None])
+    completed = []
+    for row in rows:
+        item = dict(row)
+        if item["mark_price"] is None:
+            item["mark_price"] = supplied.get(int(item["funding_time_ms"]))
+        completed.append(item)
+    if any(row["mark_price"] is None or float(row["mark_price"]) <= 0 for row in completed):
         return None
-    return list(rows)
+    return completed
 
 
 def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:

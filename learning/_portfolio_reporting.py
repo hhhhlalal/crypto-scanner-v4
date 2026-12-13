@@ -20,6 +20,7 @@ from learning._portfolio_schema import get_account
 from learning._portfolio_equity import (
     get_position,
     equity_state,
+    observe_step_equity,
 )
 from learning._portfolio_risk_gates import circuit_breaker_gate
 from learning._portfolio_execution import (
@@ -29,8 +30,12 @@ from learning._portfolio_execution import (
 )
 
 
-def sync(portfolio: Any) -> Dict[str, Any]:
-    """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL."""
+def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
+    """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL.
+
+    R4c: với ``observe_at_ms``, đỉnh vốn cuối bước được ghi trong chính giao dịch này
+    (``equity_peak`` trong kết quả), nên không có khoảng hở giữa bước và lần ghi đỉnh.
+    """
     if not portfolio.enabled:
         return {"enabled": False, "opened": 0, "closed": 0, "voided": 0}
 
@@ -138,6 +143,8 @@ def sync(portfolio: Any) -> Dict[str, Any]:
 
         funding = (funding_settlement.reconcile_closed(portfolio, conn, _now_ms())
                    if funding_settlement.enabled(portfolio.config) else None)
+        equity_peak = (observe_step_equity(portfolio, conn, int(observe_at_ms))
+                       if observe_at_ms is not None else None)
     with portfolio.store._connect() as conn:
         ledger = account_ledger.reconcile(conn, portfolio.account_id)
     return {
@@ -164,6 +171,7 @@ def sync(portfolio: Any) -> Dict[str, Any]:
         "ignored_pre_account": ignored,
         "allocations": allocations,
         "settlements": settlements,
+        **({"equity_peak": equity_peak} if equity_peak is not None else {}),
     }
 
 

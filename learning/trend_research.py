@@ -53,10 +53,12 @@ from learning.rule_portfolio import (Costs, KNOWN_PART_NOTE, PENDING_TEXT, PRICE
 # missing bars are reported; rows out of time order are an error.
 # 8: R1b-1. Funding comes from load_panel with the contract's schedule; disputed
 # settlements are unknown and listed in the report (funding_conflicts).
-# 9: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
+# 9: R1b-2. In-sample exits with no price keep the choice unknown.
+# 10: R1b-3 (1/3), PR #140: same period rules as rule research.
+# 11: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
 # keeps GO out (oos_prices_known, PENDING_DATA); Markdown marks the known part and
 # says why a family waits or failed early.
-TREND_RESEARCH_VERSION = 9
+TREND_RESEARCH_VERSION = 11
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -421,7 +423,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                 in_sample_sharpes.append(per_bar)
             runs[name].append({"params": dict(params), "weights": weights, "frame": frame, "ins": ins,
                                "per_bar_sharpe": per_bar,
-                               "ins_pending_bars": int((ins["funding_pending"] > 0).sum())})
+                               "ins_pending_bars": int((ins["funding_pending"] > 0).sum()),
+                               "ins_exit_missing_bars": int((ins["unpriced_held"] > 0).sum())})
     n_trials = prior_trials + sum(len(v) for k, v in grid.items() if k != "hold")
     families: Dict[str, Any] = {}
     for name, options in runs.items():
@@ -435,7 +438,10 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
         ins_stats = known_part_stats(best["ins"], bars_per_year)
         ins_stats["deflated_sharpe"] = deflated_sharpe(best["ins"]["net_known_part"], in_sample_sharpes, n_trials)
         ins_stats["probabilistic_sharpe"] = probabilistic_sharpe(best["ins"]["net_known_part"])
-        blocked = [r["params"] for r in options if r["ins_pending_bars"]]
+        pending_funding = [r["params"] for r in options if r["ins_pending_bars"]]
+        # An in-sample exit with no price yet: that run's result is unknown (R1b-2).
+        unpriced_exit = [r["params"] for r in options if r["ins_exit_missing_bars"]]
+        blocked = [r["params"] for r in options if r["ins_pending_bars"] or r["ins_exit_missing_bars"]]
         oos = known_part_stats(oos_frame, bars_per_year)
         for part, column in (("gross", "gross"), ("funding", "funding_known_part"), ("cost", "cost")):
             oos[f"{part}_annual_pct"] = float(oos_frame[column].mean() * bars_per_year * 100.0) \
@@ -474,17 +480,22 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             # A held coin's unknown funding: the bar is kept but cannot be scored.
             "oos_funding_known": (oos["funding_pending_bars"], 0, oos["funding_pending_bars"] == 0),
             # Parameters picked on a sample with pending bars would come from a cut sample.
-            "in_sample_funding_known": (len(blocked), 0, not blocked),
+            "in_sample_funding_known": (len(pending_funding), 0, not pending_funding),
+            # The same for a held position whose exit price is not known yet.
+            "in_sample_exit_prices_known": (len(unpriced_exit), 0, not unpriced_exit),
         }
+        oos["unpriced_held_bars"] = int((oos_frame["unpriced_held"] > 0).sum()) if len(oos_frame) else 0
         adverse = None
         if checks["oos_exit_prices_known"][0]:
             adverse_frame = simulate(best["weights"], close, funding, costs,
                                      unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
             adverse = window_rows(adverse_frame, close.index, window, from_ms=split_ms)
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
-        passed = all(item[2] for item in checks.values())
+        # A position still held through an earlier unpriced exit is unknown too.
+        passed = all(item[2] for item in checks.values()) and not oos["unpriced_held_bars"]
         pending_reasons = [reason for key, reason in (("oos_funding_known", "funding_pending_out_of_sample"),
                                                       ("in_sample_funding_known", "funding_pending_in_sample"),
+                                                      ("in_sample_exit_prices_known", "exit_price_missing_in_sample"),
                                                       ("oos_prices_known", "held_price_missing"))
                            if not checks[key][2]]
         pending = bool(pending_reasons)
@@ -497,7 +508,9 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},
             "selection_blocked": selection_blocked,
             "params_with_pending_in_sample": [{k: (list(v) if isinstance(v, tuple) else v) for k, v in p.items()}
-                                              for p in blocked],
+                                              for p in pending_funding],
+            "params_with_unpriced_exit_in_sample": [{k: (list(v) if isinstance(v, tuple) else v)
+                                                     for k, v in p.items()} for p in unpriced_exit],
             "grid_size": len(options), "in_sample": ins_stats, "out_of_sample": oos,
             "out_of_sample_by_year": years, "stress": {"multiplier": stress_multiplier, **stress_oos},
             "one_bar_late": {"sharpe": late_oos.get("sharpe"),
