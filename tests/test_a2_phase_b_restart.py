@@ -96,3 +96,21 @@ def test_nonfinite_capital_is_rejected_before_replay(tmp_path, level):
     with pytest.raises(ValueError, match="capital levels"):
         capital_efficiency_report(events, replay.contract(events), [level], output_directory=tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("offset", [1, 9])
+def test_same_millisecond_fill_and_exit_keep_the_reserve_and_release(tmp_path, offset):
+    # At 9 ms the release id sorts before the reserve id. At 1 ms it sorts after.
+    events = [fixture._setup(), replay.quote(100, offset),
+              dict(replay.quote(99, offset), update_id=offset + 1)]
+    contract = replay.contract(events)
+    contract["configs"]["portfolio"]["account_id"] = "default-usdt"
+    report = replay.replay(tmp_path, events, locked=contract)
+    for name, branch in report["branches"].items():
+        (trade,) = branch["ledger"]
+        assert trade["allocation_status"] == "CLOSED"
+        assert trade["fill_time_ms"] == trade["exit_time_ms"] == replay.STAMP + offset
+        tranches = trade["margin_tranches"]
+        assert tranches["releases"] == [[tranches["reserved_at_ms"], tranches["margin_usdt"]]]
+        db = tmp_path / "run" / "base" / name / "ledger.db"
+        assert _verify(branch, db)["ok"]

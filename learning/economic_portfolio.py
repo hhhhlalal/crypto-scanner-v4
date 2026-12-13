@@ -304,12 +304,14 @@ def _ledger(tracker, labels, fill_received, close_received):
             t.exchange, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_exit_price
             FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id)
             ORDER BY p.paper_trade_id''')]
-        # R6: margin reserved and returned, tranche by tranche, from the ledger itself.
+        # A fill and its exit can share a millisecond. The entry id is a hash,
+        # so only use it to break ties after accounting for the reservation.
         tranches = {}
         for trade_id, kind, occurred, metadata in conn.execute(
                 '''SELECT paper_trade_id, kind, occurred_at_ms, metadata_json FROM paper_account_ledger
                    WHERE account_id=? AND kind IN ('RESERVE', 'RELEASE') AND paper_trade_id IS NOT NULL
-                   ORDER BY occurred_at_ms, entry_id''', (tracker.portfolio.account_id,)):
+                   ORDER BY occurred_at_ms, CASE kind WHEN 'RESERVE' THEN 0 ELSE 1 END, entry_id''',
+                (tracker.portfolio.account_id,)):
             data = json.loads(metadata or '{}')
             if kind == 'RESERVE':
                 tranches[trade_id] = {'reserved_at_ms': int(occurred),
