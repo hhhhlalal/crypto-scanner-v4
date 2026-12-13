@@ -51,14 +51,19 @@ class LearningStore:
 
     def __init__(self, database_path: str, *, reuse_connections: bool = False):
         self.database_path = str(database_path)
-        # R8 (sqlite-reuse-v1): mở kết nối SQLite mới tốn chủ yếu ở việc đọc lại schema
+        # R8 (sqlite-reuse-v2): mở kết nối SQLite mới tốn chủ yếu ở việc đọc lại schema
         # (~0,35 ms với 78 đối tượng), hai lần mỗi sự kiện. Khi bật, mỗi luồng giữ lại
         # kết nối đã đóng transaction để dùng tiếp; mỗi lần ``_connect`` vẫn là một
         # transaction riêng, commit hoặc rollback như cũ. Mặc định tắt: kết nối giữ
         # file mở, nên phải gọi ``close`` trước khi xóa thư mục (Windows).
+        # v2 (dịch vụ live, nhiều luồng): ``close`` gọi từ luồng khác chỉ đóng kết nối
+        # đang rỗi; kết nối đang dùng bị đóng khi dùng xong. Kết nối của luồng đã kết
+        # thúc được đóng ở lần mở kết nối mới kế tiếp.
         self._reuse = bool(reuse_connections)
         self._idle = threading.local()
-        self._opened: List[sqlite3.Connection] = []
+        # conn -> [luồng sở hữu, thế hệ, đang dùng]
+        self._opened: Dict[sqlite3.Connection, List[Any]] = {}
+        self._generation = 0
         self._opened_lock = threading.Lock()
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
@@ -96,40 +101,72 @@ class LearningStore:
         idle = getattr(self._idle, "connections", None)
         if idle is None:
             idle = self._idle.connections = []
-        conn = idle.pop() if idle else None
+        conn = None
+        with self._opened_lock:
+            while idle and conn is None:
+                candidate = idle.pop()
+                info = self._opened.get(candidate)
+                if info is not None and info[1] == self._generation:
+                    info[2] = True
+                    conn = candidate
         if conn is None:
+            self._close_orphans()
             conn = self._open()
             with self._opened_lock:
-                self._opened.append(conn)
+                self._opened[conn] = [threading.current_thread(), self._generation, True]
         clean = False
         try:
             with conn:
                 yield conn
             clean = True
         finally:
-            # Chỉ giữ lại kết nối đã kết thúc transaction và vẫn ở cấu hình chuẩn.
-            if (clean and not conn.in_transaction and conn.row_factory is sqlite3.Row
-                    and len(idle) < self.IDLE_CONNECTIONS_PER_THREAD):
+            # Chỉ giữ lại kết nối đã kết thúc transaction, vẫn ở cấu hình chuẩn và
+            # chưa bị ``close`` cho về thế hệ cũ.
+            with self._opened_lock:
+                info = self._opened.get(conn)
+                keep = (info is not None and info[1] == self._generation and clean
+                        and not conn.in_transaction and conn.row_factory is sqlite3.Row
+                        and len(idle) < self.IDLE_CONNECTIONS_PER_THREAD)
+                if keep:
+                    info[2] = False
+                else:
+                    self._opened.pop(conn, None)
+            if keep:
                 idle.append(conn)
             else:
-                self._discard(conn)
+                conn.close()
 
-    def _discard(self, conn: sqlite3.Connection) -> None:
+    def _close_orphans(self) -> None:
+        """Đóng kết nối rỗi của luồng đã kết thúc (luồng tạm của ``asyncio.to_thread``...)."""
         with self._opened_lock:
-            if conn in self._opened:
-                self._opened.remove(conn)
-        conn.close()
+            orphans = [conn for conn, (owner, _, busy) in self._opened.items()
+                       if not busy and not owner.is_alive()]
+            for conn in orphans:
+                del self._opened[conn]
+        for conn in orphans:
+            conn.close()
+
+    def open_connection_count(self) -> int:
+        """Số kết nối đang giữ (rỗi hoặc đang dùng); 0 khi tắt dùng lại."""
+        with self._opened_lock:
+            return len(self._opened)
 
     def close(self) -> None:
-        """Đóng mọi kết nối đã giữ lại (chỉ có khi ``reuse_connections``)."""
+        """Đóng mọi kết nối đã giữ lại (chỉ có khi ``reuse_connections``).
+
+        An toàn khi luồng khác đang dùng store: kết nối rỗi đóng ngay, kết nối đang
+        dùng đóng khi transaction của nó kết thúc. Store vẫn dùng tiếp được.
+        """
         with self._opened_lock:
-            opened, self._opened = self._opened, []
-        for conn in opened:
+            self._generation += 1
+            idle = [conn for conn, info in self._opened.items() if not info[2]]
+            for conn in idle:
+                del self._opened[conn]
+        for conn in idle:
             try:
                 conn.close()
             except sqlite3.Error:
                 pass
-        self._idle = threading.local()
 
     def initialize(self) -> None:
         _store_schema.initialize_schema(self)

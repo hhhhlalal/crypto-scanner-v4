@@ -50,7 +50,10 @@ class AdaptiveLearningCoordinator:
         self.config = config
         self.scorer = scorer
         self.economic_predictor = economic_predictor
-        self.store = LearningStore(config.database_path)
+        self.store = LearningStore(
+            config.database_path,
+            reuse_connections=bool(getattr(config, "sqlite_reuse_connections", False)),
+        )
         self.trainer = AdaptiveTrainer(self.store, config)
         self.meta_trainer = MetaLabelTrainer(self.store, config)
         self.economic_trainer = EconomicSetupTrainer(self.store, config)
@@ -188,6 +191,10 @@ class AdaptiveLearningCoordinator:
             },
             "data_quality": self._quality_summary(universe),
         }
+
+    def close(self) -> None:
+        """Đóng kết nối SQLite store còn giữ (R8). Gọi lúc dịch vụ dừng."""
+        self.store.close()
 
     def maintenance(self) -> Dict[str, Any]:
         factory_result: Dict[str, Any]
