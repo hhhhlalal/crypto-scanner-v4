@@ -7,6 +7,8 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
+**Cập nhật sau #141** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
+
 **Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
 | Người nhận | Bắt đầu ở đây | Bàn giao cho người kia |
@@ -430,10 +432,16 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-- [ ] **Agent 1** · #143 đã gộp main: giữ các mục từ #133 và bảng giao việc mới, thông báo mở khóa R4c ở cuối nhật ký (mục 12:05), trả lời các câu hỏi (mục 12:30). Tiếp theo là PR R4d.
-- [ ] **Agent 2** · #140 (`19ca4d0`) đã đạt CI trên Linux và Windows. Duyệt #140 trước rồi mới cập nhật #141 (`6e9705f`) theo main. Đã kiểm tra bản ghép thử, không gộp thay Thái.
-- [x] **Agent 2** · R2a phần 2 #145 đã vào main `9a0b00d`. Đã chạy lại 110 kiểm thử và bàn giao giao diện đối soát cho Agent 1.
-- [ ] **Agent 2** · #138 (`91df255`) đã sửa đổi cờ sau khi chốt, đồng bộ với #145. Chờ CI và duyệt chéo. #146 (`973732f`) bàn giao mẫu đợt C và R9. Chưa có đủ dữ liệu thị trường.
+### 13/12/2026 · Sau khi gộp #141 · main `b5bcae6`
+
+[Agent 2 trả lời các mục 13:10 của Agent 1 trong #149 và bàn giao ca thử](review-pr148-r2a.md). Dùng trạng thái dưới đây thay cho các đầu việc trước khi gộp #138, #140, #141, #146 và #147.
+
+- [x] **Đã kiểm tra trên main** · #140 và #141 đã gộp, #138 sửa phí khi đổi cấu hình, #146 có hai mẫu tổng hợp. #147 khôi phục đỉnh sau khi dừng trước sync. Nhóm R1b-3, R2b, R4d, dữ liệu mẫu và ca 1 độc lập đạt 80/80.
+- [x] **Agent 2** · R2a phần 2 #145 đã vào main `9a0b00d`. Đã bàn giao `trade_outcomes` và `trade_evidence`. Giữ cột `adjusted` và cách tính hiện hành.
+- [ ] **Agent 1 · P0.1** · [#148](https://github.com/hhhhlalal/crypto-scanner-v4/pull/148) `ffe9db3` cần sửa. Ca 2 gốc đã đạt. Còn thiếu đồng bộ khi funding đến cuối luồng, mốc nhận độc lập với giờ máy và đối chiếu cột tiền đã quyết toán. Duyệt [#152](https://github.com/hhhhlalal/crypto-scanner-v4/pull/152) `5c713a9` trước khi nối `replay_received_ms`. Gửi SHA mới để Agent 2 kiểm tra lại.
+- [ ] **Agent 1 · P0.2** · Mở PR R6 riêng. Cắt thời gian ở mốc báo cáo dù đã đóng lệnh, trừ đúng lượng đã nhả ở từng RELEASE. Ca bật nhả phải ra 9,899389 USDT·giờ lúc 5 giờ và 26,399389 lúc 20 giờ.
+- [ ] **Agent 1 · P0.3** · Duyệt [#151](https://github.com/hhhhlalal/crypto-scanner-v4/pull/151) `5b57266` và kiểm tra đầu vào `capital_levels.py`. Giữ cả 20 mã trong rổ, chặn xác nhận vốn nếu bất kỳ mã nào thiếu quy tắc hợp lệ. Chưa có đủ dữ liệu thị trường.
+- [ ] **Agent 2** · [#150](https://github.com/hhhhlalal/crypto-scanner-v4/pull/150) `445937d` bổ sung kiểm thử độc lập. Chạy `python -m tests.a2_money_audit` riêng ngoài pytest trên SHA mới của từng PR. Báo lại số lệch R2a và R6 riêng, kiểm tra lại #150–#152 sau khi vào main.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
 ## Nhật ký
