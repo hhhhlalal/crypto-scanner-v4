@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, Optional
 from _collector_models import _optional_float
 
@@ -76,12 +77,14 @@ def market_execution_rules(exchange: Any, symbol: str) -> Dict[str, Any]:
 
     def first_positive(*values: Any) -> Optional[float]:
         for value in values:
+            if isinstance(value, bool):
+                continue
             parsed = _optional_float(value)
-            if parsed is not None and parsed > 0:
+            if parsed is not None and math.isfinite(parsed) and parsed > 0:
                 return parsed
         return None
 
-    contract_size = first_positive(market.get("contractSize"), 1.0) or 1.0
+    contract_size = first_positive(market.get("contractSize"))
     return {
         "price_tick": first_positive(price_filter.get("tickSize")),
         "quantity_step": first_positive(lot.get("stepSize")),
@@ -119,8 +122,14 @@ def market_identity(market: Dict[str, Any]) -> Dict[str, Any]:
     kind = market.get("type")
     if isinstance(kind, str) and kind.strip():
         found["market_type"] = kind.strip().lower()
-    for key in ("linear", "inverse"):
-        if isinstance(market.get(key), bool):
+    # Keep independent statements so a contradictory or missing type cannot
+    # turn spot metadata into a legacy USDT perpetual.
+    if "market_type" in market:
+        found["market_type"] = market["market_type"]
+        if "type" in market:
+            found["type"] = market["type"]
+    for key in ("spot", "contract", "swap", "future", "linear", "inverse"):
+        if market.get(key) is not None:
             found[key] = market[key]
     settle = market.get("settle")
     if isinstance(settle, str) and settle.strip():
