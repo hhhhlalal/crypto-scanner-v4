@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 LEDGER_VERSION = "account-ledger-v1"
@@ -340,12 +341,21 @@ def peak_balance(conn: Any, account_id: Any, initial_usdt: float, as_of_ms: int,
     kéo đỉnh lúc quyết định xuống.
     """
     known, known_args = _known_clause(known_by_ms)
-    rows = conn.execute(
-        f"""SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger
+    query = f"""SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger{{index}}
            WHERE account_id=? AND amount_usdt<>0 AND occurred_at_ms<=?{known}
            GROUP BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)
-           ORDER BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)""",
-        (str(account_id), int(as_of_ms), *known_args)).fetchall()
+           ORDER BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)"""
+    args = (str(account_id), int(as_of_ms), *known_args)
+    # Không có thống kê ANALYZE, SQLite mới (3.5x, bản kèm Python trên Windows) chọn
+    # idx_paper_account_ledger_account_time và đọc cả dòng từ chối 0 USDT. Chỉ định
+    # chỉ mục một phần chỉ chứa dòng có tiền; sổ cũ chưa có chỉ mục dùng truy vấn thường.
+    try:
+        rows = conn.execute(query.format(index=" INDEXED BY idx_paper_account_ledger_money"),
+                            args).fetchall()
+    except sqlite3.OperationalError as error:
+        if "idx_paper_account_ledger_money" not in str(error):
+            raise
+        rows = conn.execute(query.format(index=""), args).fetchall()
     running = peak = float(initial_usdt)
     for row in rows:
         running += float(row["amount"] if hasattr(row, "keys") else row[0])
