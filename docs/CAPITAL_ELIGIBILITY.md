@@ -43,7 +43,7 @@ và đã nhận, đã hiệu lực trước hoặc đúng lúc quyết định. 
 | Lý do | Khi nào |
 |---|---|
 | `missing_exchange_rules` | không có rule hoặc không có `quantity_step` |
-| `incomplete_exchange_rules` | thiếu trường số, nguồn, mốc hoặc sai symbol |
+| `incomplete_exchange_rules` | thiếu trường số, nguồn hoặc mốc |
 | `exchange_rules_not_known_at_decision` | rule nhận hoặc hiệu lực sau lúc quyết định |
 | `expired_exchange_rules` | `valid_until_ms` ≤ lúc quyết định |
 | `conflicting_exchange_rules` | các quan sát `observations` khác nhau hoặc khác rule chính |
@@ -60,16 +60,30 @@ khớp không có độ sâu (không có notional lẫn mức giá trong ladder)
 lý do `missing_fill_side_depth`. Đường scalp trực tiếp không chụp sổ lệnh lúc tín
 hiệu, nên vẫn dùng độ sâu của báo giá khớp như trước.
 
-**Rule từ sàn.** `DataCollector._market_execution_rules` gắn `event_ms`,
-`received_ms`, `effective_at_ms` bằng lần đầu thấy bộ `markets` hiện tại (đồng hồ
-máy, cùng đồng hồ với mốc đăng ký tín hiệu) và `exchange`. Giới hạn: sàn không
-cho mốc hiệu lực thật, nên mốc là lúc tải; bộ `markets` cache lâu có thể cũ mà
-cổng không biết. Rule thiếu `min_notional` từ sàn vẫn bị chặn.
+## Danh tính hợp đồng và chế độ tương thích (A.1)
 
-## Rollback
+Dùng `PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=true` cho lượt nghiệm thu.
+`DataCollector._market_execution_rules` ghi giờ máy lúc thấy bộ metadata
+làm mốc biết và hiệu lực ước tính. Bộ thu thử tải lại sau 12 giờ, quy tắc
+hết hạn sau 24 giờ. Không có thời điểm sửa quy tắc thực tế từ sàn trong lô này.
 
-`PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=false` quay về hành vi cũ. Kết quả vẫn
-liệt kê lý do thiếu dữ liệu với `enforced = false`.
+| Lý do | Điều kiện |
+|---|---|
+| `exchange_rules_missing_identity` | Thiếu tên sàn hoặc mã để đối chiếu |
+| `exchange_rules_wrong_exchange` | Quy tắc thuộc sàn khác |
+| `exchange_rules_wrong_symbol` | Sai hợp đồng |
+| `exchange_rules_wrong_contract_type` | Khác loại thị trường hoặc kỳ hạn |
+| `exchange_rules_unidentified_contract` | Không xác định được danh tính, cờ loại mâu thuẫn hoặc tài sản thanh toán không khớp |
+
+Trong #178, bộ thu giữ các cờ phân loại của CCXT. Nếu `contractSize` không
+hợp lệ, hệ số ở bản ghi đầu vào vẫn thiếu. Không cấp vốn theo quy tắc đó
+khi bật kiểm tra chặt. Các tín hiệu bị từ chối vẫn được ghi để nghiên cứu.
+
+`PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=false` cho phép một số dữ liệu thiếu
+theo hành vi cũ. Sai sàn, sai mã, sai loại hoặc danh tính mâu thuẫn vẫn chặn
+cấp vốn khi có bằng chứng, kể cả khi đồng thời thiếu nguồn hoặc bước lượng.
+Khi kiểm tra rổ, truyền rõ `exchange`. Kết quả `venue_checked=false` chưa xác
+nhận sàn giao dịch.
 
 Các test có fixture dựng trước cổng này chạy ở chế độ rollback qua danh sách
 trong `tests/conftest.py`; chúng đồng thời là bằng chứng rằng rollback giữ nguyên
