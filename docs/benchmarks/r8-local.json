@@ -1,0 +1,447 @@
+{
+ "benchmark": "r8-paper-pipeline-v1",
+ "main": "6a1817e",
+ "environment": {
+  "benchmark": "r8-paper-pipeline-v1",
+  "python": "3.13.18",
+  "platform": "Linux",
+  "machine": "x86_64",
+  "cpus": 4,
+  "reuse_connections": true,
+  "symbols": 20,
+  "setup_every": 25,
+  "seed": 8
+ },
+ "before": {
+  "revision": "main 6a1817e, plain connections",
+  "note": "100k run without recompute (recompute matched in an earlier run)",
+  "runs": [
+   {
+    "state": {
+     "hash": "d5847665b870addff1380490b703473d74b43524b9607a6a973e9f18cf626a1a",
+     "headline": {
+      "realized_balance_usdt": 95.551898,
+      "equity_usdt": 97.252497,
+      "reserved_margin_usdt": 29.401783,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 2,
+      "closed_positions": 4
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 8,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 4,
+      "OPEN": 2,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900000049950,
+    "events": 1000,
+    "seconds": 5.066,
+    "events_per_second": 197.4,
+    "event_ms": {
+     "count": 1000,
+     "p50": 4.8521,
+     "p95": 7.7442,
+     "p99": 19.7277,
+     "max": 24.7798
+    },
+    "quote_path_ms": {
+     "count": 960,
+     "p50": 2.5348,
+     "p95": 4.6412,
+     "p99": 17.4201,
+     "max": 22.4378
+    },
+    "snapshot_ms": {
+     "count": 1000,
+     "p50": 2.298,
+     "p95": 2.5425,
+     "p99": 2.7086,
+     "max": 6.3792
+    },
+    "setup_ms": {
+     "count": 40,
+     "p50": 3.6306,
+     "p95": 5.4307,
+     "p99": 5.9164,
+     "max": 5.9164
+    },
+    "sqlite": {
+     "statements": 61694,
+     "statements_per_event": 61.69,
+     "connections": 2178,
+     "connections_per_event": 2.18,
+     "by_kind": {
+      "SELECT": 43547,
+      "PRAGMA": 8727,
+      "WITH": 2029,
+      "UPDATE": 1901,
+      "BEGIN": 1090,
+      "COMMIT": 1090
+     }
+    },
+    "peak_rss_mb": 90.1,
+    "restart_matches": true,
+    "recompute_matches": true
+   },
+   {
+    "state": {
+     "hash": "31df1aaf001260e761e1985ffadb5b1c6687864b70cae5f170d5bafd7c03d54d",
+     "headline": {
+      "realized_balance_usdt": 95.053672,
+      "equity_usdt": 95.053672,
+      "reserved_margin_usdt": 0.0,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 0,
+      "closed_positions": 6
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 143,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 6,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900000499950,
+    "events": 10000,
+    "seconds": 53.003,
+    "events_per_second": 188.7,
+    "event_ms": {
+     "count": 10000,
+     "p50": 4.9666,
+     "p95": 8.4358,
+     "p99": 10.8207,
+     "max": 23.0492
+    },
+    "quote_path_ms": {
+     "count": 9600,
+     "p50": 2.4564,
+     "p95": 4.3415,
+     "p99": 8.3526,
+     "max": 20.9733
+    },
+    "snapshot_ms": {
+     "count": 10000,
+     "p50": 2.5161,
+     "p95": 3.6359,
+     "p99": 4.5975,
+     "max": 7.3673
+    },
+    "setup_ms": {
+     "count": 400,
+     "p50": 2.6321,
+     "p95": 4.4106,
+     "p99": 5.3064,
+     "max": 6.0288
+    },
+    "sqlite": {
+     "statements": 609578,
+     "statements_per_event": 60.96,
+     "connections": 21531,
+     "connections_per_event": 2.15,
+     "by_kind": {
+      "SELECT": 427070,
+      "PRAGMA": 86139,
+      "UPDATE": 23200,
+      "WITH": 20164,
+      "BEGIN": 10781,
+      "COMMIT": 10781
+     }
+    },
+    "peak_rss_mb": 95.4,
+    "restart_matches": true,
+    "recompute_matches": true
+   },
+   {
+    "state": {
+     "hash": "acfa57dec949aca61b447ef3bfec6be9d012c4c2214cefdeefd6b686d5260e47",
+     "headline": {
+      "realized_balance_usdt": 95.053672,
+      "equity_usdt": 95.053672,
+      "reserved_margin_usdt": 0.0,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 0,
+      "closed_positions": 6
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 1610,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 6,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900004999950,
+    "events": 100000,
+    "seconds": 936.761,
+    "events_per_second": 106.8,
+    "event_ms": {
+     "count": 100000,
+     "p50": 9.1851,
+     "p95": 13.938,
+     "p99": 20.2387,
+     "max": 41.4758
+    },
+    "quote_path_ms": {
+     "count": 96000,
+     "p50": 2.6725,
+     "p95": 4.5097,
+     "p99": 11.2528,
+     "max": 25.2256
+    },
+    "snapshot_ms": {
+     "count": 100000,
+     "p50": 6.4217,
+     "p95": 10.3008,
+     "p99": 12.0237,
+     "max": 27.2001
+    },
+    "setup_ms": {
+     "count": 4000,
+     "p50": 2.6305,
+     "p95": 4.465,
+     "p99": 5.6712,
+     "max": 13.9978
+    },
+    "sqlite": {
+     "statements": 6089870,
+     "statements_per_event": 60.9,
+     "connections": 215724,
+     "connections_per_event": 2.16,
+     "by_kind": {
+      "SELECT": 4264328,
+      "PRAGMA": 862911,
+      "UPDATE": 231267,
+      "WITH": 201631,
+      "BEGIN": 107912,
+      "COMMIT": 107912
+     }
+    },
+    "peak_rss_mb": 143.2,
+    "restart_matches": true
+   }
+  ]
+ },
+ "after": {
+  "revision": "perf/a1-r8-paper-pipeline, --reuse-connections + ledger index",
+  "runs": [
+   {
+    "state": {
+     "hash": "d5847665b870addff1380490b703473d74b43524b9607a6a973e9f18cf626a1a",
+     "headline": {
+      "realized_balance_usdt": 95.551898,
+      "equity_usdt": 97.252497,
+      "reserved_margin_usdt": 29.401783,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 2,
+      "closed_positions": 4
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 8,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 4,
+      "OPEN": 2,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900000049950,
+    "events": 1000,
+    "seconds": 1.435,
+    "events_per_second": 696.7,
+    "event_ms": {
+     "count": 1000,
+     "p50": 1.2482,
+     "p95": 1.934,
+     "p99": 11.0944,
+     "max": 17.9406
+    },
+    "quote_path_ms": {
+     "count": 960,
+     "p50": 0.5541,
+     "p95": 0.9972,
+     "p99": 10.4605,
+     "max": 17.2953
+    },
+    "snapshot_ms": {
+     "count": 1000,
+     "p50": 0.6935,
+     "p95": 0.8216,
+     "p99": 1.0169,
+     "max": 1.9241
+    },
+    "setup_ms": {
+     "count": 40,
+     "p50": 0.3051,
+     "p95": 3.5069,
+     "p99": 4.7064,
+     "max": 4.7064
+    },
+    "sqlite": {
+     "statements": 52982,
+     "statements_per_event": 52.98,
+     "connections": 0,
+     "connections_per_event": 0.0,
+     "by_kind": {
+      "SELECT": 43547,
+      "WITH": 2029,
+      "UPDATE": 1901,
+      "BEGIN": 1090,
+      "COMMIT": 1090,
+      "SAVEPOINT": 1018
+     }
+    },
+    "peak_rss_mb": 91.7,
+    "restart_matches": true,
+    "recompute_matches": true
+   },
+   {
+    "state": {
+     "hash": "31df1aaf001260e761e1985ffadb5b1c6687864b70cae5f170d5bafd7c03d54d",
+     "headline": {
+      "realized_balance_usdt": 95.053672,
+      "equity_usdt": 95.053672,
+      "reserved_margin_usdt": 0.0,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 0,
+      "closed_positions": 6
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 143,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 6,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900000499950,
+    "events": 10000,
+    "seconds": 16.146,
+    "events_per_second": 619.3,
+    "event_ms": {
+     "count": 10000,
+     "p50": 1.5377,
+     "p95": 2.1772,
+     "p99": 3.4591,
+     "max": 16.1825
+    },
+    "quote_path_ms": {
+     "count": 9600,
+     "p50": 0.5997,
+     "p95": 0.9754,
+     "p99": 2.3289,
+     "max": 15.3246
+    },
+    "snapshot_ms": {
+     "count": 10000,
+     "p50": 0.9343,
+     "p95": 1.237,
+     "p99": 1.4146,
+     "max": 5.2627
+    },
+    "setup_ms": {
+     "count": 400,
+     "p50": 0.1823,
+     "p95": 0.4312,
+     "p99": 0.6037,
+     "max": 5.7303
+    },
+    "sqlite": {
+     "statements": 523454,
+     "statements_per_event": 52.35,
+     "connections": 0,
+     "connections_per_event": 0.0,
+     "by_kind": {
+      "SELECT": 427070,
+      "UPDATE": 23200,
+      "WITH": 20164,
+      "BEGIN": 10781,
+      "COMMIT": 10781,
+      "SAVEPOINT": 9928
+     }
+    },
+    "peak_rss_mb": 97.9,
+    "restart_matches": true,
+    "recompute_matches": true
+   },
+   {
+    "state": {
+     "hash": "acfa57dec949aca61b447ef3bfec6be9d012c4c2214cefdeefd6b686d5260e47",
+     "headline": {
+      "realized_balance_usdt": 95.053672,
+      "equity_usdt": 95.053672,
+      "reserved_margin_usdt": 0.0,
+      "peak_balance_usdt": 100.081499,
+      "open_positions": 0,
+      "closed_positions": 6
+     },
+     "decisions": {
+      "BLOCKED_CIRCUIT_BREAKER": 1610,
+      "BLOCKED_CORRELATION": 3,
+      "BLOCKED_PORTFOLIO_RISK": 2,
+      "BLOCKED_STRESS_LOSS": 6,
+      "CLOSED": 6,
+      "REJECTED_EXCHANGE_RULES": 4
+     }
+    },
+    "as_of_ms": 1900004999950,
+    "events": 100000,
+    "seconds": 508.774,
+    "events_per_second": 196.6,
+    "event_ms": {
+     "count": 100000,
+     "p50": 5.0777,
+     "p95": 8.5981,
+     "p99": 11.4749,
+     "max": 24.7125
+    },
+    "quote_path_ms": {
+     "count": 96000,
+     "p50": 0.6836,
+     "p95": 1.0296,
+     "p99": 5.286,
+     "max": 15.5892
+    },
+    "snapshot_ms": {
+     "count": 100000,
+     "p50": 4.3397,
+     "p95": 7.5602,
+     "p99": 8.1121,
+     "max": 21.6334
+    },
+    "setup_ms": {
+     "count": 4000,
+     "p50": 0.3394,
+     "p95": 0.667,
+     "p99": 0.8165,
+     "max": 8.0288
+    },
+    "sqlite": {
+     "statements": 5226974,
+     "statements_per_event": 52.27,
+     "connections": 0,
+     "connections_per_event": 0.0,
+     "by_kind": {
+      "SELECT": 4264328,
+      "UPDATE": 231267,
+      "WITH": 201631,
+      "BEGIN": 107912,
+      "COMMIT": 107912,
+      "SAVEPOINT": 99262
+     }
+    },
+    "peak_rss_mb": 147.0,
+    "restart_matches": true,
+    "recompute_matches": true
+   }
+  ]
+ }
+}

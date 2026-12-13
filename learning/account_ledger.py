@@ -66,6 +66,8 @@ CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_account_time
     ON paper_account_ledger(account_id, occurred_at_ms);
 CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_trade
     ON paper_account_ledger(paper_trade_id);
+CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_account_kind
+    ON paper_account_ledger(account_id, kind, leg, occurred_at_ms);
 CREATE TRIGGER IF NOT EXISTS paper_account_ledger_no_update
     BEFORE UPDATE ON paper_account_ledger
     BEGIN SELECT RAISE(ABORT, 'paper_account_ledger is append-only'); END;
