@@ -224,14 +224,38 @@ def reconcile_branch(conn: Any, account_id: Any, ledger: Iterable[Mapping[str, A
 
 
 def capital_occupied_usdt_hours(ledger: Iterable[Mapping[str, Any]], as_of_ms: int) -> float:
+    """Margin x hours held up to ``as_of_ms``.
+
+    R6: a row with ``margin_tranches`` (from the ledger's RESERVE and RELEASE rows) is
+    counted tranche by tranche: each released amount stops counting when its RELEASE
+    happened, so a partial that frees half the margin halves the rest of the integral.
+    A row without them keeps the whole ``margin_usdt`` from open to close. Either way
+    nothing is counted after ``as_of_ms``, even for a position closed later.
+    """
+    cutoff = int(as_of_ms)
     total = 0.0
     for row in ledger:
         if row["allocation_status"] not in ("OPEN", "CLOSED") or row.get("opened_at_ms") is None:
             continue
-        end = row.get("closed_at_ms") if row["allocation_status"] == "CLOSED" else as_of_ms
-        if end is None:
-            end = as_of_ms
-        total += float(row.get("margin_usdt") or 0.0) * max(0, int(end) - int(row["opened_at_ms"])) / HOUR_MS
+        end = cutoff
+        if row["allocation_status"] == "CLOSED" and row.get("closed_at_ms") is not None:
+            end = min(end, int(row["closed_at_ms"]))
+        tranches = row.get("margin_tranches")
+        if not tranches:
+            total += float(row.get("margin_usdt") or 0.0) * max(0, end - int(row["opened_at_ms"])) / HOUR_MS
+            continue
+        start = int(tranches["reserved_at_ms"])
+        held = float(tranches["margin_usdt"] or 0.0)
+        for at_ms, amount in sorted((int(a), float(q)) for a, q in tranches["releases"]):
+            stop = min(at_ms, end)
+            if stop > start:
+                total += held * (stop - start) / HOUR_MS
+                start = stop
+            if at_ms >= end:
+                break
+            held -= min(max(0.0, amount), held)
+        if end > start:
+            total += held * (end - start) / HOUR_MS
     return total
 
 

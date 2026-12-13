@@ -51,6 +51,24 @@ candidate's closed net P&L minus the baseline's into parts that add up exactly
 It also gives margin × time held (`capital_occupied_usdt_hours`) and the number
 of displaced opportunities per branch.
 
+## R6 · Margin held, tranche by tranche
+
+`capital_occupied_usdt_hours(ledger, as_of_ms)` reads `margin_tranches` that
+`economic_portfolio._ledger` attaches to each position from the ledger's own rows:
+the RESERVE row (time, `margin_usdt`) and each RELEASE row (time,
+`released_margin_usdt`). Each tranche counts until its own RELEASE, and nothing
+counts after `as_of_ms`, even for a position closed later. A release larger than what
+is still held only empties it.
+
+Agent 2's check: the entry at second 1 reserves 2.2 USDT. With margin release on,
+1.1 USDT returns at the partial at hour 4 and 1.1 at the close at hour 20, giving
+9.899389 USDT-hours at hour 5 and 26.399389 at hour 20. With release off the figures
+are 10.999389 and 43.999389. Before R6 the closed position counted 43.999389 at every
+report time.
+
+Rows without tranches, such as older reports or hand-built rows, keep the whole
+`margin_usdt` from open to close, now also cut at `as_of_ms`.
+
 ## Scope of conclusions
 
 `selection_scope` says whether the feed holds opportunities ranked past the top
