@@ -58,7 +58,43 @@ of displaced opportunities per branch.
 scope is `top5_only` and `conclusion_limit` says that conclusions hold only
 inside the top 5.
 
+## R2a · Close result and settled result (`opportunity-accounting-v2`)
+
+A position's `net_pnl_usdt` is fixed at its close. Funding settlements published
+later are booked as new ledger rows, known after the close (R2a,
+`docs/ACCOUNT_LEDGER.md`). In ca 2 of the 13/12 handoff the trade closed at
++0.087493 USDT and settled at -0.023708 USDT.
+
+Before v2, `reconcile_branch` compared the close figure with every row booked for
+the trade, so a correct ledger read as a mismatch of -0.111200139 USDT and the
+economic report was blocked with `branch_money_does_not_match_ledger`. The
+reports also counted that trade as a win.
+
+v2 keeps the check independent per trade, from the ledger rows themselves:
+
+- the rows known when the trade's `SETTLE` row was written must equal the
+  position's `net_pnl_usdt` (`close_rows_differ_from_position` otherwise);
+- the sum of every row booked for the trade must equal
+  `account_ledger.trade_outcomes` without `known_by_ms`
+  (`ledger_rows_outside_trade_outcomes` otherwise), so money in a kind that the
+  settled result leaves out is caught;
+- a trade whose settled result differs from its close result is listed in
+  `adjusted_after_close` with both figures. That is not a mismatch.
+
+The result adds `settled_net_pnl_usdt` next to `closed_net_pnl_usdt`.
+
+Economic replay reads the settled result for its report. Each closed position
+carries `settled_net_pnl_usdt` and `adjusted_after_close`. `net_pnl_usdt`,
+expectancy, profit factor, daily blocks and `compare` use the settled figure.
+`metrics.closed_net_pnl_known_at_close_usdt` keeps the close figure. In
+`compare`, the change between close and settlement is its own part,
+`adjusted_after_close`, so `check_usdt` stays 0.
+
+Decisions inside the replay are not changed: they read the ledger at the replay
+clock with `known_by_ms` (R2a, Agent 2).
+
 ## Rollback
 
 Revert the commit. Saved reports keep verifying: the report version is
-unchanged and the new fields are additions.
+unchanged and the new fields are additions. Reverting v2 brings back the false
+mismatch for trades with funding settled after the close.

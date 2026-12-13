@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-VERSION = "opportunity-accounting-v1"
+VERSION = "opportunity-accounting-v2"
 TOP_N = 5
 HOUR_MS = 3_600_000
 
@@ -150,29 +150,64 @@ def reconcile_branch(conn: Any, account_id: Any, ledger: Iterable[Mapping[str, A
                      tolerance_usdt: float = 1e-6) -> Dict[str, Any]:
     """Check that the branch's money matches its own event ledger.
 
-    The account balance must equal the ledger balance, and every closed
-    position's net P&L must equal what the ledger booked for that trade.
+    The account balance must equal the ledger balance. Per closed position, from the
+    ledger rows themselves (R2a, opportunity-accounting-v2):
+
+    - the rows known when its ``SETTLE`` row was written must equal the position's
+      ``net_pnl_usdt``, the result fixed at the close;
+    - every row booked for it must equal ``account_ledger.trade_outcomes`` (the settled
+      result), so money in a kind that the settled result leaves out is caught.
+
+    Rows known after the close (funding settlements published later) are adjustments,
+    reported per trade, not mismatches.
     """
     from learning import account_ledger
 
     account = account_ledger.reconcile(conn, account_id)
-    booked = {str(row[0]): float(row[1]) for row in conn.execute(
-        """SELECT paper_trade_id, COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger
-           WHERE account_id=? AND paper_trade_id IS NOT NULL GROUP BY paper_trade_id""",
-        (str(account_id),))}
+    rows: Dict[str, Dict[str, Any]] = {}
+    for trade_id, amount, kind, known in conn.execute(
+            """SELECT paper_trade_id, amount_usdt, kind, known_at_ms FROM paper_account_ledger
+               WHERE account_id=? AND paper_trade_id IS NOT NULL""", (str(account_id),)):
+        item = rows.setdefault(str(trade_id), {"rows": [], "settle_known": None})
+        item["rows"].append((float(amount or 0.0), int(known)))
+        if kind == "SETTLE":
+            settle = item["settle_known"]
+            item["settle_known"] = int(known) if settle is None else min(settle, int(known))
+    settled = {item["paper_trade_id"]: item["net_usdt"]
+               for item in account_ledger.trade_outcomes(conn, account_id, as_of_ms=2**62)}
     mismatched = []
+    adjusted = []
     closed_total = 0.0
+    settled_total = 0.0
     for row in ledger:
         if row["allocation_status"] != "CLOSED":
             continue
+        trade_id = str(row["paper_trade_id"])
         pnl = float(row["net_pnl_usdt"] or 0.0)
         closed_total += pnl
-        difference = booked.get(str(row["paper_trade_id"]), 0.0) - pnl
+        item = rows.get(trade_id, {"rows": [], "settle_known": None})
+        everything = sum(amount for amount, _ in item["rows"])
+        settle_known = item["settle_known"]
+        at_close = (everything if settle_known is None else
+                    sum(amount for amount, known in item["rows"] if known <= settle_known))
+        difference = at_close - pnl
         if abs(difference) > tolerance_usdt:
-            mismatched.append({"paper_trade_id": row["paper_trade_id"], "difference_usdt": difference})
+            mismatched.append({"paper_trade_id": trade_id, "difference_usdt": difference,
+                               "reason": "close_rows_differ_from_position"})
+        outcome = settled.get(trade_id)
+        if outcome is not None and abs(everything - outcome) > tolerance_usdt:
+            mismatched.append({"paper_trade_id": trade_id, "difference_usdt": everything - outcome,
+                               "reason": "ledger_rows_outside_trade_outcomes"})
+        final = everything if outcome is None else outcome
+        settled_total += final
+        if abs(final - at_close) > tolerance_usdt:
+            adjusted.append({"paper_trade_id": trade_id, "known_at_close_usdt": at_close,
+                             "settled_usdt": final, "adjustment_usdt": final - at_close})
     ok = bool(account.get("ok")) and not mismatched
     return {"version": VERSION, "ok": ok, "account": account,
             "closed_net_pnl_usdt": closed_total,
+            "settled_net_pnl_usdt": settled_total,
+            "adjusted_after_close": adjusted,
             "closed_positions_mismatched": mismatched}
 
 
@@ -196,6 +231,13 @@ def _by_opportunity(accounting: Mapping[str, Any], ledger: Iterable[Mapping[str,
     return result
 
 
+def _settled(position: Mapping[str, Any]) -> float:
+    """R2a: the settled result of a closed position (``settled_net_pnl_usdt`` when the
+    branch has read it from ``trade_outcomes``), else the result fixed at the close."""
+    value = position.get("settled_net_pnl_usdt")
+    return float(position["net_pnl_usdt"] if value is None else value)
+
+
 def compare(baseline: Mapping[str, Any], candidate: Mapping[str, Any], *, as_of_ms: int) -> Dict[str, Any]:
     """Split candidate minus baseline closed net P&L into causes."""
     base = _by_opportunity(baseline["opportunity_accounting"], baseline["ledger"])
@@ -203,6 +245,7 @@ def compare(baseline: Mapping[str, Any], candidate: Mapping[str, Any], *, as_of_
     parts = {"fill_and_path": 0.0, "cost": 0.0, "sizing": 0.0,
              "selection_only_in_baseline": 0.0, "selection_only_in_candidate": 0.0,
              "displaced_in_candidate": 0.0, "displaced_in_baseline": 0.0,
+             "adjusted_after_close": 0.0,
              "unsettled_in_candidate": 0.0, "unsettled_in_baseline": 0.0}
     counts = Counter()
     for key in sorted(set(base) | set(cand)):
@@ -212,6 +255,9 @@ def compare(baseline: Mapping[str, Any], candidate: Mapping[str, Any], *, as_of_
         cand_closed = cand_row is not None and cand_row["state"] == "funded_closed"
         if base_closed and cand_closed:
             base_pnl, cand_pnl = float(base_pos["net_pnl_usdt"]), float(cand_pos["net_pnl_usdt"])
+            # R2a: rows known after each close (late funding) are their own part.
+            parts["adjusted_after_close"] += ((_settled(cand_pos) - cand_pnl)
+                                              - (_settled(base_pos) - base_pnl))
             base_cost, cand_cost = float(base_pos["cost_usdt"] or 0.0), float(cand_pos["cost_usdt"] or 0.0)
             base_qty, cand_qty = float(base_pos["quantity"] or 0.0), float(cand_pos["quantity"] or 0.0)
             scale = cand_qty / base_qty if base_qty > 0 else 1.0
@@ -222,7 +268,7 @@ def compare(baseline: Mapping[str, Any], candidate: Mapping[str, Any], *, as_of_
         elif base_closed or cand_closed:
             closed_side, other = ("baseline", cand_row) if base_closed else ("candidate", base_row)
             other_side = "candidate" if base_closed else "baseline"
-            pnl = float((base_pos if base_closed else cand_pos)["net_pnl_usdt"])
+            pnl = _settled(base_pos if base_closed else cand_pos)
             signed = -pnl if base_closed else pnl
             if other is not None and other["state"] == "funded_open":
                 bucket = "unsettled_in_" + other_side
@@ -232,8 +278,8 @@ def compare(baseline: Mapping[str, Any], candidate: Mapping[str, Any], *, as_of_
                 bucket = "selection_only_in_" + closed_side
             parts[bucket] += signed
             counts[bucket] += 1
-    base_total = sum(float(pos["net_pnl_usdt"]) for row, pos in base.values() if row["state"] == "funded_closed")
-    cand_total = sum(float(pos["net_pnl_usdt"]) for row, pos in cand.values() if row["state"] == "funded_closed")
+    base_total = sum(_settled(pos) for row, pos in base.values() if row["state"] == "funded_closed")
+    cand_total = sum(_settled(pos) for row, pos in cand.values() if row["state"] == "funded_closed")
     total = cand_total - base_total
     explained = sum(parts.values())
     return {"version": VERSION, "baseline_closed_net_pnl_usdt": base_total,
