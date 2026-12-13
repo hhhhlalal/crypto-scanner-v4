@@ -1,4 +1,5 @@
 """Isolated checks for the P9 portfolio replay checkpoint."""
+from tests.contract_rules import known_rule
 import copy
 import json
 import sqlite3
@@ -9,6 +10,7 @@ from learning.economic_portfolio import replay_portfolios, verify_portfolio_repo
 from learning.research_cohort import freeze_cohort, load_cohort
 
 STAMP = 1_900_000_000_000
+RULES = known_rule(quantity_step=.001, min_quantity=.001, price_tick=.01, contract_size=1)
 
 
 def test_financial_projection_uses_report_cost_hash_and_normalizes_only_database_path():
@@ -37,7 +39,7 @@ def setup(symbol='BTC/USDT', offset=0, method='baseline'):
                      'take_profit': 102, 'risk_reward': 2,
                      'entry_low': 99.9, 'entry_high': 100.1},
             'metadata': {'observed_at_ms': STAMP + offset, 'source': 'fixture',
-                         'max_leverage': 20, 'execution_rules': {'quantity_step': .001},
+                         'max_leverage': 20, 'execution_rules': RULES,
                          'spread_bps': 1, 'bid_depth_notional': 1_000_000,
                          'ask_depth_notional': 1_000_000, 'funding_rate': 0,
                          'funding_interval_hours': 8}}
@@ -91,7 +93,7 @@ def test_independent_funded_ledgers_deterministic_cost_stress_and_metadata(tmp_p
         row = conn.execute('''SELECT max_leverage_at_signal, funding_rate, funding_interval_hours,
             exchange_rules_json, bid_depth_notional_at_signal FROM paper_trades''').fetchone()
     assert row[:3] == (20, 0, 8)
-    assert json.loads(row[3]) == {'quantity_step': .001}
+    assert json.loads(row[3]) == RULES
     assert row[4] == 10_000_000  # executable quote depth replaces the captured signal depth
 
 

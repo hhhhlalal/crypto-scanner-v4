@@ -193,7 +193,23 @@ class DataCollector:
         return market_max_leverage(self.exchange, symbol)
 
     def _market_execution_rules(self, symbol: str) -> Dict[str, Any]:
-        return market_execution_rules(self.exchange, symbol)
+        """Rule hợp đồng kèm nguồn và mốc biết (capital-eligibility-v3).
+
+        Metadata sàn không cho mốc hiệu lực, nên rule được ghi là đã nhận và
+        đang hiệu lực từ lần đầu thấy bộ ``markets`` này (đồng hồ máy, cùng đồng
+        hồ với mốc quyết định khi đăng ký tín hiệu). Mốc này muộn hơn hoặc bằng
+        lúc tải thật, nên không làm rule "biết sớm" hơn thực tế.
+        """
+        rules = market_execution_rules(self.exchange, symbol)
+        markets = getattr(self.exchange, "markets", None)
+        if markets is not None and id(markets) != getattr(self, "_markets_identity", None):
+            self._markets_identity = id(markets)
+            self._markets_seen_ms = int(time.time() * 1000)
+        seen = getattr(self, "_markets_seen_ms", None)
+        if seen is not None:
+            rules.update(event_ms=seen, received_ms=seen, effective_at_ms=seen,
+                         exchange=str(getattr(self.exchange, "id", "") or "unspecified"))
+        return rules
 
     def _market_lifecycle(self, symbol: str) -> Dict[str, Any]:
         return market_lifecycle(self.exchange, symbol)

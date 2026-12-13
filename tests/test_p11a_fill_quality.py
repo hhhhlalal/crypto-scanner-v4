@@ -1,5 +1,6 @@
 """P1.1: mỗi lần khớp PAPER ghi nhãn dữ liệu nó dựa vào (fill-quality-v1)."""
 
+from tests.contract_rules import known_rule
 import json
 import pytest
 
@@ -59,7 +60,7 @@ class LiveEntryLabels(unittest.TestCase):
     def setUp(self):
         bw.LiveMatchingBookWalkTests.setUp(self)
         # Có rule hợp đồng để cổng capital-eligibility-v1 cấp vốn.
-        rules = dict(contract_size=1, quantity_step=1e-9, min_quantity=1e-9, price_tick=.01)
+        rules = known_rule(contract_size=1, quantity_step=1e-9, min_quantity=1e-9, price_tick=.01)
         with self.store._connect() as conn:
             conn.execute("UPDATE paper_trades SET exchange_rules_json=?", (json.dumps(rules),))
 

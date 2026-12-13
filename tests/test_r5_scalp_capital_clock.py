@@ -9,6 +9,7 @@ signal was funded anyway.
 """
 
 import asyncio
+import json
 from dataclasses import replace
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock
@@ -113,9 +114,9 @@ def test_rollback_funds_as_before(tmp_path):
 
 
 def test_eligibility_is_pure_and_names_the_clock():
-    row = {"strategy_type": "SCALP", "side": "LONG", "signal_decided_at_ms": NOW,
+    row = {"strategy_type": "SCALP", "side": "LONG", "symbol": SYMBOL, "signal_decided_at_ms": NOW,
            "fine_1m_close_ms": NOW + M1, "fine_5m_close_ms": NOW,
-           "exchange_rules_json": '{"quantity_step": 0.1}', "ask_depth_notional_at_signal": 1e5}
+           "exchange_rules_json": json.dumps(RULES), "ask_depth_notional_at_signal": 1e5}
     config = Obj(require_rules_and_depth_for_capital=True, require_closed_1m_for_capital=True)
     result = capital_eligibility(config, row)
     assert not result["eligible"] and result["reasons"] == ["1m_candle_not_closed"]
