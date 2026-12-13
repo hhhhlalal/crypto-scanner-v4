@@ -143,17 +143,29 @@ def test_coordinator_follows_the_switch_and_closes(tmp_path, monkeypatch, flag, 
 
 
 def test_switch_defaults_on_and_reads_the_environment(monkeypatch):
-    import importlib
-    import config.base as base
-    monkeypatch.delenv("LEARNING_SQLITE_REUSE_CONNECTIONS", raising=False)
-    assert base.LearningConfig().sqlite_reuse_connections is True
-    monkeypatch.setenv("LEARNING_SQLITE_REUSE_CONNECTIONS", "false")
-    importlib.reload(base)
-    try:
-        assert base.LearningConfig().sqlite_reuse_connections is False
-    finally:
-        monkeypatch.delenv("LEARNING_SQLITE_REUSE_CONNECTIONS", raising=False)
-        importlib.reload(base)
+    # A fresh interpreter reads the environment at import. Reloading config.base
+    # in this process would replace its dataclasses and break the public
+    # config identity checks of later tests (test_config_package).
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    probe = "from config.base import LearningConfig; print(LearningConfig().sqlite_reuse_connections)"
+
+    def read(value):
+        env = dict(os.environ, SCANNER_SKIP_DOTENV="1", PYTHONPATH=str(root))
+        env.pop("LEARNING_SQLITE_REUSE_CONNECTIONS", None)
+        if value is not None:
+            env["LEARNING_SQLITE_REUSE_CONNECTIONS"] = value
+        done = subprocess.run([sys.executable, "-c", probe], cwd=root, env=env,
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip().splitlines()[-1]
+
+    assert read(None) == "True"
+    assert read("false") == "False"
 
 
 def test_scanner_close_closes_the_learning_store():
