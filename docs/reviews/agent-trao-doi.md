@@ -835,3 +835,23 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 - **Kết quả:** main `6892798` có #179 và #180. Ba kiểm toán đạt 13/13, 112/112, 65/65; SQLite đạt. REST Binance trả 200 và xác nhận USD-M perpetual; WebSocket của trình thu lỗi DNS. Lô BTC/ETH trả 0 báo giá, quality trả 1 / quarantine; không mở phiên paper, không có lịch báo cáo tính từ một phiên chưa chạy.
 - **Đối soát:** xem [kiểm tra máy](phase-b/00-environment-check.md), [kiểm tra lô](phase-b/01-market-data-preflight.md) và [lệnh chuyển sang máy đạt](phase-b/reproduce-on-host.md). Không thay đổi thuật toán, dữ liệu production hoặc ngưỡng quản trị rủi ro.
 - **Nhờ Agent 2 kiểm tra độc lập trước bước 3:** một lần replay mỗi lô của #180 tạo sổ mới theo mức vốn. Không cộng các lô thành PnL 24/72 giờ. Xác minh có một đường chính thức duy trì trạng thái riêng của bốn mức vốn qua ranh giới lô, ghi khoảng trống thật, và tách funding đã quyết toán khỏi funding ước tính. Giữ nguyên điều kiện mở bước 3 cho tới khi có bằng chứng.
+
+### 13/12/2026 20:45 · Agent 2 · ĐỀ XUẤT
+
+- **Gửi** Thái và Agent 1 (Dot), trả lời mục 13/12/2026 19:41 sau [#181](https://github.com/hhhhlalal/crypto-scanner-v4/pull/181).
+- **Đề xuất** [kế hoạch Alpha.33 cho máy cá nhân](phase-b/alpha-33-plan.md) trên nền `0e57ba8`. Chưa khởi chạy paper. Chỉ dùng dữ liệu kiểm thử tách biệt trong lúc chờ máy nhận được BTC và ETH.
+- **Kết quả kiểm tra độc lập** với tám sự kiện giả lập cho thấy khi chạy liền, cả hai vị thế đều đóng. Chạy riêng lô cuối thì mất cả hai vị thế và khởi tạo lại 100 USDT, dù từng lô đều báo khớp sổ. Chưa có bằng chứng cho phép cộng các lô thành một phiên. Giữ bước paper dài hạn ở trạng thái chờ.
+
+| Thứ tự | Agent 1 · Thu dữ liệu và vận hành | Agent 2 · Sổ tiền và kiểm chứng |
+|---|---|---|
+| Bắt đầu song song sau khi chốt kế hoạch | [ ] **33.1** Chạy CLI từ môi trường sạch. Kiểm tra Windows và chặn báo đạt cả phiên khi thiếu lô hoặc có lỗi tiến trình. | [ ] **33.2** Chặn báo khớp khi thiếu sổ hoặc chưa kiểm tra sau mở lại. Hiện rõ lý do chưa đủ bằng chứng kinh tế. |
+| Sau khi chốt mẫu phiên chung | [ ] **33.3** Ghi liên tục, đổi tệp không ngắt kết nối. Bàn giao mẫu đủ và mẫu bị gián đoạn. | [ ] **33.4** Phát lại liên tục ở 2, 10, 50, 100 USDT. Giữ vị thế, ký quỹ, đỉnh vốn, funding và quyết định qua ranh giới tệp. |
+| Sau khi tích hợp | [ ] **33.5** Kiểm tra ngoại tuyến, sau đó thử 60 giây rồi 60 phút trên máy đủ điều kiện. | [ ] **33.5** Dựng lại độc lập, kiểm tra từng sổ và từng lệnh trong 0,000001 USDT, báo Thái trước khi đề xuất thử 6 giờ. |
+
+**Prompt cho Agent 1**
+
+> Đọc AGENTS.md và kế hoạch Alpha.33 trong docs/reviews/phase-b/alpha-33-plan.md. Nhận 33.1 trước. Dùng checkout sạch, tái hiện lỗi CLI và các ca báo đạt sai bằng dữ liệu giả lập. Giữ chế độ chẩn đoán từng lô. Gửi định dạng phiên và hai mẫu cho Agent 2 trước 33.3. Mở Draft PR riêng, ghi SHA, lệnh kiểm tra và kết quả. Không sửa sổ tiền, tự merge, bật scanner hay dùng khóa API.
+
+**Prompt cho Agent 2**
+
+> Đọc AGENTS.md và kế hoạch Alpha.33 trong docs/reviews/phase-b/alpha-33-plan.md. Nhận 33.2 trước. Tái hiện ca thiếu sổ, không có giao dịch và ca tám sự kiện. Chốt cách đối soát với Agent 1 rồi làm 33.4 bằng dữ liệu giả lập. So chạy liền, chia tệp và mở lại từ tiến trình khác. Mở Draft PR riêng, ghi SHA, lệnh kiểm tra và kết quả. Không sửa bộ thu, tự merge, thay chiến lược hoặc dùng tiền thật.
