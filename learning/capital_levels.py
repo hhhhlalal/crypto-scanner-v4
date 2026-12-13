@@ -72,18 +72,22 @@ _BLOCKED = ("missing_rules", "missing_price", "invalid_rule", "no_visible_rule",
             "conflicting_rules", "expired_rule", "missing_decision_time")
 
 
-def _checked_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int]):
+def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int]):
     """R9: re-check a supplied rule with ``rule_at`` at the decision time.
 
-    Returns ``(rule, reason, fields)``; ``rule`` is None when the leg must not be
-    confirmed. A rule resolved earlier carries its own ``as_of_ms``.
+    Returns ``(rule, reason, fields)``; ``rule`` is None when capital must not be
+    confirmed. A rule resolved earlier carries its own ``as_of_ms``. When the
+    rule also carries ``observations`` (the raw captures it came from),
+    ``rule_at`` must resolve them at the same time to the same contract fields,
+    otherwise the reason is ``conflicting_rules``. Shared by the basket check and
+    the paper capital gate (``capital_eligibility``).
     """
     if not rules:
         return None, "missing_rules", []
     decision = as_of_ms if as_of_ms is not None else rules.get("as_of_ms")
     if isinstance(decision, bool) or not isinstance(decision, int) or decision < 0:
         return None, "missing_decision_time", ["as_of_ms"]
-    if rules.get("symbol", symbol) != symbol:
+    if not _inputs._text(symbol) or rules.get("symbol", symbol) != symbol:
         return None, "invalid_rule", ["symbol"]
     # List every absent field at once, so the report names all that is missing.
     absent = {key for key in NUMERIC_RULES if not _inputs._positive(rules.get(key))}
@@ -94,9 +98,26 @@ def _checked_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int]
     if absent:
         return None, "invalid_rule", sorted(absent)
     exchange = rules.get("exchange") or "unspecified"
-    row = dict(rules, kind="rule", exchange=exchange, symbol=symbol)
+    top = {key: value for key, value in rules.items() if key != "observations"}
+    row = dict(top, kind="rule", exchange=exchange, symbol=symbol)
     found = rule_at([row], exchange=exchange, symbol=symbol, as_of_ms=decision)
-    return found["rule"], found["reason"], list(found["fields"])
+    if found["rule"] is None or "observations" not in rules:
+        return found["rule"], found["reason"], list(found["fields"])
+    observations = rules.get("observations")
+    if not isinstance(observations, list) or not all(isinstance(o, Mapping) for o in observations):
+        return None, "invalid_rule", ["observations"]
+    rows = [dict(o, kind="rule", exchange=o.get("exchange") or exchange,
+                 symbol=o.get("symbol", symbol)) for o in observations]
+    seen = rule_at(rows, exchange=exchange, symbol=symbol, as_of_ms=decision)
+    if seen["rule"] is None:
+        return None, seen["reason"], list(seen["fields"])
+    differ = [key for key in NUMERIC_RULES if seen["rule"][key] != found["rule"][key]]
+    if differ:
+        return None, "conflicting_rules", differ
+    return found["rule"], None, []
+
+
+_checked_rule = check_contract_rule
 
 
 def basket_leg_check_at(capital_usdt: float, prices: Mapping[str, float],

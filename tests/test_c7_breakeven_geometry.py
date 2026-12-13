@@ -10,6 +10,7 @@ These figures are the economics of the fixed geometry, not a defect: they are
 locked so a later change to fills, costs or partial exits shows up here.
 """
 
+from tests.contract_rules import known_rule
 from dataclasses import replace
 from types import SimpleNamespace as Obj
 
@@ -19,7 +20,7 @@ from config import LEARNING, TRADE_LIFECYCLE
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 
-RULES = dict(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001, min_notional=5.)
+RULES = known_rule(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001, min_notional=5.)
 NOW = 1_900_000_000_000 // 900000 * 900000
 
 

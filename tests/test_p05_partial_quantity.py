@@ -19,8 +19,10 @@ from learning.partial_exit import (
 )
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
+from tests.contract_rules import known_rule
 
-RULES = dict(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001)
+# v3 gate: the rule states its minimum notional, source and capture time (tests/contract_rules.py).
+RULES = known_rule(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001)
 
 
 def test_zero_fraction_is_stored_as_zero_and_only_missing_gets_default():

@@ -267,11 +267,32 @@ def update_with_live_prices(
                 bid_qty, ask_qty = _number(quote.get("bid_qty")), _number(quote.get("ask_qty"))
                 if bid_qty is not None and ask_qty is not None:
                     bid_depth, ask_depth = max(0, bid_qty)*quote["bid"], max(0, ask_qty)*quote["ask"]
+                    # capital-eligibility-v3: when an order book was observed at the signal
+                    # and it showed no depth on the fill side (no notional and
+                    # no ladder levels), the fill quote may not
+                    # supply one; the capital gate then sees the gap. Without any signal
+                    # observation (the live scalp path) the executable quote stays the source.
+                    observed = trade["order_book_observed_at_ms"] if "order_book_observed_at_ms" in trade.keys() else None
+                    signal_key = "ask_depth_notional_at_signal" if side == "LONG" else "bid_depth_notional_at_signal"
+                    signal_depth = _number(trade[signal_key]) if signal_key in trade.keys() else None
+                    ladder_side = []
+                    if "depth_ladder_json" in trade.keys() and trade["depth_ladder_json"]:
+                        try:
+                            ladder_side = (json.loads(trade["depth_ladder_json"]) or {}).get(
+                                "ask_levels" if side == "LONG" else "bid_levels") or []
+                        except (TypeError, ValueError, AttributeError):
+                            ladder_side = []
+                    if (observed is not None and (signal_depth is None or signal_depth <= 0)
+                            and not ladder_side):
+                        if side == "LONG":
+                            ask_depth = None
+                        else:
+                            bid_depth = None
                     if getattr(EXECUTION, "book_walk_enabled", False):
                         # Với book walk, trần tham gia độ sâu tính trên phần sổ lệnh
                         # tới giá xấu nhất cho phép, không chỉ mức giá tốt nhất.
                         ladder = fresh_ladder(trade, stamp, int(EXECUTION.book_walk_max_ladder_age_ms))
-                        if ladder:
+                        if ladder and (ask_depth if side == "LONG" else bid_depth) is not None:
                             walkable = walkable_depth_notional(
                                 ladder, side, price, ask_qty if side == "LONG" else bid_qty,
                                 float(EXECUTION.book_walk_max_slippage_bps))

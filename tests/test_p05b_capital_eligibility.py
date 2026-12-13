@@ -18,7 +18,9 @@ OFF = Obj(require_rules_and_depth_for_capital=False)
 
 def _row(side="LONG", rules=None, ask=None, bid=None):
     import json
-    return {"side": side, "exchange_rules_json": json.dumps(rules or {}),
+    # v3: the gate checks the rule for this symbol at the signal's decision time.
+    return {"side": side, "symbol": "AAA/USDT:USDT", "signal_decided_at_ms": NOW,
+            "exchange_rules_json": json.dumps(rules or {}),
             "ask_depth_notional_at_signal": ask, "bid_depth_notional_at_signal": bid}
 
 

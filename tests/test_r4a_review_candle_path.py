@@ -9,6 +9,7 @@
 2. Live path: a failure of the new step-end peak write must not hide a step that
    already committed. Expected to FAIL on main 117ccb0.
 """
+from tests.contract_rules import known_rule
 import json
 import pathlib
 import sqlite3
@@ -44,7 +45,7 @@ def _scanner_cycles(fx, show_board):
     )["new_setups"][0]["paper_trade_id"]
     tr.portfolio.snapshot()  # creates the account row
     with tr.store._connect() as conn:
-        rules = dict(contract_size=1, quantity_step=.001, min_quantity=.001, price_tick=.01, source="fixture")
+        rules = known_rule(contract_size=1, quantity_step=.001, min_quantity=.001, price_tick=.01)
         conn.execute("UPDATE paper_trades SET exchange_rules_json=?, ask_depth_notional_at_signal=1e6 "
                      "WHERE paper_trade_id=?", (json.dumps(rules), trade_id))
         conn.execute("UPDATE paper_accounts SET started_at_ms=?", (fx.start_ms - H,))
