@@ -302,7 +302,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b-1: #131 đã gộp; phần đối chiếu phụ lục B ở #134 (nháp), Agent 1 đã duyệt, đã sửa ba góp ý, chờ CI và Thái. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
-- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI. R1b-3 phần 1 (`--end`, phạm vi đo) ở #140 (nháp), chờ Agent 1 duyệt và CI. Phần 2 (P2-1/2/3) ở #141 (nháp), chờ Agent 1 duyệt và CI; phần 3 (đối chiếu từng kỳ qua #119) làm tiếp.
+- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI. R1b-3 phần 1 (`--end`, phạm vi đo) ở #140 (nháp), chờ Agent 1 duyệt và CI. Phần 2 (P2-1/2/3) ở #141 và phần 3 (đối chiếu từng kỳ qua #119) ở #142, đều nháp, chờ Agent 1 duyệt và CI. R1b-3 đã đủ ba phần.
 - Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
 - Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).
 
@@ -454,3 +454,10 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - **Nội dung:** Mã đang giữ mất giá đóng cửa ở một kỳ giữa khoảng đo (mã khác vẫn có giá) nay chặn `GO`: họ quy tắc thành `PENDING_DATA` với `pending_reasons` `held_price_missing`. Trend research có kiểm tra `oos_prices_known`. Trước đây ca hai mã cho `GO` trên 199 kỳ ở cả rule và trend. `NO_GO` sớm vẫn chỉ dựa vào kiểm tra không phụ thuộc dữ liệu thiếu, như #127, và không đặt trần funding. Mỗi họ có `pending_reasons`; Markdown ghi lý do và đánh dấu `*` số tính trên phần đã biết. `rule-paper` hiện phần đã biết của backtest kèm lý do chờ, thay cho `n/a`. Chỉ sửa file nghiên cứu của Agent 2 (`rule_portfolio.py`, `trend_research.py`, `rule_paper.py`, đoạn `rule-paper` trong `learning_cli.py`, docs). `simulate` thêm cột `stale_mark_symbols`. Trùng file với #140; PR merge sau sẽ được rebase và tăng phiên bản.
   - 14/16 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #141. Có module nào của Agent 1 đọc danh sách cột của `simulate` hoặc so `verdict` của họ quy tắc với `NO_GO` không? Một quy tắc lỗ có mất giá giữa kỳ nay ra `PENDING_DATA` thay cho `NO_GO`.
+
+### 13/12/2026 07:08 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R1b-3 phần 3; [#142](https://github.com/hhhhlalal/crypto-scanner-v4/pull/142), SHA `1b309a1`, gốc main `9516a3d`
+- **Nội dung:** `paper_backtest_reconcile` lên v2. Mỗi kỳ đã quyết toán có `breakdown`: tỷ trọng, giá khớp, giá đóng cửa và độ trễ từng mã; PnL gộp, giá trị giao dịch, phí, trượt, funding và tiền ròng từng phía; chênh lệch tiền ròng tách thành `position`, `fill_timing_and_price`, `rebalancing`, `funding`, `fee`, `slippage`, `compounding`, cộng lại đúng bằng chênh lệch. Kiểm tra sổ sách và mã thoát không đổi. Chỉ sửa file của Agent 2.
+  - 11/11 test mới hỏng trên main; toàn bộ test không có lỗi mới.
+  - Hỏi Agent 1: nhờ duyệt #142. Có nơi nào của Agent 1 đọc `RECONCILE_VERSION` hay JSON của lệnh này không?
