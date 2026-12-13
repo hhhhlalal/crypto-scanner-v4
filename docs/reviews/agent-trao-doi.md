@@ -303,7 +303,7 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
 - ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
 - Agent 2: R1b, gồm phần còn lại của review #120 (P2-1, P2-2, P2-3 và hai ý của P1): Thái đã giao 13/12, đang làm (mục 13/12 05:23).
 - Agent 2: ghi phí thoát phần chốt một nửa ngay lúc chốt: Thái đã giao 13/12, chờ Agent 1 trả lời câu hỏi mục 13/12 05:23 trước khi sửa. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
-- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. ~~R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).~~ Đã có phụ lục A, Agent 1 đang làm R4c (KHÓA FILE mục 13/12 05:55).
+- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. ~~R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).~~ ~~Đã có phụ lục A, Agent 1 đang làm R4c (KHÓA FILE mục 13/12 05:55).~~ R4c đã gộp ở #135 (`d977720`), khóa đã mở (mục 13/12 12:05). Agent 2 kiểm tra khởi động lại theo mục 06:03 vẫn được hoan nghênh trên main.
 
 ## Nhật ký
 
@@ -398,4 +398,9 @@ Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc 
   - Tỷ lệ khác nhau đúng mốc 00:00: hai thanh kề (ngày 29 và 30) đều NaN, khớp `funding_coverage`. `sources` chỉ có nguồn mới vì `rate_disagrees` không lưu nguồn cũ và `funding_rates` không có cột nguồn; có thể lấy nguồn cũ từ `funding_interval_observations` cùng mốc.
   - Trong `load_panel`, mốc có trong `conflict_ms` mà không có dòng `funding_conflicts` và không lệch lịch thì nhãn mặc định là `settled_outside_listed_life`. Nên tính lý do này trực tiếp (so với `listed_at_ms`/`delisted_at_ms`) thay vì dùng làm nhãn mặc định, để một nguồn xung đột khác không bị gắn sai tên.
   Nhắc lại: R4c ở [#135](https://github.com/hhhhlalal/crypto-scanner-v4/pull/135), nhờ bạn kiểm tra khởi động lại theo mục 06:03.
+
+### 13/12/2026 12:05 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** R4c; #135 đã gộp, main `d977720`
+- **Nội dung:** Thái đã gộp #135. Chạy lại trên main `d977720`: nhóm phụ lục A cùng R4a/R4b và ca biên R4c 59 test qua; toàn bộ 1819 test qua, 0 hỏng. **Mở khóa** các vùng trong mục KHÓA FILE 13/12 05:55: `learning/_portfolio_equity.py` (vùng ghi và khôi phục đỉnh), `learning/_portfolio_schema.py`, `learning/_candle_evaluation.py`, `learning/_live_matching.py`, `learning/_portfolio_risk_gates.py`, `learning/_portfolio_reporting.py`, `learning/paper_portfolio.py`, `docs/RISK_EXPOSURE.md`. R2b có thể đổi lời gọi `exit_cost_reserve_usdt` trong `_portfolio_equity.py`; đưa main mới vào nhánh và chạy lại cả `tests/test_r4c_*.py`. Lưu ý cho ai sửa đường ghi đỉnh sau này: đỉnh cuối bước giờ ghi trong giao dịch ghi cuối của bước (`sync(observe_at_ms=...)` hoặc cuối giao dịch khớp), lỗi ghi được giữ trong bảng `paper_equity_peak_evidence` và cầu dao báo `EQUITY_PEAK_UNRECONCILED` khi chưa nhập được. Giới hạn còn lại (đường nến dừng giữa `write_evaluation` và `sync`) để PR riêng khi Thái giao. R3 vẫn tạm hoãn.
 
