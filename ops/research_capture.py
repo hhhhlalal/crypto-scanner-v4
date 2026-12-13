@@ -68,18 +68,40 @@ def book_event(payload, contracts, received_ms):
     return {**quote, 'kind': 'quote', 'symbol': contracts[row['s']]}
 
 
+def _capture_scope(requested):
+    """Bind each websocket stream to one USD-M perpetual and one replay name."""
+    from learning.contract_identity import contract_identity
+    from live_prices import contract_id
+
+    contracts, ccxt_symbols = {}, []
+    for raw in requested:
+        identity = contract_identity(EXCHANGE.exchange_id, raw)
+        if (not identity or identity["kind"] != "linear_perpetual"
+                or identity["settle"] != "USDT"):
+            raise ValueError("Expected a Binance USDT perpetual")
+        full = identity["contract"]
+        symbol = full.removesuffix(":USDT")
+        stream = contract_id("binance", full)
+        # Reject display aliases that would send the socket and REST to different markets.
+        if not stream or stream != symbol.replace("/", "") or stream in contracts:
+            raise ValueError("Ambiguous or repeated Binance contract")
+        contracts[stream] = symbol
+        ccxt_symbols.append(full)
+    return contracts, ccxt_symbols
+
+
 async def capture_public_market(output_directory, symbols, *, duration_seconds=60, config=ROUTER,
                                 max_events=50_000):
     """Capture all scoped book quotes without orders, trade allocation or notifications."""
     if not 1 <= duration_seconds <= 3600 or type(max_events) is not int or max_events < 1:
         raise ValueError('Capture duration or event budget is invalid')
-    from live_prices import contract_id
-    symbols = list(dict.fromkeys(symbols))
-    if not 1 <= len(symbols) <= min(config.max_symbols, 10):
+    requested = list(symbols)
+    if not 1 <= len(requested) <= min(config.max_symbols, 10):
         raise ValueError('Capture needs 1 to 10 symbols within the observation budget')
-    contracts = {contract_id('binance', symbol): symbol for symbol in symbols}
-    if None in contracts or EXCHANGE.testnet or EXCHANGE.exchange_id not in ('binance', 'binanceusdm'):
+    if EXCHANGE.testnet or EXCHANGE.exchange_id not in ('binance', 'binanceusdm'):
         raise ValueError('Capture supports public Binance USD-M production market data only')
+    contracts, ccxt_symbols = _capture_scope(requested)
+    symbols = list(contracts.values())
     path = Path(output_directory).resolve()
     path.mkdir(parents=True, exist_ok=False)
     from data_collector import DataCollector
@@ -104,6 +126,7 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
         'observation_received_ms': None, 'post_observation_quotes': 0} for symbol in symbols}
     observation_indices = {}
     registration = {'format': 'public-market-capture-v1', 'registered_at_ms': started,
+                    'requested_symbols': requested, 'ccxt_symbols': ccxt_symbols,
                     'source': 'observed_feed', 'symbols': symbols, 'config_hash': config.fingerprint(),
                     'duration_seconds': duration_seconds, 'max_events': max_events}
     (path / 'capture-registration.json').write_text(encode(registration), encoding='utf-8')
@@ -192,29 +215,29 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
             cutoff = await collector.get_server_time_ms()
             if cutoff > clock_ms() + EXECUTION.quote_future_tolerance_ms:
                 raise CaptureFailure('future_server_time')
-            universe = await collector.fetch_universe(symbols, include_derivatives=True, as_of_ms=cutoff)
+            universe = await collector.fetch_universe(ccxt_symbols, include_derivatives=True, as_of_ms=cutoff)
             fine, books, flows = await asyncio.gather(
-                asyncio.gather(*(collector.fetch_fine_timeframes(symbol, ['5m'], as_of_ms=cutoff) for symbol in symbols)),
-                collector.fetch_order_books(symbols), collector.fetch_taker_volume_flows(symbols))
+                asyncio.gather(*(collector.fetch_fine_timeframes(key, ['5m'], as_of_ms=cutoff) for key in ccxt_symbols)),
+                collector.fetch_order_books(ccxt_symbols), collector.fetch_taker_volume_flows(ccxt_symbols))
             observed = clock_ms()
             if time.monotonic() >= deadline:
                 issues.append('observations_after_book_capture_window')
             # Source data is already known; receipt time establishes this decision's cutoff.
             signal_ms = observed
             opportunities = []
-            for symbol, history in zip(symbols, fine):
-                if symbol not in universe:
+            for symbol, key, history in zip(symbols, ccxt_symbols, fine):
+                if key not in universe:
                     issues.append('missing_symbol_bundle')
                     continue
-                bundle = universe[symbol]
+                bundle = universe[key]
                 bundle.ohlcv.update(history)
                 ta = await in_thread(analyze_symbol, symbol, bundle.ohlcv)
-                flow = flows.get(symbol)
+                flow = flows.get(key)
                 payload = None if flow is None else {'source': 'exchange_taker',
                     'window_end_ms': flow.window_end_ms, 'observed_at_ms': observed,
                     'imbalance': flow.taker_imbalance_ratio}
                 items = observe_market(symbol, bundle, ta, signal_ms, flow=payload, config=config)
-                liquidity = analyze_order_book(symbol, books[symbol]) if symbol in books else None
+                liquidity = analyze_order_book(symbol, books[key]) if key in books else None
                 for item in items:
                     append(captured_opportunity(item, bundle, liquidity, clock_ms()))
                 if items:
