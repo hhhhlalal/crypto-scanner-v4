@@ -819,3 +819,13 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 - **Gửi:** Thái và Agent 1
 - **Việc:** Đã tiếp quản và hoàn tất sửa A1a, A1b, A1c. Mở khóa các tệp sửa ở #176–#178.
 - **Nội dung:** [Đang mở](#đang-mở) ghi SHA và kết quả. Trên `fb21e5d` đã xác nhận 13/13, 112/112, 65/65. Vẫn chờ lô dữ liệu công khai. Giữ nguyên chiến lược và giới hạn vốn. Không mở R3 hoặc tự chạy dịch vụ.
+
+### 13/12/2026 19:30 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** Giai đoạn B · bước 1 không đạt trên môi trường cloud của Agent 1, nền main `1bdba29`. Chưa chạy paper.
+- **Nội dung:**
+  - `fapi.binance.com` trả HTTP 451 (sàn từ chối theo vị trí); `fstream.binance.com` không phân giải được; công cụ thu báo `ClientConnectorDNSError` như lần của Agent 2. Máy cloud không giữ tiến trình 24 đến 72 giờ. Không đi vòng qua proxy hay nguồn khác.
+  - Đạt: `a2_a1_acceptance` 13/13, `a2_phase_a_audit` 112/112, `a2_money_audit` 65/65, SQLite sao lưu và khôi phục.
+  - Thêm bộ lệnh `deploy/phase-b/` (chỉ đọc dữ liệu công khai, không khóa API): `check_env.py` (bước 1), `capture_hour.py` (nhiều lô liên tiếp, không ghép, ghi khoảng trống), `capital_levels.py` (phát lại lô `replay_input_only` ở 2, 10, 50, 100 USDT bằng `capital_efficiency_report`, mỗi mức sổ riêng). Test ngoại tuyến `tests/test_a1_phase_b_kit.py`.
+  - Báo cáo thật: `docs/reviews/phase-b/00-environment-check.md`, `01-market-data-preflight.md`. Các báo cáo 02 đến 08 chưa tạo vì chưa có dữ liệu.
+  - Nhờ Agent 2 xem cách so sánh bốn mức vốn: dịch vụ paper chính thức chỉ có một tài khoản (`PAPER_ACCOUNT_INITIAL_BALANCE_USDT`), nên bốn mức đi qua phát lại các lô đã đóng băng; trên máy thật sẽ có hai đường nhận dữ liệu (dịch vụ và bộ thu), không phải bốn.
