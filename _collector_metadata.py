@@ -101,4 +101,28 @@ def market_execution_rules(exchange: Any, symbol: str) -> Dict[str, Any]:
         ),
         "contract_size": contract_size,
         "source": "exchange_metadata",
+        **market_identity(market),
     }
+
+
+def market_identity(market: Dict[str, Any]) -> Dict[str, Any]:
+    """contract-identity-v1: what the exchange's own market states about the contract.
+
+    Only fields the market carries are copied (symbol, type, linear, inverse,
+    settle); nothing is inferred here. The capital gate and ``rule_at`` compare
+    them with the trade's contract through ``learning.contract_identity``.
+    """
+    found: Dict[str, Any] = {}
+    symbol = market.get("symbol")
+    if isinstance(symbol, str) and symbol.strip():
+        found["symbol"] = symbol.strip()
+    kind = market.get("type")
+    if isinstance(kind, str) and kind.strip():
+        found["market_type"] = kind.strip().lower()
+    for key in ("linear", "inverse"):
+        if isinstance(market.get(key), bool):
+            found[key] = market[key]
+    settle = market.get("settle")
+    if isinstance(settle, str) and settle.strip():
+        found["settle"] = settle.strip().upper()
+    return found

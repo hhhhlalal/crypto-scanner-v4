@@ -189,6 +189,13 @@ async def fetch_universe(
         if as_of_ms is not None
         else await collector.get_server_time_ms()
     )
+    refresh = getattr(collector, "refresh_stale_markets", None)
+    if callable(refresh):
+        try:
+            await refresh()
+        except Exception as e:  # noqa: BLE001
+            # Rules from the old metadata expire on their own and stop funding.
+            log.warning(f"Không tải lại được metadata sàn: {e}")
     tickers = await collector._fetch_tickers_snapshot()
 
     async def _guarded(sym: str):
