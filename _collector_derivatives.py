@@ -426,7 +426,7 @@ async def fetch_taker_volume_flow(
     collector: Any, symbol: str
 ) -> Optional[TakerVolumeFlow]:
     cfg_exchange = get_collector_attr("EXCHANGE", EXCHANGE)
-    if cfg_exchange.exchange_id != "binance" or getattr(cfg_exchange, "testnet", False):
+    if cfg_exchange.exchange_id not in ("binance", "binanceusdm") or getattr(cfg_exchange, "testnet", False):
         return None
     try:
         from taker_flow import normalize_taker_flow
