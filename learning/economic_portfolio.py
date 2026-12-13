@@ -7,6 +7,7 @@ existing matcher and portfolio allocator. Synthetic reports cannot be evidence.
 from __future__ import annotations
 
 from learning.partial_exit import applied_fraction
+from learning import account_ledger
 from learning import funding_settlement
 from learning import opportunity_accounting
 from learning import opportunity_ranking
@@ -313,6 +314,35 @@ def _ledger(tracker, labels, fill_received, close_received):
     return positions, virtual
 
 
+def _settled_results(conn, account_id, ledger):
+    """R2a: closed positions carry their settled result from ``trade_outcomes``.
+
+    ``net_pnl_usdt`` stays the figure fixed at the close (what a decision saw);
+    ``settled_net_pnl_usdt`` adds rows known later, such as funding settlements published
+    after the close. Settled reports read the second.
+    """
+    outcomes = {item['paper_trade_id']: item for item in
+                account_ledger.trade_outcomes(conn, account_id, as_of_ms=2**62)}
+    rows = []
+    for row in ledger:
+        row = dict(row)
+        if row['allocation_status'] == 'CLOSED':
+            outcome = outcomes.get(str(row['paper_trade_id']))
+            adjusted = bool(outcome and outcome['adjusted'])
+            # Without rows known after the close the settled result is the close result;
+            # reconcile_branch checks the two against each other within tolerance.
+            row['settled_net_pnl_usdt'] = (outcome['net_usdt'] if adjusted
+                                           else float(row['net_pnl_usdt'] or 0.0))
+            row['adjusted_after_close'] = adjusted
+        rows.append(row)
+    return rows
+
+
+def _settled_pnl(row):
+    value = row.get('settled_net_pnl_usdt')
+    return row['net_pnl_usdt'] if value is None else value
+
+
 def _exit_turnover(row):
     fraction = applied_fraction(row) if row['partial_time_ms'] is not None else 0
     partial = row['partial_exit_price'] or row['exit_price']
@@ -394,7 +424,7 @@ def _daily_blocks(events, ledgers):
             if row['allocation_status'] == 'CLOSED':
                 day = row['close_received_ms'] // DAY_MS * DAY_MS
                 if day in blocks:
-                    blocks[day][name + '_pnl_usdt'] += row['net_pnl_usdt']
+                    blocks[day][name + '_pnl_usdt'] += _settled_pnl(row)
                     blocks[day][name + '_settlements'] += 1
     return list(blocks.values())
 
@@ -402,7 +432,7 @@ def _daily_blocks(events, ledgers):
 def _metrics(ledger, virtual, curve, events, initial):
     funded = [row for row in ledger if row['allocation_status'] in ('OPEN', 'CLOSED')]
     closed = [row for row in funded if row['allocation_status'] == 'CLOSED']
-    pnl = [row['net_pnl_usdt'] for row in closed]
+    pnl = [_settled_pnl(row) for row in closed]
     positive, negative = sum(max(0, value) for value in pnl), -sum(min(0, value) for value in pnl)
     filled = [row for row in virtual if row['fill_time_ms'] is not None]
     peak, drawdown = initial, 0.0
@@ -415,6 +445,8 @@ def _metrics(ledger, virtual, curve, events, initial):
     tail = daily[:max(1, math.ceil(len(daily) * .05))]
     equity = curve[-1]['equity_usdt'] if curve else initial
     return {'initial_capital_usdt': initial, 'net_pnl_usdt': sum(pnl),
+            'closed_net_pnl_known_at_close_usdt': sum(row['net_pnl_usdt'] for row in closed),
+            'closed_positions_adjusted_after_close': sum(bool(row.get('adjusted_after_close')) for row in closed),
             'return_pct': sum(pnl) / initial * 100, 'equity_usdt': equity,
             'equity_return_pct': (equity / initial - 1) * 100 if equity is not None else None,
             'max_drawdown_pct': drawdown if curve and all(p['equity_usdt'] is not None for p in curve) else None,
@@ -535,6 +567,8 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
     while ranking is not None and ranking.held:
         flush()
     ledger, virtual = _ledger(tracker, labels, fill_received, close_received)
+    with store._connect() as conn:
+        ledger = _settled_results(conn, tracker.portfolio.account_id, ledger)
     for row in ledger:
         if row['allocation_status'] not in ('OPEN', 'CLOSED'):
             rejections[row['allocation_status']] += 1
