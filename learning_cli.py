@@ -1065,11 +1065,10 @@ def main() -> None:
         from learning.binance_vision import contract_symbol
         from learning.data_quality import timeframe_to_milliseconds
         from learning.rule_paper import (
-            RulePaperTrial, TrialSpec, existing_start_ms, first_decision_ms, render_paper_markdown,
+            RulePaperTrial, TrialSpec, backtest_reference, existing_start_ms, first_decision_ms,
+            render_paper_markdown,
         )
-        from learning.rule_portfolio import (
-            Costs, load_panel, rule_weights, selection_slice, simulate, summarize,
-        )
+        from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate
 
         def day_ms(text):
             day = date.fromisoformat(text) if text else datetime.now(timezone.utc).date()
@@ -1099,11 +1098,8 @@ def main() -> None:
                 # whose outcome was known before the first forward decision.
                 forward_start = (first_decision_ms(store, args.trial_id)
                                  or existing_start_ms(store, args.trial_id) or start_ms)
-                reference = summarize(
-                    selection_slice(result, close.index, split_ms=forward_start,
-                                    start_ms=reference_ms)["net"], 365.0)
-                reference["window"] = {"start_ms": int(reference_ms), "end_before_ms": int(forward_start),
-                                       "rule": "outcome_known_before_first_forward_decision"}
+                reference = backtest_reference(result, close.index, reference_start_ms=reference_ms,
+                                               forward_start_ms=forward_start)
             report = trial.report(reference)
             if args.json_path:
                 Path(args.json_path).write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")

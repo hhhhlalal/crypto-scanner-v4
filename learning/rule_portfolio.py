@@ -47,7 +47,11 @@ from learning.robustness import bootstrap_expectancy, max_drawdown_pct
 # 7: R1b-1. load_panel reads the contract's funding schedule (funding-schedule-v1),
 # as labels and the paper ledger do: a disputed settlement or listed life is
 # unknown, observed intervals and the listed life decide which settlements were due.
-RULE_PORTFOLIO_VERSION = 7
+# 8: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
+# (its mark carried forward) keeps GO out, like a pending funding bar; an early
+# NO_GO still lists what waits; Markdown marks the known part and says why.
+RULE_PORTFOLIO_VERSION = 8
+PRICE_GAP_RULE = "held-price-gap-v1"
 # Adverse scenario for an exit that is still unknown: a long settles at 0 and a
 # short at twice its last price, so each loses its whole weight.
 UNKNOWN_EXIT_ADVERSE_MOVE = 1.0
@@ -502,7 +506,9 @@ def simulate(weights: pd.DataFrame, close: pd.DataFrame, funding: pd.DataFrame,
     # other held coins. Never a substitute for ``net`` in a verdict.
     frame["funding_known_part"] = funding_known_part
     frame["net_known_part"] = frame["gross"] + funding_known_part - frame["cost"]
-    frame["stale_marks"] = ((held != 0.0) & gap.shift(-1, fill_value=False)).sum(axis=1).astype(int)
+    stale = (held != 0.0) & gap.shift(-1, fill_value=False)
+    frame["stale_marks"] = stale.sum(axis=1).astype(int)
+    frame["stale_mark_symbols"] = [",".join(str(c) for c in stale.columns[row]) for row in stale.to_numpy()]
     frame["exit_price_missing"] = exit_missing.any(axis=1)
     frame["settled_exits"] = (closed & ~closed.shift(1, fill_value=False)
                               & drifted.fillna(0.0).ne(0.0)).sum(axis=1).astype(int)
@@ -623,6 +629,46 @@ def funding_coverage(frame: pd.DataFrame) -> Dict[str, Any]:
             "funding_pending_symbols": symbols}
 
 
+def price_gap_summary(frame: pd.DataFrame) -> Dict[str, Any]:
+    """Held coins whose end-of-bar mark was carried forward (no price that bar)."""
+    if not len(frame) or "stale_marks" not in frame:
+        return {"stale_marks": 0, "stale_mark_bars": 0, "stale_mark_symbols": [], "first_stale_mark_ms": None}
+    rows = frame.loc[frame["stale_marks"] > 0]
+    symbols = set()
+    if "stale_mark_symbols" in rows:
+        symbols = {s for text in rows["stale_mark_symbols"] for s in str(text).split(",") if s}
+    return {"stale_marks": int(rows["stale_marks"].sum()), "stale_mark_bars": int(len(rows)),
+            "stale_mark_symbols": sorted(symbols),
+            "first_stale_mark_ms": int(rows.index.min()) if len(rows) else None}
+
+
+def price_gap_text(symbols: Sequence[str], count: int) -> str:
+    names = ", ".join(str(s).split("/")[0] for s in symbols) or "a held coin"
+    noun = "bar" if count == 1 else "bars"
+    verb = "has" if len(symbols) <= 1 else "have"
+    return f"{names} {verb} no price for {count} {noun}" + ("" if len(symbols) <= 1 else " in total")
+
+
+_CERTAIN_TEXT = {"oos_bars": "too few out-of-sample bars",
+                 "exit_price_missing": "a held coin's exit price is unknown",
+                 "oos_exit_prices_known": "a held coin's exit price is unknown"}
+
+
+def verdict_note(family: Mapping[str, Any]) -> str:
+    """Why a family is NO_GO early or waits, in a few words, for both Markdown reports."""
+    oos = family.get("out_of_sample") or {}
+    parts = [_CERTAIN_TEXT.get(c, c) for c in family.get("certain_failures") or []]
+    reasons = family.get("pending_reasons") or []
+    waiting = int(oos.get("funding_pending_bars") or 0)
+    if waiting:
+        parts.append(f"{waiting} bar waits for funding" if waiting == 1 else f"{waiting} bars wait for funding")
+    if "funding_pending_in_sample" in reasons:
+        parts.append("in-sample funding pending, no parameters picked")
+    if oos.get("stale_marks"):
+        parts.append(price_gap_text(oos.get("stale_mark_symbols") or [], int(oos["stale_marks"])))
+    return "; ".join(parts)
+
+
 def known_part_stats(frame: pd.DataFrame, bars_per_year: float) -> Dict[str, Any]:
     """Statistics of the known part of each bar, labelled as such when funding is pending.
 
@@ -675,7 +721,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
             if len(oos_frame) else None
         oos["funding_basis"] = oos["net_basis"]  # funding of held coins that is known
         oos["cost_mean_pct_per_bar"] = float(oos_frame["cost"].mean() * 100.0) if len(oos_frame) else None
-        oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
+        oos.update(price_gap_summary(oos_frame))
         oos["exit_price_missing_bars"] = int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0
         adverse = None
         if oos["exit_price_missing_bars"]:
@@ -683,7 +729,17 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                                      unknown_exit_move=UNKNOWN_EXIT_ADVERSE_MOVE)
             adverse = window_rows(adverse_frame, close.index, window, from_ms=split_ms)
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
-        pending = bool(oos["funding_pending_bars"]) or bool(blocked)
+        # What keeps GO out until data arrives: a held coin's funding (out of
+        # sample, or in sample where it blocks the choice), or a held coin's price
+        # at the end of a bar inside the period (R1b-3, P2-2).
+        pending_reasons = []
+        if oos["funding_pending_bars"]:
+            pending_reasons.append("funding_pending_out_of_sample")
+        if blocked:
+            pending_reasons.append("funding_pending_in_sample")
+        if oos["stale_marks"]:
+            pending_reasons.append("held_price_missing")
+        pending = bool(pending_reasons)
         selection_blocked = bool(blocked) and name != "hold"
         # Checks no funding value can change. The out-of-sample row count is the
         # same for every parameter; an unknown exit belongs to the chosen one, so
@@ -712,6 +768,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
                           "params_with_pending_in_sample": blocked,
                           "best_on_known_part": params,
                           "certain_failures": certain,
+                          "pending_reasons": pending_reasons,
                           "all_out_of_sample_sharpes": [
                               {"params": p, **{k: v for k, v in known_part_stats(f, bars_per_year).items()
                                                if k in ("sharpe", "net_basis", "funding_pending_bars")}}
@@ -722,6 +779,7 @@ def evaluate_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms: int,
     return {"version": RULE_PORTFOLIO_VERSION, "verdict": verdict, "split_ms": int(split_ms),
             "selection": "outcome_known_before_split",
             "funding_rule": "held_coins_only_pending_not_zero",
+            "price_gap_rule": PRICE_GAP_RULE,
             "evaluation_window": window,
             "data_quality": missing_bars(close.index, bar_ms),
             **funding_schedule_report(close),
@@ -739,6 +797,15 @@ def funding_schedule_report(close: pd.DataFrame) -> Dict[str, Any]:
     return {"funding_schedule": "funding-schedule-v1",
             "funding_conflicts": {k: list(v) for k, v in close.attrs.get("funding_conflicts", {}).items()},
             "funding_lifecycle_conflicts": list(close.attrs.get("funding_lifecycle_conflicts", []))}
+
+
+KNOWN_PART_NOTE = ("* known part only: price moves, costs and the funding that is known. Bars waiting for "
+                   "funding count with their known part; the number changes when that funding is loaded.")
+PENDING_TEXT = ("PENDING_DATA means some data a held coin needs is missing inside the period: its funding for a "
+                "bar, or its price at the end of a bar (the mark is carried forward and the move booked when the "
+                "price is back). The statistics show the known part and no GO is possible until the data is in, "
+                "unless a check no missing value can change has already failed (NO_GO, which still lists what "
+                "waits). No funding cap is assumed for a pending bar.")
 
 
 def coverage_lines(report: Mapping[str, Any]) -> List[str]:
@@ -777,19 +844,25 @@ def render_markdown(report: Mapping[str, Any]) -> str:
              "Ann. return is the arithmetic mean per bar times bars per year, not account growth (see CAGR).", "",
              "| Rule | Params | OOS Sharpe | OOS ann. return % | OOS max DD % | Mean CI low % | Verdict |",
              "|---|---|---|---|---|---|---|"]
+    marked = False
     for name, family in report["families"].items():
         oos = family["out_of_sample"]
+        star = "*" if oos.get("net_basis") == "known_part" else ""
+        marked = marked or bool(star)
+
         def fmt(value, digits=2):
-            return "n/a" if value is None else f"{value:.{digits}f}"
+            return "n/a" if value is None else f"{value:.{digits}f}{star}"
+        note = verdict_note(family)
         lines.append(f"| {name} | {family['chosen_params'] or '-'} | {fmt(oos.get('sharpe'))} | "
                      f"{fmt(oos.get('annualized_return_pct'), 1)} | {fmt(oos.get('max_drawdown_pct'), 1)} | "
-                     f"{fmt(oos.get('bootstrap_mean_low_pct'), 3)} | {family['verdict']} |")
+                     f"{fmt(oos.get('bootstrap_mean_low_pct'), 3)} | "
+                     f"{family['verdict']}{f' ({note})' if note else ''} |")
+    if marked:
+        lines += ["", KNOWN_PART_NOTE]
     lines += ["", "GO needs at least "
               f"{report['criteria']['min_oos_bars']} out-of-sample bars, Sharpe >= "
               f"{report['criteria']['min_oos_sharpe']} and a bootstrap lower bound on the mean above zero. "
               "A GO earns a forward paper trial, not real money.",
-              "PENDING_DATA means a held coin's funding is not known for some bar: the bar is kept with its "
-              "known price move and cost, the statistics show that known part, and no GO is possible until "
-              "the funding is known, unless a check no funding value can change has already failed (NO_GO)."]
+              PENDING_TEXT]
     lines += coverage_lines(report)
     return "\n".join(lines) + "\n"

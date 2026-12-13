@@ -34,7 +34,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_panel, coverage_lines,
+from learning.rule_portfolio import (Costs, KNOWN_PART_NOTE, PENDING_TEXT, PRICE_GAP_RULE,
+                                     UNKNOWN_EXIT_ADVERSE_MOVE, check_panel, coverage_lines,
+                                     price_gap_summary, verdict_note,
                                      evaluation_window, funding_schedule_report, known_part_stats, missing_bars,
                                      rule_weights, window_rows, within_window,
                                      selection_slice, settlement_summary, simulate,
@@ -51,7 +53,10 @@ from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_pan
 # missing bars are reported; rows out of time order are an error.
 # 8: R1b-1. Funding comes from load_panel with the contract's schedule; disputed
 # settlements are unknown and listed in the report (funding_conflicts).
-TREND_RESEARCH_VERSION = 8
+# 9: R1b-3 (2/3). A held coin with no price at the end of a bar inside the period
+# keeps GO out (oos_prices_known, PENDING_DATA); Markdown marks the known part and
+# says why a family waits or failed early.
+TREND_RESEARCH_VERSION = 9
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -446,6 +451,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
         late = simulate(best["weights"].shift(1).fillna(0.0), close, funding, costs)
         late_oos = known_part_stats(window_rows(late, close.index, window, from_ms=split_ms), bars_per_year)
         years = _yearly(oos_frame, bars_per_year)
+        oos.update(price_gap_summary(oos_frame))
         positive_share = (sum(1 for y in years if (y["sharpe"] or 0.0) > 0) / len(years)) if years else 0.0
         checks = {
             "oos_bars": (oos.get("bars", 0), criteria.min_oos_bars, oos.get("bars", 0) >= criteria.min_oos_bars),
@@ -462,12 +468,14 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             # A held coin whose exit price is unknown cannot be scored, so it cannot pass.
             "oos_exit_prices_known": (int(oos_frame["exit_price_missing"].sum()) if len(oos_frame) else 0, 0,
                                       not bool(len(oos_frame) and oos_frame["exit_price_missing"].any())),
+            # A held coin with no price at the end of a bar inside the period: its mark
+            # was carried forward, so the bar split of the move is unknown (R1b-3, P2-2).
+            "oos_prices_known": (oos["stale_marks"], 0, oos["stale_marks"] == 0),
             # A held coin's unknown funding: the bar is kept but cannot be scored.
             "oos_funding_known": (oos["funding_pending_bars"], 0, oos["funding_pending_bars"] == 0),
             # Parameters picked on a sample with pending bars would come from a cut sample.
             "in_sample_funding_known": (len(blocked), 0, not blocked),
         }
-        oos["stale_marks"] = int(oos_frame["stale_marks"].sum()) if len(oos_frame) else 0
         adverse = None
         if checks["oos_exit_prices_known"][0]:
             adverse_frame = simulate(best["weights"], close, funding, costs,
@@ -475,7 +483,11 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             adverse = window_rows(adverse_frame, close.index, window, from_ms=split_ms)
         oos.update(settlement_summary(oos_frame, adverse, bars_per_year, close))
         passed = all(item[2] for item in checks.values())
-        pending = not (checks["oos_funding_known"][2] and checks["in_sample_funding_known"][2])
+        pending_reasons = [reason for key, reason in (("oos_funding_known", "funding_pending_out_of_sample"),
+                                                      ("in_sample_funding_known", "funding_pending_in_sample"),
+                                                      ("oos_prices_known", "held_price_missing"))
+                           if not checks[key][2]]
+        pending = bool(pending_reasons)
         selection_blocked = bool(blocked) and name != "hold"
         # Checks no funding value can change (see rule_portfolio.evaluate_rules).
         certain = [key for key in ("oos_bars", "oos_exit_prices_known") if not checks[key][2]
@@ -492,6 +504,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                              "annualized_return_pct": late_oos.get("annualized_return_pct"),
                              "net_basis": late_oos["net_basis"]},
             "certain_failures": certain,
+            "pending_reasons": pending_reasons,
             "checks": {k: {"value": v[0], "needs": v[1], "pass": bool(v[2])} for k, v in checks.items()},
             "all_trials": [{"params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in r["params"].items()},
                             **_trial_sharpes(r, close.index, window, split_ms, bars_per_year)} for r in options],
@@ -512,6 +525,7 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
             "evaluation_window": window, "data_quality": missing_bars(close.index, bar_ms),
+            "price_gap_rule": PRICE_GAP_RULE,
             **funding_schedule_report(close),
             "criteria": criteria.__dict__, "families": families}
 
@@ -535,18 +549,29 @@ def render_markdown(report: Mapping[str, Any]) -> str:
              "| Rule | IS Sharpe | IS deflated SR | OOS Sharpe | OOS ann. % | OOS max DD % | Funding %/yr | "
              "Costs %/yr | 2x costs Sharpe | 1 day late Sharpe | Verdict |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    marked = False
     for name, family in report["families"].items():
         ins, oos = family.get("in_sample", {}), family.get("out_of_sample", {})
         if family["verdict"] == "INSUFFICIENT_DATA":
             reasons = sorted({item["reason"] for item in family.get("skipped", [])})
             lines.append(f"| {name} | " + " | ".join(["n/a"] * 9) + f" | INSUFFICIENT_DATA ({', '.join(reasons)}) |")
             continue
+        ins_star = "*" if ins.get("net_basis") == "known_part" else ""
+        oos_star = "*" if oos.get("net_basis") == "known_part" else ""
+        stress_star = "*" if family["stress"].get("net_basis") == "known_part" else ""
+        late_star = "*" if family["one_bar_late"].get("net_basis") == "known_part" else ""
+        marked = marked or bool(ins_star or oos_star or stress_star or late_star)
+        note = verdict_note(family)
         lines.append(
-            f"| {name} | {fmt(ins.get('sharpe'))} | {fmt(ins.get('deflated_sharpe'))} | {fmt(oos.get('sharpe'))} | "
-            f"{fmt(oos.get('annualized_return_pct'), 1)} | {fmt(oos.get('max_drawdown_pct'), 1)} | "
-            f"{fmt(oos.get('funding_annual_pct'), 1)} | {fmt(-(oos.get('cost_annual_pct') or 0.0), 1)} | "
-            f"{fmt(family['stress'].get('sharpe'))} | {fmt(family['one_bar_late'].get('sharpe'))} | "
-            f"{family['verdict']} |")
+            f"| {name} | {fmt(ins.get('sharpe'))}{ins_star} | {fmt(ins.get('deflated_sharpe'))}{ins_star} | "
+            f"{fmt(oos.get('sharpe'))}{oos_star} | "
+            f"{fmt(oos.get('annualized_return_pct'), 1)}{oos_star} | {fmt(oos.get('max_drawdown_pct'), 1)}{oos_star} | "
+            f"{fmt(oos.get('funding_annual_pct'), 1)}{oos_star} | {fmt(-(oos.get('cost_annual_pct') or 0.0), 1)} | "
+            f"{fmt(family['stress'].get('sharpe'))}{stress_star} | "
+            f"{fmt(family['one_bar_late'].get('sharpe'))}{late_star} | "
+            f"{family['verdict']}{f' ({note})' if note else ''} |")
+    if marked:
+        lines += ["", KNOWN_PART_NOTE]
     scored = {name: f for name, f in report["families"].items() if "out_of_sample_by_year" in f}
     first_years = next(iter(scored.values()))["out_of_sample_by_year"] if scored else []
     lines += ["", "Out-of-sample Sharpe by year:", "", "| Rule | " + " | ".join(
@@ -562,8 +587,6 @@ def render_markdown(report: Mapping[str, Any]) -> str:
               "a bootstrap lower bound on the daily mean above zero, an in-sample deflated Sharpe >= "
               f"{c['min_deflated_sharpe']}, a positive Sharpe in at least two thirds of OOS years and a positive "
               "OOS Sharpe at double costs. A GO earns a forward paper trial, not real money.",
-              "PENDING_DATA means a held coin's funding is not known for some bar: the bar is kept with its "
-              "known price move and cost, the statistics show that known part, and no GO is possible until "
-              "the funding is known, unless a check no funding value can change has already failed (NO_GO)."]
+              PENDING_TEXT]
     lines += coverage_lines(report)
     return "\n".join(lines) + "\n"

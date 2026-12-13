@@ -264,6 +264,47 @@ Rollback for R1b-1: revert the commit; no stored data changes. Reports from
 version 6 and 7 can differ only where the schedule tables hold a conflict,
 an interval or a listed life.
 
+### R1b-3 (2/3): gaps inside the period, early NO_GO and the known part (13/12/2026)
+
+`RULE_PORTFOLIO_VERSION` 8, `TREND_RESEARCH_VERSION` 9, `price_gap_rule`
+held-price-gap-v1, rule-paper `reference_rule` known-part-reference-v1.
+
+- P2-2. A held coin with no price at the end of a bar inside the period, while
+  other coins still have one (so the row is not a missing bar), keeps its weight
+  and is marked at its last price; the move is booked when the price is back.
+  The total is right, but how the move splits between the two bars is not
+  known, and that split changes Sharpe and the bootstrap. Before, such a family
+  could still say `GO` (two coins, 400 days, one missing close of the held coin
+  on an out-of-sample day: `GO` over 199 bars with `stale_marks` 1). Now the
+  family is `PENDING_DATA` with `pending_reasons` `held_price_missing`, and the
+  out-of-sample block shows `stale_marks`, `stale_mark_bars`,
+  `stale_mark_symbols` and `first_stale_mark_ms`. Trend research has the check
+  `oos_prices_known`. A gap on a coin not held changes nothing; loading the
+  price gives the verdict back. In trend research a zero-volume bar that
+  `tradable_panel` blanks inside a held coin's history counts the same way.
+- P2-1. `NO_GO` before the data is complete only when a check no missing value
+  can change has failed (too few out-of-sample bars; an unknown exit when the
+  choice is not blocked), as in #127. No funding cap is assumed: a pending bar
+  whose known part loses money still reads `PENDING_DATA`. Every family now has
+  `pending_reasons` (`funding_pending_out_of_sample`,
+  `funding_pending_in_sample`, `held_price_missing`), filled for an early
+  `NO_GO` too, and the Markdown verdict says what decided it and what waits,
+  for example `NO_GO (too few out-of-sample bars; 1 bar waits for funding)`.
+- P2-3. Numbers on the known part are marked `*` in both research Markdowns,
+  with one line saying what the known part is. The rule-paper backtest
+  reference (`backtest_reference`) keeps `status` `pending_data` when a held
+  coin's funding is pending, and adds `known_part` (labelled `net_basis`
+  `known_part`) with the pending bars and coins; the Markdown shows those
+  numbers with `*` and a line `Backtest reference waits for funding on N of M
+  bars (coins, first on date)`, instead of `n/a` in every cell. Price gaps and
+  unknown exits in the reference get a line too. A complete reference is
+  unchanged. `RULE_PAPER_VERSION` is unchanged: it is part of a running trial's
+  lock, and only the report changed.
+
+Not checked on real archives (none in the repository); the cases are in
+`tests/test_r1b3_gaps_and_reports.py`. Rollback: revert the commit; no stored
+data changes.
+
 ## Per-contract schedule (funding-schedule-v1)
 
 `learning/funding_schedule.py` keeps what is known about each contract's

@@ -110,3 +110,21 @@ only. Rollback: revert the commit; no stored data changes.
   settlement price; without one the report also shows `unknown_exit_adverse`.
 
 Reports from v3 and earlier are reference only. Rollback: revert; no stored data changes.
+
+## Gaps inside the period and report notes (R1b-3, trend-research v9)
+
+- A held coin with no price at the end of a bar inside the period is held at
+  its last price as before (P0.3), but it now fails `oos_prices_known` and the
+  family reads `PENDING_DATA` with `pending_reasons` `held_price_missing`, not
+  `GO`. This includes a zero-volume bar that `tradable_panel` blanks inside a
+  held coin's history. A gap on a coin not held changes nothing.
+- An early `NO_GO` (`oos_bars`, `oos_exit_prices_known`) still lists what waits
+  in `pending_reasons`, and the Markdown verdict names both, e.g.
+  `NO_GO (too few out-of-sample bars; 1 bar waits for funding)`. No funding cap
+  is assumed for a pending bar.
+- Markdown cells computed on the known part (`net_basis` `known_part`) carry
+  `*`, explained under the table.
+
+Details and the test cases: `docs/PAPER_FILLS.md`, section R1b-3 (2/3).
+Reports from v8 differ only where a held coin had a price gap inside the period,
+or in Markdown wording. Rollback: revert; no stored data changes.

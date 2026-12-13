@@ -49,7 +49,9 @@ import pandas as pd
 from learning.data_quality import timeframe_to_milliseconds
 from learning.robustness import max_drawdown_pct
 from learning.contract_settlement import DELISTING_SETTLEMENT_VERSION, settlements_for
-from learning.rule_portfolio import Costs, load_panel, rule_weights, with_settlements
+from learning.rule_portfolio import (Costs, KNOWN_PART_NOTE, funding_coverage, known_part_stats, load_panel,
+                                     price_gap_summary, price_gap_text, rule_weights, selection_slice, summarize,
+                                     with_settlements)
 
 RULE_PAPER_VERSION = 2
 FILL_RULE = "open_of_first_bar_starting_at_or_after_decision_plus_latency"
@@ -393,12 +395,53 @@ class RulePaperTrial:
         }
 
 
+# R1b-3 (2/3), P2-3: a reference that waits for funding shows its known part,
+# labelled, and the reason; it was "n/a" in every cell with no reason before.
+REFERENCE_RULE = "known-part-reference-v1"
+
+
+def backtest_reference(result: pd.DataFrame, close_index: pd.Index, *, reference_start_ms: int,
+                       forward_start_ms: int, bars_per_year: float = 365.0) -> Dict[str, Any]:
+    """Backtest statistics for the rows whose outcome was known before the first forward decision.
+
+    With every bar known this is ``summarize`` of the net series, as before. When a
+    held coin's funding is pending, ``status`` stays ``pending_data`` and the known
+    part (price moves, costs and the funding that is known) is added under
+    ``known_part``, labelled, with the pending bars and coins. Held coins whose
+    mark was carried forward over a missing price are counted too.
+    """
+    rows = selection_slice(result, close_index, split_ms=int(forward_start_ms), start_ms=int(reference_start_ms))
+    out = summarize(rows["net"], bars_per_year)
+    if out.get("status") == "pending_data":
+        out["known_part"] = known_part_stats(rows, bars_per_year)
+        out.update(funding_coverage(rows))
+    out.update(price_gap_summary(rows))
+    out["exit_price_missing_bars"] = int(rows["exit_price_missing"].sum()) if len(rows) else 0
+    out["reference_rule"] = REFERENCE_RULE
+    out["window"] = {"start_ms": int(reference_start_ms), "end_before_ms": int(forward_start_ms),
+                     "rule": "outcome_known_before_first_forward_decision"}
+    return out
+
+
+def _day(ms: Optional[int]) -> str:
+    if ms is None:
+        return "?"
+    return pd.Timestamp(int(ms), unit="ms", tz="UTC").strftime("%Y-%m-%d")
+
+
 def render_paper_markdown(report: Mapping[str, Any]) -> str:
     forward = report["forward"]
     reference = report.get("backtest_reference") or {}
+    waiting = reference.get("status") == "pending_data"
+    shown = (reference.get("known_part") or {}) if waiting else reference
+    star = "*" if waiting else ""
 
     def fmt(value, digits=2):
         return "n/a" if value is None else f"{value:.{digits}f}"
+
+    def ref(key, digits=2):
+        value = shown.get(key)
+        return "n/a" if value is None else f"{value:.{digits}f}{star}"
 
     lines = [f"# Paper trial `{report['trial_id']}`: {report['rule']} {report['params']}", "",
              f"Decisions recorded: {report['decisions_recorded']}. Closed periods: {forward['periods_closed']} "
@@ -406,11 +449,27 @@ def render_paper_markdown(report: Mapping[str, Any]) -> str:
              f"{forward.get('periods_cost_pending', 0)} waiting on an earlier price, "
              f"{forward['periods_funding_pending']} waiting for funding data).", "",
              "| | Forward paper | Backtest 2026 (reference) |", "|---|---|---|",
-             f"| Total return % | {fmt(forward.get('total_return_pct'))} | {fmt(reference.get('total_return_pct'))} |",
-             f"| Mean % per day | {fmt(forward.get('mean_pct_per_period'), 3)} | {fmt(reference.get('mean_pct_per_bar'), 3)} |",
-             f"| Sharpe (annualized) | {fmt(forward.get('sharpe_annualized'))} | {fmt(reference.get('sharpe'))} |",
-             f"| Max drawdown % | {fmt(forward.get('max_drawdown_pct'))} | {fmt(reference.get('max_drawdown_pct'))} |",
-             "", f"Paid so far: costs {fmt(forward.get('cost_pct'))}%, funding {fmt(forward.get('funding_pct'))}% "
+             f"| Total return % | {fmt(forward.get('total_return_pct'))} | {ref('total_return_pct')} |",
+             f"| Mean % per day | {fmt(forward.get('mean_pct_per_period'), 3)} | {ref('mean_pct_per_bar', 3)} |",
+             f"| Sharpe (annualized) | {fmt(forward.get('sharpe_annualized'))} | {ref('sharpe')} |",
+             f"| Max drawdown % | {fmt(forward.get('max_drawdown_pct'))} | {ref('max_drawdown_pct')} |"]
+    if waiting:
+        symbols = ", ".join(str(s).split("/")[0] for s in reference.get("funding_pending_symbols") or [])
+        lines += ["", f"Backtest reference waits for funding on {reference.get('funding_pending_bars', 0)} of "
+                      f"{reference.get('bars', 0)} bars ({symbols or 'held coins'}, first on "
+                      f"{_day(reference.get('first_funding_pending_ms'))}); it settles when that funding is loaded.",
+                  KNOWN_PART_NOTE]
+    elif reference.get("status") == "insufficient_bars":
+        lines += ["", f"Backtest reference has {reference.get('bars', 0)} bar(s) before the trial started: "
+                      "too few for statistics."]
+    if reference.get("stale_marks"):
+        lines += ["", f"In the backtest reference, "
+                      f"{price_gap_text(reference.get('stale_mark_symbols') or [], int(reference['stale_marks']))}: "
+                      "the mark was carried forward and the move booked when the price came back."]
+    if reference.get("exit_price_missing_bars"):
+        lines += ["", f"In the backtest reference, a held coin's exit price is unknown on "
+                      f"{reference['exit_price_missing_bars']} bar(s)."]
+    lines += ["", f"Paid so far: costs {fmt(forward.get('cost_pct'))}%, funding {fmt(forward.get('funding_pct'))}% "
              f"(negative funding is a cost).", "",
              "Paper only: no order was sent. A few weeks of forward results are noise; judge after at least "
              "90 settled days, and compare against the backtest's spread, not just its mean."]
