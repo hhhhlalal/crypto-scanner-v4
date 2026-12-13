@@ -224,12 +224,25 @@ def incurred_entry_cost_usdt(row: Any, config: Any) -> float:
     return notional * entry_cost_bps(row, config) / 10_000.0
 
 
-def exit_cost_reserve_usdt(row: Any, config: Any) -> float:
-    """Expected exit fee and slippage, kept as a reserve and not booked."""
-    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in row.keys() else 0.0
+def exit_cost_reserve_usdt(row: Any, config: Any, *, as_of_ms: Optional[int] = None,
+                           partial_fee_booked: bool = False) -> float:
+    """Expected exit fee and slippage, kept as a reserve and not booked.
+
+    R2b: when the partial take-profit's fee is already in the balance
+    (``partial_fee_booked``), the fee part covers only what is still open at
+    ``as_of_ms``. Slippage stays on the whole notional: the closed part's
+    slippage is booked with ``COSTS`` at the close. Defaults keep the old figure.
+    """
+    keys = row.keys()
+    notional = float(row["notional_usdt"] or 0.0) if "notional_usdt" in keys else 0.0
     fee = float(getattr(config, "fee_bps_per_side", 0.0))
     slip = float(getattr(config, "slippage_bps_per_side", 0.0))
-    return notional * (fee + slip) / 10_000.0
+    open_share = 1.0
+    if partial_fee_booked:
+        from learning import margin_release
+
+        open_share -= margin_release.released_fraction(row, as_of_ms)
+    return notional * (fee * open_share + slip) / 10_000.0
 
 
 def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:

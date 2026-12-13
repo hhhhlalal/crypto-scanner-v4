@@ -6,7 +6,7 @@ import logging
 import sqlite3
 
 from config import LEARNING
-from learning import account_ledger, margin_release
+from learning import account_ledger, fill_fees, margin_release
 from learning.partial_exit import applied_fraction
 from typing import Any, Dict, List, Optional
 
@@ -201,7 +201,11 @@ def equity_state(
             incurred = None
             pnl = risk_usdt * (gross_r - cost_r)
         incurred_costs += incurred or 0.0
-        exit_reserve += account_ledger.exit_cost_reserve_usdt(row, config)
+        exit_reserve += account_ledger.exit_cost_reserve_usdt(
+            row, config, as_of_ms=int(as_of_ms),
+            partial_fee_booked=row["partial_time_ms"] is not None and balance_source == "ledger"
+            and fill_fees.partial_fee_booked(
+                conn, portfolio.account_id, row["paper_trade_id"], int(as_of_ms)))
         unrealized += pnl
         marks.append(
             {

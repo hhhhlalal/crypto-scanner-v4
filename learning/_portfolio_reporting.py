@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger, funding_settlement, margin_release
+from learning import account_ledger, fill_fees, funding_settlement, margin_release
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -89,7 +89,8 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
 
             if (portfolio_status == "OPEN" or portfolio_status is None) \
                     and trade["partial_time_ms"] is not None \
-                    and margin_release.enabled(portfolio.config):
+                    and (margin_release.enabled(portfolio.config)
+                         or fill_fees.partial_fee_enabled(portfolio.config)):
                 event_queue.append(
                     (max(account_started, int(trade["partial_time_ms"])), 0, 0.0, "PARTIAL", trade)
                 )
@@ -109,9 +110,13 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
             if kind == "PARTIAL":
                 position = get_position(portfolio, conn, str(trade["paper_trade_id"]))
                 if position is not None and position["allocation_status"] == "OPEN":
+                    strategy = trade["strategy_type"] if "strategy_type" in trade.keys() else None
                     released += margin_release.book_partial_release(
-                        portfolio, conn, position, trade, _now_ms(),
-                        strategy=trade["strategy_type"] if "strategy_type" in trade.keys() else None)
+                        portfolio, conn, position, trade, event_time_ms, strategy=strategy)
+                    # R2b: the partial pays its exchange fee now, not at the close.
+                    observed = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
+                    fill_fees.book_partial_fee(portfolio, conn, position, trade, observed,
+                                               strategy=strategy)
                 continue
             if kind == "OPEN":
                 result = allocate(portfolio, conn, trade, event_time_ms)
