@@ -1,23 +1,22 @@
 # Giai đoạn B · Chạy lại trên máy đủ điều kiện
 
-Bắt đầu từ mốc đã kiểm tra `68927989f97e8dda35ceea6bc78e8dc81c8a799d` hoặc main mới hơn sau khi xem diff và ghi SHA. Dùng checkout riêng trên máy được Binance hỗ trợ, bền ít nhất 72 giờ, không chạy dịch vụ production trong checkout. Không tạo khóa API, không sao chép .env, không chuyển vùng hoặc dùng proxy để bỏ qua chặn của sàn.
+Ghi SHA của bản đã duyệt trước khi thử. Dùng checkout riêng trên máy truy cập được Binance USD-M công khai. Không chạy dịch vụ production trong checkout. Giữ máy thức trong khoảng đo cần kiểm tra. Không tạo khóa API, không sao chép .env, không chuyển vùng hoặc dùng proxy để bỏ qua chặn của sàn.
 
 ## Linux: kiểm tra và lấy lô thử
 
-Nếu thử bản kiểm tra đã chỉnh trong Draft PR #181 trước khi gộp, checkout nhánh của PR và khóa SHA của nhánh đó; không chuyển lại main trong khối bên dưới. Trên main, chỉ dùng bộ lệnh sau khi bản kiểm tra đã được duyệt và gộp.
+Cài thêm `pytest` cho cả Linux và Windows vì ba bộ kiểm toán dùng lại mã kiểm thử. Nếu chạy toàn bộ pytest, dùng một tiến trình kiểm thử tách biệt với cấu hình mặc định. Các ca huấn luyện trên dữ liệu giả lập cần cờ mặc định. Giữ cờ tắt huấn luyện và thăng hạng trong phiên thu dữ liệu bên dưới.
 
 Các lệnh sau chạy trong checkout mới. Chọn Python 3.10–3.13 và chỉ dùng GitHub, kho thư viện, dữ liệu công khai của sàn. Dữ liệu nằm trong thư mục bị Git bỏ qua.
 
 ~~~bash
 set -euo pipefail
 git fetch origin
-# Trước khi gộp PR #181, đặt PHASE_B_REF=origin/docs/phase-b-dot-host-preflight.
 git switch --detach "${PHASE_B_REF:-origin/main}"
 git rev-parse HEAD
 git diff --stat fb21e5d..HEAD
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt pytest
 python -m pip check
 
 export SCANNER_SKIP_DOTENV=1 NTFY_ENABLED=false
@@ -51,8 +50,9 @@ Trong PowerShell tại checkout riêng đã khóa SHA, chọn thư mục mới v
 
 ~~~powershell
 py -3.12 -m venv .venv
+if ($LASTEXITCODE) { throw "Virtual environment creation failed" }
 $py = ".\.venv\Scripts\python.exe"
-& $py -m pip install -r requirements.txt
+& $py -m pip install -r requirements.txt pytest
 if ($LASTEXITCODE) { throw "Install failed" }
 & $py -m pip check
 if ($LASTEXITCODE) { throw "Dependencies failed" }
@@ -86,5 +86,5 @@ Checker không đọc bảng tiến trình Windows; kiểm tra thêm trạng th�
 - Chỉ khởi động khi nguồn 60 phút đã qua đối chiếu chất lượng, có kế hoạch thu các chỉ số chưa có, máy giữ được phiên và bước đối soát bốn sổ đã được xác minh. Dùng một nguồn capture chung; không chạy bốn scanner. Không dùng capture thay thế cho dịch vụ paper.
 - [Hướng dẫn dịch vụ Linux](../../LINUX_DEPLOYMENT.md) dùng systemd, chỉ áp dụng trên VPS riêng chưa có phiên production cùng tên. Ghi file cấu hình riêng cho dịch vụ với các cờ an toàn ở trên, mới hoàn toàn về database/log/model, không dùng mô hình mới, giữ R3 tạm hoãn. Chạy preflight dịch vụ trước; hệ thống có PID, có báo giá, log tiến độ và số dư đối chiếu mới tính là chạy. Kiểm tra `sudo systemctl status crypto-scanner --no-pager`; dừng có kiểm soát `sudo systemctl stop crypto-scanner`.
 - [Hướng dẫn Windows](../../WINDOWS_SETUP.md) dùng `.\ops\windows.ps1 -Action Check -Database $db -NoNotifications` và, **sau khi được phép qua các gate**, `.\ops\windows.ps1 -Action Start -Database $db -NoNotifications`. Ghi trạng thái bằng `.\ops\windows.ps1 -Action Status`, kiểm tra log scanner/báo giá vì dashboard không chứng minh scanner tiến triển, và dừng bằng `.\ops\windows.ps1 -Action Stop`. Tách riêng khối `Start` khỏi script preflight, không tự khởi động.
-- Python `deploy/phase-b/capital_levels.py` của #180 chỉ là đối chiếu **theo lô**. Không có sổ liên tục xuyên lô trong đường này: mỗi lô dựng lại các tài khoản 2/10/50/100 USDT. CLI có thể trả 0 dù bỏ qua lô quarantine; phải xem số lô đầu vào, số lô đạt, vùng có dữ liệu theo từng mã và khoảng trống, không chỉ mã thoát. Không cộng PnL, số vị thế, drawdown hoặc USDT·giờ của các lượt có vốn reset thành kết quả 24/72 giờ. Cần một đường replay liên tục giữ sổ riêng từng mức và ghi nhận khoảng trống thật, hoặc dịch vụ chính thức hỗ trợ 4 sổ trên một luồng, trước khi nghiệm thu so sánh chính thức.
+- Python `deploy/phase-b/capital_levels.py` của #180 chỉ là đối chiếu **theo lô**. Không có sổ liên tục xuyên lô trong đường này: mỗi lô dựng lại các tài khoản 2/10/50/100 USDT. Dùng [kiểm tra đủ lô](../../../deploy/phase-b/README.md) với `--expected-batches 6` cho lượt sáu lô mới. Khi thiếu tùy chọn này CLI có thể trả 0 dù bỏ qua lô cách ly. Kiểm tra thêm vùng có dữ liệu theo từng mã và các khoảng trống. Không cộng PnL, số vị thế, drawdown hoặc USDT·giờ của các lượt có vốn reset thành kết quả 24/72 giờ. Cần một đường replay liên tục giữ sổ riêng từng mức và ghi nhận khoảng trống thật, hoặc dịch vụ chính thức hỗ trợ 4 sổ trên một luồng, trước khi nghiệm thu so sánh chính thức.
 - Trong phiên thật, giữ tham số cố định, không thay đổi lịch sử, không hạ cổng. Đối soát mỗi sổ trong 0,000001 USDT và thử restart trong môi trường mô phỏng tách riêng. Nếu lệch tiền, ngừng cấp vốn paper, giữ SQLite, WAL và log, báo Thái và Agent 2. Không gửi lệnh thật. Chỉ đặt các mốc 6/24/72 giờ khi đã xác nhận thực tế thời điểm bắt đầu và thời gian chạy.

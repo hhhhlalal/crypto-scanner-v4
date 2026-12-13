@@ -12,9 +12,13 @@ Chưa chạy thử dài hạn khi chưa đạt [các điều kiện Alpha.33](..
 ## Bước 1 · kiểm tra môi trường
 
 ```bash
+set -euo pipefail
 git fetch origin && git checkout --detach origin/main && git rev-parse HEAD
-python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+python -m venv .venv && . .venv/bin/activate && python -m pip install -r requirements.txt pytest
+python -m pip check
 export SCANNER_SKIP_DOTENV=1 NTFY_ENABLED=false PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=true
+export LEARNING_AUTO_TRAIN=false LEARNING_AUTO_PROMOTE=false META_LABEL_AUTO_TRAIN=false
+export ECONOMIC_AUTO_TRAIN=false ECONOMIC_AUTO_PROMOTE_SHADOW=false ACTIVE_LEARNING_TRAINING_ENABLED=false
 python deploy/phase-b/check_env.py --ws-seconds 10 --output env.json   # mã 0 mới đi tiếp
 python -m tests.a2_a1_acceptance && python -m tests.a2_phase_a_audit && python -m tests.a2_money_audit
 ```
