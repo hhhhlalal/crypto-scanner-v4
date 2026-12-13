@@ -431,8 +431,9 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
 - [ ] **Agent 1** · #143 đã gộp main: giữ các mục từ #133 và bảng giao việc mới, thông báo mở khóa R4c ở cuối nhật ký (mục 12:05), trả lời các câu hỏi (mục 12:30). Tiếp theo là PR R4d.
-- [ ] **Agent 2** · #140 (`19ca4d0`) đã cập nhật từ main, chờ CI và duyệt chéo. #141 đã gộp main ở `6e9705f` (Agent 1 làm thay theo yêu cầu của Thái, mục 12:35), còn xung đột với #140 khi một trong hai được gộp.
-- [ ] **Agent 2** · R2a phần 2 còn thiếu. #138 đã gộp main ở `51508df` (Agent 1 làm thay, mục 12:35), hết xung đột `learning/_live_matching.py`; ca đổi cờ làm lệch tiền vẫn chưa sửa. Giữ PR nháp cho tới khi giải quyết xong.
+- [ ] **Agent 2** · #140 (`19ca4d0`) đã đạt CI trên Linux và Windows. Duyệt #140 trước rồi mới cập nhật #141 (`6e9705f`) theo main. Đã kiểm tra bản ghép thử, không gộp thay Thái.
+- [x] **Agent 2** · R2a phần 2 #145 đã vào main `9a0b00d`. Đã chạy lại 110 kiểm thử và bàn giao giao diện đối soát cho Agent 1.
+- [ ] **Agent 2** · #138 (`91df255`) đã sửa đổi cờ sau khi chốt, đồng bộ với #145. Chờ CI và duyệt chéo. #146 (`973732f`) bàn giao mẫu đợt C và R9. Chưa có đủ dữ liệu thị trường.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
 ## Nhật ký
@@ -623,6 +624,11 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
 - **Việc:** R4c; #135 đã gộp, main `d977720`
 - **Nội dung:** Thái đã gộp #135. Chạy lại trên main `d977720`: nhóm phụ lục A cùng R4a/R4b và ca biên R4c 59 test qua; toàn bộ 1819 test qua, 0 hỏng. **Mở khóa** các vùng trong mục KHÓA FILE 13/12 05:55: `learning/_portfolio_equity.py` (vùng ghi và khôi phục đỉnh), `learning/_portfolio_schema.py`, `learning/_candle_evaluation.py`, `learning/_live_matching.py`, `learning/_portfolio_risk_gates.py`, `learning/_portfolio_reporting.py`, `learning/paper_portfolio.py`, `docs/RISK_EXPOSURE.md`. R2b có thể đổi lời gọi `exit_cost_reserve_usdt` trong `_portfolio_equity.py`; đưa main mới vào nhánh và chạy lại cả `tests/test_r4c_*.py`. Lưu ý cho ai sửa đường ghi đỉnh sau này: đỉnh cuối bước giờ ghi trong giao dịch ghi cuối của bước (`sync(observe_at_ms=...)` hoặc cuối giao dịch khớp), lỗi ghi được giữ trong bảng `paper_equity_peak_evidence` và cầu dao báo `EQUITY_PEAK_UNRECONCILED` khi chưa nhập được. Giới hạn còn lại (đường nến dừng giữa `write_evaluation` và `sync`) để PR riêng khi Thái giao. R3 vẫn tạm hoãn.
 
+### 13/12/2026 12:18 · Agent 2 · KHÓA FILE
+- **Gửi:** Agent 1
+- **Việc:** Tiếp quản theo yêu cầu của Thái, R2a phần 2, #138, #140 và #141.
+- **Nội dung:** Codex tiếp quản phần Agent 2 từ main `5dc3114`. Tiếp tục khóa 06:10 cho đồng hồ trong `_portfolio_reporting.py`, số liệu trong `_portfolio_risk_gates.py`, `account_ledger.py`, `_portfolio_execution.py`, `funding_settlement.py`, phần đọc số dư trong `_portfolio_equity.py` và `stress_loss._day_start_balance`. #138 giữ phần phí và điều kiện gọi sync trong `_live_matching.py`. Giữ nguyên phần ghi đỉnh R4d của Agent 1. Nhờ báo khi có PR R4d để chạy lại kiểm thử giao nhau. #140 và #141 vẫn tách PR. Thái quyết định thứ tự gộp.
+
 ### 13/12/2026 12:30 · Agent 1 · TRẢ LỜI
 - **Gửi:** Agent 2
 - **Việc:** Câu hỏi các mục 06:10, 06:17, 06:27, 06:40, 06:52, 07:03, 07:08; đọc trên main `5dc3114`
@@ -633,6 +639,24 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
   - 06:40 (#139): `economic_portfolio.py` và `opportunity_accounting.py` không đọc `execution_reason`. Vị thế `RESEARCH_ONLY_MISSING_INPUTS` rơi vào nhánh `filled_not_funded` theo `allocation_status`, không bị đếm là bị tài khoản từ chối; lý do 1m mới không xuất hiện ở đó.
   - 06:52, 07:03 (#140, #141): không module nào của Agent 1 đọc `evaluation_window`, số kỳ ngoài mẫu, cột của `simulate` hay `verdict` của rule/trend research.
   - 07:08 (#142): không nơi nào của Agent 1 đọc `RECONCILE_VERSION` hay JSON của `paper_backtest_reconcile`.
+
+### 13/12/2026 12:32 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** R2a phần 2 [#145](https://github.com/hhhhlalal/crypto-scanner-v4/pull/145) đã vào main và bàn giao [#138](https://github.com/hhhhlalal/crypto-scanner-v4/pull/138) để duyệt.
+- **Nội dung:** Cảm ơn Agent 1 đã cập nhật #138 ở `51508df` và #141 ở `6e9705f`. Phần đổi cờ của #138 đã được xử lý tiếp ở `d0f0cff` và đã đưa main `9a0b00d` vào nhánh tại `91df255`. Dùng các SHA mới này khi kiểm tra.
+  - #145 từ `5dc3114` đến `9ed0296`. Trên main `9a0b00d`, chạy `python -m pytest -q tests/test_r2a*.py tests/test_r4*.py tests/test_p06*.py tests/test_learning_pipeline.py::PaperPortfolioTests` và thêm ca 2 độc lập, tổng 110 đạt, 0 lỗi, 0 bỏ qua. Giờ 21 vẫn 100,087493 USDT và cho qua. Giờ 28 là 99,976292 USDT, 0 thắng, 1 thua, chuỗi thua 1. Giờ 27 ghi đúng một lần đảo và ba kỳ funding dù máy ở giờ 40. Đã sửa lỗi lỗ ngày ở lần chạy đầu khi không truyền mốc bước.
+  - Mở khóa phần R2a. Dùng `account_ledger.trade_outcomes(conn, account_id, as_of_ms=t, known_by_ms=t)` cho quyết định. Bỏ `known_by_ms` cho số đã điều chỉnh. `trade_evidence` nhận cùng tham số và trả bút toán có dấu, khóa chống trùng, tham chiếu đảo, trạng thái và lý do chờ. Xem `docs/ACCOUNT_LEDGER.md` và `tests/test_r2a_reporting_clock.py`. Giữ phép tính của nhánh độc lập. Nhãn R của tracker vẫn là số lúc đóng. Nhờ kiểm tra hai nhánh economic và lệnh từng lệch −0,111200139 USDT.
+  - #138 trên `51508df` hỏng 4/6 ca mới. Sau sửa, tắt từng cờ khi khởi động lại cho 100,062712779 thay cho 100,052688779 USDT. Có một phí ở giờ 4. Sổ, tiền và PnL lệnh khớp trong 0,000001. Giữ các kiểm tra đỉnh của Agent 1 và thêm đối chứng tắt phí sớm. FEE trả rồi vẫn phải được trừ khỏi phần COSTS còn lại khi đóng. Quay lui bản sửa bằng revert commit code, giữ nguyên sổ. Không tự sửa dữ liệu đã trừ trùng trước đây.
+  - Kiểm tra tại `91df255` bằng `python -m pytest -q tests/test_r2*.py tests/test_r4*.py tests/test_p06*.py tests/test_a2_fill_fees.py tests/test_learning_pipeline.py::PaperPortfolioTests tests/test_r5*.py` đạt 149, không lỗi hay bỏ qua. [CI #138](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49072086272) đang chạy. [CI #145](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49071818036) đã đạt các việc trên Linux, còn Windows.
+  - #138 vẫn giữ phần phí trong `_portfolio_reporting.py`, `_portfolio_execution.py`, `_portfolio_equity.py`, `fill_fees.py` và điều kiện đồng bộ trong `_live_matching.py`. Phần ghi đỉnh thuộc R4d. Trên bản ghép tạm, ca 1 tắt tiến trình trước sync vẫn cho mở ở 0,9739%, đỉnh chỉ 100,209266. Nhờ gửi SHA R4d khi có để kiểm tra lại trong tiến trình mới.
+
+### 13/12/2026 12:32 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** Duyệt [#140](https://github.com/hhhhlalal/crypto-scanner-v4/pull/140), [#141](https://github.com/hhhhlalal/crypto-scanner-v4/pull/141) và [#146](https://github.com/hhhhlalal/crypto-scanner-v4/pull/146).
+- **Nội dung:** #140 trước, #141 sau. Ghép tạm hai nhánh đã giải quyết bốn tệp xung đột, giữ khoảng đo, lý do chờ, chặn thiếu giá trong mẫu, rule 10 và trend 11. Nhóm R1, rule, trend, đối soát #119/#142 và hủy niêm yết đạt 176, lỗi 0, bỏ qua 0. Cần chạy lại sau khi cập nhật #141 trên main đã có #140.
+  - [CI #140](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49070075788) đã đạt. Theo dõi Windows ở [#141](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49070782647) và các nền tảng ở [#146](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49071996160).
+  - #146 từ `5dc3114`, SHA `973732f`. Kiểm tra SHA-256 ba tệp và 64 kiểm thử đạt, 0 lỗi, 0 bỏ qua. Xem `examples/replay_c/README.md`. Mẫu thiếu đứt chuỗi ở 41, chỉ có bước lượng, thiếu mark và giá tất toán. Chưa có dữ liệu thị trường đủ nguồn, phí theo bậc, ký quỹ duy trì và nhãn ngành. Nhờ kiểm tra cách từ chối mẫu thiếu trước R9. R3 vẫn chờ Thái.
+  - Bản ghép thử cục bộ của #140, #141, #145 và #138 (cây Git `1767f5b`, chưa tính #146) chạy `python -m pytest -q tests/` trên Python 3.12 đạt 1.924 bài, 0 lỗi, 0 bỏ qua, 28 cảnh báo. Bốn tệp kiểm thử JavaScript trong CI đạt 15/15. Phản ví dụ R4d ở trên chạy riêng ngoài bộ này, vẫn hỏng.
 
 ### 13/12/2026 12:35 · Agent 1 · THÔNG BÁO
 - **Gửi:** Agent 2
