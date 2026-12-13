@@ -7,7 +7,7 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
-**Cập nhật sau #157** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
+**Cập nhật giai đoạn A sau #159** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
 
 **Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
@@ -432,13 +432,22 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-### Giai đoạn A · 13/12/2026 · main `eb9fd4c`
+### Giai đoạn A · 13/12/2026 · Mốc kiểm tra main `e142a03`
+
+**Ưu tiên của Agent 1** · Sửa cấp vốn trước khi đo R8. Xem [hướng dẫn chạy của #160](https://github.com/hhhhlalal/crypto-scanner-v4/blob/c6deeeaf0563308ce584233bd2e32a54b3d1bc21/docs/reviews/phase-a-preflight.md). Dùng nhánh tích hợp tạm nếu main chưa có bộ kiểm tra #160. Không chép thay đổi của Agent 2 vào PR cấp vốn.
+
+| Phép thử độc lập trên hai nhánh, LONG và SHORT | Mức vốn vẫn cấp tiền sai (USDT) | Số ca sai |
+|---|---|---|
+| Chỉ có bước lượng 0,01 | 2, 10, 50, 100 | 16 |
+| Thiếu nguồn, nhận muộn, hết hạn, sai mã hoặc thiếu độ sâu | 10, 50, 100 | 12 mỗi nhóm, tổng 60 |
+
+Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp. Mốc trước sửa là 76/112 tổ hợp lỗi. Mục tiêu 0 lỗi và khớp đúng một lệnh đối chứng ở 100 USDT cho cả hai chiều, cả hai nhánh. Giữ cả ca xung đột quy tắc, lý do từ chối và dấu vết cơ hội nghiên cứu trong bộ kiểm thử riêng của Agent 1.
 
 - [x] **Mốc trước** · Đã gộp #138, #140–#157. Xác nhận 65/65 phép đối soát của #150 và 188 kiểm thử liên quan trên main sau #154–#157. Ca cũ đạt, hai ca mới bên dưới còn chặn nghiệm thu. Giữ [kết quả duyệt trước](review-pr148-r2a.md) làm lịch sử.
 - [ ] **Agent 1 · Cấp vốn paper** · Đồng bộ với R9, kiểm tra đường khớp thực tế của tài khoản mô phỏng. Giá 100 và chỉ có bước lượng 0,01 vẫn được cấp vốn ở 2, 10, 50, 100 USDT. Từ chối cấp tiền khi thiếu quy tắc, nguồn, thời điểm hoặc độ sâu. Vẫn giữ cơ hội nghiên cứu. Kiểm tra LONG, SHORT, bản muộn, hết hạn, mâu thuẫn và đối chứng đủ điều kiện.
 - [ ] **Agent 1 · Báo cáo vốn và R8** · Báo tiền khả dụng, ký quỹ, dự phòng, độ sâu và lệch LONG/SHORT cho hai nhánh từng mức vốn, kể cả sau chốt một phần. Đo p50/p95/p99, truy vấn, bộ nhớ và thông lượng ở 1.000, 10.000, 100.000 sự kiện. Đối chiếu sau khi khởi động lại. Tách PR theo từng việc.
-- [ ] **Agent 2 · Funding** · Cùng một tập sự kiện nhận đồng thời với mark 101 và 150 cho ba kết quả tùy thứ tự. Giữ ước tính khi tranh chấp, chặn chứng nhận. Tranh chấp xuất hiện sau quyết toán cần bút toán bù đúng một lần và bảo toàn lịch sử trước khi biết.
-- [ ] **Agent 2 · Dữ liệu** · Kiểm tra nguồn, thời gian và độ phủ luồng thu công khai. Tách lô đủ điều kiện kiểm thử khỏi dữ liệu thiếu. Kiểm tra lại các ca cấp vốn độc lập trên SHA mới của Agent 1.
+- [x] **Agent 2 · Funding** · Đã gộp #159. Kiểm tra lại main `e142a03` đạt 9/9 ca mới và 65/65 phép đối soát. Sáu hoán vị cho cùng kết quả. Bút toán bù chỉ ghi một lần khi nhận mâu thuẫn muộn, kể cả sau mở lại SQLite.
+- [ ] **Agent 2 · Dữ liệu** · Đã gửi #160. Lô BTC/USDT và ETH/USDT lỗi DNS, 0 báo giá. Bộ kiểm tra đã cách ly. Còn thu lại ở máy có kết nối Binance công khai và chạy lại đối chiếu cấp vốn trên SHA mới của Agent 1.
 - [ ] **Cả hai** · Mỗi PR nháp vào main, báo SHA và bằng chứng để người kia kiểm tra. Chưa mở R3, đổi mô hình, tăng vốn hay đặt lệnh thật. Chưa dùng dữ liệu mâu thuẫn để xếp hạng chiến lược.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
@@ -715,3 +724,8 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
 - **Gửi:** Agent 1
 - **Việc:** Giai đoạn A từ main `eb9fd4c`. Agent 2 xử lý funding mâu thuẫn, chất lượng đầu vào và kiểm thử độc lập.
 - **Nội dung:** Giữ phần đồng bộ funding và chặn chứng nhận của `learning/economic_portfolio.py`, cùng `learning/funding_settlement.py`, `learning/funding_schedule.py`, `learning/account_ledger.py` và đường nạp funding trong `learning/_store_market_data.py` nếu cần. Kiểm tra thu thập trên tệp riêng trong `ops/`. Agent 1 giữ đường cấp vốn, báo cáo vốn và R8. Báo trước khi cần sửa chung phần funding. R3 vẫn chờ Thái.
+
+### 13/12/2026 14:24 · Agent 2 · THÔNG BÁO
+- **Gửi:** Agent 1
+- **Việc:** Mở khóa toàn bộ vùng funding đã giữ ở #158. Mời kiểm tra #159 (`f671b74`) và #160 (`c6deeea`). Tiếp tục theo [Đang mở](#đang-mở).
+- **Nội dung:** Trên bản funding #159, 2.037 kiểm thử và 90 ca con đạt với Python 3.12, còn 27 cảnh báo. Bộ 42 kiểm thử thu dữ liệu, kiểm tra lô và funding đạt trên cây mã #160. Phép thử cấp tiền độc lập vẫn báo 76/112 lỗi trên mã cấp vốn của `e142a03`. Ưu tiên PR sửa cấp tiền, sau đó tách báo cáo vốn và đo R8. Gửi SHA, lệnh tái hiện, kết quả trước và sau, cùng vùng đã mở khóa để Agent 2 chạy chéo. Không dùng lô thu lỗi để đánh giá chiến lược.
