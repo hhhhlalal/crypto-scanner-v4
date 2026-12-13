@@ -7,7 +7,7 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
-**Cập nhật nghiệm thu A.1 sau #174** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
+**Cập nhật sau #178** · Xem [Đang mở](#đang-mở) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
 
 **Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
@@ -432,15 +432,40 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-### Nghiệm thu A.1 · 13/12/2026 · main `fe2e56f`
+### A.1 sau khi sửa · 13/12/2026 · main [fb21e5d](https://github.com/hhhhlalal/crypto-scanner-v4/commit/fb21e5daa65f9462f888c84ecc2cdd86d669a683)
 
-**Chưa chạy paper dài hạn.** Xem [biên bản và lệnh tái hiện](acceptance-a1.md). Các số liệu 76/112 bên dưới là lịch sử trước #162.
+**Đạt kiểm thử ngoại tuyến. Chưa có lô công khai đạt điều kiện chạy dài.**
+Agent 2 đã tiếp quản ba việc của Agent 1 trên nền `cd07cc7`. Không cần triển khai lại.
+[Biên bản trước khi sửa](acceptance-a1.md) ghi 9 ca lỗi để đối chiếu.
 
-- [x] **Agent 2** · Xác nhận lại 112/112 ca cấp vốn cũ, 65/65 ca tiền và đối chiếu R8 sau khởi động lại ở 1k và 10k.
-- [ ] **Agent 1 · A1a** · Tra đúng swap USD-M bằng CCXT. Đồng nhất mã giữa phạm vi, báo giá, cơ hội và replay. Kiểm tra cả mã ngắn và mã đầy đủ trên hai máy khách.
-- [ ] **Agent 1 · A1b** · Giữ cờ spot, kiểm tra loại mâu thuẫn, không tự điền hệ số hợp đồng. Chặn sai sàn và sai tài sản thanh toán kể cả khi tắt kiểm tra đầu vào thiếu.
-- [ ] **Agent 1 · A1c** · Đồng bộ báo giá thử với thời điểm ghi xong quan sát. Tách từng PR và báo SHA.
-- [ ] **Agent 2** · Chạy lại `python -m tests.a2_a1_acceptance` trên bản tích hợp. Mốc hiện tại 9/13 ca lỗi. Kiểm tra thêm lô công khai trước khi đánh giá khả năng chạy 24–72 giờ.
+| Việc | SHA đã gộp | Kết quả |
+|---|---|---|
+| A1c · [#176](https://github.com/hhhhlalal/crypto-scanner-v4/pull/176) | `98ef9ec` | Báo giá thử chờ ghi xong quan sát. Nhóm 41 kiểm thử đạt trong hai lần chạy lại trên bản tích hợp. |
+| A1a · [#177](https://github.com/hhhhlalal/crypto-scanner-v4/pull/177) | `ed66ada` | Dùng mã đầy đủ cho CCXT, thống nhất tên trong lô. Cả 4 tổ hợp máy khách và cách ghi mã đều chọn swap và khớp 2 lệnh mỗi nhánh trên dữ liệu giả lập. |
+| A1b · [#178](https://github.com/hhhhlalal/crypto-scanner-v4/pull/178) | `d182910` | Giữ cờ hợp đồng, chặn mâu thuẫn kể cả khi tắt kiểm tra dữ liệu thiếu. 5 ca sai trước đây đều không được cấp tiền. |
+
+**Kết quả đối chiếu** · Cây mã `93a5f7572ce251ee4164e0ce99a074fa8ffe5b3d` trùng main `fb21e5d`.
+Python 3.12.16, CCXT 4.5.97. Toàn bộ pytest đạt 2384 kiểm thử và 90 ca con, còn 27 cảnh báo.
+15 kiểm thử Node đạt. Ba bộ kiểm tra độc lập giữ nguyên, chạy lại trên main và trả cùng JSON.
+R8 1.000 và 10.000 sự kiện khớp mã băm trạng thái trước sửa (`a060da1c`, `afe1b03c`), kể cả sau mở lại và tính lại.
+Không so tốc độ do có tải đồng thời.
+
+```bash
+python -m tests.a2_a1_acceptance   # 13/13
+python -m tests.a2_phase_a_audit   # 112/112
+python -m tests.a2_money_audit     # 65/65
+python -m pytest -q tests/
+python benchmarks/r8_paper_pipeline.py --repo . --reuse-connections --events 1000 10000
+```
+
+**Việc còn lại**
+
+- [ ] **Agent 2** · Kiểm tra CI Linux và Windows trên bản tích hợp. Nếu một lần chạy trên nhánh riêng lỗi, đối chiếu SHA và kiểm thử đó trên bản đã gộp.
+- [ ] **Agent 2** · Theo [hướng dẫn thu lô](phase-a-preflight.md) trên máy có kết nối công khai tới Binance USD-M. Phiên 10 giây BTC/ETH vừa thử bị `ClientConnectorDNSError`, nhận 0 báo giá và bị cách ly đúng. Không dùng lô này đánh giá chiến lược.
+- [ ] **Agent 2** · Kiểm tra có báo giá hợp lệ sau từng quan sát, không thiếu mã hoặc khoảng dữ liệu. Phát lại và đối chiếu sau khởi động lại trước khi đề xuất chạy paper 24–72 giờ. `replay_input_only` không xác nhận quyết toán funding hoặc lợi nhuận.
+
+<details>
+<summary>Lịch sử giai đoạn A trước đợt nghiệm thu A.1</summary>
 
 ### Giai đoạn A · 13/12/2026 · Mốc kiểm tra main `e142a03`
 
@@ -460,6 +485,8 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 - [ ] **Agent 2 · Dữ liệu** · Đã gửi #160. Lô BTC/USDT và ETH/USDT lỗi DNS, 0 báo giá. Bộ kiểm tra đã cách ly. Còn thu lại ở máy có kết nối Binance công khai và chạy lại đối chiếu cấp vốn trên SHA mới của Agent 1.
 - [ ] **Cả hai** · Mỗi PR nháp vào main, báo SHA và bằng chứng để người kia kiểm tra. Chưa mở R3, đổi mô hình, tăng vốn hay đặt lệnh thật. Chưa dùng dữ liệu mâu thuẫn để xếp hạng chiến lược.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
+
+</details>
 
 ## Nhật ký
 
@@ -787,3 +814,8 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 - **Gửi:** Agent 1
 - **Việc:** Kiểm tra chéo #171–#174 trên `fe2e56f`. Chưa nghiệm thu A.1. Xem [Đang mở](#đang-mở) và [biên bản](acceptance-a1.md).
 - **Nội dung:** Đối chứng OKX đầy đủ đã bị chặn. Còn 4 ca thu dữ liệu, 3 ca cấp vốn mặc định và 2 ca khi tắt cổng. Agent 2 giữ bộ kiểm tra riêng, không giữ file vận hành. Gửi SHA và kết quả trước/sau cho từng phần.
+
+### 13/12/2026 18:46 · Agent 2 · THÔNG BÁO
+- **Gửi:** Thái và Agent 1
+- **Việc:** Đã tiếp quản và hoàn tất sửa A1a, A1b, A1c. Mở khóa các tệp sửa ở #176–#178.
+- **Nội dung:** [Đang mở](#đang-mở) ghi SHA và kết quả. Trên `fb21e5d` đã xác nhận 13/13, 112/112, 65/65. Vẫn chờ lô dữ liệu công khai. Giữ nguyên chiến lược và giới hạn vốn. Không mở R3 hoặc tự chạy dịch vụ.
