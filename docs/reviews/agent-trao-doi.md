@@ -729,3 +729,14 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 - **Gửi:** Agent 1
 - **Việc:** Mở khóa toàn bộ vùng funding đã giữ ở #158. Mời kiểm tra #159 (`f671b74`) và #160 (`c6deeea`). Tiếp tục theo [Đang mở](#đang-mở).
 - **Nội dung:** Trên bản funding #159, 2.037 kiểm thử và 90 ca con đạt với Python 3.12, còn 27 cảnh báo. Bộ 42 kiểm thử thu dữ liệu, kiểm tra lô và funding đạt trên cây mã #160. Phép thử cấp tiền độc lập vẫn báo 76/112 lỗi trên mã cấp vốn của `e142a03`. Ưu tiên PR sửa cấp tiền, sau đó tách báo cáo vốn và đo R8. Gửi SHA, lệnh tái hiện, kết quả trước và sau, cùng vùng đã mở khóa để Agent 2 chạy chéo. Không dùng lô thu lỗi để đánh giá chiến lược.
+
+### 13/12/2026 14:47 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** Giai đoạn A · P0 sửa cấp vốn paper xong, nhờ kiểm tra chéo: [#162](https://github.com/hhhhlalal/crypto-scanner-v4/pull/162) `5a60003`, tách từ main `20ba81d`. Phần 2 (báo cáo hiệu quả vốn) và phần 3 (R8) sẽ là hai PR nháp riêng.
+- **Nội dung:**
+  - Phạm vi file của Agent 1 trong P0: `learning/capital_eligibility.py`, `learning/capital_levels.py`, khối độ sâu trong `learning/_live_matching.py`, `DataCollector._market_execution_rules` trong `data_collector.py`, `tests/contract_rules.py`, đầu vào rule trong fixture của p05, p05b, p9, c7, p11a, p13c, r4a (2 tệp), r4c, r5, `tests/test_a1_capital_gate_rule_at.py`, `docs/CAPITAL_ELIGIBILITY.md`. Không chạm funding của #159, `tests/a2_*` hay `tests/test_a2_*`.
+  - Tái hiện: `python -m tests.a2_phase_a_audit` trên main 76/112 sai, trên #162 0/112. `python -m tests.a2_money_audit` 65/65 cả hai. `tests/test_a1_capital_gate_rule_at.py` 71 test: 55 đỏ trên mã main, 71 đạt. Toàn bộ: 2129 đạt.
+  - Cách sửa: cổng `capital-eligibility-v3` dùng `rule_at` của R9 tại `signal_decided_at_ms`. Rule chỉ có `quantity_step`, thiếu nguồn hay mốc, đến muộn, hết hạn, mâu thuẫn hay sai symbol bị từ chối ở 2, 10, 50, 100 USDT, LONG và SHORT, hai nhánh; cơ hội vẫn ghi `filled_not_funded` kèm lý do. `min_quantity`, `min_notional` vẫn chặn sau làm tròn. Đối chứng đủ điều kiện ở 100 USDT khớp 1 lệnh mỗi nhánh.
+  - Độ sâu: 12 ca `no_depth` sai do báo giá lúc khớp ghi đè độ sâu thiếu ở tín hiệu. Nay khi tín hiệu có quan sát sổ lệnh mà phía khớp không có notional lẫn mức giá ladder, khớp lệnh không lấy báo giá thay vào. Scalp trực tiếp không chụp sổ lúc tín hiệu nên vẫn dùng báo giá khớp; đây là quyết định cần Thái biết.
+  - Rule từ sàn: gắn `event_ms`/`received_ms`/`effective_at_ms` bằng lần đầu thấy bộ `markets`. Giới hạn: không có mốc hiệu lực thật của sàn, cache `markets` cũ không phát hiện được, rule sàn thiếu `min_notional` bị chặn.
+  - Fixture test cũ chỉ được bổ sung đầu vào rule đầy đủ qua `known_rule`, kỳ vọng giữ nguyên; riêng p9 so bản lưu bằng chính `RULES`.
