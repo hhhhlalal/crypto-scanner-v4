@@ -122,6 +122,8 @@ class ScalpSignal:
     note: str = ""
     # P0.7 scalp-clock-v2: close time (ms) of the newest candle used per timeframe.
     candle_close_ms: Dict[str, int] = field(default_factory=dict)
+    # R5 scalp-clock-v3: exchange-time cutoff the 1m/5m frames were fetched at.
+    data_as_of_ms: Optional[int] = None
 
 
 
