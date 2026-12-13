@@ -76,7 +76,7 @@ def held_base_quantity(position: Any, trade: Any, settlement_ms: int) -> Optiona
     return held * size
 
 
-def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
+def covered_settlements(conn: Any, trade: Any, *, known_by_ms: Optional[int] = None) -> Optional[List[Any]]:
     """Settlements in (fill, exit] if the stored history covers the hold, else None.
 
     funding-schedule-v1: a conflict recorded for any settlement in the hold keeps
@@ -95,12 +95,12 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
             schedule["conflict_ms"], fill, exit_ms, funding_schedule.SAME_SETTLEMENT_MS):
         return None
     rows = conn.execute(
-        """SELECT funding_time_ms, funding_rate, mark_price FROM funding_rates
+        """SELECT funding_time_ms, funding_rate, mark_price, ingested_at_ms FROM funding_rates
            WHERE exchange=? AND symbol=? AND funding_time_ms>? AND funding_time_ms<=?
            ORDER BY funding_time_ms""",
         (trade["exchange"], symbol, fill, exit_ms)).fetchall()
     after = conn.execute(
-        """SELECT funding_time_ms FROM funding_rates WHERE exchange=? AND symbol=?
+        """SELECT funding_time_ms, ingested_at_ms FROM funding_rates WHERE exchange=? AND symbol=?
            AND funding_time_ms>? ORDER BY funding_time_ms LIMIT 1""",
         (trade["exchange"], symbol, exit_ms)).fetchone()
     if funding_schedule.window_conflicts(schedule.get("mark_conflict_ms", []), fill, exit_ms,
@@ -113,13 +113,19 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
         last = int(delisted)
     else:
         return None
+    # Even a preloaded archive may not certify the next settlement before it happens.
+    if known_by_ms is not None:
+        if last > known_by_ms or any(int(r["ingested_at_ms"]) > known_by_ms for r in rows):
+            return None
+        if after is not None and int(after["ingested_at_ms"]) > known_by_ms:
+            return None
     points = [fill] + [int(row["funding_time_ms"]) for row in rows] + [last]
     if any(b - a > max_gap for a, b in zip(points, points[1:])):
         return None
     # R2a: a mark that arrived after the rate, with its source, completes the row.
     supplied = funding_schedule.supplemented_marks(
         conn, str(trade["exchange"]), symbol,
-        [int(row["funding_time_ms"]) for row in rows if row["mark_price"] is None])
+        [int(row["funding_time_ms"]) for row in rows if row["mark_price"] is None], known_by_ms=known_by_ms)
     completed = []
     for row in rows:
         item = dict(row)
@@ -131,11 +137,11 @@ def covered_settlements(conn: Any, trade: Any) -> Optional[List[Any]]:
     return completed
 
 
-def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:
+def reconcile_closed(portfolio: Any, conn: Any, now_ms: int, *, replay: bool = False) -> Dict[str, Any]:
     """Replace funding estimates of closed positions with exchange settlements."""
     account_id = portfolio.account_id
     pending = conn.execute(
-        """SELECT l.entry_id, l.paper_trade_id, l.amount_usdt, l.occurred_at_ms, l.strategy
+        """SELECT l.entry_id, l.paper_trade_id, l.amount_usdt, l.occurred_at_ms, l.known_at_ms, l.strategy
            FROM paper_account_ledger l
            WHERE l.account_id=? AND l.kind='FUNDING' AND l.leg=?
              AND NOT EXISTS (SELECT 1 FROM paper_account_ledger r
@@ -151,7 +157,7 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:
             (account_id, trade_id)).fetchone()
         if trade is None or position is None or trade["fill_time_ms"] is None or trade["exit_time_ms"] is None:
             continue
-        settlements = covered_settlements(conn, trade)
+        settlements = covered_settlements(conn, trade, known_by_ms=now_ms if replay else None)
         if settlements is None:
             continue
         flows = []
@@ -164,7 +170,8 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:
                 trade["side"], held, float(row["mark_price"]), float(row["funding_rate"]))))
         if flows is None:
             continue
-        common = dict(account_id=account_id, paper_trade_id=trade_id, known_at_ms=int(now_ms),
+        known = max(int(now_ms), int(estimate["occurred_at_ms"]), int(estimate["known_at_ms"]))
+        common = dict(account_id=account_id, paper_trade_id=trade_id, known_at_ms=known,
                       side=str(trade["side"]), strategy=estimate["strategy"])
         measured = 0.0
         for row, held, cash in flows:
@@ -176,7 +183,7 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:
                 metadata={"rate": float(row["funding_rate"]), "version": FUNDING_SETTLEMENTS_VERSION},
                 **common)
             measured += cash
-        account_ledger.compensate(conn, estimate["entry_id"], known_at_ms=int(now_ms),
+        account_ledger.compensate(conn, estimate["entry_id"], known_at_ms=known,
                                   reason=f"{FUNDING_SETTLEMENTS_VERSION}: replaced by "
                                          f"{len(flows)} exchange settlements")
         delta = measured - float(estimate["amount_usdt"])
@@ -199,19 +206,20 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int) -> Dict[str, Any]:
             "balance_change_usdt": delta_total}
 
 
-def summary(conn: Any, account_id: Any) -> Dict[str, Any]:
+def summary(conn: Any, account_id: Any, *, known_by_ms: Optional[int] = None) -> Dict[str, Any]:
     """Funding block for reports: estimated vs settled, per position."""
+    cutoff = int(known_by_ms) if known_by_ms is not None else 2**62
     rows = conn.execute(
         """SELECT l.paper_trade_id,
                   SUM(CASE WHEN l.leg=? THEN l.amount_usdt ELSE 0 END) AS estimate_usdt,
                   SUM(CASE WHEN l.leg LIKE 'settlement:%' THEN l.amount_usdt ELSE 0 END) AS settled_usdt,
                   SUM(CASE WHEN l.leg LIKE 'settlement:%' THEN 1 ELSE 0 END) AS settlements,
                   MAX(CASE WHEN EXISTS (SELECT 1 FROM paper_account_ledger r
-                                        WHERE r.reverses_entry_id=l.entry_id) THEN 1 ELSE 0 END) AS replaced
+                                        WHERE r.reverses_entry_id=l.entry_id AND r.known_at_ms<=?) THEN 1 ELSE 0 END) AS replaced
            FROM paper_account_ledger l
-           WHERE l.account_id=? AND l.kind='FUNDING'
+           WHERE l.account_id=? AND l.kind='FUNDING' AND l.known_at_ms<=?
            GROUP BY l.paper_trade_id""",
-        (ESTIMATE_LEG, str(account_id))).fetchall()
+        (ESTIMATE_LEG, cutoff, str(account_id), cutoff)).fetchall()
     settled = [row for row in rows if row["replaced"]]
     estimated = [row for row in rows if not row["replaced"]]
     return {

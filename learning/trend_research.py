@@ -34,7 +34,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_panel, coverage_lines,
+from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_panel, coverage_lines, cut_to_end,
+                                     measurement_scope, scoped_verdict,
                                      evaluation_window, funding_schedule_report, known_part_stats, missing_bars,
                                      rule_weights, window_rows, within_window,
                                      selection_slice, settlement_summary, simulate,
@@ -51,7 +52,9 @@ from learning.rule_portfolio import (Costs, UNKNOWN_EXIT_ADVERSE_MOVE, check_pan
 # missing bars are reported; rows out of time order are an error.
 # 8: R1b-1. Funding comes from load_panel with the contract's schedule; disputed
 # settlements are unknown and listed in the report (funding_conflicts).
-TREND_RESEARCH_VERSION = 9
+# 9: R1b-2. In-sample exits with no price keep the choice unknown.
+# 10: R1b-3 (1/3). Same period rules as rule research (--end, measurement-scope-v1).
+TREND_RESEARCH_VERSION = 10
 _DAY_MS = 86_400_000
 _YEAR_MS = 365 * _DAY_MS
 _EULER_GAMMA = 0.5772156649015329
@@ -255,6 +258,8 @@ def tradable_panel(close: pd.DataFrame, funding: pd.DataFrame,
     if dollar_volume is not None:
         clean = clean.where(dollar_volume.reindex_like(close).fillna(0.0) > 0.0)
     clean.attrs = dict(close.attrs)  # keep load_panel's settlements for simulate
+    # R1b-3: a bar blanked here had a price; it is not a missing bar of the period.
+    clean.attrs["priced_bar_ms"] = [int(t) for t in close.index[close.notna().any(axis=1).to_numpy()]]
     return clean
 
 
@@ -380,13 +385,22 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                          stress_multiplier: float = 2.0, prior_trials: int = 25,
                          universe: Optional[pd.DataFrame] = None,
                          grid: Optional[Mapping[str, Sequence[Mapping[str, Any]]]] = None,
-                         criteria: TrendGoCriteria = TrendGoCriteria()) -> Dict[str, Any]:
+                         criteria: TrendGoCriteria = TrendGoCriteria(), end_ms: Optional[int] = None,
+                         end_stated: Optional[bool] = None) -> Dict[str, Any]:
     """Choose each family in-sample [measure_from_ms, split_ms), report it out of sample.
 
     ``prior_trials`` counts rule trials already run on this data by earlier research
     (the 25 of ``rule_portfolio.DEFAULT_GRID``), so the Deflated Sharpe ratio charges
     for them too.
+
+    ``end_ms`` and ``end_stated`` state the period as in
+    ``rule_portfolio.evaluate_rules``; its ``measurement_scope`` blockers keep
+    every family from GO (R1b-3).
     """
+    stated = end_ms is not None if end_stated is None else bool(end_stated)
+    close, funding, after_end = cut_to_end(close, funding, end_ms)
+    if universe is not None and end_ms is not None:
+        universe = universe.loc[universe.index <= int(end_ms)]
     check_panel(close, funding)
     grid = grid or default_grid()
     bars_per_year = _YEAR_MS / bar_ms
@@ -394,6 +408,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
     start = measure_from_ms if measure_from_ms is not None else int(close.index.min())
     close = with_settlements(close)
     window = evaluation_window(close, funding)
+    scope = measurement_scope(close, window, bar_ms=bar_ms, requested_start_ms=start, end_ms=end_ms,
+                              end_stated=stated, rows_after_requested_end=after_end)
     close = within_window(close, window)
     selection_end = min(int(split_ms), int(window["end_ms"]) + 1) if window["end_ms"] is not None else split_ms
     runs: Dict[str, List[Dict[str, Any]]] = {}
@@ -489,6 +505,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
         # Checks no funding value can change (see rule_portfolio.evaluate_rules).
         certain = [key for key in ("oos_bars", "oos_exit_prices_known") if not checks[key][2]
                    and (key == "oos_bars" or not selection_blocked)]
+        if name != "hold" and oos["funding_pending_bars"]:
+            scope["unsettled_funding_bars"][name] = int(oos["funding_pending_bars"])
         families[name] = {
             "chosen_params": None if selection_blocked else
             {k: (list(v) if isinstance(v, tuple) else v) for k, v in best["params"].items()},
@@ -506,8 +524,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
             "checks": {k: {"value": v[0], "needs": v[1], "pass": bool(v[2])} for k, v in checks.items()},
             "all_trials": [{"params": {k: (list(v) if isinstance(v, tuple) else v) for k, v in r["params"].items()},
                             **_trial_sharpes(r, close.index, window, split_ms, bars_per_year)} for r in options],
-            "verdict": "BENCHMARK" if name == "hold" else ("NO_GO" if certain else (
-                "PENDING_DATA" if pending else ("GO" if passed else "NO_GO"))),
+            "verdict": scoped_verdict("BENCHMARK" if name == "hold" else ("NO_GO" if certain else (
+                "PENDING_DATA" if pending else ("GO" if passed else "NO_GO"))), certain, scope),
             "skipped": skipped.get(name, []),
         }
     verdicts = [f["verdict"] for f in families.values()]
@@ -522,7 +540,8 @@ def evaluate_trend_rules(close: pd.DataFrame, funding: pd.DataFrame, *, split_ms
                       "slippage_bps_per_side": costs.slippage_bps_per_side},
             "contract_settlements": dict(close.attrs.get("contract_settlements", {})),
             "bars_after_settlement": dict(close.attrs.get("bars_after_settlement", {})),
-            "evaluation_window": window, "data_quality": missing_bars(close.index, bar_ms),
+            "evaluation_window": window, "measurement": scope,
+            "data_quality": missing_bars(close.index, bar_ms),
             **funding_schedule_report(close),
             "criteria": criteria.__dict__, "families": families}
 
