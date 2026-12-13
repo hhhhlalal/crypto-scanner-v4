@@ -171,9 +171,22 @@ lệch nhau quá mức đó thành xung đột `mark_disagrees`: tiền giữ ư
 nghiên cứu (chỉ đọc rate) không tính xung đột này. Mark tới sau mà khớp mark đã
 lưu thì không ghi gì.
 
-Phần nối đồng hồ phát lại vào `sync()` và cổng rủi ro (chuỗi thua, lỗ trong
-ngày, đỉnh theo `known_by` = lúc quyết định) làm sau khi R4c (#135) merge, vì
-các file đó đang được Agent 1 khóa.
+### R2a phần 2 · Đồng hồ phát lại
+
+Khi có `observe_at_ms`, `sync` dùng mốc đó để ghi thời điểm biết kết quả
+và đối soát các lệnh đã đóng, kể cả khi không có lệnh mới. Chỉ dùng kỳ
+sau lúc thoát khi kỳ đó đã tới và dữ liệu cùng giá mark đã được nhận.
+Khi phát lại kho lịch sử, nạp dữ liệu theo đồng hồ phát lại. Dòng lưu
+với thời gian nhập muộn sẽ giữ trạng thái ước tính cho đến mốc đó.
+
+Với `ledger-reads-v3`, số dư, thống kê kết quả, chuỗi thua, lỗ ngày và
+kiểm tra stress dùng các bút toán đã biết ở mốc xét. Thống kê hiện tại
+không truyền mốc phản ánh các điều chỉnh mới nhất. `trade_outcomes` cộng
+theo lệnh trong một truy vấn, chỉ trả lệnh đã có SETTLE. `closed_results`
+bổ sung vị thế cũ chưa có sổ và trả lệnh mới nhất trước. Không ghi đè
+PnL gốc trên vị thế. Ảnh chụp tài khoản không dựng lại lịch sử các giá
+đánh dấu đã mất. Khi cần kiểm tra vị thế mở trong quá khứ, phát lại
+chuỗi báo giá đến đúng thời điểm đó.
 
 Rollback: revert PR này. Bảng mới chỉ được thêm; mã cũ không đọc nó. Tham số
 `known_by_ms` mặc định `None` giữ cách đọc cũ. `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false`

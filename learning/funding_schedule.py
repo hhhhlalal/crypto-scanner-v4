@@ -241,7 +241,8 @@ def _record_mark(conn: Any, exchange: str, key: str, at: int, stored_mark: Any, 
     return found
 
 
-def supplemented_marks(conn: Any, exchange: str, symbol: str, moments: Sequence[int]) -> Dict[int, float]:
+def supplemented_marks(conn: Any, exchange: str, symbol: str, moments: Sequence[int], *,
+                       known_by_ms: Optional[int] = None) -> Dict[int, float]:
     """Mark prices kept for settlements stored without one, where every source agrees."""
     if not moments or not _has_table(conn, "funding_mark_supplements"):
         return {}
@@ -250,8 +251,8 @@ def supplemented_marks(conn: Any, exchange: str, symbol: str, moments: Sequence[
     for at in moments:
         values = [float(r[0]) for r in conn.execute(
             """SELECT mark_price FROM funding_mark_supplements
-               WHERE exchange=? AND symbol=? AND funding_time_ms=? ORDER BY source""",
-            (exchange, key, int(at))).fetchall()]
+               WHERE exchange=? AND symbol=? AND funding_time_ms=? AND known_at_ms<=? ORDER BY source""",
+            (exchange, key, int(at), int(known_by_ms) if known_by_ms is not None else 2**62)).fetchall()]
         if values and all(_marks_agree(values[0], v) for v in values):
             out[int(at)] = values[0]
     return out
