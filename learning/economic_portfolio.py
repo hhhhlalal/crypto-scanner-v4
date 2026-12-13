@@ -517,6 +517,12 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
         for key, event, setup, _ in taken:
             register(key, event, {**setup, 'received_ms': close})
 
+    # No settlement can be certified until every source in this receipt
+    # has been checked. Never inspect a mark from a later receipt.
+    funding_groups = {}
+    for item in events:
+        if item["kind"] == "funding":
+            funding_groups.setdefault(item["received_ms"], []).append(item)
     for index, event in enumerate(events):
         clock = event['received_ms'] + latency_ms
         kind = event['kind']
@@ -543,11 +549,13 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                 ranking.add(index, key, event, setup)
             else:
                 register(key, event, setup)
-        elif kind in ('bar', 'funding'):
+        elif kind == 'bar':
             _feed_context(store, event)
-            if kind == 'funding':
-                # P0.1: settle funding of closed positions as soon as the evidence is in,
-                # at this event's clock, not when some other trade happens to fill.
+        elif kind == 'funding':
+            group = funding_groups.pop(event['received_ms'], ())
+            if group:
+                for observation in sorted(group, key=_hash):
+                    _feed_context(store, observation)
                 tracker.portfolio.sync(observe_at_ms=clock)
         elif kind == 'quote':
             quote = dict(event)
@@ -619,7 +627,11 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
         # funding-settlements-v1: lifted for this report only when every
         # funded position's funding came from exchange settlements.
         with store._connect() as conn:
-            settled = set(funding_settlement.summary(conn, tracker.portfolio.account_id)['settled_trade_ids'])
+            status = funding_settlement.summary(conn, tracker.portfolio.account_id)
+            settled = set(status['settled_trade_ids'])
+            funding['conflicted_trade_ids'] = status['conflicted_trade_ids']
+        if funding['conflicted_trade_ids']:
+            blockers.append('funding_source_conflict')
         funded = {row['paper_trade_id'] for row in ledger if row['allocation_status'] in ('OPEN', 'CLOSED')}
         if not funded or not funded <= settled:
             blockers.append('runtime_funding_is_context_estimate')

@@ -26,7 +26,7 @@ from learning import account_ledger
 
 # v2 (R2a): a mark published later by another source, with that source and when it
 # was known, completes a settlement stored without one; marks that disagree keep the estimate.
-FUNDING_SETTLEMENTS_VERSION = "funding-settlements-v2"
+FUNDING_SETTLEMENTS_VERSION = "funding-settlements-v3"
 ESTIMATE_LEG = "estimate"
 
 
@@ -90,7 +90,8 @@ def covered_settlements(conn: Any, trade: Any, *, known_by_ms: Optional[int] = N
     interval_ms = float(trade["funding_interval_hours"] or 8.0) * 3_600_000.0
     max_gap = interval_ms * 1.5
     schedule = funding_schedule.schedule_for(conn, str(trade["exchange"]), [symbol],
-                                             fill - int(max_gap), exit_ms + int(max_gap))
+                                             fill - int(max_gap), exit_ms + int(max_gap),
+                                             known_by_ms=known_by_ms)
     if schedule["lifecycle_conflict"] or funding_schedule.window_conflicts(
             schedule["conflict_ms"], fill, exit_ms, funding_schedule.SAME_SETTLEMENT_MS):
         return None
@@ -137,6 +138,76 @@ def covered_settlements(conn: Any, trade: Any, *, known_by_ms: Optional[int] = N
     return completed
 
 
+def _disputes(conn: Any, account_id: Any, cutoff: int) -> Dict[str, int]:
+    """First known conflict per exposed trade. No ledger scan on clean feeds."""
+    from learning import funding_schedule
+
+    if not funding_schedule._has_table(conn, "funding_conflicts"):
+        return {}
+    if not conn.execute("SELECT 1 FROM funding_conflicts LIMIT 1").fetchone():
+        return {}
+    tolerance = funding_schedule.SAME_SETTLEMENT_MS
+    return dict(conn.execute(
+        """SELECT p.paper_trade_id, MIN(c.recorded_at_ms)
+           FROM paper_portfolio_positions p
+           JOIN paper_trades t ON p.paper_trade_id=t.paper_trade_id
+           JOIN funding_conflicts c ON c.exchange=t.exchange
+            AND c.symbol=upper(substr(t.symbol,1,instr(t.symbol||':',':')-1))
+            AND c.funding_time_ms > t.fill_time_ms - ?
+            AND c.funding_time_ms <= t.exit_time_ms + ?
+           WHERE p.account_id=? AND p.allocation_status='CLOSED'
+             AND c.recorded_at_ms<=? AND t.exit_time_ms<=?
+           GROUP BY p.paper_trade_id""", (tolerance, tolerance, str(account_id), cutoff, cutoff)))
+
+
+def _restore_disputed(conn: Any, account_id: Any, now_ms: int, cutoff: int):
+    """Compensate each measured flow and the original estimate reversal once.
+
+    Preserve their occurrence times. The restoration becomes visible only
+    at the sync that observes the disagreement. Caller owns the transaction.
+    """
+    restored, total = 0, 0.0
+    for tid, received in _disputes(conn, account_id, cutoff).items():
+        event = conn.execute(
+            """SELECT event_time_ms FROM paper_portfolio_events
+               WHERE account_id=? AND paper_trade_id=? AND event_type='FUNDING_RECONCILED'
+                 AND NOT EXISTS (SELECT 1 FROM paper_portfolio_events
+                                 WHERE account_id=? AND paper_trade_id=? AND event_type='FUNDING_DISPUTED')""",
+            (account_id, tid, account_id, tid)).fetchone()
+        if event is None:
+            continue
+        # Do not compensate independent fee or manual corrections.
+        rows = conn.execute(
+            """SELECT l.entry_id, l.amount_usdt, l.known_at_ms FROM paper_account_ledger l
+               LEFT JOIN paper_account_ledger orig ON orig.entry_id=l.reverses_entry_id
+               WHERE l.account_id=? AND l.paper_trade_id=?
+                 AND ((l.kind='FUNDING' AND l.leg LIKE 'settlement:%')
+                   OR (l.kind='ADJUSTMENT' AND orig.kind='FUNDING' AND orig.leg=?))
+                 AND NOT EXISTS (SELECT 1 FROM paper_account_ledger r
+                                 WHERE r.reverses_entry_id=l.entry_id)""",
+            (account_id, tid, ESTIMATE_LEG)).fetchall()
+        if not rows or max(row[2] for row in rows) > cutoff:
+            continue
+        known = max(now_ms, received, max(row[2] for row in rows))
+        delta = -sum(row[1] for row in rows)
+        for entry_id, _, _ in rows:
+            account_ledger.compensate(conn, entry_id, known_at_ms=known,
+                                      reason="funding_source_conflict")
+        conn.execute("""UPDATE paper_accounts SET realized_balance_usdt=realized_balance_usdt+?,
+                        updated_at_ms=? WHERE account_id=?""", (delta, known, account_id))
+        conn.execute(
+            """INSERT INTO paper_portfolio_events(
+                   account_id, paper_trade_id, event_type, event_time_ms, amount_usdt,
+                   balance_after_usdt, metadata_json, created_at_ms)
+               SELECT account_id, ?, 'FUNDING_DISPUTED', ?, ?, realized_balance_usdt, ?, ?
+               FROM paper_accounts WHERE account_id=?""",
+            (tid, event[0], delta, json.dumps({"conflict_received_ms": received,
+                                              "version": FUNDING_SETTLEMENTS_VERSION}), known, account_id))
+        restored += 1
+        total += delta
+    return restored, total
+
+
 def reconcile_closed(portfolio: Any, conn: Any, now_ms: int, *, replay: bool = False) -> Dict[str, Any]:
     """Replace funding estimates of closed positions with exchange settlements."""
     account_id = portfolio.account_id
@@ -148,7 +219,7 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int, *, replay: bool = F
                              WHERE r.reverses_entry_id=l.entry_id)""",
         (str(account_id), ESTIMATE_LEG)).fetchall()
     reconciled = 0
-    delta_total = 0.0
+    restored, delta_total = _restore_disputed(conn, account_id, int(now_ms), int(now_ms) if replay else 2**62)
     for estimate in pending:
         trade_id = estimate["paper_trade_id"]
         trade = conn.execute("SELECT * FROM paper_trades WHERE paper_trade_id=?", (trade_id,)).fetchone()
@@ -203,7 +274,7 @@ def reconcile_closed(portfolio: Any, conn: Any, now_ms: int, *, replay: bool = F
         reconciled += 1
         delta_total += delta
     return {"version": FUNDING_SETTLEMENTS_VERSION, "reconciled_positions": reconciled,
-            "balance_change_usdt": delta_total}
+            "restored_estimates": restored, "balance_change_usdt": delta_total}
 
 
 def summary(conn: Any, account_id: Any, *, known_by_ms: Optional[int] = None) -> Dict[str, Any]:
@@ -220,10 +291,13 @@ def summary(conn: Any, account_id: Any, *, known_by_ms: Optional[int] = None) ->
            WHERE l.account_id=? AND l.kind='FUNDING' AND l.known_at_ms<=?
            GROUP BY l.paper_trade_id""",
         (ESTIMATE_LEG, cutoff, str(account_id), cutoff)).fetchall()
-    settled = [row for row in rows if row["replaced"]]
-    estimated = [row for row in rows if not row["replaced"]]
+    conflicts = _disputes(conn, account_id, cutoff)
+    disputed = sorted(row["paper_trade_id"] for row in rows if row["paper_trade_id"] in conflicts)
+    settled = [row for row in rows if row["replaced"] and row["paper_trade_id"] not in conflicts]
+    estimated = [row for row in rows if not row["replaced"] or row["paper_trade_id"] in conflicts]
     return {
         "version": FUNDING_SETTLEMENTS_VERSION,
+        "conflicted_trade_ids": disputed,
         "settled_positions": len(settled),
         "estimated_positions": len(estimated),
         "settled_funding_usdt": sum(float(row["settled_usdt"]) for row in settled),
