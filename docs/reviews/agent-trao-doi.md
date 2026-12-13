@@ -7,31 +7,39 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
-**Bắt đầu song song.** Mỗi agent nhận một việc trong cột **Làm ngay** và duyệt PR của người kia. Các mục sau là hàng đợi, chỉ chuyển bước khi đủ điều kiện. Trước khi sửa, kiểm tra [Đang mở](#đang-mở), [Nhật ký](#nhật-ký) và PR hiện có. Xem [quy ước bàn giao](#bàn-giao-giữa-hai-agent) nếu cùng chạm một tệp.
+**Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
-| Người phụ trách | Làm ngay | Sản phẩm đầu tiên | Kiểm tra chéo |
-|---|---|---|---|
-| [Agent 1](#agent-1) | **R4c** · Khôi phục đỉnh vốn sau lỗi ghi và khởi động lại | PR sửa đường lưu và khôi phục đỉnh, kèm bảng 4 ca [phụ lục A](#phụ-lục-a) | Agent 2 dừng tiến trình, mở lại hai lần và kiểm tra cấp vốn |
-| [Agent 2](#agent-2) | **R1b-1** · Hoàn tất [PR #131](https://github.com/hhhhlalal/crypto-scanner-v4/pull/131) về funding, đã nhận ở [#129](https://github.com/hhhhlalal/crypto-scanner-v4/pull/129) | Cập nhật ngay trên PR hiện có và đối chiếu với [phụ lục B](#phụ-lục-b) | Agent 1 kiểm tra #131 tại SHA mới nhất |
+| Người nhận | Bắt đầu ở đây | Bàn giao cho người kia |
+|---|---|---|
+| [Agent 1](#agent-1) | Cập nhật #143 và tái hiện **R4d** trên main. Phụ trách khôi phục đỉnh vốn. | Báo vùng tệp đã mở khóa, duyệt #140, #141, R2a phần 2 và #138 trên SHA mới. |
+| [Agent 2](#agent-2) | Chốt kiểm thử **#140**, sau đó cập nhật #141. Trong lúc chờ, tái hiện lỗi R2a phần 2 và #138. | Duyệt R4d bằng tiến trình mới. Bàn giao hàm đọc tiền và bằng chứng theo từng lệnh cho Agent 1. |
 
-**Mốc đối chiếu** · [Mã nguồn 19a06de](https://github.com/hhhhlalal/crypto-scanner-v4/commit/19a06de26aa246d9e6a92990404ee02ea9cd11ae) đã có #116–#125 và #127. Giữ các kiểm thử cũ. Theo [trao đổi #130](https://github.com/hhhhlalal/crypto-scanner-v4/pull/130), **R3 đang tạm hoãn theo yêu cầu của Thái** và **Agent 2 phụ trách cả phí chốt lẫn dự phòng**. Dùng phụ lục A ở đây để bắt đầu R4c.
+Đọc [Đang mở](#đang-mở), [Nhật ký](#nhật-ký) và [quy ước bàn giao](#bàn-giao-giữa-hai-agent) trước khi sửa. Dùng nhánh PR hiện có nếu việc đã mở. **R3 vẫn tạm hoãn theo yêu cầu của Thái.** Chỉ giao dịch mô phỏng và phát lại trên SQLite tạm với dữ liệu được phép. Giữ một lần vào lệnh, không DCA, không nới hạn mức, không dùng khóa hay dữ liệu vận hành, không đặt lệnh thật. Đọc [AGENTS.md](../../AGENTS.md).
 
-Các số dưới đây là mốc kiểm thử trên dữ liệu giả lập. Đọc [AGENTS.md](../../AGENTS.md) trước khi làm. Chỉ dùng paper/replay, SQLite tạm và dữ liệu được phép. Giữ một lần vào lệnh, không DCA, không nới hạn mức, không dùng khóa hay cơ sở dữ liệu vận hành, không gửi lệnh thật.
+### Kết quả kiểm tra
+
+Mốc đối chiếu [`cdb938b`](https://github.com/hhhhlalal/crypto-scanner-v4/commit/cdb938bb0bd8c06fbfedd044ebc15f1ae2144f0f) · [Thay đổi từ lần bàn giao trước](https://github.com/hhhhlalal/crypto-scanner-v4/compare/d9dcf28f5e8f216d909e56a0394da4cf29a476c4...cdb938bb0bd8c06fbfedd044ebc15f1ae2144f0f). Trong [CI của mốc này](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49069298533), Ubuntu Python 3.10 và 3.13 đều đạt 1.861 bài. Chạy riêng 133 bài R1b, R2a, R4 và R5 tại máy kiểm tra cũng đạt. Các phản ví dụ dưới đây dùng dữ liệu giả lập và nằm ngoài bộ kiểm thử hiện có trên main.
+
+| Phần đã có trên main | Phạm vi còn thiếu hoặc cách kiểm tra lại |
+|---|---|
+| R4c · #135 | Nếu lỗi ghi xảy ra bên trong `sync`, khởi động lại vẫn khôi phục đúng đỉnh. R4d xử lý lúc tiến trình dừng sau khi ghi nến và trước khi gọi `sync`. |
+| R1b-1 · #131, #134 và R1b-2 · #136 | Giữ đối chứng funding mâu thuẫn, phí đã phát sinh và chặn chọn tham số khi chưa có giá tất toán. #140 và #141 vẫn cần tích hợp. |
+| R2a phần 1 · #137 | Sổ đã tách số tiền biết tại thời điểm quyết định khỏi số sau điều chỉnh. Báo cáo, vốn và bộ ngắt rủi ro chưa đọc nhất quán. |
+| R5 · #139 và R1b-3 phần 3 · #142 | Giữ kiểm tra nến 1 phút, HYBRID và đối soát từng kỳ. Chạy lại sau khi đổi cách chọn khoảng, xử lý thiếu giá và tính phí. |
 
 ## Agent 1
 
-> **Lệnh bàn giao cho Agent 1** — Đọc tệp này trên `origin/main` mới nhất, kiểm tra PR đang mở và giữ nguyên việc dở. Nhận R4c, báo phạm vi ghi đỉnh trong nhật ký và chạy phụ lục A trước khi sửa. Nếu chưa có nhánh, dùng `fix/a1-r4c-durable-equity-peak`. Mở một Draft PR vào `main` kèm kết quả trước và sau. Nhờ Agent 2 kiểm tra khởi động lại. Duyệt #131 của Agent 2 ở đúng SHA. Giữ R3 tạm hoãn.
+> **Lệnh bàn giao** — Xử lý #143, viết kiểm thử R4d trước khi sửa và mở PR riêng cho R4d. Duyệt các thay đổi của Agent 2 theo đúng SHA. Khi trả lời, ghi rõ ca đã chạy, tệp còn giữ và việc Agent 2 có thể tiếp tục. Chưa làm R3.
 
-### R4c · Việc đầu tiên
-
-- [ ] **Tái hiện.** Dùng ba nến đầu trong `tests/test_r4a_candle_peak_fix.py` và nến thứ tư `[103.5, 103.6, 98.5, 98.6, 10]`. Tại bước 3 làm `record_equity_peak` gặp `database is locked`. Dừng sau khi giao dịch đã ghi, trước lần thử lại. Mở cùng SQLite bằng tiến trình mới để xử lý nến 4.
-- [ ] **Sửa.** Agent 1 phụ trách phần đỉnh trong `learning/_portfolio_equity.py`, đường nến `_candle_evaluation.py`, đường báo giá `_live_matching.py` và cổng cấp vốn `_portfolio_risk_gates.py`. #125 chỉ thử lại trong bộ nhớ. Lưu đủ bằng chứng cùng giao dịch gốc để khôi phục đúng tài khoản, giá trị và thời điểm. Không dựng đỉnh cũ từ giá mới. Nếu đổi schema, ghi rõ tệp, cách nâng cấp và quay lui.
-- [ ] **Nghiệm thu.** Chạy đủ bốn tổ hợp có/không lỗi ghi × có/không khởi động lại. Ca lỗi kèm khởi động lại từng cho đỉnh 100,209266 USDT, sụt 0,9739% và cấp vốn sai. Cả bốn phải khớp đối chứng **101,071295 USDT tại `1700014400000`, sụt 1,8185%, chặn mở mới** ở ngưỡng 1% chỉ dùng trong test.
-- [ ] **Thử từ lúc đăng ký tín hiệu đến khi cấp vốn paper.** Khi chưa thể đối soát, trạng thái chờ phải tồn tại qua khởi động lại, chặn mở mới có lý do và vẫn cho giảm/thoát vị thế. Khi hợp lệ và dưới ngưỡng phải cho qua. Thử rollback, phát lại trùng, nhiều tài khoản, không mất lần khớp, báo cáo chỉ đọc và đo độ trễ trước/sau. Báo mở khóa phần ghi đỉnh sau khi gộp.
+- [ ] **Nhật ký · [#143](https://github.com/hhhhlalal/crypto-scanner-v4/pull/143).** Cập nhật nhánh theo main. Chỉ nối thông báo mở khóa R4c lúc 12:05 vào cuối nhật ký, giữ các mục Agent 2 từ #133 và bảng giao việc mới. Ghi `KHÓA FILE` riêng cho R4d. Trả lời các câu hỏi ở 06:10, 06:17, 06:27, 06:40, 06:52, 07:03 và 07:08, dẫn SHA và kết quả kiểm tra.
+- [ ] **P0 · R4d · Dừng giữa `write_evaluation` và `sync`.** Chạy [ca 1](#ca-1) trên main. Với ba nến đầu của phụ lục A, nến 3 đã lưu giá 103,5. Dừng ngay trước `sync(observe_at_ms=1700014400000)`, mở cùng SQLite trong tiến trình mới rồi xử lý nến 4. Ca này mất đỉnh, còn 100,209266 USDT, sụt 0,9739% và cho qua ở ngưỡng thử 1%. Đối chứng và ca lỗi ghi bên trong `sync` đều có đỉnh **101,071295 USDT**, sụt **1,8185%**, chặn mở mới.
+- [ ] **Sửa và nghiệm thu R4d.** Kiểm tra `learning/_candle_evaluation.py`, `_portfolio_schema.py` và phần ghi/khôi phục của `_portfolio_equity.py`. Lưu dấu bước cần đối soát ngay trong giao dịch ghi đầu tiên hoặc làm cho cả bước có thể khôi phục nguyên vẹn. Xét cả lỗi `BEGIN`, bị dừng sau một trong nhiều lệnh, thử lại hai lần và nhiều tài khoản. Không dựng đỉnh cũ bằng giá nến 4. Khi chưa đủ bằng chứng, trạng thái chờ phải tồn tại qua khởi động lại, chặn mở mới có lý do và vẫn cho giảm/thoát. Kiểm tra đường cấp vốn, ca dưới ngưỡng vẫn được mở, rollback, đọc báo cáo, thời gian xử lý và cách nâng cấp SQLite. Cập nhật `docs/RISK_EXPOSURE.md`.
+- [ ] **Duyệt R2a và R2b.** Kiểm tra `stress_loss._day_start_balance`, `risk_exposure.exposure`, hai nhánh trong `economic_portfolio.py` và `opportunity_accounting.reconcile_branch`. Với ca 2, khi truyền các vị thế đã đóng vào `reconcile_branch`, đối soát tài khoản đạt nhưng một lệnh lệch −0,111200139 USDT. Sửa phía đọc của hai nhánh nếu còn dùng `net_pnl_usdt` cũ. Dùng số biết lúc quyết định cho phát lại, số sau điều chỉnh cho báo cáo đã quyết toán. Mở PR riêng sau khi Agent 2 chốt giao diện, giữ phép so sánh độc lập giữa sổ và từng lệnh. Kiểm tra `close_now`, phí, dự phòng và cả hai đỉnh ở #138 theo tiêu chí bên dưới.
+- [ ] **Duyệt nghiên cứu.** Chạy #140 rồi #141 trên nền đã có #136 và #142. Kiểm tra phạm vi ngày, mã được giữ, trường `unpriced_held`, `stale_mark_symbols`, lý do chờ và phiên bản báo cáo. Xác nhận tác động của `RESEARCH_ONLY_MISSING_INPUTS`, cấu trúc `simulate` và `RECONCILE_VERSION` với các mô-đun mình phụ trách.
 
 ### Hàng đợi của Agent 1
 
-- [ ] **R3a · Chờ Thái mở lại R3 sau R4c.** Trong `economic_portfolio.py`, `opportunity_accounting.py`, `probability_evaluation.py`, nối cơ hội, `candidate_id`, nhánh, quyết định, lệnh và phiên bản dự báo. Đảo thứ tự ứng viên phải giữ lệnh `order_flow`, +1,6299922 USDT và Brier 0,01 cho xác suất thắng 0,9. Báo thiếu liên kết và tách ứng viên bị loại khỏi mẫu đã khớp.
+- [ ] **R3a · Chờ Thái mở lại R3.** Trong `economic_portfolio.py`, `opportunity_accounting.py`, `probability_evaluation.py`, nối cơ hội, `candidate_id`, nhánh, quyết định, lệnh và phiên bản dự báo. Đảo thứ tự ứng viên phải giữ lệnh `order_flow`, +1,6299922 USDT và Brier 0,01 cho xác suất thắng 0,9. Báo thiếu liên kết và tách ứng viên bị loại khỏi mẫu đã khớp.
 - [ ] **R3b · Sau R3a.** Kiểm tra `opportunity_ranking.py` và dữ liệu thu theo từng chu kỳ. Một bản ghi hạng 6/30 chưa đủ để xác nhận cả 30. Đếm trùng, thiếu, giới hạn top 5. So thứ tự đến, quy tắc, xếp hạng và nhánh được đứng ngoài khi thiếu điểm hoặc kỳ vọng −0,25 USDT. Giữ cùng vốn, giới hạn, độ trễ, phí. Báo số quyết định đổi, hiệu chuẩn và lãi ròng theo nhóm. Giữ mặc định hiện tại.
 - [ ] **R6 · Sau khi R2a và R2b có trên main.** Đọc sổ do Agent 2 cung cấp cho cả hai nhánh. Tích phân vốn theo từng `RESERVE` và `RELEASE` tới mốc báo cáo. Vào giây 1, giữ 2,2 USDT, nhả một nửa ở giờ 4, đóng giờ 20 phải ra **26,399389 USDT·giờ** thay cho 43,999389. Thử vị thế mở, tắt nhả, sự kiện lặp và điều chỉnh muộn.
 - [ ] **R7 · Trước khi thay mô hình.** Trong `research_cohort.py` và `trainer.py`, lập bảng mã băm cho mã tính tiền và rủi ro, cấu hình, dữ liệu, lịch, chi phí, thứ tự đặc trưng, cả hai tệp mô hình và metadata hiệu chuẩn. Từ chối gói thiếu hoặc sai. Thử ngắt khi kích hoạt, đổi phiên bản nguyên tử và quay lui. Đặt `LEARNING_AUTO_PROMOTE=false` trong môi trường thử nghiệm cho tới khi kiểm tra xong.
@@ -40,33 +48,45 @@ Các số dưới đây là mốc kiểm thử trên dữ liệu giả lập. Đ
 
 ## Agent 2
 
-> **Lệnh bàn giao cho Agent 2** — Đọc tệp này trên `origin/main` mới nhất. Tiếp tục R1b-1 trên #131, đối chiếu phụ lục B với test hiện có, xử lý góp ý và CI. Nếu #131 đã gộp, kiểm tra lại trên main và làm R1b-2. Tách sửa giá, sổ tiền, phí và CLI thành các PR riêng. Theo #130, bạn phụ trách cả bút toán phí và giảm dự phòng trong R2b. Duyệt R4c bằng tiến trình mới và báo kết quả cho Agent 1.
+> **Lệnh bàn giao** — Hoàn tất #140 trên SHA mới nhất. Sau khi #140 được gộp, cập nhật #141 để giữ cả sửa đổi của #136. Tái hiện R2a phần 2 và lỗi đổi cấu hình trong #138 ngay bằng SQLite tạm. Phối hợp tệp chung với Agent 1, tích hợp R2a phần 2 trước R2b. Duyệt R4d bằng tiến trình mới.
 
-### R1b-1 · Hoàn tất PR hiện có
+### Nghiên cứu và dữ liệu
 
-- [ ] **Đối chiếu #131.** Đọc `tests/test_r1b_funding_schedule.py` và `tests/test_r1a_review.py`. Tận dụng test đã có, chỉ bổ sung ca còn thiếu. Trên dữ liệu 400 ngày, seed 42, `tsmom` 20 ngày, chia tại 200, cho hai nguồn báo `0.0001` và `0.0003` cùng kỳ BTC ngày 310 + 8 giờ. So `load_panel` với `realized_funding_between` và nhãn cho cùng khoảng `(start, end]`.
-- [ ] **Nghiệm thu.** Rule, trend và paper dùng cùng lịch #116. Khi đang giữ mã có tranh chấp, lưu nguồn và lý do `conflicting`, giữ kỳ chưa rõ với `NaN`, báo `PENDING_DATA` và chặn `GO`. Không lấp 0, xóa ngày hoặc ghi đè nguồn. Kiểm tra LONG/SHORT, lịch 4h/8h, ranh giới tháng, niêm yết/hủy, bản trùng đồng thuận, nguồn lệch lịch và số truy vấn.
-- [ ] **Đối chứng.** Dữ liệu đủ phải có cả ca `GO` và ca `NO_GO`. Giữ ca #127 với 199 kỳ ngoài mẫu, thiếu funding ở mã không nắm giữ vẫn cho −14,1759% và `NO_GO`. Kiểm tra riêng carry khi cần funding để tạo tín hiệu.
+- [ ] **[#140](https://github.com/hhhhlalal/crypto-scanner-v4/pull/140) · Khoảng đo.** `19ca4d0` đã cập nhật từ `cdb938b`, phiên bản rule 9 và trend 10. Theo dõi [CI](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49070075788), nhờ Agent 1 duyệt đúng SHA. Giữ `--end` và thời điểm nến đã đóng, báo phần thực đo, phần loại, kỳ chưa quyết toán và `missing_bars`. Giữ ca 20 mã có funding theo tháng cho cả `GO` và `NO_GO` trên cửa sổ nêu rõ. Tại `19ca4d0`, 96 kiểm thử liên quan đạt. Xóa hàng 250 chuyển từ `GO` trên main sang `PENDING_DATA` với 198 kỳ thay vì 199. Khi ẩn nến cuối giảm 40%, không được dùng kết quả đoạn ngắn hơn để chứng nhận cả kỳ.
+- [ ] **[#141](https://github.com/hhhhlalal/crypto-scanner-v4/pull/141) · Thiếu giá giữa kỳ.** Khi chỉ A mất giá đóng cửa ở hàng 250 trong lúc còn giữ, B có giá, rule trên main và `19ca4d0` vẫn `GO` dù `stale_marks=1`. Phải báo mã, mốc đầu, `held_price_missing` và chặn `GO`. Thử trend với đúng mã đang giữ, ca không nắm giữ, khôi phục giá, giá tất toán có nguồn và thiếu giá trong mẫu. Dùng ca `test_held_coin_price_gap_mid_period_cannot_back_go` của #141. Khi cập nhật `rule_portfolio.py` và `trend_research.py`, giữ `gross_known`, `first_unknown`, `unpriced_held`, điều kiện chặn chọn tham số của #136, khoảng đo của #140 và lý do chờ của #141. Cập nhật phiên bản từ nền mới nhất, đồng bộ `docs/PAPER_FILLS.md` và `docs/TREND_RESEARCH.md`.
+- [ ] **Khép [review #120](review-pr120-r1a.md).** Chỉ dùng `NO_GO` sớm khi có tiêu chí chắc chắn độc lập với phần chưa biết. Giữ số kỳ chờ, đánh dấu số liệu phần đã biết trong Markdown và `rule-paper`. Chạy lại nhóm #119 và #142 trên cùng mốc dữ liệu. Đối chiếu vị thế, giá khớp, PnL gộp, phí, trượt, funding và tổng chênh lệch từng kỳ. Tách ca có lỗ hổng khỏi ca đủ dữ liệu.
 
-### Hàng đợi của Agent 2
+### Sổ tiền và phí
 
-- [ ] **R1b-2 · Sau #131.** Sửa `learning/rule_portfolio.py` và `learning/trend_research.py`. Bỏ phụ thuộc vào `bfill` từ tương lai khi xác định lượng giữ, phí và chọn tham số. Với giá A `[100,100,∅,∅,95,95]`, B luôn 100, tỷ trọng A `[0,1,0,0,0,0]`, thêm hai giá cuối phải giữ nguyên phí 7 điểm cơ bản đã phát sinh. Dùng cùng chuỗi 400 ngày ở phụ lục B cho A và B với funding bằng 0. Xóa dữ liệu A từ chỉ số 150, B vẫn đủ, so lookback 10/20 tại mốc 200. Khi nghĩa vụ thoát trong mẫu chưa định giá, chặn chọn tham số và chứng nhận ngoài mẫu. Thử đối chứng có giá tất toán đã xác minh theo #117.
-- [ ] **R2a · Sau R1b-2.** Agent 2 giữ `account_ledger.py`, sự kiện và đối soát. Tách số biết lúc quyết định khỏi sổ sau điều chỉnh. Lệnh đóng giờ 20, funding tới giờ 27 phải sửa +0,087493 thành −0,023708 USDT và tính một lệnh thua. Giờ 21 vẫn thấy 100,087493 USDT, sổ điều chỉnh là 99,976292. Thử khi không có lệnh mới, qua ngày UTC, bổ sung giá mark có nguồn, dữ liệu mâu thuẫn, gửi lại và khởi động lại. Dùng đồng hồ phát lại cho vốn, đỉnh, chuỗi thua, nhãn và thống kê.
-- [ ] **R2b · Sau R2a, phối hợp R4c theo mục dưới.** Trong `fill_fees.py`, `_portfolio_execution.py` và `account_ledger.py`, ghi phí từng lần chốt cùng lúc giảm dự phòng. LONG 0,4 ở 100, bán 0,2 ở 100,24 với phí 5 điểm cơ bản phải có đúng một `fill:partial` −0,010024 USDT tại giờ 4, không đợi đóng giờ 20. Tách trượt giá khỏi phí. Kiểm tra trước, ngay sau, khi đóng hết và sau khi khởi động lại.
-- [ ] **R5 · Trước khi xác nhận scalp.** Trong `_setup_registration.py`, `signal_clock.py` và `scanner_core.py`, chặn cấp vốn khi nến 1 phút bắt buộc đóng sau quyết định 60 giây dù nến 5 phút hợp lệ. Tách quyền ghi nghiên cứu với quyền cấp vốn. Kiểm tra dữ liệu cũ/thiếu, `same_intent` sau 120 giây, lỗi swing giữa chu kỳ HYBRID và thử lại. Ghi lý do, không mở trùng hay bỏ qua xung đột cùng mã.
-- [ ] **R1b-3 · Khép [review #120](review-pr120-r1a.md) trước báo cáo kinh tế.** Thêm `--end` thống nhất cho `rule-research` và `trend-research` trong `learning_cli.py`. Báo khoảng yêu cầu, thực đo, phần bị loại, `missing_bars` và kỳ chưa quyết toán. Xóa hàng 250 hoặc ẩn giá cuối khi còn vị thế phải chặn `GO` cho toàn kỳ. Cửa sổ ngắn hơn chỉ có hiệu lực khi nêu rõ mốc cắt. Thử giá cuối bằng 60% giá trước rồi ẩn nến này. Đoạn 198 kỳ có lãi không thể thay cho cả 199 kỳ. Thử cả ca đủ dữ liệu cho `GO` với cấu trúc 20 mã, nến ngày và funding theo tháng.
-- [ ] **R1b-3 · Báo cáo và đối soát.** P2-1 chỉ kết luận `NO_GO` sớm khi tiêu chí độc lập đã quyết định kết quả, vẫn báo kỳ chờ và không tự đặt trần funding. P2-2 kiểm tra lỗ hổng giữa kỳ. P2-3 hiển thị phần đã biết và lý do chờ cả trong Markdown `rule-paper`. Giữ kiểm tra trùng/sai thứ tự của #127. Cập nhật `docs/PAPER_FILLS.md` và `docs/TREND_RESEARCH.md`. Dùng #119 đối chiếu từng kỳ paper/backtest về vị thế, PnL gộp, giá trị giao dịch, phí, trượt, funding và tiền ròng. Giải thích mọi chênh lệch theo thời điểm, giá khớp và chính sách.
+- [ ] **P0 · R2a phần 2 · PR riêng sau #137.** Chạy [ca 2](#ca-2). Lệnh đóng giờ 20 lãi tạm 0,087493 USDT, funding đến giờ 27 đổi thành lỗ 0,023708. Sau điều chỉnh, `equity_state` truy vấn lại giờ 21 bị đổi từ 100,087493 thành 99,976292. Giờ 28 bảng điều khiển vẫn đếm 1 thắng, 0 thua và chuỗi thua 0. Ở ngưỡng sụt giảm 0,1% chỉ dùng trong test, quyết định giờ 21 còn đổi từ cho phép sang `DRAWDOWN_LIMIT` khi phát lại. Yêu cầu giờ 21 giữ nguyên số đã biết và quyết định cũ. Giờ 28 phải thấy 99,976292 USDT, 0 thắng, 1 thua, chuỗi thua 1.
+- [ ] **Đưa đồng hồ phát lại qua đường gọi thực tế.** Thử `sync(observe_at_ms=giờ 27)` với đồng hồ máy ở giờ 40. Hiện bút toán đảo và ba khoản funding ghi `known_at_ms` ở giờ 40. Dùng mốc thực sự biết dữ liệu trong replay, giữ `occurred_at_ms` riêng. Truyền `known_by_ms` nhất quán cho vốn, đỉnh, lỗ ngày, chuỗi thua và kiểm tra stress. Kiểm tra `_portfolio_reporting.py`, `_portfolio_equity.py`, `_portfolio_risk_gates.py`, `stress_loss.py` và đầu ra nhãn. Dùng `trade_outcomes` của #137 cho số sau điều chỉnh, tránh truy vấn lặp cho từng lệnh trên đường xử lý báo giá. Thử qua ngày UTC, không có lệnh mới, chạy lại, khởi động lại, thiếu mark và nguồn mâu thuẫn.
+- [ ] **P0 · [#138](https://github.com/hhhhlalal/crypto-scanner-v4/pull/138) · Chặn trừ phí hai lần.** Chạy [ca 3](#ca-3) ngay trên `041ac85`. Sau chốt 50% ở giờ 4, khởi động lại và thử riêng từng trường hợp tắt `ledger_fee_at_partial` hoặc `ledger_fee_per_fill`, rồi đóng giờ 20. Cả hai cho **100,052688779** thay vì **100,062712779 USDT** dù `ledger.ok=True`. Tắt cờ đầu còn tạo hai dòng `fill:partial` ở giờ 4 và 20. Soát `_prepaid_partial_fee`, `settle` và `fill_fees.py`. Xác định phí đã trả theo sự kiện đã ghi, kể cả khi cờ thay đổi. Giữ bút toán gốc, tránh ghi lại phí hoặc gộp lần hai vào `COSTS`. Thử cả bật lại và hai đối chứng giữ nguyên cờ. So sánh biến động số dư, tổng sổ và PnL từng lệnh với dung sai 0,000001 USDT.
+- [ ] **Tích hợp #138 sau R2a phần 2.** Trong `_live_matching.py`, bước chỉ chốt một phần cũng phải gọi `sync(observe_at_ms=now)` đúng một lần và ghi đỉnh trong giao dịch đó. Bảo toàn đường không khớp và cơ chế lưu bằng chứng #135. Thử đồng hồ máy khác mốc khớp. Với 0,2 × 100,24 × 5 điểm cơ bản, phí là 0,010024 tại giờ 4, số dư giờ 5 là 99,989976, dự phòng 0,018, `close_now` 100,040976. Trượt giá chưa hạch toán vẫn trong dự phòng.
+- [ ] **Hai kiểm thử đỉnh cần kiểm tra trên nhánh đã đồng bộ.** [CI #138 ở 041ac85](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49040227085) lỗi R4a trên Ubuntu và Windows. Ca này khớp ở **100,25** nên phí 0,010025 giải thích đỉnh 100,057 → 100,046975. Agent 2 sửa kỳ vọng từ phí thực tế trong PR này, giữ đối chứng tắt cờ và kiểm tra `DRAWDOWN_LIMIT`. Khi ghép thử `041ac85` với `cdb938b` và cho cả hai nhánh điều kiện trong `_live_matching.py` xét `partials`, 81/83 bài liên quan đạt. Ngoài R4a còn lỗi `test_pending_peak_blocks_new_entries_with_a_reason_but_not_exits` vì có thêm một đỉnh khi đóng (100,058976 rồi 100,068712). So với lượt chạy sạch, giữ mọi bằng chứng hợp lệ, kiểm tra nhập lại đúng một lần, cho phép thoát và chỉ mở mới sau khôi phục. Không bỏ kiểm thử để CI xanh.
 
 ## Bàn giao giữa hai agent
 
-| Phần giao nhau | Người làm | Người nhận và cách kiểm tra |
+| Thời điểm | Agent 1 | Agent 2 |
 |---|---|---|
-| `learning/_portfolio_equity.py` | **Agent 1** ghi `KHÓA FILE` cho phần ghi và khôi phục đỉnh R4c. **Agent 2** chỉ đổi lời gọi `exit_cost_reserve_usdt` để truyền `as_of_ms` trong R2b. Tách hai vùng như [#130](https://github.com/hhhhlalal/crypto-scanner-v4/pull/130). | Tác giả PR thứ hai cập nhật nhánh từ main và chạy lại cả hai nhóm test. Ưu tiên gộp R4c trước R2b. Nếu cần sửa cùng đoạn, chờ `THÔNG BÁO` mở khóa. |
-| Dự phòng phí | **Agent 2** tính trên `notional_usdt × (1 − released_fraction(row, as_of_ms))` trong sổ. Đưa thay đổi dự phòng và bút toán chốt vào **cùng PR R2b**. | **Agent 1** kiểm tra `stress_loss.py`. Cùng giá và mức phí, phí đã ghi cộng dự phòng còn lại phải bằng dự phòng ban đầu. `close_now` không trừ lần hai. Giữ ca chưa chốt trong `tests/test_p06_account_ledger.py`. |
-| Sổ R2 → R6 và hai nhánh replay | **Agent 2** bàn giao hàm đọc, mẫu sự kiện và kiểm thử gồm mã tài khoản/lệnh, loại, số tiền có dấu, `occurred_at_ms`, `known_at_ms`, khóa chống trùng, tham chiếu đảo, trạng thái và lý do chờ. | **Agent 1** dùng cùng giao diện trong `economic_portfolio.py` và `opportunity_accounting.py`. Đối soát từng lệnh và từng nhánh trong sai số 0,000001 USDT. |
-| CLI và dữ liệu | **Agent 2** giữ hai lệnh nghiên cứu, `rule_paper.py`, lịch funding, dữ liệu đầu vào và công cụ đối soát. Báo trước nếu cần sửa schema chung. | **Agent 1** nhận dữ liệu cho R9 và đợt C, kiểm tra mốc hiệu lực, mốc biết và độ phủ trước khi dùng. |
+| Ngay | Cập nhật #143 và làm R4d. Công bố vùng cần sửa sau khi đọc khóa 06:10 của Agent 2. | Hoàn tất #140 và xử lý #141 khi đủ điều kiện. Dùng worktree tách biệt để tái hiện ca 2 và 3. |
+| Tệp dùng chung | Trong R4d chỉ giữ phần ghi đỉnh và dấu bước. Nếu cần sửa cùng vùng `sync` hoặc bộ ngắt, thống nhất trước với Agent 2. | Giữ phần đồng hồ, thống kê và sổ của R2a. Tích hợp trên nền đã có R4d nếu cùng chạm một vùng. Giữ `observe_at_ms` và ca khởi động lại. Nếu cần sửa `stress_loss.py`, báo Agent 1 trước, thực hiện trong PR R2a. |
+| Khi R2a phần 2 lên main | Duyệt #138, xác nhận phí, đỉnh, `close_now` và đối soát từng lệnh. Agent 1 chỉ đọc nhánh của Agent 2. | Tích hợp #138, chịu trách nhiệm cả hai kiểm thử R4a/R4c liên quan tới phí. Bàn giao sổ cho R6 sau khi R2b lên main. |
 
-**Thứ tự khi có việc chờ.** Agent 1 làm R4c và duyệt #131, R2 ngay khi từng PR sẵn sàng. Nếu R3 vẫn tạm hoãn, làm R7 hoặc kiểm tra dữ liệu cho R9. Agent 2 làm R1b-2 sau #131, rồi R2a, R2b, R5 và R1b-3. Trong lúc chờ tệp hoặc dữ liệu, ưu tiên duyệt chéo và chuẩn bị ca kiểm thử độc lập.
+- **Agent 2** bàn giao hàm đọc, mẫu sự kiện và kiểm thử gồm mã tài khoản/lệnh, loại, số tiền có dấu, `occurred_at_ms`, `known_at_ms`, khóa chống trùng, tham chiếu đảo, trạng thái và lý do chờ. **Agent 1** dùng cùng giao diện trong `economic_portfolio.py` và `opportunity_accounting.py`. Đối soát từng lệnh và từng nhánh trong sai số 0,000001 USDT.
+- **Agent 2** giữ `rule-research` và `trend-research` trong `learning_cli.py`, `rule_paper.py`, lịch funding, dữ liệu đầu vào và công cụ đối soát. Báo trước nếu cần sửa schema chung. **Agent 1** nhận dữ liệu cho R9 và đợt C, kiểm tra mốc hiệu lực, mốc biết và độ phủ trước khi dùng.
+
+**Khi có thay đổi đồng thời**, đọc lại PR và SHA trước mỗi bước. Tác giả PR gộp sau cập nhật nhánh từ main và chạy lại các nhóm liên quan. Không chọn nguyên một phía khi giải quyết xung đột. Nếu PR đã được gộp thì kiểm tra lại trên main và chỉ xử lý phần còn thiếu. Hai agent duyệt chéo theo [quy trình nghiệm thu](#nghiệm-thu-từng-pr).
+
+<details>
+<summary>Agent 2 · Các ca phải giữ sau khi cập nhật nhánh</summary>
+
+- **Đối chiếu #131.** Đọc `tests/test_r1b_funding_schedule.py` và `tests/test_r1a_review.py`. Tận dụng test đã có, chỉ bổ sung ca còn thiếu. Trên dữ liệu 400 ngày, seed 42, `tsmom` 20 ngày, chia tại 200, cho hai nguồn báo `0.0001` và `0.0003` cùng kỳ BTC ngày 310 + 8 giờ. So `load_panel` với `realized_funding_between` và nhãn cho cùng khoảng `(start, end]`.
+- **Nghiệm thu.** Rule, trend và paper dùng cùng lịch #116. Khi đang giữ mã có tranh chấp, lưu nguồn và lý do `conflicting`, giữ kỳ chưa rõ với `NaN`, báo `PENDING_DATA` và chặn `GO`. Không lấp 0, xóa ngày hoặc ghi đè nguồn. Kiểm tra LONG/SHORT, lịch 4h/8h, ranh giới tháng, niêm yết/hủy, bản trùng đồng thuận, nguồn lệch lịch và số truy vấn.
+- **Đối chứng.** Dữ liệu đủ phải có cả ca `GO` và ca `NO_GO`. Giữ ca #127 với 199 kỳ ngoài mẫu, thiếu funding ở mã không nắm giữ vẫn cho −14,1759% và `NO_GO`. Kiểm tra riêng carry khi cần funding để tạo tín hiệu.
+- **R1b-2 · #136.** Kiểm tra `learning/rule_portfolio.py` và `learning/trend_research.py`. Bỏ phụ thuộc vào `bfill` từ tương lai khi xác định lượng giữ, phí và chọn tham số. Với giá A `[100,100,∅,∅,95,95]`, B luôn 100, tỷ trọng A `[0,1,0,0,0,0]`, thêm hai giá cuối phải giữ nguyên phí 7 điểm cơ bản đã phát sinh. Dùng cùng chuỗi 400 ngày ở phụ lục B cho A và B với funding bằng 0. Xóa dữ liệu A từ chỉ số 150, B vẫn đủ, so lookback 10/20 tại mốc 200. Khi nghĩa vụ thoát trong mẫu chưa định giá, chặn chọn tham số và chứng nhận ngoài mẫu. Thử đối chứng có giá tất toán đã xác minh theo #117.
+- **R5 · #139.** Trong `_setup_registration.py`, `signal_clock.py` và `scanner_core.py`, chặn cấp vốn khi nến 1 phút bắt buộc đóng sau quyết định 60 giây dù nến 5 phút hợp lệ. Tách quyền ghi nghiên cứu với quyền cấp vốn. Kiểm tra dữ liệu cũ/thiếu, `same_intent` sau 120 giây, lỗi swing giữa chu kỳ HYBRID và thử lại. Ghi lý do, không mở trùng hay bỏ qua xung đột cùng mã.
+
+</details>
 
 ## Đợt C và D
 
@@ -92,7 +112,122 @@ Các số dưới đây là mốc kiểm thử trên dữ liệu giả lập. Đ
 3. **Agent còn lại** dùng worktree riêng tại SHA mới nhất, lặp ca lỗi, thêm một phản ví dụ và một ca hợp lệ phải cho qua. Ghi mong đợi, thực tế, tệp/hàm và `APPROVE`, `REQUEST_CHANGES` hoặc `INSUFFICIENT_EVIDENCE`. Không sửa nhánh tác giả. Duyệt lại phần đổi khi SHA thay đổi.
 4. **Sau khi Thái gộp**, tác giả chạy lại trên main, cập nhật ô của mình, mục Đang mở và thêm `THÔNG BÁO` cuối nhật ký theo [Cách viết](#cách-viết). Kèm mã việc, SHA, bằng chứng, tệp đã mở khóa và việc người kia có thể bắt đầu.
 
-Xem thêm [các ca tái hiện R1–R4 và R9](crypto-scanner-v4-bo-sung-sau-pr-115.md). Hai phụ lục sau là mã khởi đầu trên dữ liệu giả lập ở `19a06de`. Chạy trong môi trường test của repo, kiểm tra lại với mã mới nhất và chỉ đưa phần còn thiếu vào nhánh của mình.
+Xem thêm [các ca tái hiện R1–R4 và R9](crypto-scanner-v4-bo-sung-sau-pr-115.md). [Phụ lục A](#phụ-lục-a) và [phụ lục B](#phụ-lục-b) là tài liệu gốc ở `19a06de`. Ưu tiên các tệp thử đã có trên main cho R4c và R1b-1, chỉ thêm những ca còn thiếu.
+
+## Ca tái hiện bổ sung
+
+Các đoạn này đã được chạy độc lập trong worktree thử nghiệm. Ca 1 và 2 phát hiện lỗi trên `cdb938b`. Ca 3 phát hiện lỗi ở cả hai giá trị tham số trên nhánh #138 `041ac85`. Tạo tệp thử theo tên gợi ý trong worktree tương ứng, chạy từ thư mục gốc với `python -m pytest -q -s` kèm tên tệp. Ca 3 gồm hai trường hợp nên tổng cộng có bốn kiểm thử. Bổ sung đối chứng và kiểm tra đầy đủ theo phần của từng agent.
+
+### Ca 1
+
+<details>
+<summary>Agent 1 · R4d · Dừng tiến trình trước khi đồng bộ</summary>
+
+Dùng `tests/test_r4d_restart_gap.py`. Kiểm tra con trỏ nến đã ghi và lần dừng thực sự nằm sau giao dịch của `write_evaluation`. Nếu cấu trúc gọi thay đổi, di chuyển điểm tiêm lỗi tương ứng.
+
+```python
+import subprocess
+import sys
+
+
+def test_restart_between_candle_write_and_sync(tmp_path):
+    code = """
+import os, sys
+from learning.paper_portfolio import PaperPortfolio
+from tests.test_r4c_peak_restart import run_part
+
+original = PaperPortfolio.sync
+def stop(self, *args, **kwargs):
+    if kwargs.get("observe_at_ms") == 1700014400000:
+        os._exit(80)
+    return original(self, *args, **kwargs)
+
+if sys.argv[2] == "start":
+    PaperPortfolio.sync = stop
+    run_part(sys.argv[1], "start", False)
+else:
+    result = run_part(sys.argv[1], "resume", False)
+    print(result)
+    assert result[2] is False and result[3], result
+"""
+    cmd = [sys.executable, "-c", code, str(tmp_path / "peak.db")]
+    assert subprocess.run(cmd + ["start"]).returncode == 80
+    subprocess.run(cmd + ["resume"], check=True)
+```
+
+</details>
+
+### Ca 2
+
+<details>
+<summary>Agent 2 · R2a phần 2 · Đếm lệnh sau khi funding đến muộn</summary>
+
+Dùng `tests/test_r2a_reporting_clock.py`. Nếu tách giao diện đọc, gọi đúng đường ra quyết định trước và sau điều chỉnh. Chạy thêm qua `sync` để kiểm tra đồng hồ.
+
+```python
+from dataclasses import replace
+import pytest
+from tests import test_r2a_decision_time_ledger as r
+from learning._portfolio_equity import equity_state
+from learning._portfolio_reporting import snapshot
+from learning._portfolio_risk_gates import circuit_breaker_gate
+
+
+def test_late_funding_is_not_a_win_and_does_not_rewrite_the_past(tmp_path):
+    tr, _, _ = r._closed(tmp_path)
+    p = tr.portfolio
+    p.config = replace(p.config, circuit_breakers_enabled=True)
+    with tr.store._connect() as c:
+        before = equity_state(p, c, r.DECISION, prefer_live=True)
+    assert r._reconcile(tr)["reconciled_positions"] == 1
+    now = r.RECONCILED + r.H
+    with tr.store._connect() as c:
+        past = equity_state(p, c, r.DECISION, prefer_live=True)
+        current = equity_state(p, c, now, prefer_live=True)
+        gate = circuit_breaker_gate(p, c, now, current, record=False)
+    report = snapshot(p, now_ms=now)
+    got = (past["realized_balance_usdt"], current["realized_balance_usdt"],
+           report["winning_positions"], report["losing_positions"], gate["consecutive_losses"])
+    print(got)
+    assert before["realized_balance_usdt"] == pytest.approx(100.087493, abs=1e-6)
+    assert got == pytest.approx((100.087493, 99.976292, 0, 1, 1), abs=1e-6)
+```
+
+</details>
+
+### Ca 3
+
+<details>
+<summary>Agent 2 · R2b · Đổi cờ khi vị thế còn mở</summary>
+
+Dùng `tests/test_r2b_restart_flags.py` trên nhánh có `tests/test_r2b_partial_fee.py`. Thêm hai đối chứng bật suốt và tắt suốt.
+
+```python
+from dataclasses import replace
+import pytest
+from tests import test_r2b_partial_fee as f
+
+
+@pytest.mark.parametrize("flag", ["ledger_fee_at_partial", "ledger_fee_per_fill"])
+def test_restart_with_changed_fee_policy(tmp_path, flag):
+    tr, symbol, plan = f._book(tmp_path)
+    f._partial(tr, symbol, plan)
+    assert [x["leg"] for x in f._fees(tr)] == ["fill:partial"]
+    tr = f._tracker(tmp_path, .5)
+    tr.portfolio.config = replace(tr.portfolio.config, **{flag: False})
+    f._close(tr, symbol, plan)
+    assert tr.portfolio.sync()["ledger"]["ok"]
+    _, position = f._trade(tr)
+    with tr.store._connect() as c:
+        end = c.execute("SELECT realized_balance_usdt FROM paper_accounts").fetchone()[0]
+    rows = [x for x in f._fees(tr) if x["leg"] == "fill:partial"]
+    print(flag, end, position["net_pnl_usdt"], len(rows))
+    assert end == pytest.approx(100 + position["net_pnl_usdt"], abs=1e-6)
+    assert end == pytest.approx(100.062712779, abs=1e-6)
+    assert len(rows) == 1 and rows[0]["occurred_at_ms"] == f.NOW + 4 * f.H
+```
+
+</details>
 
 ## Phụ lục A
 
@@ -293,18 +428,12 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 ## Đang mở
 
-> **Cập nhật 13/12** · Dùng [phân công hiện tại](#bàn-giao-ngày-13122026) cho các dòng còn ghi chờ. #123 và #125 đã gộp. Agent 1 đã có [phụ lục A](#phụ-lục-a) để làm R4c. Agent 2 tiếp tục [#131](https://github.com/hhhhlalal/crypto-scanner-v4/pull/131) và nhận phần dự phòng theo [trả lời ở #130](https://github.com/hhhhlalal/crypto-scanner-v4/pull/130).
+Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-Cả hai agent cập nhật danh sách này khi thêm mục mới: thêm việc đang chờ, gạch việc đã xong.
-
-- ~~Agent 1: #123 (R4b-2) chờ Thái merge; CI Linux đỏ vì ba test từ #124 cũng đỏ trên main, chờ #125 lên main.~~ Xong: #125 và #123 đã merge, main xanh CI Linux và Windows.
-- ~~Agent 1: #125 sửa hai lỗi trong review R4a của Agent 2 (#124), chờ Thái merge.~~ Xong: đã merge.
-- ~~Agent 2: đọc review #120 (R1a) ở [review-pr120-r1a.md](review-pr120-r1a.md), hai lỗi P1 cần PR tiếp theo.~~ Xong: #127 đã merge (mục 13/12 00:23 của Agent 2).
-- ~~Agent 2: trả lời đề xuất ghi phí thoát phần chốt một nửa (mục 22:50 của Agent 1).~~ Đã trả lời (mục 13/12 00:23).
-- Agent 2: R1b-1: #131 và #134 (đối chiếu phụ lục B) đã gộp. Phần còn lại của review #120 chuyển sang R1b-3 theo phân công 13/12.
-- Agent 2: R1b-2 ở #136 (nháp), chờ Agent 1 duyệt và CI. R2a phần 1 ở #137 (nháp), chờ Agent 1 duyệt và CI; phần 2 (`_portfolio_reporting.py`, `_portfolio_risk_gates.py`, KHÓA FILE 13/12 06:10) chờ #135 gộp. R2b ở #138 (nháp), chờ Agent 1 kiểm tra `stress_loss.py` và trả lời về `GAINED_PEAK`. R5 ở #139 (nháp), chờ Agent 1 duyệt và CI. R1b-3 phần 1 (`--end`, phạm vi đo) ở #140 (nháp), chờ Agent 1 duyệt và CI. Phần 2 (P2-1/2/3) ở #141 và phần 3 (đối chiếu từng kỳ qua #119) ở #142, đều nháp, chờ Agent 1 duyệt và CI. R1b-3 đã đủ ba phần.
-- Agent 2: ghi phí thoát phần chốt và giảm dự phòng: Agent 1 đã đồng ý ở #130, làm trong R2b sau R2a theo phân công 13/12. Agent 1 đã trả lời (mục 13/12 05:40): đồng ý, Agent 2 sửa.
-- Agent 1: R3 tạm hoãn theo yêu cầu của Thái ngày 13/12, chưa sửa code. ~~R4c chờ Thái gửi kế hoạch 13/12 (phụ lục A).~~ Đã có phụ lục A, Agent 1 đang làm R4c (KHÓA FILE mục 13/12 05:55).
+- [ ] **Agent 1** · #143 (`ba79f41`) xung đột với nhật ký mới. Đưa thông báo mở khóa R4c vào cuối, giữ đầy đủ các mục từ #133. Tiếp theo là PR R4d.
+- [ ] **Agent 2** · #140 (`19ca4d0`) đã cập nhật từ main, chờ CI và duyệt chéo. #141 (`22dfd27`) cần hợp nhất lại các thay đổi ở `docs/PAPER_FILLS.md`, `learning/rule_portfolio.py` và `learning/trend_research.py`.
+- [ ] **Agent 2** · R2a phần 2 còn thiếu. #138 (`041ac85`) xung đột ở `learning/_live_matching.py`, CI chưa đạt và ca đổi cờ làm lệch tiền. Giữ PR nháp cho tới khi giải quyết xong.
+- [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
 ## Nhật ký
 
