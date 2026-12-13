@@ -221,9 +221,12 @@ class PaperPortfolio:
     # Synchronization & Reporting (→ _portfolio_reporting.py)
     # =========================================================================
 
-    def sync(self, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
-        """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL."""
-        return _portfolio_reporting.sync(self, observe_at_ms=observe_at_ms)
+    def sync(self, observe_at_ms: Optional[int] = None, *, closes_step: bool = False) -> Dict[str, Any]:
+        """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL.
+
+        ``closes_step`` (R4d): bước nến đóng dấu bước của nó trong cùng giao dịch ghi đỉnh.
+        """
+        return _portfolio_reporting.sync(self, observe_at_ms=observe_at_ms, closes_step=closes_step)
 
     @staticmethod
     def _live_metrics(row: Any) -> Dict[str, Any]:

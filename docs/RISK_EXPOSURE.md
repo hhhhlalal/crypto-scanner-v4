@@ -133,16 +133,54 @@ Nâng cấp: `initialize_schema` tạo `paper_equity_peak_evidence` bằng `CREA
 cơ sở dữ liệu cũ tự có bảng khi khởi động. Quay lui: hoàn tác commit. Mã cũ bỏ qua bảng này; nếu còn
 dòng chưa nhập, chạy một bước trên bản mới trước khi quay lui, hoặc chấp nhận mất các đỉnh đó.
 
-Giới hạn còn lại: trên đường nến, `write_evaluation` chốt từng lệnh trước `sync`. Nếu tiến trình
-dừng, hoặc `BEGIN` của `sync` hết `busy_timeout`, giữa hai bước đó thì bước nến không có lần quan sát
-nào và không có bằng chứng; đỉnh tại mốc đó mất như trước. Muốn đóng khoảng này cần ghi một dấu
-"bước chưa quan sát" ngay trong giao dịch đầu của bước và quyết cách đối soát khi không còn giá trị
-gốc. Việc này để PR riêng.
+Giới hạn còn lại của R4c (đã xử lý ở R4d bên dưới): trên đường nến, `write_evaluation` chốt từng
+lệnh trước `sync`. Nếu tiến trình dừng, hoặc `BEGIN` của `sync` hết `busy_timeout`, giữa hai bước
+đó thì bước nến không có lần quan sát nào và không có bằng chứng.
 
 Kiểm thử: `tests/test_r4c_peak_restart.py` (phụ lục A, bốn tổ hợp lỗi ghi × khởi động lại bằng tiến
 trình mới) và `tests/test_r4c_durable_peak_edges.py` (đường giá qua khởi động lại; chờ đối soát chặn
 mở mới nhưng vẫn cho thoát, rồi cho qua khi dưới ngưỡng; hoàn tác; phát lại trùng; nhiều tài khoản;
 báo cáo chỉ đọc không ghi; không tính lại từ giá mới).
+
+## R4d · Dừng giữa ghi nến và `sync` (`equity-peak-on-events-v4`)
+
+Ca 1 của bàn giao 13/12: ba nến đầu của phụ lục A, nến 3 đã ghi giá 103,5, tiến trình dừng ngay trước
+`sync(observe_at_ms=1700014400000)`. Tiến trình mới xử lý nến 4 trên cùng SQLite: trên main
+`5dc3114` đỉnh chỉ còn 100,209266, sụt 0,9739%, cầu dao 1% cho mở mới
+(`tests/test_r4d_restart_gap.py`). Lượt chạy không dừng cho 101,071295 tại mốc đó, sụt 1,8185%, chặn.
+
+Sau R4d:
+
+- trước khi ghi gì, bước nến lưu một dấu (tài khoản, mốc của bước) vào `paper_equity_step_marks`
+  trong giao dịch riêng. Nếu `BEGIN` của giao dịch này bị khóa, bước dừng trước khi ghi đánh giá nào;
+- `sync(observe_at_ms=mốc, closes_step=True)` xóa dấu ngay đầu giao dịch kết thúc bước, cùng giao
+  dịch ghi mở, đóng và đỉnh (hoặc bằng chứng R4c). Nhờ vậy cổng mở mới trong chính bước đó, kể cả khi
+  chạy theo giờ thật, không bị dấu của bước đang chạy chặn; giao dịch hỏng thì dấu còn nguyên. Bước
+  chạy trọn không để lại dấu;
+- còn dấu nghĩa là bước đã dừng sau khi ghi và trước khi quan sát vốn. Bước nến kế tiếp chạy lại
+  từng bước dừng theo thứ tự, tại đúng mốc của nó: nến được đọc theo cùng quy tắc đánh giá (đóng
+  trước mốc ít nhất `candle_close_grace_ms`), giá đánh dấu chỉ lấy nến đóng trong giới hạn đó. Nến lưu
+  sau khi dừng (nến 4, đóng đúng tại mốc) không lọt vào đỉnh của bước cũ. Chạy lại không ghi thêm
+  bút toán vì đánh giá và `sync` vốn lặp được;
+- khi còn dấu cũ hơn mốc sự kiện, cầu dao chặn mở mới với lý do `EQUITY_PEAK_UNRECONCILED`, như bằng
+  chứng chưa nhập. Bước tại đúng mốc của dấu không bị chính dấu đó chặn. Thoát và giảm vị thế không qua
+  cổng này. Dấu của tài khoản khác không ảnh hưởng.
+
+Nâng cấp: `initialize_schema` tạo bảng bằng `CREATE TABLE IF NOT EXISTS`. Quay lui: hoàn tác commit;
+mã cũ bỏ qua bảng. Nếu còn dấu, chạy một bước nến trên bản mới trước khi quay lui.
+
+Giới hạn còn lại: (1) nếu nến đóng trong khoảng `candle_close_grace_ms` trước mốc đã có trong lần chạy
+gốc, lần chạy gốc có thể đã dùng nó làm giá đánh dấu, còn lần chạy lại thì không; đỉnh khôi phục khi đó
+có thể khác đỉnh gốc, nhưng chỉ dùng dữ liệu đóng trước mốc. (2) Trong lúc còn dấu, đường giá vẫn ghi
+đỉnh từ giá trực tiếp của các lệnh khác; lệnh nến dừng dở giữ giá đánh dấu đã ghi. (3) Một bước nến
+đang chạy cũng là dấu đang mở, nên cổng của sự kiện có mốc muộn hơn bước đó (nếu chạy song song) chặn
+mở mới cho tới khi bước xong. Mỗi bước nến thêm một giao dịch ngắn.
+
+Kiểm thử: `tests/test_r4d_restart_gap.py` (ca 1 bằng tiến trình mới) và `tests/test_r4d_step_marks.py`
+(bước chạy trọn không để dấu; chặn có lý do trước khi chạy lại; khớp lượt không dừng về đỉnh, sổ và
+lệnh; dừng hai lần liên tiếp; lần chạy lại cũng dừng; `BEGIN` bị khóa; nhiều tài khoản). Ba test cũ `test_learning_pipeline`
+(khoảng trống dữ liệu), `test_live_prices` và `test_paper_recovery` giữ việc bước đang chạy không tự chặn
+mở mới của chính nó.
 
 ## R4b · Ký quỹ và danh nghĩa sau chốt một phần (`risk-exposure-v2`)
 
