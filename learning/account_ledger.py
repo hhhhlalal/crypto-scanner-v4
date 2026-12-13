@@ -68,6 +68,13 @@ CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_trade
     ON paper_account_ledger(paper_trade_id);
 CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_account_kind
     ON paper_account_ledger(account_id, kind, leg, occurred_at_ms);
+CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_money
+    ON paper_account_ledger(account_id, occurred_at_ms, known_at_ms, amount_usdt)
+    WHERE amount_usdt<>0;
+CREATE INDEX IF NOT EXISTS idx_paper_account_ledger_trade_money
+    ON paper_account_ledger(account_id, occurred_at_ms)
+    WHERE paper_trade_id IS NOT NULL
+      AND kind IN ('SETTLE', 'ADJUSTMENT', 'PRICE_PNL', 'COSTS', 'FEE', 'FUNDING');
 CREATE TRIGGER IF NOT EXISTS paper_account_ledger_no_update
     BEFORE UPDATE ON paper_account_ledger
     BEGIN SELECT RAISE(ABORT, 'paper_account_ledger is append-only'); END;
@@ -184,7 +191,9 @@ def balance(conn: Any, account_id: Any, initial_usdt: float, *,
     With ``known_by_ms`` only rows the system knew by then count: that is the
     balance as it stood when a decision was made.
     """
-    sql = "SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger WHERE account_id=?"
+    # MONEY_ROWS: a 0 USDT row never changes a sum, so only rows that move money are read.
+    sql = ("SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger "
+           "WHERE account_id=? AND amount_usdt<>0")
     args: list = [str(account_id)]
     if as_of_ms is not None:
         sql += " AND occurred_at_ms<=?"
@@ -269,6 +278,10 @@ def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
 LEDGER_READS_VERSION = "ledger-reads-v3"
 # Bút toán làm thay đổi tiền do giao dịch (khác số dư mang sang từ trước sổ).
 TRADING_KINDS = ("PRICE_PNL", "COSTS", "FEE", "FUNDING")
+# MONEY_ROWS: the only kinds ``trade_outcomes`` reads. Written out in the query and in the
+# partial index ``idx_paper_account_ledger_trade_money`` (SQLite uses a partial index only
+# when the query repeats its condition); a test keeps both in step with TRADING_KINDS.
+TRADE_OUTCOME_KINDS = ("SETTLE", "ADJUSTMENT") + TRADING_KINDS
 
 
 def reads_enabled(config: Any) -> bool:
@@ -311,7 +324,7 @@ def trading_pnl_between(conn: Any, account_id: Any, start_ms: int, end_ms: int, 
     known, known_args = _known_clause(known_by_ms)
     row = conn.execute(
         f"""SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger
-            WHERE account_id=? AND occurred_at_ms>=? AND occurred_at_ms<=?
+            WHERE account_id=? AND amount_usdt<>0 AND occurred_at_ms>=? AND occurred_at_ms<=?
               AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')){known}""",
         (str(account_id), int(start_ms), int(end_ms), *TRADING_KINDS, *known_args)).fetchone()
     return float(row[0] or 0.0)
@@ -329,7 +342,7 @@ def peak_balance(conn: Any, account_id: Any, initial_usdt: float, as_of_ms: int,
     known, known_args = _known_clause(known_by_ms)
     rows = conn.execute(
         f"""SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger
-           WHERE account_id=? AND occurred_at_ms<=?{known}
+           WHERE account_id=? AND amount_usdt<>0 AND occurred_at_ms<=?{known}
            GROUP BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)
            ORDER BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)""",
         (str(account_id), int(as_of_ms), *known_args)).fetchall()
@@ -361,7 +374,9 @@ def trade_outcomes(conn: Any, account_id: Any, *, as_of_ms: int,
                        CASE WHEN kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')
                             THEN amount_usdt END AS flow
                 FROM paper_account_ledger
-                WHERE account_id=? AND paper_trade_id IS NOT NULL AND occurred_at_ms<=?{known}
+                WHERE account_id=? AND paper_trade_id IS NOT NULL
+                  AND kind IN ('SETTLE', 'ADJUSTMENT', 'PRICE_PNL', 'COSTS', 'FEE', 'FUNDING')
+                  AND occurred_at_ms<=?{known}
             )
             SELECT paper_trade_id, MIN(CASE WHEN kind='SETTLE' THEN occurred_at_ms END) AS closed,
                    COALESCE(SUM(flow), 0),
