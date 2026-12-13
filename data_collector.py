@@ -118,6 +118,10 @@ def rate_limit_policy_from_config(scanner_cfg: Any) -> RateLimitPolicy:
 
 
 DEFAULT_RATE_LIMIT_POLICY = rate_limit_policy_from_config(SCANNER)
+# contract-identity-v1: exchange metadata counts for one day after it was loaded;
+# refresh_stale_markets reloads it after half that, so a running scanner keeps a
+# current rule and a stale cache cannot fund paper capital.
+EXECUTION_RULE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 __all__ = [
     "BINANCE_FUTURES_FUNDING_HISTORY_URL",
@@ -206,10 +210,33 @@ class DataCollector:
             self._markets_identity = id(markets)
             self._markets_seen_ms = int(time.time() * 1000)
         seen = getattr(self, "_markets_seen_ms", None)
-        if seen is not None:
-            rules.update(event_ms=seen, received_ms=seen, effective_at_ms=seen,
-                         exchange=str(getattr(self.exchange, "id", "") or "unspecified"))
+        if seen is None:
+            return rules
+        # contract-identity-v1: the rule names its contract. The exchange is the
+        # client that loaded these markets; the symbol is the market's own, else
+        # the key this market was looked up by. Missing type or settle stay
+        # missing. Metadata older than EXECUTION_RULE_MAX_AGE_MS stops counting
+        # until markets are reloaded (``refresh_stale_markets``).
+        exchange = getattr(self.exchange, "id", None)
+        rules.update(event_ms=seen, received_ms=seen, effective_at_ms=seen,
+                     valid_until_ms=seen + EXECUTION_RULE_MAX_AGE_MS,
+                     requested_symbol=symbol)
+        if isinstance(exchange, str) and exchange.strip():
+            rules["exchange"] = exchange.strip()
+        rules.setdefault("symbol", symbol)
         return rules
+
+    async def refresh_stale_markets(self) -> bool:
+        """Reload exchange metadata once half its rule lifetime has passed."""
+        seen = getattr(self, "_markets_seen_ms", None)
+        if seen is None or int(time.time() * 1000) - seen < EXECUTION_RULE_MAX_AGE_MS // 2:
+            return False
+        await self._exchange_call(self.exchange.load_markets, True)
+        markets = getattr(self.exchange, "markets", None)
+        if markets is not None and id(markets) == getattr(self, "_markets_identity", None):
+            # Some clients refresh the same dict in place: the new load still counts.
+            self._markets_seen_ms = int(time.time() * 1000)
+        return True
 
     def _market_lifecycle(self, symbol: str) -> Dict[str, Any]:
         return market_lifecycle(self.exchange, symbol)

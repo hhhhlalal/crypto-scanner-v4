@@ -12,6 +12,8 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from learning.contract_identity import contract_identity, identity_mismatch
+
 VERSION = "replay-inputs-v1"
 NUMERIC_RULES = ("quantity_step", "price_tick", "min_quantity", "min_notional", "contract_size")
 EVENTS = ("rule", "depth_snapshot", "depth_delta", "paper_fill", "funding", "delisting")
@@ -50,10 +52,20 @@ def rule_at(rows: Iterable[Mapping[str, Any]], *, exchange: str, symbol: str, as
     def blocked(reason, fields=(), sources=()):
         return dict(rule=None, reason=reason, fields=sorted(fields), sources=sorted(sources))
 
+    # contract-identity-v1: one contract may be named binance or binanceusdm,
+    # BTC/USDT or BTC/USDT:USDT. Spot, inverse, delivery and other venues never
+    # match. A name the identity cannot read keeps the exact comparison.
+    wanted = contract_identity(exchange, symbol)
+
+    def same(row):
+        if wanted is None:
+            return row.get("exchange") == exchange and row.get("symbol") == symbol
+        return identity_mismatch(wanted, contract_identity(row.get("exchange"), row.get("symbol"), row)) is None
+
     visible = []
     invalid = set()
     for row in rows:
-        if row.get("kind") != "rule" or row.get("exchange") != exchange or row.get("symbol") != symbol:
+        if row.get("kind") != "rule" or not same(row):
             continue
         received = row.get("received_ms")
         if not _stamp(received):
