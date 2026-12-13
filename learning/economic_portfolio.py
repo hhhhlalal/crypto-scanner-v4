@@ -485,9 +485,21 @@ def _metrics(ledger, virtual, curve, events, initial):
 
 
 def _run(events, directory, configs, branch, missing, contract, extra_bps, latency_ms, depth_multiplier):
+    # R8 sqlite-reuse-v1: the replay is single-threaded on its own new database, so its
+    # store keeps connections between transactions. Closed on every exit, errors included,
+    # so the branch directory can be removed (Windows keeps open files locked).
+    store = LearningStore(str(directory / 'ledger.db'), reuse_connections=True)
+    try:
+        return _run_branch(store, events, directory, configs, branch, missing, contract,
+                           extra_bps, latency_ms, depth_multiplier)
+    finally:
+        store.close()
+
+
+def _run_branch(store, events, directory, configs, branch, missing, contract, extra_bps, latency_ms,
+                depth_multiplier):
     costs = replace(configs['learning'], database_path=str(directory / 'ledger.db'),
                     slippage_bps_per_side=configs['learning'].slippage_bps_per_side + extra_bps / 2)
-    store = LearningStore(costs.database_path)
     tracker = PaperTradeTracker(store, configs['tracker'], configs['policy'], costs, configs['portfolio'])
     first = events[0]['received_ms'] if events else contract['as_of_ms']
     with store._connect() as conn:

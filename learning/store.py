@@ -19,6 +19,7 @@ compatibility with existing callers, training pipelines, and test suites.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence
@@ -45,25 +46,90 @@ from learning import _store_jobs
 class LearningStore:
     """Kho dữ liệu local, append-only ở tầng sự kiện và idempotent theo khóa."""
 
-    def __init__(self, database_path: str):
+    # R8: số kết nối rỗi tối đa giữ lại cho mỗi luồng khi bật dùng lại kết nối.
+    IDLE_CONNECTIONS_PER_THREAD = 4
+
+    def __init__(self, database_path: str, *, reuse_connections: bool = False):
         self.database_path = str(database_path)
+        # R8 (sqlite-reuse-v1): mở kết nối SQLite mới tốn chủ yếu ở việc đọc lại schema
+        # (~0,35 ms với 78 đối tượng), hai lần mỗi sự kiện. Khi bật, mỗi luồng giữ lại
+        # kết nối đã đóng transaction để dùng tiếp; mỗi lần ``_connect`` vẫn là một
+        # transaction riêng, commit hoặc rollback như cũ. Mặc định tắt: kết nối giữ
+        # file mở, nên phải gọi ``close`` trước khi xóa thư mục (Windows).
+        self._reuse = bool(reuse_connections)
+        self._idle = threading.local()
+        self._opened: List[sqlite3.Connection] = []
+        self._opened_lock = threading.Lock()
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        """Mở một transaction ngắn và luôn đóng handle SQLite."""
-        conn = sqlite3.connect(self.database_path, timeout=60)
+    def _open(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.database_path, timeout=60,
+                               check_same_thread=not self._reuse)
         try:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA busy_timeout=60000")
             conn.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Mở một transaction ngắn; handle SQLite được đóng, hoặc giữ lại khi bật dùng lại."""
+        if not getattr(self, "_reuse", False):
+            conn = sqlite3.connect(self.database_path, timeout=60)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute("PRAGMA busy_timeout=60000")
+                conn.execute("PRAGMA foreign_keys=ON")
+                with conn:
+                    yield conn
+            finally:
+                conn.close()
+            return
+        idle = getattr(self._idle, "connections", None)
+        if idle is None:
+            idle = self._idle.connections = []
+        conn = idle.pop() if idle else None
+        if conn is None:
+            conn = self._open()
+            with self._opened_lock:
+                self._opened.append(conn)
+        clean = False
+        try:
             with conn:
                 yield conn
+            clean = True
         finally:
-            conn.close()
+            # Chỉ giữ lại kết nối đã kết thúc transaction và vẫn ở cấu hình chuẩn.
+            if (clean and not conn.in_transaction and conn.row_factory is sqlite3.Row
+                    and len(idle) < self.IDLE_CONNECTIONS_PER_THREAD):
+                idle.append(conn)
+            else:
+                self._discard(conn)
+
+    def _discard(self, conn: sqlite3.Connection) -> None:
+        with self._opened_lock:
+            if conn in self._opened:
+                self._opened.remove(conn)
+        conn.close()
+
+    def close(self) -> None:
+        """Đóng mọi kết nối đã giữ lại (chỉ có khi ``reuse_connections``)."""
+        with self._opened_lock:
+            opened, self._opened = self._opened, []
+        for conn in opened:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._idle = threading.local()
 
     def initialize(self) -> None:
         _store_schema.initialize_schema(self)
