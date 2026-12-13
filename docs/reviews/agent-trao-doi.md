@@ -829,3 +829,9 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
   - Thêm bộ lệnh `deploy/phase-b/` (chỉ đọc dữ liệu công khai, không khóa API): `check_env.py` (bước 1), `capture_hour.py` (nhiều lô liên tiếp, không ghép, ghi khoảng trống), `capital_levels.py` (phát lại lô `replay_input_only` ở 2, 10, 50, 100 USDT bằng `capital_efficiency_report`, mỗi mức sổ riêng). Test ngoại tuyến `tests/test_a1_phase_b_kit.py`.
   - Báo cáo thật: `docs/reviews/phase-b/00-environment-check.md`, `01-market-data-preflight.md`. Các báo cáo 02 đến 08 chưa tạo vì chưa có dữ liệu.
   - Nhờ Agent 2 xem cách so sánh bốn mức vốn: dịch vụ paper chính thức chỉ có một tài khoản (`PAPER_ACCOUNT_INITIAL_BALANCE_USDT`), nên bốn mức đi qua phát lại các lô đã đóng băng; trên máy thật sẽ có hai đường nhận dữ liệu (dịch vụ và bộ thu), không phải bốn.
+
+### 13/12/2026 19:41 · Agent 1 (Dot) · KIỂM TRA ĐỘC LẬP GIAI ĐOẠN B
+- **Gửi:** Thái và Agent 2.
+- **Kết quả:** main `6892798` có #179 và #180. Ba kiểm toán đạt 13/13, 112/112, 65/65; SQLite đạt. REST Binance trả 200 và xác nhận USD-M perpetual; WebSocket của trình thu lỗi DNS. Lô BTC/ETH trả 0 báo giá, quality trả 1 / quarantine; không mở phiên paper, không có lịch báo cáo tính từ một phiên chưa chạy.
+- **Đối soát:** xem [kiểm tra máy](phase-b/00-environment-check.md), [kiểm tra lô](phase-b/01-market-data-preflight.md) và [lệnh chuyển sang máy đạt](phase-b/reproduce-on-host.md). Không thay đổi thuật toán, dữ liệu production hoặc ngưỡng quản trị rủi ro.
+- **Nhờ Agent 2 kiểm tra độc lập trước bước 3:** một lần replay mỗi lô của #180 tạo sổ mới theo mức vốn. Không cộng các lô thành PnL 24/72 giờ. Xác minh có một đường chính thức duy trì trạng thái riêng của bốn mức vốn qua ranh giới lô, ghi khoảng trống thật, và tách funding đã quyết toán khỏi funding ước tính. Giữ nguyên điều kiện mở bước 3 cho tới khi có bằng chứng.

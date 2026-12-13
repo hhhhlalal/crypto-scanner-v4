@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import platform
 import shutil
@@ -22,9 +23,11 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from time import monotonic
 
 REST = "https://fapi.binance.com"
-WS = "wss://fstream.binance.com/ws/btcusdt@bookTicker/ethusdt@bookTicker"
+# Match ScalpExecutionService.stream_url in the public research collector.
+WS = "wss://fstream.binance.com/public/stream"
 SYMBOLS = ("BTCUSDT", "ETHUSDT")
 SCANNER_MARKERS = ("ops/service.py", "ops\\service.py", "main.py", "portfolio_research", "agent_wave_tracker")
 
@@ -101,28 +104,52 @@ async def _ws(seconds: float) -> dict:
 
     counts = {symbol: 0 for symbol in SYMBOLS}
     lags = []
-    started = time.time()
+    stage = "connect"
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=20)) as session:
-            async with session.ws_connect(WS, heartbeat=20) as socket_:
-                while time.time() - started < seconds:
+            socket_ = await asyncio.wait_for(session.ws_connect(WS, heartbeat=20), timeout=20)
+            try:
+                stage = "subscribe"
+                await asyncio.wait_for(socket_.send_json({
+                    "method": "SUBSCRIBE",
+                    "params": [symbol.lower() + "@bookTicker" for symbol in SYMBOLS],
+                    "id": 1,
+                }), timeout=5)
+                stage = "observe"
+                deadline = monotonic() + seconds
+                while (remaining := deadline - monotonic()) > 0:
                     try:
-                        message = await socket_.receive(timeout=max(0.1, seconds - (time.time() - started)))
+                        message = await socket_.receive(timeout=remaining)
                     except asyncio.TimeoutError:
                         break
-                    if message.type != aiohttp.WSMsgType.TEXT:
-                        break
-                    row = json.loads(message.data)
-                    symbol = row.get("s")
-                    if symbol in counts and float(row.get("b", 0)) > 0 and float(row.get("a", 0)) >= float(row.get("b", 0)):
-                        counts[symbol] += 1
-                        if row.get("E"):
-                            lags.append(time.time() * 1000 - row["E"])
+                    if message.type == aiohttp.WSMsgType.TEXT:
+                        try:
+                            payload = json.loads(message.data)
+                            row = payload.get("data", payload) if isinstance(payload, dict) else None
+                            if not isinstance(row, dict) or row.get("e") != "bookTicker" or row.get("s") not in counts:
+                                continue
+                            bid, ask, bid_qty, ask_qty = (float(row[k]) for k in ("b", "a", "B", "A"))
+                            event_ms = int(row["E"])
+                        except (ValueError, KeyError, TypeError, OverflowError):
+                            continue
+                        if not all(math.isfinite(v) and v > 0 for v in (bid, ask, bid_qty, ask_qty)):
+                            continue
+                        if ask < bid or event_ms <= 0:
+                            continue
+                        counts[row["s"]] += 1
+                        lags.append(time.time() * 1000 - event_ms)
+                    elif message.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED,
+                                          aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.ERROR):
+                        raise ConnectionError(f"WebSocket ended during observation: {message.type.name}")
+            finally:
+                await socket_.close()
     except Exception as error:  # noqa: BLE001
-        return {"ok": False, "error": type(error).__name__ + ": " + str(error)[:200], "quotes": counts}
+        return {"ok": False, "stage": stage, "error": type(error).__name__ + ": " + str(error)[:200],
+                "quotes": counts}
     lags.sort()
     pick = (lambda q: round(lags[min(len(lags) - 1, int(q * len(lags)))])) if lags else (lambda q: None)
-    return {"ok": all(counts.values()), "quotes": counts, "seconds": seconds,
+    return {"ok": all(counts.values()), "stage": stage, "quotes": counts, "seconds": seconds,
+            "missing_symbols": [symbol for symbol, count in counts.items() if not count],
             "receive_lag_ms": {"p50": pick(.5), "p95": pick(.95), "p99": pick(.99)}}
 
 

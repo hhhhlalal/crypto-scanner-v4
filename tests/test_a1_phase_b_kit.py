@@ -96,3 +96,82 @@ def test_environment_check_fails_closed_without_the_exchange(monkeypatch, capsys
     report = json.loads(capsys.readouterr().out)
     assert report["failures"] == ["rest_time:451", "usdm_perpetual_not_confirmed", "websocket_no_quotes"]
     assert report["sqlite"]["ok"] is True
+
+def test_environment_websocket_matches_capture_and_observes_after_subscribe(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import aiohttp
+    from scalp_execution import ScalpExecutionService
+
+    for both, disconnect in ((True, False), (False, False), (True, True)):
+        env = _load("check_env")
+        clock = [0.0]
+        requests = []
+        valid = {"e": "bookTicker", "E": 1700000000000, "b": "10", "a": "11", "B": "2", "A": "3"}
+        frames = [
+            {"result": None, "id": 1},
+            {"stream": "btcusdt@bookTicker", "data": dict(valid, s="BTCUSDT")},
+            dict(valid, s="ETHUSDT", A="0"),
+        ] + ([dict(valid, s="ETHUSDT")] if both else [])
+
+        class Socket:
+            async def send_json(self, payload):
+                requests.append(payload)
+                clock[0] += 4
+
+            async def receive(self, timeout):
+                assert 0 < timeout <= 10
+                if not frames:
+                    if disconnect:
+                        return SimpleNamespace(type=aiohttp.WSMsgType.CLOSED)
+                    raise asyncio.TimeoutError()
+                return SimpleNamespace(type=aiohttp.WSMsgType.TEXT, data=json.dumps(frames.pop(0)))
+
+            async def close(self):
+                requests.append("closed")
+
+        class Session:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def ws_connect(self, url, heartbeat):
+                assert url == ScalpExecutionService.stream_url
+                clock[0] += 13
+                return Socket()
+
+        monkeypatch.setattr(env, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(aiohttp, "ClientSession", lambda **kwargs: Session())
+        result = asyncio.run(env._ws(10))
+        assert requests == [{"method": "SUBSCRIBE", "params": ["btcusdt@bookTicker", "ethusdt@bookTicker"],
+                              "id": 1}, "closed"]
+        assert result["stage"] == "observe"
+        assert result["quotes"] == {"BTCUSDT": 1, "ETHUSDT": int(both)}
+        assert result["ok"] is (both and not disconnect)
+
+
+def test_environment_websocket_reports_connect_failure(monkeypatch):
+    import asyncio
+
+    import aiohttp
+
+    env = _load("check_env")
+
+    class FailedSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def ws_connect(self, url, heartbeat):
+            raise OSError("DNS probe failure")
+
+    monkeypatch.setattr(aiohttp, "ClientSession", lambda **kwargs: FailedSession())
+    report = asyncio.run(env._ws(10))
+    assert report["stage"] == "connect"
+    assert report["ok"] is False and "DNS probe failure" in report["error"]
+    assert report["quotes"] == {"BTCUSDT": 0, "ETHUSDT": 0}
