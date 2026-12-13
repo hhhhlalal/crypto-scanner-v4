@@ -9,6 +9,12 @@ Two read-only checks, neither of which changes leverage:
   is reported as ``missing_rules``, never assumed tradeable. It also gives the
   smallest capital at which every leg clears the contract minimums at the
   same gross exposure.
+* R9: every rule is checked with ``replay_inputs.rule_at`` at the decision
+  time. A rule missing any contract field, its source, event, receipt or
+  effective time, one received or effective after the decision, an expired or
+  conflicting one, or a decision with no time, blocks its leg and the basket's
+  minimum capital. Absent fields are never read as "no minimum".
+  ``basket_leg_check_at`` resolves the rules from raw observations.
 * ``compare_capital_levels`` runs the funded paper replay once per capital
   level on the same events, costs and limits, changing only
   ``initial_balance_usdt``, and lists money, drawdown and how many
@@ -20,6 +26,9 @@ import copy
 import math
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
+
+from learning.replay_inputs import NUMERIC_RULES, rule_at
+from learning import replay_inputs as _inputs
 
 VERSION = "capital-levels-v1"
 DEFAULT_CAPITAL_USDT = 100.0
@@ -43,16 +52,78 @@ def _round_up(quantity: float, step: float) -> float:
 
 
 def leg_minimum_notional(price: float, rules: Mapping[str, Any]) -> Optional[float]:
-    """Smallest notional a single leg can hold under these contract rules."""
+    """Smallest notional a single leg can hold under these contract rules.
+
+    R9: every contract field must be present and positive; a missing minimum is
+    unknown, not zero, so the answer is then None.
+    """
     step = _positive(rules.get("quantity_step"))
-    if step is None or _positive(price) is None:
+    contract = _positive(rules.get("contract_size"))
+    min_qty = _positive(rules.get("min_quantity"))
+    min_notional = _positive(rules.get("min_notional"))
+    if None in (step, contract, min_qty, min_notional) or _positive(price) is None:
         return None
-    contract = _positive(rules.get("contract_size")) or 1.0
     unit = float(price) * contract
-    min_qty = _positive(rules.get("min_quantity")) or step
-    min_notional = _positive(rules.get("min_notional")) or 0.0
     quantity = _round_up(max(min_qty, min_notional / unit), step)
     return quantity * unit
+
+
+_BLOCKED = ("missing_rules", "missing_price", "invalid_rule", "no_visible_rule",
+            "conflicting_rules", "expired_rule", "missing_decision_time")
+
+
+def _checked_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int]):
+    """R9: re-check a supplied rule with ``rule_at`` at the decision time.
+
+    Returns ``(rule, reason, fields)``; ``rule`` is None when the leg must not be
+    confirmed. A rule resolved earlier carries its own ``as_of_ms``.
+    """
+    if not rules:
+        return None, "missing_rules", []
+    decision = as_of_ms if as_of_ms is not None else rules.get("as_of_ms")
+    if isinstance(decision, bool) or not isinstance(decision, int) or decision < 0:
+        return None, "missing_decision_time", ["as_of_ms"]
+    if rules.get("symbol", symbol) != symbol:
+        return None, "invalid_rule", ["symbol"]
+    # List every absent field at once, so the report names all that is missing.
+    absent = {key for key in NUMERIC_RULES if not _inputs._positive(rules.get(key))}
+    absent.update(key for key in ("event_ms", "received_ms", "effective_at_ms")
+                  if not _inputs._stamp(rules.get(key)))
+    if not _inputs._text(rules.get("source")):
+        absent.add("source")
+    if absent:
+        return None, "invalid_rule", sorted(absent)
+    exchange = rules.get("exchange") or "unspecified"
+    row = dict(rules, kind="rule", exchange=exchange, symbol=symbol)
+    found = rule_at([row], exchange=exchange, symbol=symbol, as_of_ms=decision)
+    return found["rule"], found["reason"], list(found["fields"])
+
+
+def basket_leg_check_at(capital_usdt: float, prices: Mapping[str, float],
+                        observations: Iterable[Mapping[str, Any]], *, exchange: str,
+                        as_of_ms: int, gross: float = 1.0) -> Dict[str, Any]:
+    """R9: resolve each symbol's rule with ``rule_at`` from raw observations, then check.
+
+    Every symbol stays in the report; one without a usable rule keeps the
+    ``rule_at`` reason and blocks the minimum capital for the whole basket.
+    """
+    rows = list(observations)
+    resolved: Dict[str, Dict[str, Any]] = {}
+    refused: Dict[str, Dict[str, Any]] = {}
+    for symbol in prices:
+        found = rule_at(rows, exchange=exchange, symbol=symbol, as_of_ms=as_of_ms)
+        if found["rule"]:
+            resolved[symbol] = found["rule"]
+        else:
+            refused[symbol] = found
+    report = basket_leg_check(capital_usdt, prices, resolved, gross=gross, as_of_ms=as_of_ms)
+    for leg in report["legs"]:
+        found = refused.get(leg["symbol"])
+        if found:
+            leg.update(reason=found["reason"], rule_fields=found["fields"],
+                       rule_sources=found["sources"])
+            report["untradeable"][leg["symbol"]] = found["reason"]
+    return report
 
 
 def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
@@ -66,21 +137,25 @@ def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
     needed: List[float] = []
     for symbol in symbols:
         price = _positive(prices[symbol])
-        rules = rules_by_symbol.get(symbol) or {}
-        step = _positive(rules.get("quantity_step"))
+        supplied = rules_by_symbol.get(symbol) or {}
+        rules, problem, fields = _checked_rule(symbol, supplied, as_of_ms)
         leg: Dict[str, Any] = {"symbol": symbol, "price": price, "target_notional_usdt": target,
-                               "rules_source": rules.get("source"),
-                               "rules_as_of_ms": rules.get("as_of_ms")}
-        if price is None or step is None:
-            leg.update(tradeable=False, reason="missing_rules" if step is None else "missing_price",
+                               "rules_source": (rules or {}).get("source"),
+                               "rules_received_ms": (rules or {}).get("received_ms"),
+                               "rules_effective_at_ms": (rules or {}).get("effective_at_ms"),
+                               "rules_as_of_ms": (rules or {}).get("as_of_ms")}
+        if rules is None or price is None:
+            leg.update(tradeable=False, reason=problem or "missing_price", rule_fields=fields,
                        quantity=None, notional_usdt=0.0)
             legs.append(leg)
             continue
-        contract = _positive(rules.get("contract_size")) or 1.0
+        step = float(rules["quantity_step"])
+        # R9: rule_at guarantees every field is positive, so no default stands in.
+        contract = float(rules["contract_size"])
         quantity = _round_down(target / (price * contract), step)
         notional = quantity * price * contract
-        min_qty = _positive(rules.get("min_quantity")) or step
-        min_notional = _positive(rules.get("min_notional")) or 0.0
+        min_qty = float(rules["min_quantity"])
+        min_notional = float(rules["min_notional"])
         reason = None
         if quantity + _EPS < min_qty:
             reason = "below_min_quantity"
@@ -94,7 +169,7 @@ def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
                    leg_minimum_notional_usdt=minimum)
         legs.append(leg)
     tradeable = [leg for leg in legs if leg["tradeable"]]
-    missing = [leg["symbol"] for leg in legs if leg["reason"] in ("missing_rules", "missing_price")]
+    missing = [leg["symbol"] for leg in legs if leg["reason"] in _BLOCKED]
     held = sum(leg["notional_usdt"] for leg in tradeable)
     return {
         "version": VERSION, "as_of_ms": as_of_ms, "capital_usdt": float(capital_usdt),
@@ -105,7 +180,7 @@ def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
         "missing_rules_or_price": missing,
         "held_gross": held / float(capital_usdt),
         "target_gross": float(gross),
-        # Chỉ tính được khi mọi mã có rule; thiếu rule thì không đoán.
+        # Chỉ tính được khi mọi mã có rule đủ trường, đã biết và đang hiệu lực; thiếu thì không đoán.
         "minimum_capital_for_all_legs_usdt": max(needed) if needed and not missing else None,
         "leverage_changed": False,
     }
