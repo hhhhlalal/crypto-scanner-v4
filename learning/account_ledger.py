@@ -409,10 +409,15 @@ def trade_evidence(conn: Any, account_id: Any, *, as_of_ms: int,
     names = [column[0] for column in cursor.description]
     rows = [dict(zip(names, row)) for row in cursor]
     reversed_ids = {r["reverses_entry_id"] for r in rows if r["reverses_entry_id"]}
+    restored = {r["reverses_entry_id"] for r in rows
+                if r["entry_id"] in reversed_ids and r["reverses_entry_id"]}
     for row in rows:
         row["status"] = "booked"
         row["pending_reason"] = None
-        if row["entry_id"] in reversed_ids:
+        if row["entry_id"] in restored and row["kind"] == "FUNDING" and row["leg"] == "estimate":
+            row["status"] = "estimated"
+            row["pending_reason"] = "funding_source_conflict"
+        elif row["entry_id"] in reversed_ids:
             row["status"] = "reversed"
         elif row["kind"] == "FUNDING" and row["leg"] == "estimate":
             row["status"] = "estimated"

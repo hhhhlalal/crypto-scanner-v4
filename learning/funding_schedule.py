@@ -169,6 +169,7 @@ def record_settlements(conn: Any, exchange: str, symbol: str, rows: Iterable[Dic
     now = int(now_ms if now_ms is not None else _now_ms())
     key = canonical(symbol)
     found = 0
+    batch = {}
     for row in rows:
         at = _number(row.get("funding_time_ms", row.get("timestamp")))
         rate = _number(row.get("funding_rate", row.get("fundingRate")))
@@ -179,6 +180,11 @@ def record_settlements(conn: Any, exchange: str, symbol: str, rows: Iterable[Dic
             stored = conn.execute(
                 "SELECT funding_rate, mark_price FROM funding_rates WHERE exchange=? AND symbol=? "
                 "AND funding_time_ms=?", (exchange, key, at)).fetchone()
+            # INSERT OR IGNORE has not run yet for other rows in this batch.
+            if stored is None:
+                stored = batch.get(at)
+                if stored is None:
+                    batch[at] = (rate, _number(row.get("mark_price", row.get("markPrice"))))
             if stored is not None and abs(float(stored[0]) - rate) > _RATE_TOLERANCE:
                 _conflict(conn, exchange, key, at, "rate_disagrees",
                           {"stored_rate": float(stored[0]), "incoming_rate": rate, "source": source}, now)
@@ -263,7 +269,7 @@ def _has_table(conn: Any, name: str) -> bool:
 
 
 def schedule_for(conn: Any, exchange: str, symbols: Sequence[str], lower_ms: int,
-                 upper_ms: int) -> Dict[str, Any]:
+                 upper_ms: int, *, known_by_ms: Optional[int] = None) -> Dict[str, Any]:
     """What the stored sources say about funding of one contract around a window.
 
     ``symbols`` are the stored aliases of one canonical contract. Returns
@@ -293,19 +299,22 @@ def schedule_for(conn: Any, exchange: str, symbols: Sequence[str], lower_ms: int
         result["lifecycle_conflict"] = True
     elif delisted:
         result["delisted_at_ms"] = max(delisted)
+    cutoff = int(known_by_ms) if known_by_ms is not None else 2**63 - 1
     observed: Dict[int, set] = {}
     for row in conn.execute(
             f"""SELECT funding_time_ms, interval_hours FROM funding_interval_observations
-                WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?""",
-            (exchange, *names, int(lower_ms), int(upper_ms))).fetchall():
+                WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?
+                  AND recorded_at_ms<=?""",
+            (exchange, *names, int(lower_ms), int(upper_ms), cutoff)).fetchall():
         observed.setdefault(int(row[0]), set()).add(float(row[1]))
     result["intervals"] = {t: next(iter(h)) for t, h in observed.items() if len(h) == 1}
     conflicts = set()
     mark_conflicts = set()
     for row in conn.execute(
             f"""SELECT funding_time_ms, kind FROM funding_conflicts
-                WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?""",
-            (exchange, *names, int(lower_ms), int(upper_ms))).fetchall():
+                WHERE exchange=? AND symbol IN ({marks}) AND funding_time_ms>=? AND funding_time_ms<=?
+                  AND recorded_at_ms<=?""",
+            (exchange, *names, int(lower_ms), int(upper_ms), cutoff)).fetchall():
         # A mark dispute leaves the rate (what research reads) intact; only cash needs the mark.
         (mark_conflicts if row[1] == "mark_disagrees" else conflicts).add(int(row[0]))
     result["mark_conflict_ms"] = sorted(mark_conflicts)

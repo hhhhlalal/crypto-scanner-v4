@@ -242,3 +242,20 @@ Các dòng đã ghi khác có trạng thái `booked`. Lý do chờ cho biết ư
 độc lập của nhánh, dung sai 0,000001 USDT. `observed_net_r` từ `paper_tracker`
 vẫn là nhãn lúc đóng theo đơn vị R. Dùng `trade_outcomes` để báo cáo số USDT
 điều chỉnh. Kiểm thử mẫu nằm trong `tests/test_r2a_reporting_clock.py`.
+
+### Giai đoạn A · funding-settlements-v3
+
+Khi phát lại, các bản funding cùng `received_ms` được kiểm tra cùng nhau
+trước khi quyết toán. Hai dòng cùng kỳ trong một lần ghi cũng phải được
+đối chiếu. Nếu mark, rate hoặc chu kỳ mâu thuẫn trong cửa sổ nắm giữ,
+báo cáo giữ ước tính và ghi `funding_source_conflict`. Bộ kiểm tra đầu vào
+vẫn từ chối ngay luồng phát lại có hai rate khác nhau cho cùng một kỳ.
+
+Nếu đã quyết toán, lần đồng bộ nhận được mâu thuẫn ghi bút toán bù cho
+từng khoản đã đo và cho bút toán đảo ước tính ban đầu. Sự kiện
+`FUNDING_DISPUTED` lưu thời điểm nhận tin trong metadata và thời điểm xử lý
+trong `created_at_ms`. Truy vấn với `known_by_ms` trước lúc nhận tin vẫn thấy
+kết quả cũ. Đồng bộ lại hoặc mở lại SQLite không tạo thêm khoản bù.
+Không tự chọn nguồn thắng khi còn tranh chấp.
+
+Chạy `python -m pytest -q tests/test_a2_phase_a_funding.py` để tái hiện.
