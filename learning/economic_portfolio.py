@@ -286,7 +286,11 @@ def _percentiles(values):
 def _feed_context(store, event):
     exchange, symbol = event.get('exchange', 'binance'), event['symbol']
     if event['kind'] == 'funding':
-        store.append_funding_rates(exchange, symbol, [event])
+        # P0.1: a captured settlement is known when the feed received it, never when
+        # this replay happens to run (#152). Normal ingestion keeps the machine clock.
+        store.append_funding_rates(exchange, symbol, [event],
+                                   source=str(event.get('source') or 'economic_replay'),
+                                   replay_received_ms=int(event['received_ms']))
     else:
         frame = pd.DataFrame([event]).set_index('event_ms')
         frame.index = pd.to_datetime(frame.index, unit='ms', utc=True)
@@ -527,6 +531,10 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                 register(key, event, setup)
         elif kind in ('bar', 'funding'):
             _feed_context(store, event)
+            if kind == 'funding':
+                # P0.1: settle funding of closed positions as soon as the evidence is in,
+                # at this event's clock, not when some other trade happens to fill.
+                tracker.portfolio.sync(observe_at_ms=clock)
         elif kind == 'quote':
             quote = dict(event)
             for key in ('bid_qty', 'ask_qty'):

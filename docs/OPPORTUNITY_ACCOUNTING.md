@@ -93,6 +93,22 @@ expectancy, profit factor, daily blocks and `compare` use the settled figure.
 Decisions inside the replay are not changed: they read the ledger at the replay
 clock with `known_by_ms` (R2a, Agent 2).
 
+### P0.1 · Funding settled inside the replay
+
+Agent 2's review of #148 (`docs/reviews/review-pr148-r2a.md`) found three gaps, all fixed here:
+
+- a captured funding row is stored with the feed's `received_ms` as its receipt time
+  (`append_funding_rates(..., replay_received_ms=...)`, #152), so a replay gives the same
+  report whatever the machine clock reads;
+- after each funding event the replay runs `sync(observe_at_ms=clock)`, so a closed
+  position's funding is settled as soon as the evidence is in, without waiting for
+  another trade to fill. Repeats, missing marks and disagreeing sources keep the
+  estimate, as `funding_settlement` already decides;
+- when a report row carries `settled_net_pnl_usdt`, `reconcile_branch` compares it with
+  the sum of the trade's ledger rows. A non-finite value or a difference above
+  0.000001 USDT is a mismatch (`settled_differs_from_ledger`), even when the account
+  total matches. Rows without the column are checked as before.
+
 ## Rollback
 
 Revert the commit. Saved reports keep verifying: the report version is

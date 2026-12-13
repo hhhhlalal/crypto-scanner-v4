@@ -22,6 +22,7 @@ The parts add up to the total difference exactly; ``check_usdt`` shows it.
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
@@ -199,6 +200,17 @@ def reconcile_branch(conn: Any, account_id: Any, ledger: Iterable[Mapping[str, A
             mismatched.append({"paper_trade_id": trade_id, "difference_usdt": everything - outcome,
                                "reason": "ledger_rows_outside_trade_outcomes"})
         final = everything if outcome is None else outcome
+        reported = row.get("settled_net_pnl_usdt") if hasattr(row, "get") else None
+        if reported is not None:
+            # P0.1: a report that carries a settled figure is checked against the ledger
+            # too; older reports without the column keep the checks above.
+            try:
+                value = float(reported)
+            except (TypeError, ValueError):
+                value = math.nan
+            if not math.isfinite(value) or abs(value - everything) > tolerance_usdt:
+                mismatched.append({"paper_trade_id": trade_id, "reason": "settled_differs_from_ledger",
+                                   "difference_usdt": (everything - value) if math.isfinite(value) else None})
         settled_total += final
         if abs(final - at_close) > tolerance_usdt:
             adjusted.append({"paper_trade_id": trade_id, "known_at_close_usdt": at_close,
