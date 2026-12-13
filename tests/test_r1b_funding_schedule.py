@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from learning import funding_schedule
-from learning.rule_portfolio import Costs, evaluate_rules, load_panel, simulate
+from learning.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown, rule_weights, simulate
 from learning.store import LearningStore
 from learning.trend_research import TrendGoCriteria, evaluate_trend_rules
 
@@ -39,10 +39,13 @@ def _prices(side):
     return 100 * np.exp(np.cumsum(steps))
 
 
-def _store(tmp_path, side, *, rate=0.0, interval=None, name=""):
+def _store(tmp_path, side, *, rate=0.0, interval=None, name="", shock_at=None):
     store = LearningStore(str(tmp_path / f"{side}{name}.sqlite"))
     index = pd.to_datetime([START + i * DAY for i in range(DAYS)], unit="ms", utc=True)
-    for symbol, price in ((A, _prices(side)), (B, np.full(DAYS, 100.0))):
+    first = _prices(side)
+    if shock_at is not None:
+        first = first * np.where(np.arange(DAYS) >= shock_at, 0.6, 1.0)
+    for symbol, price in ((A, first), (B, np.full(DAYS, 100.0))):
         bars = pd.DataFrame({"open": price, "high": price, "low": price, "close": price, "volume": 1.0},
                             index=index)
         store.append_bars(EX, symbol, "1d", bars)
@@ -71,6 +74,10 @@ def _trend(store):
 
 
 SIDES = ("LONG", "SHORT")
+
+
+def _disputed(report):
+    return {k: [item["funding_time_ms"] for item in v] for k, v in report["funding_conflicts"].items()}
 
 
 # -- positive controls: complete, agreeing data still reaches GO ------------------------
@@ -105,7 +112,7 @@ def test_disputed_settlement_of_a_held_coin_is_unknown_not_the_first_value(tmp_p
     family = report["families"]["tsmom"]
     assert family["verdict"] == "PENDING_DATA" and report["verdict"] != "GO"
     assert family["out_of_sample"]["funding_pending_bars"] == 1
-    assert report["funding_conflicts"] == {A: [DISPUTED]}
+    assert _disputed(report) == {A: [DISPUTED]}
     # The bar is kept with its known part, never dropped.
     oos = family["out_of_sample"]
     _, _, clean = _rules(_store(tmp_path, side, name="clean"))
@@ -119,7 +126,7 @@ def test_disputed_settlement_of_a_coin_never_held_changes_nothing(tmp_path, side
     _, funding, report = _rules(store)
     assert np.isnan(funding.loc[START + 300 * DAY, B])
     assert report["families"]["tsmom"]["verdict"] == "GO"
-    assert report["funding_conflicts"] == {B: [DISPUTED]}
+    assert _disputed(report) == {B: [DISPUTED]}
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -132,7 +139,7 @@ def test_trend_research_reads_the_same_conflict(tmp_path, side):
     family = report["families"]["tsmom_vol"]
     assert family["verdict"] == "PENDING_DATA" and report["verdict"] != "GO"
     assert family["out_of_sample"]["funding_pending_bars"] == 1
-    assert report["funding_conflicts"] == {A: [DISPUTED]}
+    assert _disputed(report) == {A: [DISPUTED]}
 
 
 @pytest.mark.parametrize("side", SIDES)
@@ -238,28 +245,133 @@ def test_settlement_after_delisting_is_unknown(tmp_path):
     _life(store, delisted=START + 6 * DAY + 12 * HOUR)
     _, funding = load_panel(store, EX, [A], "1d")
     assert np.isnan(funding.loc[START + 6 * DAY, A])               # 16:00 settled after delisting
+    # The reason is read from the listed life, not used as a default label (review of #134).
+    (late, *_rest) = [c for c in funding_conflicts_of(store) if c["funding_time_ms"] > START + 6 * DAY + 12 * HOUR]
+    assert late["reason"] == "settled_outside_listed_life"
+
+
+def funding_conflicts_of(store):
+    close, _ = load_panel(store, EX, [A], "1d")
+    return close.attrs["funding_conflicts"].get(A, [])
 
 
 # -- one rule for every caller: the panel agrees with labels and the paper ledger ------
 
-@pytest.mark.parametrize("dispute", ["rate", "interval", "off_schedule", "none"])
+MONTH_EDGE = START + 304 * DAY            # 2025-11-01 00:00 UTC, a bar edge
+
+
+@pytest.mark.parametrize("dispute", ["rate", "interval", "off_schedule", "month_edge", "none"])
 def test_panel_bar_matches_the_paper_and_label_sum(tmp_path, dispute):
-    from learning._store_datasets import realized_funding_between
+    from learning._store_datasets import attach_realized_funding, realized_funding_between
     store = _store(tmp_path, "LONG", rate=0.0001, interval=8)
-    if dispute == "rate":
-        _second_source(store, A, DISPUTED, 0.03, funding_interval_hours=8)
+    at = MONTH_EDGE if dispute == "month_edge" else DISPUTED
+    if dispute in ("rate", "month_edge"):
+        _second_source(store, A, at, 0.03, funding_interval_hours=8)
     elif dispute == "interval":
-        _second_source(store, A, DISPUTED, 0.0001, funding_interval_hours=4)
+        _second_source(store, A, at, 0.0001, funding_interval_hours=4)
     elif dispute == "off_schedule":
-        _second_source(store, A, DISPUTED + 4 * HOUR, 0.0001, funding_interval_hours=8)
+        _second_source(store, A, at + 4 * HOUR, 0.0001, funding_interval_hours=8)
     _, funding = load_panel(store, EX, [A], "1d")
-    for day in (298, 299, 300, 301, 302):
+    owner = (at - START) // DAY - (1 if (at - START) % DAY == 0 else 0)
+    for day in range(owner - 2, owner + 3):
         opened = START + day * DAY
         paper = realized_funding_between(store, EX, A, opened, opened + DAY, 8)
+        label = {"exchange": EX, "symbol": A, "start": opened, "end": opened + DAY, "funding_interval_hours": 8}
+        attach_realized_funding(store, [label], "start", "end")
         panel = funding.loc[opened, A]
+        assert label["realized_funding_rate_sum_long"] == paper
         if paper is None:
             assert np.isnan(panel), (dispute, day)
+            assert label["realized_funding_status"] == "conflicting", (dispute, day)
         else:
             assert panel == pytest.approx(paper, abs=1e-15), (dispute, day)
-    assert (realized_funding_between(store, EX, A, START + 300 * DAY, START + 301 * DAY, 8) is None) \
-        == (dispute != "none")
+    opened = START + owner * DAY
+    assert (realized_funding_between(store, EX, A, opened, opened + DAY, 8) is None) == (dispute != "none")
+    if dispute == "month_edge":
+        # A settlement exactly on the bar edge belongs to the bar before ((open, next open]);
+        # within the timestamp tolerance it cannot be ordered, so both sides are unknown.
+        assert np.isnan(funding.loc[MONTH_EDGE - DAY, A]) and np.isnan(funding.loc[MONTH_EDGE, A])
+
+
+# -- the report keeps the sources and the reason ----------------------------------------
+
+@pytest.mark.parametrize("side", SIDES)
+def test_report_names_the_sources_and_reason(tmp_path, side):
+    store = _store(tmp_path, side, interval=8)
+    _second_source(store, A, DISPUTED, 0.0003, funding_interval_hours=8)
+    _second_source(store, B, DISPUTED + 4 * HOUR, 0.0, funding_interval_hours=8)
+    _, _, report = _rules(store)
+    (rate,) = report["funding_conflicts"][A]
+    assert rate["status"] == "conflicting" and rate["reason"] == "rate_disagrees"
+    # Both sides are named: the archive that stored 0.0 and the source that said 0.0003.
+    assert rate["sources"] == ["binance_vision", "exchange_api"]
+    assert rate["incoming_rate"] == 0.0003 and rate["stored_rate"] == 0.0
+    # 08:00, 12:00 and 16:00 all say 8 h: either 08:00 or 12:00 is off the schedule.
+    # Each names the source that reported it (review of #134): the archive for 08:00,
+    # the second source for 12:00.
+    assert report["funding_conflicts"][B] == [
+        {"funding_time_ms": DISPUTED, "status": "conflicting", "reason": "settlement_off_observed_schedule",
+         "sources": ["binance_vision"]},
+        {"funding_time_ms": DISPUTED + 4 * HOUR, "status": "conflicting",
+         "reason": "settlement_off_observed_schedule", "sources": ["exchange_api"]}]
+    assert "disagree" in render_markdown(report)
+
+
+# -- negative control on complete data, and carry's own use of funding ---------------------
+
+def test_complete_data_with_a_real_loss_is_no_go(tmp_path):
+    store = _store(tmp_path, "LONG", shock_at=310)
+    close, _, report = _rules(store)
+    assert close.loc[START + 310 * DAY, A] == pytest.approx(0.6 * _prices("LONG")[310])
+    family = report["families"]["tsmom"]
+    assert family["verdict"] == "NO_GO" and family["out_of_sample"]["funding_pending_bars"] == 0
+    assert report["funding_conflicts"] == {}
+
+
+def test_carry_signal_does_not_rank_a_coin_on_a_disputed_rate(tmp_path):
+    store = LearningStore(str(tmp_path / "carry.sqlite"))
+    index = pd.to_datetime([START + i * DAY for i in range(60)], unit="ms", utc=True)
+    coins = {"C1/USDT:USDT": 0.0001, "C2/USDT:USDT": 0.0002, "C3/USDT:USDT": 0.0003, "HI/USDT:USDT": 0.001}
+    for symbol, rate in coins.items():
+        store.append_bars(EX, symbol, "1d", pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0,
+                                                          "close": 100.0, "volume": 1.0}, index=index))
+        store.append_funding_rates(EX, symbol, [{"funding_time_ms": START + h * HOUR, "funding_rate": rate}
+                                                for h in range(0, 61 * 24 + 1, 8)])
+    params = {"lookback": 3, "k": 1}
+    close, funding = load_panel(store, EX, list(coins), "1d")
+    clean = rule_weights("carry", params, close, funding)
+    assert (clean.loc[START + 30 * DAY:START + 32 * DAY, "HI/USDT:USDT"] < 0).all()  # shorted: highest funding
+    _second_source(store, "HI/USDT:USDT", START + 30 * DAY + 8 * HOUR, 0.0)
+    close, funding = load_panel(store, EX, list(coins), "1d")
+    disputed = rule_weights("carry", params, close, funding)
+    # The 3-bar mean that holds the disputed day is unknown, so the coin is not ranked
+    # on the first stored value; once the window is past it, the signal comes back.
+    assert (disputed.loc[START + 30 * DAY:START + 32 * DAY, "HI/USDT:USDT"] == 0).all()
+    assert disputed.loc[START + 33 * DAY, "HI/USDT:USDT"] < 0
+    assert disputed.loc[START + 29 * DAY].equals(clean.loc[START + 29 * DAY])
+
+
+# -- cost: the schedule is read once per contract, not per bar -----------------------------
+
+def test_schedule_queries_grow_with_contracts_not_bars(tmp_path):
+    from contextlib import contextmanager
+
+    def count(store, symbols):
+        statements = []
+        original = store._connect
+
+        @contextmanager
+        def traced():
+            with original() as conn:
+                conn.set_trace_callback(statements.append)
+                yield conn
+        store._connect = traced
+        load_panel(store, EX, symbols, "1d")
+        store._connect = original
+        return sum(1 for s in statements if "funding_" in s or "contract_lifecycle" in s)
+
+    short = _short_history(tmp_path, 0, 9 * 24)
+    long_store = _store(tmp_path, "LONG")
+    per_contract = count(short, [A])
+    assert count(long_store, [A]) == per_contract          # 10 bars or 400 bars
+    assert count(long_store, [A, B]) == 2 * per_contract
