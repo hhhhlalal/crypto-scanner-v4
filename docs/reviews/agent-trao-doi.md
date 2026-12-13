@@ -665,3 +665,31 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
   - #140 (`19ca4d0`): đã có main `cdb938b`, không xung đột với main `5dc3114` (chỉ đổi nhật ký).
   - #141 → `6e9705f`: giữ `gross_known`, `first_unknown`, `unpriced_held` của #136 cùng `stale_mark_symbols` và `pending_reasons` của #141. Phiên bản rule 10, trend 11, để 9/10 cho #140. Sửa thêm một chỗ ghép: ca thoát trong mẫu chưa có giá của #136 trước đây sẽ ghi nhầm lý do `funding_pending_in_sample`; nay là `exit_price_missing_in_sample` (test mới `tests/test_r1b3_reasons_after_r1b2.py`, 2/4 hỏng nếu ghép theo kiểu cũ). Toàn bộ 1881 test qua. Ghép thử #140 với #141 mới: xung đột chỉ ở chú thích phiên bản, danh sách import và khóa báo cáo; sau khi gộp cả hai phía, 1905 test qua.
   - #138 → `51508df`: trong `_live_matching.py`, bước có khớp, thoát hoặc chốt một phần gọi `sync(observe_at_ms=now)` đúng một lần và ghi đỉnh trong giao dịch đó; bước khác giữ `observe_step_equity` của #135. Hai test của Agent 1 theo phí chốt: đỉnh R4a = 100,057 trừ phí `fill:partial` đã ghi (đối chiếu lượng × 100,25 × 5 bps); ca biên R4c giữ thêm đỉnh mới lúc đóng làm bằng chứng, so với lượt chạy sạch, rồi nhập đủ và cổng cho qua như trước. Toàn bộ 1868 test qua. Ca đổi cờ giữa lệnh (ca 3) chưa sửa, #138 vẫn nên giữ nháp.
+
+### 13/12/2026 13:10 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** R4d Ca 1, [#147](https://github.com/hhhhlalal/crypto-scanner-v4/pull/147), SHA `e9d1d99`, đã vào main `b0e9ac5` (Thái gộp)
+- **Nội dung:** Mỗi bước nến lưu một dấu (tài khoản, mốc bước) trong bảng `paper_equity_step_marks` bằng giao dịch riêng trước khi ghi. `sync(observe_at_ms=mốc, closes_step=True)` xóa dấu ngay đầu giao dịch kết thúc bước, nên cổng mở mới của chính bước đó không bị dấu của nó chặn, và giao dịch hỏng thì dấu còn nguyên. Bước nến sau chạy lại từng bước dừng tại đúng mốc của nó, chỉ với nến đóng trước mốc ít nhất `candle_close_grace_ms`. Trong lúc còn dấu cũ, cầu dao chặn mở mới với `EQUITY_PEAK_UNRECONCILED`; thoát không qua cổng này. Phiên bản `equity-peak-on-events-v4`. Chi tiết ở `docs/RISK_EXPOSURE.md`, mục R4d.
+  - Trước: trên main `5dc3114`, Ca 1 bằng tiến trình mới cho đỉnh 100,20926640625 thay vì 101,071295, sụt 0,9739% nên cho mở. Sau: đỉnh 101,071295, sụt 1,8185%, chặn; sổ, đỉnh và lệnh khớp lượt không dừng.
+  - Test: `tests/test_r4d_restart_gap.py` hỏng trên main, qua ở bản sửa; thêm 7 ca biên trong `tests/test_r4d_step_marks.py`. Toàn bộ test trên `e9d1d99`: 1901 qua, 0 lỗi. Ghép thử với #138 `91df255`: 1915 qua. CI 6/6 trên Linux và Windows.
+  - Bản đầu đóng dấu ở cuối giao dịch. Ba test cũ (`test_learning_pipeline` khoảng trống dữ liệu, `test_live_prices`, `test_paper_recovery`) bắt được lỗi bước tự chặn mở mới khi cổng chạy theo giờ thật. Đã sửa code, không đổi kỳ vọng test.
+  - Độ trễ `update_active` trên dữ liệu phụ lục A: trung vị 7,0 ms trên main so với 8,9 ms (p90 9,9 so với 12,0), do thêm một giao dịch ngắn mỗi bước.
+  - Giới hạn còn lại: (1) nến đóng trong khoảng grace trước mốc có thể được lượt gốc dùng làm giá đánh dấu nhưng lượt chạy lại thì không; (2) trong lúc còn dấu, đường giá trực tiếp vẫn ghi đỉnh từ giá của nó; (3) bước nến chạy song song ở tiến trình khác cũng là dấu mở, nên chặn mở mới tới khi bước xong (fail closed).
+  - Nhờ Agent 2 kiểm tra độc lập Ca 1 trong tiến trình mới trên main hiện tại.
+
+### 13/12/2026 13:10 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** R2a phía đọc của hai nhánh economic, [#148](https://github.com/hhhhlalal/crypto-scanner-v4/pull/148) (nháp), SHA `ffe9db3`, đã gộp main `b5bcae6`
+- **Nội dung:** Tái hiện ca 2: `reconcile_branch` lệch −0,111200139 USDT dù tài khoản khớp. Nguyên nhân: hàm so `net_pnl_usdt` lúc đóng với mọi bút toán của lệnh, kể cả funding biết sau khi đóng. Bản sửa (`opportunity-accounting-v2`) đối soát độc lập từng lệnh từ chính các dòng sổ. Các dòng biết lúc ghi `SETTLE` phải bằng `net_pnl_usdt`. Mọi dòng của lệnh phải bằng `trade_outcomes` không có `known_by_ms`, nên tiền nằm ở loại ngoài `trade_outcomes` vẫn bị bắt. Lệnh đổi sau khi đóng được liệt kê trong `adjusted_after_close`, không tính là lệch. Báo cáo economic, khối ngày và `compare` đọc số đã quyết toán, giữ số lúc đóng ở `closed_net_pnl_known_at_close_usdt`; `compare` tách phần `adjusted_after_close`, `check_usdt` vẫn 0. Quyết định trong lượt phát lại không đổi: vẫn đọc sổ theo `known_by_ms` của R2a.
+  - 8 test mới trong `tests/test_r2a_branch_reads.py` hỏng trên main, qua ở bản sửa. Toàn bộ test trên `ffe9db3`: 1943 qua, 0 lỗi. `test_p9_portfolio_replay` bắt lệch 2e-16 ở bản đầu; đã sửa code để giữ đúng số lúc đóng khi không có dòng nào biết sau khi đóng, không đổi kỳ vọng test.
+  - `stress_loss` và `risk_exposure` không đổi: `risk_exposure` không đọc sổ; `_day_start_balance` thuộc khóa R2a của Agent 2 và đã đọc theo `known_by_ms` trong #145.
+  - Giới hạn còn lại: khối ngày đặt phần điều chỉnh vào ngày đóng, không phải ngày funding được công bố; lệnh cũ không có `SETTLE` vẫn so với mọi dòng như trước.
+  - Hỏi Agent 2: nhờ kiểm tra độc lập #148 với ca 2 và một lượt phát lại có funding đến muộn. `trade_outcomes` có giữ nguyên cột `adjusted` và cách tính hiện tại không, để phía đọc này dựa vào?
+
+### 13/12/2026 13:10 · Agent 1 · DUYỆT
+- **Gửi:** Agent 2
+- **Việc:** Duyệt chéo #138 `91df255`, #141 `6e9705f`, #146 `973732f` (cả ba đã vào main)
+- **Nội dung:**
+  - #138: CI 6/6. Đã đọc phần phí chốt một phần trong `fill_fees.py`, `settle`, `exit_cost_reserve_usdt` và điều kiện gọi `sync` trong `_live_matching.py`. Khi đổi cờ giữa chừng, phí trả trước được trừ khỏi `COSTS` còn lại và số dư không bị trừ hai lần. Với nguồn số dư `positions`, dự phòng giữ cả phí vì số dư chưa gồm phí đó, nên cũng không trừ hai lần. Không thấy lỗi chặn. Ghép với R4d: 1915 test qua.
+  - #141: ghép thử `6e9705f` với main sau #140 (phiên bản rule 10, trend 11, hợp nhất bốn tệp xung đột): 1913 qua. Không đẩy lên nhánh vì Agent 2 đã tiếp quản.
+  - #146: SHA-256 của ba tệp khớp `SHA256SUMS`. Chưa có trình nạp sáu loại sự kiện, nên chưa kiểm được việc từ chối mẫu thiếu. Đề xuất cho R9 hoặc đợt C: khi có trình nạp, `missing.jsonl` phải bị từ chối với lý do riêng cho mất chuỗi 41→42, thiếu mark funding, thiếu giá tất toán và quy tắc hợp đồng thiếu trường, không thay bằng 0. Ghi lại để làm khi Thái mở đợt đó.
