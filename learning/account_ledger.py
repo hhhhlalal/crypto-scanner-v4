@@ -378,3 +378,30 @@ def closed_results(portfolio: Any, conn: Any, at_ms: Optional[int]) -> List[Dict
     results.extend({"paper_trade_id": str(tid), "closed_at_ms": int(closed), "net_usdt": float(net or 0)}
                    for tid, closed, net in rows)
     return sorted(results, key=lambda r: (r["closed_at_ms"], r["paper_trade_id"]), reverse=True)
+
+
+def trade_evidence(conn: Any, account_id: Any, *, as_of_ms: int,
+                   known_by_ms: Optional[int] = None) -> List[Dict[str, Any]]:
+    """For branch audits, one query for all trade events, including signed reversals.
+
+    Keep both a reversed amount and its compensation when summing. A reversal
+    learned later must not change the status shown at the original decision.
+    """
+    known, args = _known_clause(known_by_ms)
+    cursor = conn.execute(
+        f"""SELECT * FROM paper_account_ledger WHERE account_id=?
+            AND paper_trade_id IS NOT NULL AND occurred_at_ms<=?{known}
+            ORDER BY occurred_at_ms, known_at_ms, entry_id""",
+        (str(account_id), int(as_of_ms), *args))
+    names = [column[0] for column in cursor.description]
+    rows = [dict(zip(names, row)) for row in cursor]
+    reversed_ids = {r["reverses_entry_id"] for r in rows if r["reverses_entry_id"]}
+    for row in rows:
+        row["status"] = "booked"
+        row["pending_reason"] = None
+        if row["entry_id"] in reversed_ids:
+            row["status"] = "reversed"
+        elif row["kind"] == "FUNDING" and row["leg"] == "estimate":
+            row["status"] = "estimated"
+            row["pending_reason"] = "awaiting_funding_reconciliation"
+    return rows

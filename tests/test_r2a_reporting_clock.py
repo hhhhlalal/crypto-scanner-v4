@@ -68,3 +68,25 @@ def test_day_boundary_and_known_loss_are_separate(tmp_path):
         gate = circuit_breaker_gate(p, c, tomorrow, eq, record=False)
     assert gate["daily_realized_pnl_usdt"] == 0
     assert gate["consecutive_losses"] == 1
+
+
+def test_event_evidence_uses_only_visible_reversals_and_preserves_tracker_labels(tmp_path):
+    tr, _, tid = r._closed(tmp_path)
+    account, _ = r._account(tr)
+    label = tr.store.load_paper_trade_outcomes().iloc[0]
+    assert label.outcome_source == "paper_tracker" and label.observed_net_r > 0
+    r._reconcile(tr)
+    assert tr.store.load_paper_trade_outcomes().iloc[0].observed_net_r == label.observed_net_r
+    with tr.store._connect() as conn:
+        past = r.L.trade_evidence(conn, account, as_of_ms=r.DECISION, known_by_ms=r.DECISION)
+        final = r.L.trade_evidence(conn, account, as_of_ms=r.DECISION)
+        assert not r.L.trade_evidence(conn, "other", as_of_ms=r.RECONCILED)
+    assert {e["paper_trade_id"] for e in final} == {tid}
+    assert {e["account_id"] for e in final} == {account}
+    assert len({e["entry_id"] for e in final}) == len(final)
+    estimate, = [e for e in past if e["leg"] == "estimate"]
+    assert (estimate["status"], estimate["pending_reason"]) == ("estimated", "awaiting_funding_reconciliation")
+    assert [e["status"] for e in final if e["entry_id"] == estimate["entry_id"]] == ["reversed"]
+    assert [e["reverses_entry_id"] for e in final if e["kind"] == "ADJUSTMENT"] == [estimate["entry_id"]]
+    assert sum(e["amount_usdt"] for e in past) == pytest.approx(r.KNOWN_AT_CLOSE, abs=r.TOL)
+    assert sum(e["amount_usdt"] for e in final) == pytest.approx(r.ADJUSTED, abs=r.TOL)

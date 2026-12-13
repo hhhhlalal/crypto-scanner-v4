@@ -191,3 +191,21 @@ chuỗi báo giá đến đúng thời điểm đó.
 Rollback: revert PR này. Bảng mới chỉ được thêm; mã cũ không đọc nó. Tham số
 `known_by_ms` mặc định `None` giữ cách đọc cũ. `PAPER_ACCOUNT_FUNDING_FROM_SETTLEMENTS=false`
 vẫn tắt toàn bộ phần đối soát funding.
+
+#### Đối soát theo lệnh cho hai nhánh
+
+Dùng `account_ledger.trade_evidence(conn, account_id, as_of_ms=t, known_by_ms=t)`
+để đọc các sự kiện đã biết lúc quyết định. Bỏ `known_by_ms` để lấy bản đã điều chỉnh
+của cùng khoảng. Đây là truy vấn kiểm toán theo tài khoản, không gọi trên từng báo giá.
+Mỗi dòng giữ khóa chống trùng `entry_id`, `account_id`, `paper_trade_id`, `kind`,
+`leg`, `amount_usdt` có dấu, `occurred_at_ms`, `known_at_ms`, nguồn, metadata và
+`reverses_entry_id`. Không tính số dư chuyển tiếp chưa gắn với lệnh.
+
+Trong ca 2, ở giờ 21 dòng `FUNDING/estimate` là −0,009999861 USDT, trạng thái
+`estimated`, lý do `awaiting_funding_reconciliation`. Sau giờ 27, dòng đó là
+`reversed`. Khi cộng tiền vẫn giữ cả dòng gốc, dòng đảo dương và ba kỳ funding.
+Các dòng đã ghi khác có trạng thái `booked`. Lý do chờ cho biết ước tính chưa được
+đảo, không suy đoán nguyên nhân thiếu dữ liệu. So kết quả từng lệnh với phép tính
+độc lập của nhánh, dung sai 0,000001 USDT. `observed_net_r` từ `paper_tracker`
+vẫn là nhãn lúc đóng theo đơn vị R. Dùng `trade_outcomes` để báo cáo số USDT
+điều chỉnh. Kiểm thử mẫu nằm trong `tests/test_r2a_reporting_clock.py`.
