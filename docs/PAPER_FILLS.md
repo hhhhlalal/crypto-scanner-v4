@@ -90,7 +90,7 @@ apart on the time, make it `conflicting`, and a conflicting settlement is not us
 Rollback for delisting-settlement-v1: revert the commit. The table can stay;
 with it empty every result is the same as before apart from the version numbers.
 
-## Paper against backtest, per period (paper-backtest-reconcile-v1)
+## Paper against backtest, per period (paper-backtest-reconcile-v1, v2)
 
 `python -m learning.paper_backtest_reconcile --trial-id ID [--db PATH] [--json out.json]`
 reopens a recorded trial with its locked settings and compares each closed paper
@@ -118,6 +118,39 @@ reads only; it records nothing and places no order.
 
 Rollback for paper-backtest-reconcile-v1: revert the commit. It adds a module and
 changes no stored data and no existing result.
+
+### Breakdown by side and by cause (paper-backtest-reconcile-v2, R1b-3 3/3, 13/12/2026)
+
+v1 gave one number per period, `timing_difference_net`, with fee and slippage
+as one cost and nothing per coin, so a weight mismatch, a fill away from the
+close and a skipped day all landed in the same number. Each settled period that
+has a backtest now carries `breakdown`:
+
+- `positions`, per coin: paper and backtest weight; entry and exit fill price
+  and time; the signal bar's close and the exit bar's close; how long after the
+  bar closed each fill came (`entry_fill_delay_ms`, `exit_fill_delay_ms`); and
+  how far each fill was from its close (`entry_fill_vs_close_pct`,
+  `exit_fill_vs_close_pct`).
+- `paper` and `backtest`: gross P&L, traded value (turnover as a share of
+  equity), fee, slippage (each at the trial's own rate), funding and net. The
+  backtest side also shows its bars. `funding_windows`: paper sums settlements
+  in (entry fill, exit fill] per coin, the backtest in (open of the bar after the
+  signal bar, open of the bar after the exit bar].
+- `difference_by_cause`: paper net minus backtest net split into `position`
+  (weight difference times the close-to-close move), `fill_timing_and_price`
+  (paper weight times the fill move minus the close move), `rebalancing` (the
+  backtest rebalances every bar, paper holds between decisions, including
+  skipped days), `funding`, `fee`, `slippage` and `compounding` (the backtest
+  compounds per bar). They add up to the difference exactly; `unexplained` is
+  the rounding left (about 1e-17 in the tests).
+- The summary totals each cause over the periods (`difference_by_cause`), names
+  the `largest_cause`, gives `max_unexplained`, and carries one plain line per
+  cause in `explanations`. A period with no breakdown says why in
+  `breakdown_missing` (`paper_not_settled`, `backtest_unknown`, `close_missing`).
+
+The accounting check and its exit code are unchanged. Tests:
+`tests/test_r1b3_reconcile_breakdown.py`. Rollback: revert the commit; it reads
+only and changes no stored data.
 
 Rollback: revert the commit. v2 tables can stay; v1 tables were never changed.
 
