@@ -593,6 +593,11 @@ def _run(events, directory, configs, branch, missing, contract, extra_bps, laten
                       'realized_balance_usdt': state['realized_balance_usdt'],
                       'reserved_margin_usdt': state['reserved_margin_usdt'],
                       'total_open_risk_usdt': state['open_risk_usdt'],
+                      # capital-efficiency-v1: tiền còn dùng được và rủi ro theo chiều.
+                      'free_balance_usdt': state['free_balance_usdt'],
+                      'exit_cost_reserve_usdt': state['open_exit_cost_reserve_usdt'],
+                      'long_open_risk_usdt': state['long_open_risk_usdt'],
+                      'short_open_risk_usdt': state['short_open_risk_usdt'],
                       'missing_marks': state['missing_marks']})
     while ranking is not None and ranking.held:
         flush()
