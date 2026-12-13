@@ -10,6 +10,23 @@ Báo cáo gồm số chân giao dịch được, lý do từng chân bị loại
 
 Ví dụ trong test: 100 USDT, 20 mã, gross 1 lần cho mỗi chân 5 USDT. Ở giá 100 và bước 0,001, cả 20 chân vừa chạm min notional 5 USDT. Ở giá 3 và bước 1 hợp đồng, mỗi chân làm tròn còn 3 USDT nên không chân nào qua, cần ít nhất 120 USDT.
 
+### R9 · Rule phải đủ và đã biết tại mốc quyết định
+
+Từ R9, mỗi rule đưa vào được kiểm lại bằng `learning.replay_inputs.rule_at` tại `as_of_ms` của rổ (hoặc `as_of_ms` mà `rule_at` đã gắn vào rule). Chân bị chặn, và `minimum_capital_for_all_legs_usdt` là `None`, khi:
+
+| Lý do | Khi nào |
+|---|---|
+| `invalid_rule` | thiếu hoặc không dương một trong `quantity_step`, `price_tick`, `min_quantity`, `min_notional`, `contract_size`; thiếu `source`, `event_ms`, `received_ms` hoặc `effective_at_ms`; `event_ms` sau `received_ms`; rule của mã khác. `rule_fields` liệt kê mọi trường thiếu. |
+| `no_visible_rule` | rule nhận được hoặc có hiệu lực sau mốc quyết định |
+| `expired_rule` | `valid_until_ms` không còn sau mốc quyết định |
+| `missing_decision_time` | không có mốc quyết định |
+
+Trường thiếu không còn được hiểu là "không có mức tối thiểu". Trước R9, rule chỉ có bước lượng 0,01 ở giá 100 được xác nhận cho 2 USDT; nay bị chặn. Mỗi chân ghi `rules_source`, `rules_received_ms`, `rules_effective_at_ms` và `rules_as_of_ms`.
+
+`basket_leg_check_at(capital, prices, observations, exchange=..., as_of_ms=...)` lấy rule từ các quan sát thô bằng `rule_at` cho từng mã. Mọi mã vẫn có trong báo cáo; mã không có rule dùng được giữ lý do của `rule_at` (kể cả `conflicting_rules`).
+
+Phạm vi: chỉ phép kiểm rổ trong module này. Cổng cấp vốn paper (`capital_eligibility.py`) vẫn chỉ đòi `quantity_step` dương; đổi cổng đó là việc riêng.
+
 ## Cùng sổ, nhiều mức vốn: `compare_capital_levels(events, contract, levels, output_directory=...)`
 
 Chạy bộ phát lại danh mục có vốn một lần cho mỗi mức, cùng sự kiện, chi phí và giới hạn. Chỉ `portfolio.initial_balance_usdt` thay đổi. Mức mặc định của hợp đồng (100 USDT) luôn có mặt. Mỗi mức báo lãi ròng USDT, lợi suất, drawdown, số lệnh được cấp vốn, chi phí, các lý do từ chối, trạng thái cơ hội và đối soát tiền.

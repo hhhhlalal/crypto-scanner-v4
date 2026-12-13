@@ -5,8 +5,10 @@ import pytest
 from learning.capital_levels import basket_leg_check, compare_capital_levels, leg_minimum_notional
 from tests.test_p9_portfolio_replay import contract, quote, setup
 
-RULES = {"quantity_step": 0.001, "min_quantity": 0.001, "min_notional": 5.0,
-         "contract_size": 1, "source": "fixture", "as_of_ms": 1}
+# R9: a rule only counts with every contract field, its source and its times (rule_at).
+RULES = {"quantity_step": 0.001, "min_quantity": 0.001, "min_notional": 5.0, "price_tick": 0.01,
+         "contract_size": 1, "source": "fixture", "event_ms": 0, "received_ms": 0,
+         "effective_at_ms": 0, "as_of_ms": 1}
 
 
 def _basket(n=20, price=100.0, rules=RULES):
