@@ -300,6 +300,18 @@ def _ledger(tracker, labels, fill_received, close_received):
             t.exchange, t.partial_tp_fraction, t.partial_fraction_applied, t.partial_exit_price
             FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id)
             ORDER BY p.paper_trade_id''')]
+        # R6: margin reserved and returned, tranche by tranche, from the ledger itself.
+        tranches = {}
+        for trade_id, kind, occurred, metadata in conn.execute(
+                '''SELECT paper_trade_id, kind, occurred_at_ms, metadata_json FROM paper_account_ledger
+                   WHERE account_id=? AND kind IN ('RESERVE', 'RELEASE') AND paper_trade_id IS NOT NULL
+                   ORDER BY occurred_at_ms, entry_id''', (tracker.portfolio.account_id,)):
+            data = json.loads(metadata or '{}')
+            if kind == 'RESERVE':
+                tranches[trade_id] = {'reserved_at_ms': int(occurred),
+                                      'margin_usdt': float(data.get('margin_usdt') or 0.0), 'releases': []}
+            elif trade_id in tranches and data.get('released_margin_usdt') is not None:
+                tranches[trade_id]['releases'].append([int(occurred), float(data['released_margin_usdt'])])
         virtual = [dict(row) for row in conn.execute('''SELECT paper_trade_id, symbol, side,
             status, signal_time_ms, fill_time_ms, partial_time_ms, exit_time_ms,
             actual_entry_price, exit_price, gross_r, cost_r, net_r
@@ -311,6 +323,8 @@ def _ledger(tracker, labels, fill_received, close_received):
         row.update(labels.get(trade_id, {}))
         row['fill_received_ms'] = fill_received.get(trade_id)
         row['close_received_ms'] = close_received.get(trade_id)
+        if trade_id in tranches:
+            row['margin_tranches'] = tranches[trade_id]
     return positions, virtual
 
 
