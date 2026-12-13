@@ -36,6 +36,7 @@ class CaptureHarness:
 
     def patches(self):
         harness = self
+        recorded = asyncio.Event()
         class Collector:
             def __init__(self, *, public_only=False):
                 harness.public_only = public_only
@@ -64,10 +65,12 @@ class CaptureHarness:
                     raise RuntimeError('cleanup failure')
         class Recorder:
             def __init__(self, *args, **kwargs):
-                pass
+                self.loop = asyncio.get_running_loop()
             def capture(self, *args, **kwargs):
                 if harness.sealed:
                     raise AssertionError('Capture continued after sealing')
+                # The real recorder runs via asyncio.to_thread after all observations.
+                self.loop.call_soon_threadsafe(recorded.set)
                 return {'captured': 12}
         class Socket:
             def __init__(self):
@@ -82,8 +85,9 @@ class CaptureHarness:
                 self.index += 1
                 script = harness.messages
                 if script is None:
-                    script = [('BTCUSDT', '100', 0), ('ETHUSDT', '100', 0),
-                              ('BTCUSDT', '100', .02), ('ETHUSDT', '100', 0)]
+                    if self.index == 3:
+                        await asyncio.wait_for(recorded.wait(), timeout)
+                    script = [('BTCUSDT', '100', 0), ('ETHUSDT', '100', 0)] * 2
                 if self.index <= len(script):
                     contract, bid, delay, *event_offset = script[self.index-1]
                     await asyncio.sleep(delay)
@@ -178,6 +182,14 @@ def test_complete_capture_tracks_each_symbol_and_retains_rejected_alternatives(t
     assert harness.freeze_states == [(True, True, True)]
 
 
+def test_followup_quotes_wait_for_slow_observations(tmp_path):
+    receipt = CaptureHarness(delay=.10).capture(tmp_path/'capture')
+    assert receipt['status'] == 'captured'
+    events = check_arrival_integrity(tmp_path/'capture')
+    last = max(i for i, row in enumerate(events) if row['kind'] == 'opportunity')
+    assert [row['symbol'] for row in events[last+1:] if row['kind'] == 'quote'] == SYMBOLS
+
+
 def test_disconnect_health_is_written_to_raw_and_sealed_inputs(tmp_path):
     harness = CaptureHarness(disconnect=True)
     receipt = harness.capture(tmp_path/'capture')
@@ -201,7 +213,8 @@ def test_invalid_watched_quotes_and_missing_symbols_block_capture(tmp_path):
 
 
 def test_budget_reserves_health_and_cancels_pending_observations(tmp_path):
-    harness = CaptureHarness(delay=100)
+    # This case intentionally exhausts the budget *before* the recorder runs.
+    harness = CaptureHarness(delay=100, messages=[('BTCUSDT', '100', 0)] * 3)
     receipt = harness.capture(tmp_path/'capture', max_events=3)
     arrivals = check_arrival_integrity(tmp_path/'capture')
     assert len(arrivals) == 3 and arrivals[-1]['kind'] == 'gap'
