@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 LEDGER_VERSION = "account-ledger-v1"
 UNIT = "USDT"
@@ -262,7 +262,9 @@ def reconcile(conn: Any, account_id: Any) -> Dict[str, Any]:
 
 # --- P0.6 · ledger-reads-v1: balance, daily loss and peak read from the ledger ---
 
-LEDGER_READS_VERSION = "ledger-reads-v1"
+# v2 (R2a): reads take known_by_ms, and trade_outcomes gives each trade before and
+# after later adjustments.
+LEDGER_READS_VERSION = "ledger-reads-v2"
 # Bút toán làm thay đổi tiền do giao dịch (khác số dư mang sang từ trước sổ).
 TRADING_KINDS = ("PRICE_PNL", "COSTS", "FEE", "FUNDING")
 
@@ -290,31 +292,81 @@ def covers(conn: Any, account_id: Any, as_of_ms: int) -> bool:
     return start is None or int(as_of_ms) >= start
 
 
-def trading_pnl_between(conn: Any, account_id: Any, start_ms: int, end_ms: int) -> float:
-    """Tiền giao dịch đã hạch toán trong [start, end], không gồm số dư mang sang."""
+def _known_clause(known_by_ms: Optional[int]) -> Tuple[str, list]:
+    """R2a: ``known_by_ms`` keeps only rows the system knew by then (the decision-time read)."""
+    if known_by_ms is None:
+        return "", []
+    return " AND known_at_ms<=?", [int(known_by_ms)]
+
+
+def trading_pnl_between(conn: Any, account_id: Any, start_ms: int, end_ms: int, *,
+                        known_by_ms: Optional[int] = None) -> float:
+    """Tiền giao dịch đã hạch toán trong [start, end], không gồm số dư mang sang.
+
+    Với ``known_by_ms``: chỉ bút toán đã biết tại mốc đó (số dùng lúc quyết định).
+    """
     marks = ",".join("?" for _ in TRADING_KINDS)
+    known, known_args = _known_clause(known_by_ms)
     row = conn.execute(
         f"""SELECT COALESCE(SUM(amount_usdt), 0) FROM paper_account_ledger
             WHERE account_id=? AND occurred_at_ms>=? AND occurred_at_ms<=?
-              AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance'))""",
-        (str(account_id), int(start_ms), int(end_ms), *TRADING_KINDS)).fetchone()
+              AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')){known}""",
+        (str(account_id), int(start_ms), int(end_ms), *TRADING_KINDS, *known_args)).fetchone()
     return float(row[0] or 0.0)
 
 
-def peak_balance(conn: Any, account_id: Any, initial_usdt: float, as_of_ms: int) -> float:
+def peak_balance(conn: Any, account_id: Any, initial_usdt: float, as_of_ms: int, *,
+                 known_by_ms: Optional[int] = None) -> float:
     """Số dư cao nhất sau mỗi lần tất toán đến ``as_of_ms``.
 
     Các bút toán của cùng một vị thế tại cùng thời điểm (PnL giá rồi chi phí)
-    được gộp trước khi cộng dồn, để đỉnh không tính PnL gộp trước phí.
+    được gộp trước khi cộng dồn, để đỉnh không tính PnL gộp trước phí. Với
+    ``known_by_ms``: đỉnh như đã biết tại mốc đó; một điều chỉnh đến muộn không
+    kéo đỉnh lúc quyết định xuống.
     """
+    known, known_args = _known_clause(known_by_ms)
     rows = conn.execute(
-        """SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger
-           WHERE account_id=? AND occurred_at_ms<=?
+        f"""SELECT SUM(amount_usdt) AS amount FROM paper_account_ledger
+           WHERE account_id=? AND occurred_at_ms<=?{known}
            GROUP BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)
            ORDER BY occurred_at_ms, COALESCE(paper_trade_id, entry_id)""",
-        (str(account_id), int(as_of_ms))).fetchall()
+        (str(account_id), int(as_of_ms), *known_args)).fetchall()
     running = peak = float(initial_usdt)
     for row in rows:
         running += float(row["amount"] if hasattr(row, "keys") else row[0])
         peak = max(peak, running)
     return peak
+
+
+def trade_outcomes(conn: Any, account_id: Any, *, as_of_ms: int,
+                   known_by_ms: Optional[int] = None) -> List[Dict[str, Any]]:
+    """R2a: net result of each position closed by ``as_of_ms``, oldest first.
+
+    A position counts once its ``SETTLE`` row is known. Its net is the sum of every
+    trading row booked for it (price PnL, costs, fees, funding and corrections).
+    With ``known_by_ms`` only rows known by then count: the result a decision at
+    that time saw. Without it the result includes every later adjustment (funding
+    settlements published after the close), so a trade estimated as a win can read
+    as a loss. ``adjusted`` says whether any row known after the close moved it.
+    """
+    known, known_args = _known_clause(known_by_ms)
+    settled = conn.execute(
+        f"""SELECT paper_trade_id, MIN(occurred_at_ms) AS closed_at_ms, MIN(known_at_ms) AS settled_known_ms
+            FROM paper_account_ledger
+            WHERE account_id=? AND kind='SETTLE' AND paper_trade_id IS NOT NULL
+              AND occurred_at_ms<=?{known}
+            GROUP BY paper_trade_id ORDER BY closed_at_ms, paper_trade_id""",
+        (str(account_id), int(as_of_ms), *known_args)).fetchall()
+    marks = ",".join("?" for _ in TRADING_KINDS)
+    out: List[Dict[str, Any]] = []
+    for trade_id, closed_at, settled_known in settled:
+        rows = conn.execute(
+            f"""SELECT amount_usdt, known_at_ms FROM paper_account_ledger
+                WHERE account_id=? AND paper_trade_id=?
+                  AND (kind IN ({marks}) OR (kind='ADJUSTMENT' AND leg<>'opening_balance')){known}""",
+            (str(account_id), trade_id, *TRADING_KINDS, *known_args)).fetchall()
+        out.append({"paper_trade_id": str(trade_id), "closed_at_ms": int(closed_at),
+                    "net_usdt": float(sum(float(r[0]) for r in rows)),
+                    "adjusted": any(int(r[1]) > int(settled_known) for r in rows),
+                    "basis": "known_by" if known_by_ms is not None else "adjusted"})
+    return out

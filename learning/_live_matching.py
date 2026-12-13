@@ -428,9 +428,18 @@ def update_with_live_prices(
                        last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",
                     (mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
                 )
+        if not (result["filled"] or result["exited"] or partials):
+            # R4a/R4c: the step records the equity peak at its clock in its own write
+            # transaction; a failed peak write is kept as evidence there, never lost.
+            from learning._portfolio_equity import observe_step_equity
+            result["equity_peak"] = observe_step_equity(tracker.portfolio, conn, now)
     # R2b: a partial frees margin and pays its fee at its own step, so it syncs too.
     if result["filled"] or result["exited"] or partials:
-        result["portfolio"] = tracker.portfolio.sync()
+        # With a fill, exit or partial, the step's last write transaction is sync;
+        # the peak goes there (R4c), once.
+        result["portfolio"] = tracker.portfolio.sync(observe_at_ms=now)
+        result["equity_peak"] = result["portfolio"].pop("equity_peak", None) or {
+            "recorded": False, "reason": "portfolio_disabled", "as_of_ms": now}
         report = result["portfolio"]
         if live_allocations and report.get("enabled"):
             report["allocations"].extend(live_allocations)
@@ -439,11 +448,6 @@ def update_with_live_prices(
                 if key in report and isinstance(report[key], int):
                     report[key] += 1
         result["transitions"] = tracker.portfolio.enrich_events(transitions)
-    # R4a: the step itself records the equity peak at its clock, so the peak never
-    # depends on whether a report or dashboard was opened between steps. The step has
-    # already committed: a failed peak write is reported and retried, never raised here.
-    from learning._portfolio_equity import observe_equity_after_step
-    result["equity_peak"] = observe_equity_after_step(tracker.portfolio, now)
     if audit is not None:
         audit.after_match(result)
     return result
