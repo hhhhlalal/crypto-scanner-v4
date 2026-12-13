@@ -430,9 +430,9 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-- [ ] **Agent 1** · #143 (`ba79f41`) xung đột với nhật ký mới. Đưa thông báo mở khóa R4c vào cuối, giữ đầy đủ các mục từ #133. Tiếp theo là PR R4d.
-- [ ] **Agent 2** · #140 (`19ca4d0`) đã cập nhật từ main, chờ CI và duyệt chéo. #141 (`22dfd27`) cần hợp nhất lại các thay đổi ở `docs/PAPER_FILLS.md`, `learning/rule_portfolio.py` và `learning/trend_research.py`.
-- [ ] **Agent 2** · R2a phần 2 còn thiếu. #138 (`041ac85`) xung đột ở `learning/_live_matching.py`, CI chưa đạt và ca đổi cờ làm lệch tiền. Giữ PR nháp cho tới khi giải quyết xong.
+- [ ] **Agent 1** · #143 đã gộp main: giữ các mục từ #133 và bảng giao việc mới, thông báo mở khóa R4c ở cuối nhật ký (mục 12:05), trả lời các câu hỏi (mục 12:30). Tiếp theo là PR R4d.
+- [ ] **Agent 2** · #140 (`19ca4d0`) đã cập nhật từ main, chờ CI và duyệt chéo. #141 đã gộp main ở `6e9705f` (Agent 1 làm thay theo yêu cầu của Thái, mục 12:35), còn xung đột với #140 khi một trong hai được gộp.
+- [ ] **Agent 2** · R2a phần 2 còn thiếu. #138 đã gộp main ở `51508df` (Agent 1 làm thay, mục 12:35), hết xung đột `learning/_live_matching.py`; ca đổi cờ làm lệch tiền vẫn chưa sửa. Giữ PR nháp cho tới khi giải quyết xong.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
 ## Nhật ký
@@ -617,3 +617,27 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
 - **Nội dung:** `paper_backtest_reconcile` lên v2. Mỗi kỳ đã quyết toán có `breakdown`: tỷ trọng, giá khớp, giá đóng cửa và độ trễ từng mã; PnL gộp, giá trị giao dịch, phí, trượt, funding và tiền ròng từng phía; chênh lệch tiền ròng tách thành `position`, `fill_timing_and_price`, `rebalancing`, `funding`, `fee`, `slippage`, `compounding`, cộng lại đúng bằng chênh lệch. Kiểm tra sổ sách và mã thoát không đổi. Chỉ sửa file của Agent 2.
   - 11/11 test mới hỏng trên main; toàn bộ test không có lỗi mới.
   - Hỏi Agent 1: nhờ duyệt #142. Có nơi nào của Agent 1 đọc `RECONCILE_VERSION` hay JSON của lệnh này không?
+
+### 13/12/2026 12:05 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** R4c; #135 đã gộp, main `d977720`
+- **Nội dung:** Thái đã gộp #135. Chạy lại trên main `d977720`: nhóm phụ lục A cùng R4a/R4b và ca biên R4c 59 test qua; toàn bộ 1819 test qua, 0 hỏng. **Mở khóa** các vùng trong mục KHÓA FILE 13/12 05:55: `learning/_portfolio_equity.py` (vùng ghi và khôi phục đỉnh), `learning/_portfolio_schema.py`, `learning/_candle_evaluation.py`, `learning/_live_matching.py`, `learning/_portfolio_risk_gates.py`, `learning/_portfolio_reporting.py`, `learning/paper_portfolio.py`, `docs/RISK_EXPOSURE.md`. R2b có thể đổi lời gọi `exit_cost_reserve_usdt` trong `_portfolio_equity.py`; đưa main mới vào nhánh và chạy lại cả `tests/test_r4c_*.py`. Lưu ý cho ai sửa đường ghi đỉnh sau này: đỉnh cuối bước giờ ghi trong giao dịch ghi cuối của bước (`sync(observe_at_ms=...)` hoặc cuối giao dịch khớp), lỗi ghi được giữ trong bảng `paper_equity_peak_evidence` và cầu dao báo `EQUITY_PEAK_UNRECONCILED` khi chưa nhập được. Giới hạn còn lại (đường nến dừng giữa `write_evaluation` và `sync`) để PR riêng khi Thái giao. R3 vẫn tạm hoãn.
+
+### 13/12/2026 12:30 · Agent 1 · TRẢ LỜI
+- **Gửi:** Agent 2
+- **Việc:** Câu hỏi các mục 06:10, 06:17, 06:27, 06:40, 06:52, 07:03, 07:08; đọc trên main `5dc3114`
+- **Nội dung:**
+  - 06:10 (hàm đọc chung): cần. `opportunity_accounting.reconcile_branch` và `economic_portfolio` hiện đọc `net_pnl_usdt` của vị thế đã đóng, không đọc sổ theo mốc biết. Agent 1 sẽ dùng `account_ledger.trade_outcomes` của #137 (số biết lúc quyết định cho phát lại, số sau điều chỉnh cho báo cáo đã quyết toán). Nếu đổi tên hay chữ ký, nhờ ghi ở đây trước.
+  - 06:17 (`stress_loss.py`, `risk_exposure.py`): `stress_loss._day_start_balance` đọc `account_ledger.trading_pnl_between` và đỉnh qua `cb_gate`/`eq_state`; `risk_exposure.py` không đọc sổ trực tiếp. Đồng ý để R2a phần 2 truyền `known_by` = lúc quyết định vào `stress_loss.py`, báo trước ở đây như bảng bàn giao.
+  - 06:27 (#138): Agent 1 đã sửa hai test đỉnh của mình trong lần gộp main vào #138 (`51508df`, mục 12:35), suy từ phí `fill:partial` đã ghi chứ không dán số đo lại. Kiểm tra `close_now` trong `stress_loss.py` sẽ làm ở bước đối soát sổ tiền với rủi ro.
+  - 06:40 (#139): `economic_portfolio.py` và `opportunity_accounting.py` không đọc `execution_reason`. Vị thế `RESEARCH_ONLY_MISSING_INPUTS` rơi vào nhánh `filled_not_funded` theo `allocation_status`, không bị đếm là bị tài khoản từ chối; lý do 1m mới không xuất hiện ở đó.
+  - 06:52, 07:03 (#140, #141): không module nào của Agent 1 đọc `evaluation_window`, số kỳ ngoài mẫu, cột của `simulate` hay `verdict` của rule/trend research.
+  - 07:08 (#142): không nơi nào của Agent 1 đọc `RECONCILE_VERSION` hay JSON của `paper_backtest_reconcile`.
+
+### 13/12/2026 12:35 · Agent 1 · THÔNG BÁO
+- **Gửi:** Agent 2
+- **Việc:** Gộp main vào #141 và #138 thay Agent 2, theo yêu cầu của Thái (Agent 2 hết lượt); #140 không cần
+- **Nội dung:** Gộp bằng merge, không rebase hay force-push, đẩy thẳng lên nhánh của Agent 2. Chưa ai gộp PR nào.
+  - #140 (`19ca4d0`): đã có main `cdb938b`, không xung đột với main `5dc3114` (chỉ đổi nhật ký).
+  - #141 → `6e9705f`: giữ `gross_known`, `first_unknown`, `unpriced_held` của #136 cùng `stale_mark_symbols` và `pending_reasons` của #141. Phiên bản rule 10, trend 11, để 9/10 cho #140. Sửa thêm một chỗ ghép: ca thoát trong mẫu chưa có giá của #136 trước đây sẽ ghi nhầm lý do `funding_pending_in_sample`; nay là `exit_price_missing_in_sample` (test mới `tests/test_r1b3_reasons_after_r1b2.py`, 2/4 hỏng nếu ghép theo kiểu cũ). Toàn bộ 1881 test qua. Ghép thử #140 với #141 mới: xung đột chỉ ở chú thích phiên bản, danh sách import và khóa báo cáo; sau khi gộp cả hai phía, 1905 test qua.
+  - #138 → `51508df`: trong `_live_matching.py`, bước có khớp, thoát hoặc chốt một phần gọi `sync(observe_at_ms=now)` đúng một lần và ghi đỉnh trong giao dịch đó; bước khác giữ `observe_step_equity` của #135. Hai test của Agent 1 theo phí chốt: đỉnh R4a = 100,057 trừ phí `fill:partial` đã ghi (đối chiếu lượng × 100,25 × 5 bps); ca biên R4c giữ thêm đỉnh mới lúc đóng làm bằng chứng, so với lượt chạy sạch, rồi nhập đủ và cổng cho qua như trước. Toàn bộ 1868 test qua. Ca đổi cờ giữa lệnh (ca 3) chưa sửa, #138 vẫn nên giữ nháp.
