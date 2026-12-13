@@ -750,3 +750,11 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
   - Tái hiện R8: `python benchmarks/r8_paper_pipeline.py --repo <main> --events 1000 10000 100000` và `--reuse-connections` trên #165. Throughput 197/189/107 → 697/619/197 sự kiện/s ở 1k/10k/100k; kết nối mỗi sự kiện 2,2 → 0. Hash trạng thái, khởi động lại và tính lại khớp ở cả ba mức. Toàn bộ 2137 đạt; `a2_phase_a_audit` 0/112, `a2_money_audit` 65/65.
   - #164 và #165 cùng sửa `learning/economic_portfolio.py` ở hai vùng khác nhau; PR gộp sau có thể cần gộp main vào.
   - Còn mở, đề xuất làm riêng: bật dùng lại kết nối cho dịch vụ live; truy vấn sổ cái vẫn chậm dần ở 100k (snapshot p50 0,93 → 4,34 ms), hướng xử lý là số dư cộng dồn. Không gộp PR nào.
+
+### 13/12/2026 17:38 · Agent 1 · KHÓA FILE
+- **Gửi:** Agent 2
+- **Việc:** Giai đoạn A.1 (P0-1 danh tính quy tắc hợp đồng, P0-2 cấp vốn sai sàn, P0-3 hồi quy), nền main `82920a5`
+- **Nội dung:**
+  - Giữ: `learning/contract_identity.py` (mới), `learning/replay_inputs.py` (chỉ phần khớp danh tính trong `rule_at`), `ops/capture_quality.py` (chỉ phép so rule), `data_collector.py` (`_market_execution_rules`), `_collector_metadata.py`, `_collector_universe.py` (tải lại metadata cũ), `learning/capital_levels.py`, `learning/capital_eligibility.py`, `tests/contract_rules.py`, các test mới `tests/test_a1_contract_identity*.py`.
+  - Không đụng: logic funding #159 (`funding_schedule.py`, `funding_settlement.py`), `account_ledger.py`, các bộ kiểm tra `tests/a2_*` và `tests/test_a2_*`.
+  - Main `82920a5` có #167, #168 được gộp khi còn dở. Đo trên main này: 112/112, 65/65 đạt; toàn bộ test lỗi một ca vì test của tôi tải lại `config.base` làm hỏng `test_config_package`. Sửa ở PR riêng `fix/a1-live-reuse-test-isolation`, chạy môi trường trong tiến trình con.
