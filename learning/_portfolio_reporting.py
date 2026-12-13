@@ -30,7 +30,7 @@ from learning._portfolio_execution import (
 )
 
 
-def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
+def sync(portfolio: Any, observe_at_ms: Optional[int] = None, *, closes_step: bool = False) -> Dict[str, Any]:
     """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL.
 
     R4c: với ``observe_at_ms``, đỉnh vốn cuối bước được ghi trong chính giao dịch này
@@ -48,6 +48,12 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
         account = get_account(portfolio, conn)
         if account is None:
             return {"enabled": False, "error": "paper_account_missing"}
+        if closes_step and observe_at_ms is not None:
+            # R4d: this step's own mark is closed inside the transaction that finishes the
+            # step (its entries, exits and peak). Closed first so the entry gate below never
+            # counts the running step as one that stopped; a failed transaction keeps it.
+            from learning._portfolio_equity import close_step_marks
+            close_step_marks(portfolio, conn, int(observe_at_ms))
         rows = conn.execute(
             """
             SELECT t.*, p.allocation_status AS portfolio_status

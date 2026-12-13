@@ -129,8 +129,12 @@ def circuit_breaker_gate(
         hard_reasons.append("NO_RISK_EQUITY")
     # R4c: a kept peak not yet folded into paper_equity_peaks blocks new entries with a
     # reason. Exits never pass this gate, so reducing or closing positions continues.
-    from learning._portfolio_equity import UNRECONCILED_PEAK_REASON, unreconciled_equity_peaks
-    if unreconciled_equity_peaks(conn, portfolio.account_id, int(event_time_ms)):
+    # R4d: so does a candle step that stopped between its writes and its sync, until the
+    # next candle step replays it at its own clock.
+    from learning._portfolio_equity import (UNRECONCILED_PEAK_REASON, unreconciled_equity_peaks,
+                                            unreconciled_step_marks)
+    if (unreconciled_equity_peaks(conn, portfolio.account_id, int(event_time_ms))
+            or unreconciled_step_marks(conn, portfolio.account_id, int(event_time_ms))):
         hard_reasons.append(UNRECONCILED_PEAK_REASON)
 
     current_db_state = (
