@@ -157,6 +157,10 @@ class ScannerCore:
         await self.sentiment.close()
         await self.market_data.close()
         self._executor.shutdown(wait=False)
+        close_learning = getattr(self.learning, "close", None)
+        if callable(close_learning):
+            # R8: kết nối đang dùng ở luồng khác được đóng khi transaction của nó xong.
+            close_learning()
 
     def _schedule_router_shadow(self, ta_by_symbol, universe, *, record_learning=True):
         from config.router import ROUTER

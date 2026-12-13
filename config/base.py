@@ -871,6 +871,11 @@ class LearningConfig:
     enabled: bool = os.getenv("LEARNING_ENABLED", "true").lower() == "true"
     mode: str = os.getenv("LEARNING_MODE", "paper").strip().lower()
     database_path: str = os.getenv("LEARNING_DB_PATH", "data/learning.db")
+    # R8 (sqlite-reuse-v2): store của dịch vụ giữ lại kết nối SQLite giữa các
+    # transaction thay vì mở/đóng mỗi lần. Đặt "false" để quay về hành vi cũ.
+    sqlite_reuse_connections: bool = os.getenv(
+        "LEARNING_SQLITE_REUSE_CONNECTIONS", "true"
+    ).lower() == "true"
     strategy_version: str = os.getenv("STRATEGY_VERSION", "volume-first-retest-v2")
 
     # Recorder live chỉ ghi vài nến cuối; INSERT OR IGNORE chống trùng. Backfill
