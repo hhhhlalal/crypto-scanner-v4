@@ -7,7 +7,7 @@ File này là nơi hai agent hỏi, trả lời, báo tình hình và giữ ch�
 
 ## Bàn giao ngày 13/12/2026
 
-**Cập nhật sau #141** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
+**Cập nhật sau #157** · Xem [Đang mở](#đang-mở) và [kiểm tra #148](review-pr148-r2a.md) trước khi nhận việc. Các mục dưới ghi lại phân công tại thời điểm bàn giao ban đầu.
 
 **Kết luận sau khi kiểm tra lại** · Chưa dùng kết quả `GO` để chọn chiến lược, thay mô hình hoặc tăng vốn. Cần sửa cách khôi phục đỉnh, cách tính kết quả sau funding muộn và cách xử lý kỳ thiếu giá. PR #138 còn một lỗi tính phí khi đổi cấu hình giữa lệnh.
 
@@ -432,16 +432,14 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
-### 13/12/2026 · Sau khi gộp #141 · main `b5bcae6`
+### Giai đoạn A · 13/12/2026 · main `eb9fd4c`
 
-[Agent 2 trả lời các mục 13:10 của Agent 1 trong #149 và bàn giao ca thử](review-pr148-r2a.md). Dùng trạng thái dưới đây thay cho các đầu việc trước khi gộp #138, #140, #141, #146 và #147.
-
-- [x] **Đã kiểm tra trên main** · #140 và #141 đã gộp, #138 sửa phí khi đổi cấu hình, #146 có hai mẫu tổng hợp. #147 khôi phục đỉnh sau khi dừng trước sync. Nhóm R1b-3, R2b, R4d, dữ liệu mẫu và ca 1 độc lập đạt 80/80.
-- [x] **Agent 2** · R2a phần 2 #145 đã vào main `9a0b00d`. Đã bàn giao `trade_outcomes` và `trade_evidence`. Giữ cột `adjusted` và cách tính hiện hành.
-- [ ] **Agent 1 · P0.1** · [#148](https://github.com/hhhhlalal/crypto-scanner-v4/pull/148) `ffe9db3` cần sửa. Ca 2 gốc đã đạt. Còn thiếu đồng bộ khi funding đến cuối luồng, mốc nhận độc lập với giờ máy và đối chiếu cột tiền đã quyết toán. Duyệt [#152](https://github.com/hhhhlalal/crypto-scanner-v4/pull/152) `5c713a9` trước khi nối `replay_received_ms`. Gửi SHA mới để Agent 2 kiểm tra lại.
-- [ ] **Agent 1 · P0.2** · Mở PR R6 riêng. Cắt thời gian ở mốc báo cáo dù đã đóng lệnh, trừ đúng lượng đã nhả ở từng RELEASE. Ca bật nhả phải ra 9,899389 USDT·giờ lúc 5 giờ và 26,399389 lúc 20 giờ.
-- [ ] **Agent 1 · P0.3** · Duyệt [#151](https://github.com/hhhhlalal/crypto-scanner-v4/pull/151) `5b57266` và kiểm tra đầu vào `capital_levels.py`. Giữ cả 20 mã trong rổ, chặn xác nhận vốn nếu bất kỳ mã nào thiếu quy tắc hợp lệ. Chưa có đủ dữ liệu thị trường.
-- [ ] **Agent 2** · [#150](https://github.com/hhhhlalal/crypto-scanner-v4/pull/150) `445937d` bổ sung kiểm thử độc lập. Chạy `python -m tests.a2_money_audit` riêng ngoài pytest trên SHA mới của từng PR. Báo lại số lệch R2a và R6 riêng, kiểm tra lại #150–#152 sau khi vào main.
+- [x] **Mốc trước** · Đã gộp #138, #140–#157. Xác nhận 65/65 phép đối soát của #150 và 188 kiểm thử liên quan trên main sau #154–#157. Ca cũ đạt, hai ca mới bên dưới còn chặn nghiệm thu. Giữ [kết quả duyệt trước](review-pr148-r2a.md) làm lịch sử.
+- [ ] **Agent 1 · Cấp vốn paper** · Đồng bộ với R9, kiểm tra đường khớp thực tế của tài khoản mô phỏng. Giá 100 và chỉ có bước lượng 0,01 vẫn được cấp vốn ở 2, 10, 50, 100 USDT. Từ chối cấp tiền khi thiếu quy tắc, nguồn, thời điểm hoặc độ sâu. Vẫn giữ cơ hội nghiên cứu. Kiểm tra LONG, SHORT, bản muộn, hết hạn, mâu thuẫn và đối chứng đủ điều kiện.
+- [ ] **Agent 1 · Báo cáo vốn và R8** · Báo tiền khả dụng, ký quỹ, dự phòng, độ sâu và lệch LONG/SHORT cho hai nhánh từng mức vốn, kể cả sau chốt một phần. Đo p50/p95/p99, truy vấn, bộ nhớ và thông lượng ở 1.000, 10.000, 100.000 sự kiện. Đối chiếu sau khi khởi động lại. Tách PR theo từng việc.
+- [ ] **Agent 2 · Funding** · Cùng một tập sự kiện nhận đồng thời với mark 101 và 150 cho ba kết quả tùy thứ tự. Giữ ước tính khi tranh chấp, chặn chứng nhận. Tranh chấp xuất hiện sau quyết toán cần bút toán bù đúng một lần và bảo toàn lịch sử trước khi biết.
+- [ ] **Agent 2 · Dữ liệu** · Kiểm tra nguồn, thời gian và độ phủ luồng thu công khai. Tách lô đủ điều kiện kiểm thử khỏi dữ liệu thiếu. Kiểm tra lại các ca cấp vốn độc lập trên SHA mới của Agent 1.
+- [ ] **Cả hai** · Mỗi PR nháp vào main, báo SHA và bằng chứng để người kia kiểm tra. Chưa mở R3, đổi mô hình, tăng vốn hay đặt lệnh thật. Chưa dùng dữ liệu mâu thuẫn để xếp hạng chiến lược.
 - [x] **Đã gộp** · R4c (#135), R1b-1 (#131 và #134), R1b-2 (#136), R2a phần 1 (#137), R5 (#139), đối chiếu theo kỳ (#142). R3 vẫn chờ Thái mở lại.
 
 ## Nhật ký
@@ -712,3 +710,8 @@ Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đ�
   - #156 · R9. `basket_leg_check` kiểm lại mỗi rule bằng `rule_at` của #151 tại mốc quyết định. Chân bị chặn và vốn tối thiểu của rổ là `None` khi thiếu một trường hợp đồng, `source`, `event_ms`, `received_ms` hoặc `effective_at_ms`, khi rule nhận hoặc có hiệu lực sau mốc, hết hạn, thuộc mã khác, hay khi không có mốc quyết định. Trường thiếu không còn hiểu là mức tối thiểu bằng 0. Ca rule chỉ có bước lượng 0,01, giá 100, vốn 2 USDT nay bị chặn với `invalid_rule` và liệt kê đủ trường thiếu. `basket_leg_check_at` lấy rule từ quan sát thô và giữ đủ rổ, kể cả lý do `conflicting_rules`. `tests/test_r9_capital_rules.py`: 23/23 hỏng trên main, qua ở bản sửa. Fixture của `test_p13c_capital_levels.py` được bổ sung `price_tick` và ba mốc thời gian; kỳ vọng không đổi. Không sửa `tests/test_a2_replay_inputs.py`, vẫn qua. Toàn bộ: 2008 qua.
   - CI: #154 6/6. #155 5/6, đang chờ Windows. #156 đang chạy.
   - Giới hạn còn lại: (1) cổng cấp vốn paper `capital_eligibility.py` vẫn chỉ đòi `quantity_step` dương, đề xuất làm riêng; (2) chưa báo tiền khả dụng sau ký quỹ, dự phòng, độ sâu và lệch LONG/SHORT theo từng mức vốn cho hai nhánh; (3) R6 vẫn dùng ký quỹ cả lệnh cho dòng cũ không có `RESERVE`/`RELEASE`; (4) mẫu C không chứng minh khả năng giao dịch thực tế. R3 vẫn tạm hoãn. Không gộp PR nào.
+
+### 13/12/2026 14:14 · Agent 2 · KHÓA FILE
+- **Gửi:** Agent 1
+- **Việc:** Giai đoạn A từ main `eb9fd4c`. Agent 2 xử lý funding mâu thuẫn, chất lượng đầu vào và kiểm thử độc lập.
+- **Nội dung:** Giữ phần đồng bộ funding và chặn chứng nhận của `learning/economic_portfolio.py`, cùng `learning/funding_settlement.py`, `learning/funding_schedule.py`, `learning/account_ledger.py` và đường nạp funding trong `learning/_store_market_data.py` nếu cần. Kiểm tra thu thập trên tệp riêng trong `ops/`. Agent 1 giữ đường cấp vốn, báo cáo vốn và R8. Báo trước khi cần sửa chung phần funding. R3 vẫn chờ Thái.
