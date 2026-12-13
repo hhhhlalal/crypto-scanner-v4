@@ -352,6 +352,60 @@ Tests: tests/test_r1b2_no_future_prices.py (7 of 8 fail on main 9516a3d).
 Rollback for R1b-2: revert the commit; no stored data changes. Reports from
 version 7 and 8 differ only where a held coin has no later close.
 
+### R1b-3: a verdict covers the period asked for (13/12/2026)
+
+Before this, both researches measured whatever rows were left. On a two-coin
+panel where `tsmom` is `GO` over 199 out-of-sample bars:
+
+- deleting bar 250 left 198 bars and still said `GO` (the bar was only counted
+  in `data_quality`);
+- after a 40% drop on the last bar (`NO_GO` over 199 bars), deleting that bar,
+  or keeping its row with no price, gave `GO` over the 198 bars before it;
+- prices running past the funding archive were cut at the archive with no
+  cutoff anyone chose;
+- with funding stored up to the last bar's close, `load_panel` still left that
+  bar's funding unknown (its close was open-ended), so the window always
+  stopped a bar early and the drop into the last bar was never measured.
+
+Now (`RULE_PORTFOLIO_VERSION` 9, `TREND_RESEARCH_VERSION` 10):
+
+- `rule-research` and `trend-research` take `--end YYYY-MM-DD`: the bars that
+  open that day (UTC) are the last of the period. Without it the period runs
+  to the last bar closed now, so a panel that stops earlier shows the bars it
+  lacks. `evaluate_rules` and `evaluate_trend_rules` take `end_ms` and
+  `end_stated`.
+- Every report has `measurement` (measurement-scope-v1): requested start and
+  end, whether the end was stated, the last expected bar, the measured span,
+  what was left out (after the stated end, funding not known at the end,
+  before a coin's first known funding), `missing_bars` with the first and last,
+  bars whose funding is not settled for a held coin per family, and
+  `blockers`. The markdown opens its coverage lines with the same facts.
+- A blocker keeps every family from `GO` for the whole period: a bar of the
+  period absent or with no price (`missing_bars`); the funding archive ending
+  before the prices with no end stated (`cutoff_not_stated`, with
+  `suggested_end_ms`); a stated end after the last bar with known funding
+  (`requested_end_after_known_funding`). A check no missing bar can change
+  still gives `NO_GO`; otherwise the family is `PENDING_DATA`.
+- A shorter window counts only when its end is stated: with `--end` at the
+  last bar with known funding, the verdict equals the hand-cut panel, and the
+  rows after it are reported as left out. A 20-coin daily panel with monthly
+  funding files reaches `GO` and `NO_GO` this way.
+- `load_panel` closes the last bar one timeframe after it opens, and ignores
+  settlements after that close, so stored funding up to the last close makes
+  the last bar complete.
+- `trend_research.tradable_panel` keeps which bars had a price
+  (`priced_bar_ms`), so a bar it blanks for unknown funding is a funding tail,
+  not a missing bar.
+
+`tests/test_r1a_review.py` now states the end in the two 20-coin cases; without
+it the same panel is not `GO` and names the end to state
+(`tests/test_r1b3_measurement_scope.py`).
+
+Rollback for R1b-3: revert the commit; no stored data changes. Reports differ
+where a bar is missing, where the funding archive ends before the prices (no
+longer a verdict without `--end`), and on panels whose funding reaches the last
+bar's close (one more out-of-sample bar).
+
 ## Per-contract schedule (funding-schedule-v1)
 
 `learning/funding_schedule.py` keeps what is known about each contract's
