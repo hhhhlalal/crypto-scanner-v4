@@ -1,6 +1,6 @@
 """P1.3c: cùng sổ paper ở các mức vốn khác nhau, và rổ 20 mã chia đều ở 100 USDT."""
 
-from tests.contract_rules import known_rule
+from tests.contract_rules import for_contract, known_rule
 import pytest
 
 from learning.capital_levels import basket_leg_check, compare_capital_levels, leg_minimum_notional
@@ -76,7 +76,9 @@ def test_small_capital_reports_what_it_could_not_fund(tmp_path):
     locked = contract(events)
     for event in events:
         if event["kind"] == "setup":
-            event["metadata"]["execution_rules"] = known_rule(quantity_step=.001, min_quantity=.001, price_tick=.01, contract_size=1, min_notional=20)
+            event["metadata"]["execution_rules"] = for_contract(known_rule(
+                quantity_step=.001, min_quantity=.001, price_tick=.01, contract_size=1, min_notional=20),
+                event["symbol"])
     report = compare_capital_levels(events, locked, [5], output_directory=tmp_path)
     small = next(row for row in report["levels"] if row["capital_usdt"] == 5.0)
     default = next(row for row in report["levels"] if row["is_default"])

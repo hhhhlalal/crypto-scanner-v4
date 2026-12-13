@@ -6,6 +6,7 @@ import pytest
 
 from learning.capital_efficiency import DEFAULT_LEVELS_USDT, branch_efficiency, capital_efficiency_report
 from tests import test_p9_portfolio_replay as p
+from tests.contract_rules import for_contract
 
 # Rule hợp đồng đầy đủ, đã biết từ trước tín hiệu: đầu vào fixture tường minh.
 RULE = dict(source="fixture", event_ms=0, received_ms=0, effective_at_ms=0, quantity_step=.001,
@@ -15,7 +16,7 @@ HOUR = 3_600_000
 
 def _setup(symbol="BTC/USDT", offset=0, side="LONG"):
     event = p.setup(symbol, offset)
-    event["metadata"]["execution_rules"] = dict(RULE)
+    event["metadata"]["execution_rules"] = for_contract(RULE, symbol)
     if side == "LONG":
         event["plan"].update(take_profit=101, take_profit_2=103)
     else:

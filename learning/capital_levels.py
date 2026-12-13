@@ -29,6 +29,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from learning.replay_inputs import NUMERIC_RULES, rule_at
 from learning import replay_inputs as _inputs
+from learning.contract_identity import contract_identity, identity_mismatch, same_contract
 
 VERSION = "capital-levels-v1"
 DEFAULT_CAPITAL_USDT = 100.0
@@ -68,11 +69,14 @@ def leg_minimum_notional(price: float, rules: Mapping[str, Any]) -> Optional[flo
     return quantity * unit
 
 
+IDENTITY_REASONS = ("missing_identity", "unidentified_contract", "wrong_exchange",
+                    "wrong_symbol", "wrong_contract_type")
 _BLOCKED = ("missing_rules", "missing_price", "invalid_rule", "no_visible_rule",
-            "conflicting_rules", "expired_rule", "missing_decision_time")
+            "conflicting_rules", "expired_rule", "missing_decision_time", *IDENTITY_REASONS)
 
 
-def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int]):
+def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optional[int], *,
+                        exchange: Optional[str] = None):
     """R9: re-check a supplied rule with ``rule_at`` at the decision time.
 
     Returns ``(rule, reason, fields)``; ``rule`` is None when capital must not be
@@ -81,34 +85,67 @@ def check_contract_rule(symbol: str, rules: Mapping[str, Any], as_of_ms: Optiona
     ``rule_at`` must resolve them at the same time to the same contract fields,
     otherwise the reason is ``conflicting_rules``. Shared by the basket check and
     the paper capital gate (``capital_eligibility``).
+
+    contract-identity-v1: with ``exchange`` (the trade's own venue) the rule must
+    name its exchange and symbol, and they must be the trade's contract:
+    ``wrong_exchange``, ``wrong_symbol``, ``wrong_contract_type``,
+    ``missing_identity`` or ``unidentified_contract`` otherwise. The rule's own
+    names are never used to confirm themselves. Without ``exchange`` (a basket
+    sized on one venue's rules) only the symbol is compared, as before.
     """
     if not rules:
         return None, "missing_rules", []
     decision = as_of_ms if as_of_ms is not None else rules.get("as_of_ms")
     if isinstance(decision, bool) or not isinstance(decision, int) or decision < 0:
         return None, "missing_decision_time", ["as_of_ms"]
-    if not _inputs._text(symbol) or rules.get("symbol", symbol) != symbol:
-        return None, "invalid_rule", ["symbol"]
+    if not _inputs._text(symbol):
+        return None, "missing_identity", ["trade.symbol"]
     # List every absent field at once, so the report names all that is missing.
     absent = {key for key in NUMERIC_RULES if not _inputs._positive(rules.get(key))}
     absent.update(key for key in ("event_ms", "received_ms", "effective_at_ms")
                   if not _inputs._stamp(rules.get(key)))
     if not _inputs._text(rules.get("source")):
         absent.add("source")
-    if absent:
-        return None, "invalid_rule", sorted(absent)
-    exchange = rules.get("exchange") or "unspecified"
+    if exchange is not None:
+        # The rule must name its own contract; the trade's name is never lent to it.
+        absent.update(key for key in ("exchange", "symbol") if not _inputs._text(rules.get(key)))
+        if absent:
+            return None, ("missing_identity" if absent <= {"exchange", "symbol"} else "invalid_rule"), sorted(absent)
+        expected = contract_identity(exchange, symbol)
+        if expected is None:
+            if not _inputs._text(exchange):
+                return None, "missing_identity", ["trade.exchange"]
+            return None, "unidentified_contract", ["trade.exchange", "trade.symbol"]
+        found = contract_identity(rules["exchange"], rules["symbol"], rules)
+        if found is None:
+            return None, "unidentified_contract", ["exchange", "symbol", "market_type", "settle"]
+        problem = identity_mismatch(expected, found)
+        if problem:
+            return None, problem, {"wrong_exchange": ["exchange"], "wrong_symbol": ["symbol"]}.get(
+                problem, ["market_type", "settle"])
+        venue, name = rules["exchange"], rules["symbol"]
+    else:
+        venue = rules.get("exchange") or "unspecified"
+        name = rules.get("symbol", symbol)
+        if not _inputs._text(name) or not same_contract(venue, symbol, venue, name, rules):
+            return None, "invalid_rule", ["symbol"]
+        if absent:
+            return None, "invalid_rule", sorted(absent)
     top = {key: value for key, value in rules.items() if key != "observations"}
-    row = dict(top, kind="rule", exchange=exchange, symbol=symbol)
-    found = rule_at([row], exchange=exchange, symbol=symbol, as_of_ms=decision)
+    row = dict(top, kind="rule", exchange=venue, symbol=name)
+    found = rule_at([row], exchange=venue, symbol=name, as_of_ms=decision)
     if found["rule"] is None or "observations" not in rules:
         return found["rule"], found["reason"], list(found["fields"])
     observations = rules.get("observations")
     if not isinstance(observations, list) or not all(isinstance(o, Mapping) for o in observations):
         return None, "invalid_rule", ["observations"]
-    rows = [dict(o, kind="rule", exchange=o.get("exchange") or exchange,
-                 symbol=o.get("symbol", symbol)) for o in observations]
-    seen = rule_at(rows, exchange=exchange, symbol=symbol, as_of_ms=decision)
+    if exchange is not None:
+        # Each raw capture names its own contract; one without a name does not count.
+        rows = [dict(o, kind="rule") for o in observations]
+    else:
+        rows = [dict(o, kind="rule", exchange=o.get("exchange") or venue,
+                     symbol=o.get("symbol", name)) for o in observations]
+    seen = rule_at(rows, exchange=venue, symbol=name, as_of_ms=decision)
     if seen["rule"] is None:
         return None, seen["reason"], list(seen["fields"])
     differ = [key for key in NUMERIC_RULES if seen["rule"][key] != found["rule"][key]]
@@ -137,7 +174,8 @@ def basket_leg_check_at(capital_usdt: float, prices: Mapping[str, float],
             resolved[symbol] = found["rule"]
         else:
             refused[symbol] = found
-    report = basket_leg_check(capital_usdt, prices, resolved, gross=gross, as_of_ms=as_of_ms)
+    report = basket_leg_check(capital_usdt, prices, resolved, gross=gross, as_of_ms=as_of_ms,
+                              exchange=exchange)
     for leg in report["legs"]:
         found = refused.get(leg["symbol"])
         if found:
@@ -149,7 +187,14 @@ def basket_leg_check_at(capital_usdt: float, prices: Mapping[str, float],
 
 def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
                      rules_by_symbol: Mapping[str, Mapping[str, Any]], *,
-                     gross: float = 1.0, as_of_ms: Optional[int] = None) -> Dict[str, Any]:
+                     gross: float = 1.0, as_of_ms: Optional[int] = None,
+                     exchange: Optional[str] = None) -> Dict[str, Any]:
+    """Size every leg on its own contract rule.
+
+    ``exchange`` is the venue the basket trades on. With it each rule must name
+    that venue and the leg's contract (contract-identity-v1); without it only
+    the symbol is compared and the report says ``venue_checked: False``.
+    """
     symbols = sorted(prices)
     if not symbols or capital_usdt <= 0 or gross <= 0:
         raise ValueError("basket_leg_check needs symbols, positive capital and positive gross")
@@ -159,7 +204,7 @@ def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
     for symbol in symbols:
         price = _positive(prices[symbol])
         supplied = rules_by_symbol.get(symbol) or {}
-        rules, problem, fields = _checked_rule(symbol, supplied, as_of_ms)
+        rules, problem, fields = _checked_rule(symbol, supplied, as_of_ms, exchange=exchange)
         leg: Dict[str, Any] = {"symbol": symbol, "price": price, "target_notional_usdt": target,
                                "rules_source": (rules or {}).get("source"),
                                "rules_received_ms": (rules or {}).get("received_ms"),
@@ -204,6 +249,7 @@ def basket_leg_check(capital_usdt: float, prices: Mapping[str, float],
         # Chỉ tính được khi mọi mã có rule đủ trường, đã biết và đang hiệu lực; thiếu thì không đoán.
         "minimum_capital_for_all_legs_usdt": max(needed) if needed and not missing else None,
         "leverage_changed": False,
+        "venue_checked": exchange is not None,
     }
 
 

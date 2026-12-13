@@ -14,6 +14,7 @@ from learning.execution_replay import POLICY_DEFAULTS, ExecutionScenario, replay
 from learning.execution_tape import POSITION_FIELDS, TRADE_FIELDS
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
+from tests.contract_rules import for_contract
 from tests.test_execution_replay import INTERVAL, START, bars_fixture, plan_fixture
 from tests.test_p05_partial_quantity import NOW, RULES
 
@@ -46,7 +47,7 @@ def _register(tracker):
                    basis="synthetic")
         signals.append(Obj(symbol=symbol, ripple_confirmed=True, confluence_factors=[],
                            trade_plan=plan))
-        universe[symbol] = Obj(execution_rules=RULES, max_leverage=20, ohlcv={})
+        universe[symbol] = Obj(execution_rules=for_contract(RULES, symbol), max_leverage=20, ohlcv={})
     tracker.register_scalp_setups(exchange="binance", scalp_signals=signals, universe=universe,
                                   ta_by_symbol={s: Obj(as_of_ms=NOW) for s in SIDES}, now_ms=NOW)
 

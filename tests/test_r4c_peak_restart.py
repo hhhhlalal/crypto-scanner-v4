@@ -3,7 +3,7 @@
 Test from appendix A of docs/reviews/agent-trao-doi.md (13/12/2026), unchanged apart from
 importing the fixture module rather than the class, so pytest does not collect it twice.
 """
-from tests.contract_rules import known_rule
+from tests.contract_rules import for_contract, known_rule
 import json
 import os
 import sqlite3
@@ -53,7 +53,8 @@ def run_part(db, part, fail):
                          price_tick=.01, source="fixture")
             with tr.store._connect() as conn:
                 conn.execute("UPDATE paper_trades SET exchange_rules_json=?, "
-                             "ask_depth_notional_at_signal=1e6", (json.dumps(rules),))
+                             "ask_depth_notional_at_signal=1e6",
+                             (json.dumps(for_contract(rules, score.symbol)),))
                 conn.execute("UPDATE paper_accounts SET started_at_ms=?", (fx.start_ms - H,))
         times = {"all": [1, 2, 3, 4], "start": [1, 2, 3], "resume": [4]}
         for k in times[part]:

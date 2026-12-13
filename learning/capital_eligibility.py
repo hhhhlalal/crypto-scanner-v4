@@ -20,6 +20,13 @@ mốc quyết định của tín hiệu (``signal_decided_at_ms``, không có th
 ``received_ms`` và ``effective_at_ms`` không sau mốc quyết định, chưa hết hạn, và
 khớp các quan sát gốc nếu có. Trường thiếu không còn được hiểu là "không có mức
 tối thiểu". Cùng công tắc rollback ``PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH``.
+
+capital-eligibility-v4 (giai đoạn A.1, contract-identity-v1): rule phải tự ghi
+sàn và mã, và đó phải là đúng hợp đồng của giao dịch (sàn, mã, loại hợp đồng),
+so qua ``learning.contract_identity``. ``binance``/``binanceusdm`` và
+``BTC/USDT``/``BTC/USDT:USDT`` là một hợp đồng USD-M vĩnh cửu; spot, inverse
+(COIN-M), giao sau và sàn khác thì không. Rule thiếu danh tính bị chặn khi cổng
+bật; rule của hợp đồng khác (sai sàn, sai mã, sai loại) bị chặn cả khi rollback.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ import json
 import math
 from typing import Any, Dict, List, Optional
 
-ELIGIBILITY_VERSION = "capital-eligibility-v3"
+ELIGIBILITY_VERSION = "capital-eligibility-v4"
 RESEARCH_ONLY_STATUS = "RESEARCH_ONLY_MISSING_INPUTS"
 # Lý do của rule_at, đổi tên theo cổng cấp vốn.
 RULE_REASONS = {
@@ -37,7 +44,17 @@ RULE_REASONS = {
     "expired_rule": "expired_exchange_rules",
     "conflicting_rules": "conflicting_exchange_rules",
     "missing_decision_time": "missing_decision_time",
+    # v4 (contract-identity-v1): the rule must be the trade's own contract.
+    "missing_identity": "exchange_rules_missing_identity",
+    "unidentified_contract": "exchange_rules_unidentified_contract",
+    "wrong_exchange": "exchange_rules_wrong_exchange",
+    "wrong_symbol": "exchange_rules_wrong_symbol",
+    "wrong_contract_type": "exchange_rules_wrong_contract_type",
 }
+# A rule of another contract is wrong input, not missing input: it blocks even
+# in the rollback mode (require_rules_and_depth_for_capital=False).
+WRONG_CONTRACT = frozenset({"exchange_rules_wrong_exchange", "exchange_rules_wrong_symbol",
+                            "exchange_rules_wrong_contract_type"})
 
 
 def _positive(value: Any) -> Optional[float]:
@@ -99,14 +116,17 @@ def capital_eligibility(config: Any, trade: Any) -> Dict[str, Any]:
     else:
         from learning.capital_levels import check_contract_rule
 
+        # The trade names the contract; the rule is checked against it, never
+        # against its own exchange or symbol.
         checked, problem, rule_fields = check_contract_rule(
-            str(_field(trade, "symbol") or rules.get("symbol") or ""), rules, decision)
+            str(_field(trade, "symbol") or ""), rules, decision,
+            exchange=str(_field(trade, "exchange") or ""))
         if checked is None:
             reasons.append(RULE_REASONS.get(problem, "incomplete_exchange_rules"))
     if depth is None:
         reasons.append("missing_fill_side_depth")
     enforced = bool(getattr(config, "require_rules_and_depth_for_capital", True))
-    blocking = bool(reasons) and enforced
+    blocking = (bool(reasons) and enforced) or bool(WRONG_CONTRACT.intersection(reasons))
     age = clock_reason = None
     if str(_field(trade, "strategy_type") or "").upper() == "SCALP":
         from learning.signal_clock import capital_clock
