@@ -408,12 +408,12 @@ def allocate(
     )
     account_ledger.record(
         conn, account_id=portfolio.account_id, kind="RESERVE", paper_trade_id=trade_id,
-        occurred_at_ms=int(event_time_ms), known_at_ms=now_ms, source="portfolio_allocation",
+        occurred_at_ms=int(event_time_ms), known_at_ms=int(event_time_ms), source="portfolio_allocation",
         side=str(trade["side"]), strategy=_strategy(trade),
         metadata={"margin_usdt": margin, "risk_usdt": actual_risk})
     account_ledger.record(
         conn, account_id=portfolio.account_id, kind="FILL", paper_trade_id=trade_id,
-        occurred_at_ms=int(event_time_ms), known_at_ms=now_ms, source="paper_fill",
+        occurred_at_ms=int(event_time_ms), known_at_ms=int(event_time_ms), source="paper_fill",
         side=str(trade["side"]), quantity=_number(filled_contracts), price=entry,
         strategy=_strategy(trade),
         metadata={"notional_usdt": notional, "fill_model": trade["execution_model"]
@@ -450,7 +450,7 @@ def _prepaid_partial_fee(portfolio: Any, conn: Any, trade_id: str) -> Optional[f
 
 
 def settle(
-    portfolio: Any, conn: Any, trade: Any, event_time_ms: int
+    portfolio: Any, conn: Any, trade: Any, event_time_ms: int, *, known_at_ms: Optional[int] = None
 ) -> Dict[str, Any]:
     trade_id = str(trade["paper_trade_id"])
     position = get_position(portfolio, conn, trade_id)
@@ -509,7 +509,8 @@ def settle(
     )
     occurred = int(event_time_ms)
     common = dict(account_id=portfolio.account_id, paper_trade_id=trade_id,
-                  occurred_at_ms=occurred, known_at_ms=now_ms, side=str(trade["side"]),
+                  occurred_at_ms=occurred, known_at_ms=known_at_ms if known_at_ms is not None else now_ms,
+                  side=str(trade["side"]),
                   strategy=_strategy(trade))
     if trusted:
         account_ledger.record(conn, kind="PRICE_PNL", amount_usdt=gross_pnl,

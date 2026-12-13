@@ -39,6 +39,7 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
     if not portfolio.enabled:
         return {"enabled": False, "opened": 0, "closed": 0, "voided": 0}
 
+    clock_ms = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
     allocations: List[Dict[str, Any]] = []
     settlements: List[Dict[str, Any]] = []
     ignored = 0
@@ -96,7 +97,7 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
 
             if not tracker_open:
                 closed_at = int(
-                    trade["exit_time_ms"] or trade["last_evaluated_ms"] or _now_ms()
+                    trade["exit_time_ms"] or trade["last_evaluated_ms"] or clock_ms
                 )
                 event_queue.append(
                     (max(account_started, closed_at), 2, 0.0, "CLOSE", trade)
@@ -142,11 +143,14 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
                         "research_only",
                     }:
                         allocations.append(opened)
-                result = settle(portfolio, conn, trade, event_time_ms)
+                # Without an explicit step, sync replays the ordered paper events.
+                # External funding evidence has its own observation clock below.
+                observed = clock_ms if observe_at_ms is not None else event_time_ms
+                result = settle(portfolio, conn, trade, event_time_ms, known_at_ms=observed)
                 if result["status"] in {"closed", "voided"}:
                     settlements.append(result)
 
-        funding = (funding_settlement.reconcile_closed(portfolio, conn, _now_ms())
+        funding = (funding_settlement.reconcile_closed(portfolio, conn, clock_ms, replay=observe_at_ms is not None)
                    if funding_settlement.enabled(portfolio.config) else None)
         equity_peak = (observe_step_equity(portfolio, conn, int(observe_at_ms))
                        if observe_at_ms is not None else None)
@@ -244,15 +248,6 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         position_stats = conn.execute(
             """
             SELECT
-                SUM(CASE WHEN allocation_status='CLOSED' THEN 1 ELSE 0 END)
-                    AS closed_positions,
-                SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt>0
-                    THEN 1 ELSE 0 END) AS winning_positions,
-                SUM(CASE WHEN allocation_status='CLOSED' AND net_pnl_usdt<0
-                    THEN 1 ELSE 0 END) AS losing_positions,
-                SUM(CASE WHEN allocation_status='CLOSED'
-                              AND COALESCE(net_pnl_usdt, 0)=0
-                    THEN 1 ELSE 0 END) AS breakeven_positions,
                 SUM(CASE WHEN allocation_status NOT IN ('OPEN', 'CLOSED')
                     THEN 1 ELSE 0 END) AS ignored_positions,
                 SUM(CASE WHEN allocation_status='BLOCKED_CORRELATION'
@@ -273,6 +268,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             """,
             (portfolio.account_id,),
         ).fetchone()
+        outcomes = account_ledger.closed_results(portfolio, conn, now_ms)
         ledger_peak = conn.execute(
             """
             SELECT MAX(balance_after_usdt) AS peak_balance
@@ -295,12 +291,12 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
             ledger_as_of = None if now_ms is None else snapshot_ms
             ledger_balance = account_ledger.balance(
                 conn, portfolio.account_id, float(account["initial_balance_usdt"]),
-                as_of_ms=ledger_as_of)
+                as_of_ms=ledger_as_of, known_by_ms=ledger_as_of)
             ledger_peak = account_ledger.peak_balance(
                 conn, portfolio.account_id, float(account["initial_balance_usdt"]),
-                snapshot_ms if ledger_as_of is not None else 2**62)
+                snapshot_ms if ledger_as_of is not None else 2**62, known_by_ms=ledger_as_of)
         ledger_check = account_ledger.reconcile(conn, portfolio.account_id)
-        funding_block = funding_settlement.summary(conn, portfolio.account_id)
+        funding_block = funding_settlement.summary(conn, portfolio.account_id, known_by_ms=now_ms)
 
     open_positions: List[Dict[str, Any]] = []
     valuations = {item["paper_trade_id"]: item for item in eq_state["marks"]}
@@ -445,10 +441,10 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         "max_same_side_open_risk_pct": max_same_side_open_risk_pct,
         "max_same_side_open_risk_usdt": _round(max_same_side_open_risk),
         "open_positions": len(open_positions),
-        "closed_positions": int(position_stats["closed_positions"] or 0),
-        "winning_positions": int(position_stats["winning_positions"] or 0),
-        "losing_positions": int(position_stats["losing_positions"] or 0),
-        "breakeven_positions": int(position_stats["breakeven_positions"] or 0),
+        "closed_positions": len(outcomes),
+        "winning_positions": sum(r["net_usdt"] > 0 for r in outcomes),
+        "losing_positions": sum(r["net_usdt"] < 0 for r in outcomes),
+        "breakeven_positions": sum(r["net_usdt"] == 0 for r in outcomes),
         "ignored_positions": int(position_stats["ignored_positions"] or 0),
         "correlation_blocked_positions": int(
             position_stats["correlation_blocked_positions"] or 0

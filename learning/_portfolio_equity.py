@@ -135,7 +135,7 @@ def equity_state(
         # P0.6: the ledger is the source of money; it also carries the
         # balance-floor adjustment that the sum of closed PnL leaves out.
         realized_balance = account_ledger.balance(
-            conn, portfolio.account_id, initial, as_of_ms=int(as_of_ms))
+            conn, portfolio.account_id, initial, as_of_ms=int(as_of_ms), known_by_ms=int(as_of_ms))
         balance_source = "ledger"
     rows = conn.execute(
         """
