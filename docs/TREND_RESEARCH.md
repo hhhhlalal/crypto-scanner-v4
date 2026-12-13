@@ -27,6 +27,7 @@ Each family's parameters are chosen by in-sample Sharpe only. The Deflated Sharp
 - Unknown funding (R1a, version 6): a held coin's bar with unknown funding is kept as pending and makes the family `PENDING_DATA`; a coin not held never removes a bar. See docs/PAPER_FILLS.md. The tables below were computed before this change.
 - R1a review (version 7): measured inside the same data-coverage window as rule research; a check no funding value can change makes a family `NO_GO` even with pending funding; missing bars are reported; rows out of order raise. See docs/PAPER_FILLS.md.
 - R1b-1 (version 8): funding comes from `load_panel` with the contract's schedule (funding-schedule-v1), the same rule as labels and the paper ledger; a disputed settlement is unknown and listed in `funding_conflicts`. See docs/PAPER_FILLS.md.
+- R1b-2 (version 9): a bar's holdings, turnover and cost read no later price; a held coin with no later close leaves its bars unknown and, in sample, blocks the parameter choice (`in_sample_exit_prices_known`), so the family reads `PENDING_DATA`. See docs/PAPER_FILLS.md.
 - `--universe-top N`: each month, the N coins with the highest trailing 30-day median dollar volume among a candidate list that includes delisted coins (LUNA, FTT, SRM, MATIC, FTM, WAVES and others). A fixed basket of today's listings flatters long trend rules.
 - Report shows results at double costs and with trades one day late.
 
@@ -111,7 +112,7 @@ only. Rollback: revert the commit; no stored data changes.
 
 Reports from v3 and earlier are reference only. Rollback: revert; no stored data changes.
 
-## Period and cutoff (R1b-3, trend-research v9)
+## Period and cutoff (R1b-3, trend-research v10)
 
 `trend-research` takes `--end YYYY-MM-DD` like `rule-research`, and its report
 has the same `measurement` block: requested and measured period, what was left

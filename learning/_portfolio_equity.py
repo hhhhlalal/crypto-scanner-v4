@@ -10,7 +10,7 @@ from learning import account_ledger, margin_release
 from learning.partial_exit import applied_fraction
 from typing import Any, Dict, List, Optional
 
-from learning._portfolio_helpers import _number, _canonical_symbol, realized_partial_r
+from learning._portfolio_helpers import _now_ms, _number, _canonical_symbol, realized_partial_r
 from learning._portfolio_schema import get_account
 from learning.data_quality import timeframe_to_milliseconds
 
@@ -215,8 +215,12 @@ def equity_state(
     equity = realized_balance + unrealized
     risk_equity = 0.0 if missing_marks else max(0.0, min(realized_balance, equity))
     # Historical sizing must not read the future scalar high-water mark.
-    peak = conn.execute("""SELECT MAX(equity_usdt) FROM paper_equity_peaks
-        WHERE account_id=? AND observed_at_ms<=?""", (portfolio.account_id, int(as_of_ms))).fetchone()[0]
+    # R4c: a peak kept as durable evidence (its write failed) counts as soon as it is stored.
+    peak = conn.execute("""SELECT MAX(equity_usdt) FROM (
+            SELECT equity_usdt FROM paper_equity_peaks WHERE account_id=? AND observed_at_ms<=?
+            UNION ALL
+            SELECT equity_usdt FROM paper_equity_peak_evidence WHERE account_id=? AND observed_at_ms<=?)""",
+        (portfolio.account_id, int(as_of_ms), portfolio.account_id, int(as_of_ms))).fetchone()[0]
     prev_hwm = max(initial, float(peak or initial))
     current_hwm = max(prev_hwm, equity) if not missing_marks else prev_hwm
     return {
@@ -239,60 +243,141 @@ def equity_state(
     }
 
 
-PEAK_RECORDING_VERSION = "equity-peak-on-events-v2"
+PEAK_RECORDING_VERSION = "equity-peak-on-events-v3"
+# R4c: when the peak write fails, the step's own write transaction keeps the peak as a row
+# of this table (account, time, value), so it survives a restart. Upgrade: the table is
+# created by ``initialize_schema`` (CREATE TABLE IF NOT EXISTS). Rollback: older code ignores
+# the table; fold first (any later step does it) or the kept peaks are not read.
+PEAK_EVIDENCE_TABLE = "paper_equity_peak_evidence"
+UNRECONCILED_PEAK_REASON = "EQUITY_PEAK_UNRECONCILED"
+
+_log = logging.getLogger(__name__)
+
+
+def _upsert_peak(portfolio: Any, conn: Any, as_of_ms: int, value: float) -> None:
+    """Write one peak; keeps the larger value and never rewinds the account's scalar."""
+    conn.execute("""INSERT INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
+        VALUES (?,?,?) ON CONFLICT(account_id,observed_at_ms)
+        DO UPDATE SET equity_usdt=MAX(equity_usdt,excluded.equity_usdt)""",
+        (portfolio.account_id, int(as_of_ms), float(value)))
+    # The compatibility scalar remains the all-time maximum, never rewound by replay.
+    conn.execute("""UPDATE paper_accounts SET
+        equity_high_water_mark_usdt=MAX(COALESCE(equity_high_water_mark_usdt,initial_balance_usdt),?),
+        updated_at_ms=MAX(updated_at_ms,?) WHERE account_id=?""",
+        (float(value), int(as_of_ms), portfolio.account_id))
+
+
+def _new_peak(state: Dict[str, Any]) -> Optional[float]:
+    current_hwm = float(state["equity_high_water_mark_usdt"])
+    if state["missing_marks"] or current_hwm <= float(state["recorded_high_water_mark_usdt"]):
+        return None
+    return current_hwm
 
 
 def record_equity_peak(portfolio: Any, conn: Any, state: Dict[str, Any]) -> bool:
     """R4a: ghi đỉnh vốn từ một trạng thái do ``equity_state`` trả về.
 
-    Chỉ đường xử lý sự kiện của tài khoản mô phỏng được gọi hàm này
-    (``observe_equity``); báo cáo và bảng điều khiển không gọi. Không ghi khi
-    thiếu giá đánh dấu, và không bao giờ kéo đỉnh đã ghi xuống.
+    Chỉ đường xử lý sự kiện của tài khoản mô phỏng được gọi hàm này; báo cáo và bảng
+    điều khiển không gọi. Không ghi khi thiếu giá đánh dấu, và không bao giờ kéo đỉnh
+    đã ghi xuống.
     """
-    current_hwm = float(state["equity_high_water_mark_usdt"])
-    if state["missing_marks"] or current_hwm <= float(state["recorded_high_water_mark_usdt"]):
+    value = _new_peak(state)
+    if value is None:
         return False
-    as_of_ms = int(state["as_of_ms"])
-    conn.execute("""INSERT INTO paper_equity_peaks(account_id, observed_at_ms, equity_usdt)
-        VALUES (?,?,?) ON CONFLICT(account_id,observed_at_ms)
-        DO UPDATE SET equity_usdt=MAX(equity_usdt,excluded.equity_usdt)""",
-        (portfolio.account_id, as_of_ms, current_hwm))
-    # The compatibility scalar remains the all-time maximum, never rewound by replay.
-    conn.execute("""UPDATE paper_accounts SET
-        equity_high_water_mark_usdt=MAX(COALESCE(equity_high_water_mark_usdt,initial_balance_usdt),?),
-        updated_at_ms=MAX(updated_at_ms,?) WHERE account_id=?""",
-        (current_hwm, as_of_ms, portfolio.account_id))
+    _upsert_peak(portfolio, conn, int(state["as_of_ms"]), value)
     return True
 
 
-_PENDING_PEAKS_ATTR = "_pending_equity_peaks"
-_log = logging.getLogger(__name__)
+def _savepoint(conn: Any, name: str, write) -> Optional[sqlite3.Error]:
+    """Run ``write`` so a SQLite error undoes only its own rows, never the caller's step."""
+    conn.execute(f"SAVEPOINT {name}")
+    try:
+        write()
+    except sqlite3.Error as exc:
+        conn.execute(f"ROLLBACK TO {name}")
+        conn.execute(f"RELEASE {name}")
+        return exc
+    except BaseException:
+        conn.execute(f"ROLLBACK TO {name}")
+        conn.execute(f"RELEASE {name}")
+        raise
+    conn.execute(f"RELEASE {name}")
+    return None
 
 
-def pending_equity_peaks(portfolio: Any) -> List[Dict[str, Any]]:
-    """Đỉnh của các bước đã chốt nhưng chưa ghi được (vd. SQLite báo khóa)."""
-    pending = getattr(portfolio, _PENDING_PEAKS_ATTR, None)
-    if pending is None:
-        pending = []
-        setattr(portfolio, _PENDING_PEAKS_ATTR, pending)
-    return pending
+def _keep_evidence(portfolio: Any, conn: Any, as_of_ms: int, value: float, error: Exception) -> None:
+    """Store the step's peak in the step's own transaction. A failure here aborts the step."""
+    conn.execute(f"""INSERT INTO {PEAK_EVIDENCE_TABLE}
+        (account_id, observed_at_ms, equity_usdt, reason, created_at_ms) VALUES (?,?,?,?,?)
+        ON CONFLICT(account_id, observed_at_ms)
+        DO UPDATE SET equity_usdt=MAX(equity_usdt, excluded.equity_usdt), reason=excluded.reason""",
+        (portfolio.account_id, int(as_of_ms), float(value), str(error)[:200], _now_ms()))
+
+
+def _record_or_keep(portfolio: Any, conn: Any, state: Dict[str, Any]) -> Dict[str, Any]:
+    """Write the peak of ``state``; if SQLite refuses, keep it as evidence in the same transaction."""
+    outcome: Dict[str, Any] = {}
+
+    def write() -> None:
+        outcome["recorded"] = bool(record_equity_peak(portfolio, conn, state))
+
+    error = _savepoint(conn, "r4c_peak", write)
+    if error is None:
+        return {"recorded": outcome["recorded"]}
+    value = _new_peak(state)
+    if value is not None:
+        _keep_evidence(portfolio, conn, int(state["as_of_ms"]), value, error)
+    _log.warning("Equity peak write failed at %s; kept in %s: %s",
+                 int(state["as_of_ms"]), PEAK_EVIDENCE_TABLE, error)
+    return {"recorded": False, "reason": "write_failed", "error": str(error),
+            "kept": value is not None}
+
+
+def pending_equity_peaks(portfolio: Any, conn: Any = None) -> List[Dict[str, Any]]:
+    """Đỉnh đã chốt cùng bước nhưng chưa nhập vào ``paper_equity_peaks`` (đọc từ SQLite)."""
+    if not getattr(portfolio, "enabled", False):
+        return []
+
+    def read(c: Any) -> List[Dict[str, Any]]:
+        rows = c.execute(f"""SELECT observed_at_ms, equity_usdt, reason FROM {PEAK_EVIDENCE_TABLE}
+            WHERE account_id=? ORDER BY observed_at_ms""", (portfolio.account_id,)).fetchall()
+        return [{"as_of_ms": int(r[0]), "equity_usdt": float(r[1]), "reason": r[2]} for r in rows]
+
+    if conn is not None:
+        return read(conn)
+    with portfolio.store._connect() as own:
+        return read(own)
+
+
+def unreconciled_equity_peaks(conn: Any, account_id: Any, as_of_ms: int) -> int:
+    """Kept peaks up to ``as_of_ms`` whose value is not yet in ``paper_equity_peaks``."""
+    return int(conn.execute(f"""SELECT COUNT(*) FROM {PEAK_EVIDENCE_TABLE} AS e
+        WHERE e.account_id=? AND e.observed_at_ms<=? AND NOT EXISTS (
+            SELECT 1 FROM paper_equity_peaks AS p WHERE p.account_id=e.account_id
+              AND p.observed_at_ms=e.observed_at_ms AND p.equity_usdt>=e.equity_usdt)""",
+        (str(account_id), int(as_of_ms))).fetchone()[0])
 
 
 def flush_pending_equity_peaks(portfolio: Any, conn: Any) -> int:
-    """Ghi các đỉnh còn treo trên ``conn`` của bên gọi, theo đúng mốc của bước sinh ra chúng.
+    """Nhập các đỉnh đã giữ vào ``paper_equity_peaks`` trên ``conn`` của bên gọi.
 
-    Ở đường vào lệnh, ``conn`` đang giữ khóa ghi của bước (``BEGIN IMMEDIATE``), nên đỉnh
-    bị lỡ có mặt trước khi cầu dao quyết. Hàm không xóa hàng chờ: giao dịch của bên gọi
-    vẫn có thể bị hoàn tác. ``observe_equity_after_step`` xóa sau khi giao dịch của nó
-    chốt xong. Ghi lặp an toàn vì ``record_equity_peak`` chỉ giữ giá trị lớn nhất.
+    Dùng đúng tài khoản, mốc và giá trị đã lưu cùng bước sinh ra chúng; không tính lại từ
+    giá mới. Không xóa bằng chứng: giao dịch của bên gọi vẫn có thể bị hoàn tác. Bước kế
+    tiếp xóa chúng trong giao dịch của nó. Nếu SQLite từ chối, bằng chứng vẫn còn và cổng
+    cấp vốn chặn mở mới với lý do ``EQUITY_PEAK_UNRECONCILED``.
     """
-    pending = pending_equity_peaks(portfolio)
-    for item in list(pending):
-        state = item.get("state")
-        if state is None:
-            # equity_state cũng lỗi: tính lại tại mốc cũ từ dữ liệu đã chốt.
-            state = equity_state(portfolio, conn, int(item["as_of_ms"]), prefer_live=True)
-        record_equity_peak(portfolio, conn, state)
+    pending = pending_equity_peaks(portfolio, conn)
+    if not pending:
+        return 0
+
+    def write() -> None:
+        for item in pending:
+            _upsert_peak(portfolio, conn, item["as_of_ms"], item["equity_usdt"])
+
+    error = _savepoint(conn, "r4c_fold", write)
+    if error is not None:
+        _log.warning("Kept equity peaks could not be folded (%d): %s", len(pending), error)
+        return 0
     return len(pending)
 
 
@@ -301,41 +386,57 @@ def observe_equity(
 ) -> Dict[str, Any]:
     """Trạng thái vốn tại một sự kiện của tài khoản, kèm ghi đỉnh nếu có đỉnh mới.
 
-    Ghi trước các đỉnh còn treo từ bước trước, để mốc của cầu dao không thiếu chúng.
+    Nhập trước các đỉnh đã giữ từ bước trước, để mốc của cầu dao không thiếu chúng.
     """
     flush_pending_equity_peaks(portfolio, conn)
     state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=prefer_live)
-    record_equity_peak(portfolio, conn, state)
+    _record_or_keep(portfolio, conn, state)
     return state
 
 
-def observe_equity_after_step(portfolio: Any, as_of_ms: int) -> Dict[str, Any]:
-    """Cuối mỗi bước (giá hoặc nến): ghi đỉnh tại mốc của bước, dù có ai xem báo cáo hay không.
+def observe_step_equity(portfolio: Any, conn: Any, as_of_ms: int) -> Dict[str, Any]:
+    """R4c: đỉnh vốn cuối bước, ghi trong chính giao dịch ghi cuối của bước (``conn`` giữ khóa).
 
-    Bước đã chốt sổ trước khi gọi hàm này, nên lỗi ghi đỉnh không được làm mất kết quả
-    của bước. Khi SQLite báo lỗi (vd. ``database is locked`` sau ``busy_timeout``), hàm
-    giữ đỉnh trong hàng chờ của tài khoản, ghi log, trả trạng thái lỗi cho bên gọi, và
-    lần quan sát vốn kế tiếp (cuối bước sau, cổng vào lệnh, cấp vốn) ghi lại nó.
+    Đường nến gọi trong giao dịch ``sync``; đường báo giá gọi cuối giao dịch khớp lệnh, hoặc
+    trong ``sync`` khi bước có khớp/thoát. Khi đã giữ khóa ghi, SQLite không trả
+    ``database is locked``; nếu ghi đỉnh vẫn lỗi, đỉnh được giữ làm bằng chứng trong cùng
+    giao dịch nên còn sau khi khởi động lại. Kết quả của bước không bị hoàn tác.
     Lỗi không phải của SQLite vẫn văng ra để lộ bug.
     """
     if not getattr(portfolio, "enabled", False):
         return {"recorded": False, "reason": "portfolio_disabled", "as_of_ms": int(as_of_ms)}
-    state: Optional[Dict[str, Any]] = None
-    pending = pending_equity_peaks(portfolio)
-    flushed = len(pending)
+    if get_account(portfolio, conn) is None:
+        return {"recorded": False, "reason": "account_missing", "as_of_ms": int(as_of_ms)}
+    flush_pending_equity_peaks(portfolio, conn)
+    state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=True)
+    outcome = _record_or_keep(portfolio, conn, state)
+    t = PEAK_EVIDENCE_TABLE
+    flushed = conn.execute(f"""DELETE FROM {t}
+        WHERE {t}.account_id=? AND EXISTS (
+            SELECT 1 FROM paper_equity_peaks AS p WHERE p.account_id={t}.account_id
+              AND p.observed_at_ms={t}.observed_at_ms AND p.equity_usdt>={t}.equity_usdt)""",
+        (portfolio.account_id,)).rowcount
+    pending = len(pending_equity_peaks(portfolio, conn))
+    result = {"recorded": outcome["recorded"], "as_of_ms": int(as_of_ms), "pending": pending,
+              "flushed": int(flushed), "missing_marks": int(state["missing_marks"])}
+    if "reason" in outcome:
+        result.update(reason=outcome["reason"], error=outcome["error"], kept=outcome["kept"])
+    return result
+
+
+def observe_equity_after_step(portfolio: Any, as_of_ms: int) -> Dict[str, Any]:
+    """Đỉnh cuối bước trong một giao dịch riêng, cho bên gọi không có giao dịch của bước.
+
+    Đường nến và đường báo giá dùng ``observe_step_equity`` trong giao dịch của bước. Hàm
+    này chỉ còn cho bên gọi khác; khi chính ``BEGIN`` bị khóa thì không có gì được lưu.
+    """
+    if not getattr(portfolio, "enabled", False):
+        return {"recorded": False, "reason": "portfolio_disabled", "as_of_ms": int(as_of_ms)}
     try:
         with portfolio.store._connect() as conn:
-            if get_account(portfolio, conn) is None:
-                return {"recorded": False, "reason": "account_missing", "as_of_ms": int(as_of_ms)}
-            flush_pending_equity_peaks(portfolio, conn)
-            state = equity_state(portfolio, conn, int(as_of_ms), prefer_live=True)
-            recorded = record_equity_peak(portfolio, conn, state)
+            conn.execute("BEGIN IMMEDIATE")
+            return observe_step_equity(portfolio, conn, as_of_ms)
     except sqlite3.Error as exc:
-        pending.append({"as_of_ms": int(as_of_ms), "state": state})
-        _log.warning("Equity peak write failed at %s; kept for retry (%d pending): %s",
-                     int(as_of_ms), len(pending), exc)
+        _log.warning("Equity peak transaction failed at %s: %s", int(as_of_ms), exc)
         return {"recorded": False, "reason": "write_failed", "error": str(exc),
-                "as_of_ms": int(as_of_ms), "pending": len(pending), "flushed": 0}
-    del pending[:flushed]  # committed above
-    return {"recorded": bool(recorded), "as_of_ms": int(as_of_ms), "pending": 0, "flushed": flushed,
-            "missing_marks": int(state["missing_marks"])}
+                "as_of_ms": int(as_of_ms), "kept": False}

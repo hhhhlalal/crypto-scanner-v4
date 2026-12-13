@@ -35,6 +35,14 @@ FINE_CLOCK_VERSION = "scalp-clock-v2"
 FINE_TIMEFRAMES = ("1m", "5m")
 MAX_FRESH_AGE_MS = 300_000
 CYCLE_MINUTES = 15
+# scalp-clock-v3 (R5): capital needs the 1m candle to have closed by the decision
+# and to be the newest closed one at the data cutoff the scanner fetched it at.
+# Closed bars are kept only when open + 1m <= cutoff - grace, so the newest one
+# closes at most 60 s + grace before the cutoff; older means the frame lagged.
+# The cutoff, not the registration time, is the reference: a full scan can take
+# minutes between fetching the 1m frame and registering the signal.
+CAPITAL_CLOCK_VERSION = "scalp-clock-v3"
+ONE_MINUTE_MS = 60_000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_signal_decisions (
@@ -66,7 +74,7 @@ FUNNEL_VERSION = "decision-funnel-v1"
 _ADDED_COLUMNS = {"strategy_type": "TEXT", "source": "TEXT", "signal_rank": "INTEGER",
                   "ranked_count": "INTEGER", "fine_1m_close_ms": "INTEGER",
                   "fine_5m_close_ms": "INTEGER", "fine_age_ms": "INTEGER",
-                  "fine_clock_status": "TEXT"}
+                  "fine_clock_status": "TEXT", "fine_data_cutoff_ms": "INTEGER"}
 FINE_COLUMNS = ("fine_1m_close_ms", "fine_5m_close_ms", "fine_age_ms", "fine_clock_status")
 
 
@@ -106,6 +114,55 @@ def fine_clock(signal: Any, decided_ms: int) -> Dict[str, Any]:
     return out
 
 
+def _close_grace_ms() -> int:
+    try:
+        from config import DATA_QUALITY
+        return max(0, int(DATA_QUALITY.candle_close_grace_ms))
+    except Exception:  # noqa: BLE001 - config is optional in pure callers
+        return 2_000
+
+
+def data_cutoff(signal: Any) -> Optional[int]:
+    """The exchange-time cutoff the scalp frames were sanitized against, if known."""
+    value = getattr(signal, "data_as_of_ms", None)
+    return int(value) if value is not None else None
+
+
+def capital_clock(fine_1m_close_ms: Any, fine_5m_close_ms: Any, decided_ms: Any,
+                  data_cutoff_ms: Any = None) -> Tuple[Optional[int], Optional[str]]:
+    """(age of the 1m candle at the decision, reason capital is refused or None).
+
+    Applies to signals that report their fine candles (scalp-clock-v2 and on); a
+    signal with neither close is legacy input and gets ``(None, None)``. The 5m
+    candle cannot stand in for the 1m one: the 1m RSI-2 confirms the entry and
+    gives its price.
+
+    * ``1m_candle_not_closed``: the 1m close is after the decision (or after the
+      data cutoff).
+    * ``stale_1m_candle``: a newer 1m candle had closed by the data cutoff
+      (cutoff minus close over 60 s plus the close grace), or, whatever the
+      cutoff, the decision came ``MAX_FRESH_AGE_MS`` or more after the 1m close.
+      Without a recorded cutoff (rows from before scalp-clock-v3) only the second
+      test applies, so an older row is not refused for scan latency it never
+      measured.
+    """
+    if fine_1m_close_ms is None and fine_5m_close_ms is None:
+        return None, None
+    if fine_1m_close_ms is None:
+        return None, "missing_1m_candle"
+    if decided_ms is None:
+        return None, "missing_decision_clock"
+    close = int(fine_1m_close_ms)
+    age = int(decided_ms) - close
+    if age < 0 or (data_cutoff_ms is not None and close > int(data_cutoff_ms)):
+        return age, "1m_candle_not_closed"
+    if data_cutoff_ms is not None and int(data_cutoff_ms) - close > ONE_MINUTE_MS + _close_grace_ms():
+        return age, "stale_1m_candle"
+    if age >= MAX_FRESH_AGE_MS:
+        return age, "stale_1m_candle"
+    return age, None
+
+
 def intent_id(exchange: str, symbol: str, side: str, trigger_ms: int,
               strategy_version: str, policy_version: str) -> str:
     """One id per strategy, policy, symbol, side and trigger candle.
@@ -124,15 +181,16 @@ def log_decision(conn: Any, **row: Any) -> None:
                policy_version, trading_mode, feature_available_at_ms, signal_age_ms,
                clock_status, outcome, reason, paper_trade_id, version,
                strategy_type, source, signal_rank, ranked_count, fine_1m_close_ms,
-               fine_5m_close_ms, fine_age_ms, fine_clock_status)
+               fine_5m_close_ms, fine_age_ms, fine_clock_status, fine_data_cutoff_ms)
            VALUES (:intent_id, :signal_decided_at_ms, :exchange, :symbol, :side,
                :strategy_version, :policy_version, :trading_mode, :feature_available_at_ms,
                :signal_age_ms, :clock_status, :outcome, :reason, :paper_trade_id, :version,
                :strategy_type, :source, :signal_rank, :ranked_count, :fine_1m_close_ms,
-               :fine_5m_close_ms, :fine_age_ms, :fine_clock_status)""",
+               :fine_5m_close_ms, :fine_age_ms, :fine_clock_status, :fine_data_cutoff_ms)""",
         {"paper_trade_id": None, "reason": None, "version": CLOCK_VERSION,
          "strategy_type": "SCALP", "source": "scanner", "signal_rank": None,
-         "ranked_count": None, **{column: None for column in FINE_COLUMNS}, **row},
+         "ranked_count": None, "fine_data_cutoff_ms": None,
+         **{column: None for column in FINE_COLUMNS}, **row},
     )
 
 
