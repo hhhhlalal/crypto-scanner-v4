@@ -37,6 +37,10 @@ class LivePriceMatchingTests(unittest.TestCase):
         self.agent = WaveTrackerAgent(capital=100.0, database_path=self.db_path)
 
     def tearDown(self):
+        # R8 sqlite-reuse: agent giữ kết nối SQLite tới khi đóng; Windows không xóa
+        # được file đang mở.
+        self.agent.store.close()
+        self.store.close()
         self.tmp.cleanup()
 
     def test_symbol_normalization_and_xau_mapping(self):

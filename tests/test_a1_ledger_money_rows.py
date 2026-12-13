@@ -199,6 +199,30 @@ def test_rows_read_stay_flat_when_rejections_grow():
     assert steps(large, h2) < steps(small, h1) * 1.5
 
 
+def test_peak_reads_money_index_without_analyze():
+    # SQLite 3.5x (bản kèm Python trên Windows) không có thống kê ANALYZE chọn
+    # idx_paper_account_ledger_account_time cho đỉnh số dư và đọc cả dòng từ chối.
+    conn, horizon = _ledger(1)
+    seen = []
+
+    class Spy:
+        def execute(self, sql, args=()):
+            seen.append((sql, args))
+            return conn.execute(sql, args)
+
+    al.peak_balance(Spy(), ACCOUNT, 0.0, horizon, known_by_ms=horizon)
+    sql, args = seen[-1]
+    plan = _plan(conn, sql, args)
+    assert "idx_paper_account_ledger_money" in plan, (sqlite3.sqlite_version, plan)
+
+
+def test_peak_on_a_ledger_without_the_money_index_reads_the_same():
+    conn, horizon = _ledger(2)
+    expected = al.peak_balance(conn, ACCOUNT, 0.0, horizon, known_by_ms=horizon)
+    conn.execute("DROP INDEX idx_paper_account_ledger_money")
+    assert al.peak_balance(conn, ACCOUNT, 0.0, horizon, known_by_ms=horizon) == expected
+
+
 def test_literal_kind_list_matches_trading_kinds():
     import inspect
     literal = "kind IN (" + ", ".join(f"'{k}'" for k in al.TRADE_OUTCOME_KINDS) + ")"
