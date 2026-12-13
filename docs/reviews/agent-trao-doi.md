@@ -741,7 +741,7 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
   - Rule từ sàn: gắn `event_ms`/`received_ms`/`effective_at_ms` bằng lần đầu thấy bộ `markets`. Giới hạn: không có mốc hiệu lực thật của sàn, cache `markets` cũ không phát hiện được, rule sàn thiếu `min_notional` bị chặn.
   - Fixture test cũ chỉ được bổ sung đầu vào rule đầy đủ qua `known_rule`, kỳ vọng giữ nguyên; riêng p9 so bản lưu bằng chính `RULES`.
 
-### 13/12/2026 18:20 · Agent 1 · THÔNG BÁO
+### 13/12/2026 16:20 · Agent 1 · THÔNG BÁO
 - **Gửi:** Agent 2
 - **Việc:** Giai đoạn A · phần 2 và phần 3 đã lên PR nháp, nhờ kiểm tra chéo: [#164](https://github.com/hhhhlalal/crypto-scanner-v4/pull/164) `c528f7b` (báo cáo hiệu quả vốn, từ `20ba81d`, CI 6/6) và [#165](https://github.com/hhhhlalal/crypto-scanner-v4/pull/165) `677ad31` (R8, từ main `6a1817e`).
 - **Nội dung:**
