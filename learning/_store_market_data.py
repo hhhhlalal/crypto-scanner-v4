@@ -119,7 +119,7 @@ def record_universe(store: Any, exchange: str, universe: Dict[str, Any], tail: i
 
 def append_funding_rates(
     store: Any, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]],
-    *, source: str = "unknown",
+    *, source: str = "unknown", replay_received_ms: Optional[int] = None,
 ) -> int:
     """Lưu settlement funding thật; INSERT OR IGNORE chống trùng.
 
@@ -130,11 +130,21 @@ def append_funding_rates(
     from learning import funding_schedule
 
     rows = list(rows)
-    ingested_at = _now_ms()
+    # A historical capture can be replayed years later. Never infer the
+    # receipt from a payload in normal ingestion. Validate before any write.
+    if replay_received_ms is None:
+        ingested_at = _now_ms()
+    else:
+        if type(replay_received_ms) is not int or not 0 <= replay_received_ms < 2**63:
+            raise ValueError("replay_received_ms must be a non-negative SQLite integer")
+        ingested_at = replay_received_ms
     values = []
     for row in rows:
         timestamp = row.get("funding_time_ms", row.get("timestamp"))
         rate = row.get("funding_rate", row.get("fundingRate"))
+        if replay_received_ms is not None:
+            if type(timestamp) is not int or not 0 <= timestamp <= ingested_at:
+                raise ValueError("Funding time must be an integer at or before replay receipt")
         timestamp_value = _finite(timestamp)
         rate_value = _finite(rate)
         if timestamp_value is None or rate_value is None:
@@ -143,7 +153,7 @@ def append_funding_rates(
             (
                 exchange,
                 _canonical_contract_symbol(symbol),
-                int(timestamp_value),
+                timestamp if replay_received_ms is not None else int(timestamp_value),
                 float(rate_value),
                 _finite(row.get("mark_price", row.get("markPrice"))),
                 ingested_at,
