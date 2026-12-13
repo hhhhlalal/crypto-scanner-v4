@@ -1,0 +1,6 @@
+{"kind":"rule","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900000000000,"received_ms":1900000000005,"sequence":1,"quantity_step":0.01}
+{"kind":"depth_snapshot","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900000000010,"received_ms":1900000000012,"sequence":2,"update_id":40,"bids":[[100,1],[99.9,2]],"asks":[[100.1,1],[100.2,2]]}
+{"kind":"depth_delta","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900000000014,"received_ms":1900000000016,"sequence":3,"previous_id":41,"update_id":42,"bids":[[100,0.5]],"asks":[]}
+{"kind":"paper_fill","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900000000020,"received_ms":1900000000023,"sequence":4,"side":"LONG","quantity":0.2,"price":100.1,"paper_trade_id":"paper-001"}
+{"kind":"funding","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900028800000,"received_ms":1900028800250,"sequence":5,"interval_hours":8,"rate":0.0001,"mark_price":null}
+{"kind":"delisting","source":"synthetic-c-v1","exchange":"fixture","symbol":"AAA/USDT:USDT","event_ms":1900032400000,"received_ms":1900032400300,"sequence":6,"settlement_price":null}
