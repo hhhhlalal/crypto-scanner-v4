@@ -1107,6 +1107,12 @@ class PaperPortfolioConfig:
     ledger_fee_per_fill: bool = os.getenv(
         "PAPER_LEDGER_FEE_PER_FILL", "true"
     ).lower() == "true"
+    # R2b (fill-fees-v2): phí sàn của lần chốt một phần ghi vào sổ ngay lúc chốt
+    # và dự phòng phí thoát giảm đúng phần phí đó. Đặt "false" để ghi phí chốt
+    # lúc đóng vị thế như cũ (rollback).
+    ledger_fee_at_partial: bool = os.getenv(
+        "PAPER_LEDGER_FEE_AT_PARTIAL", "true"
+    ).lower() == "true"
     # margin-release-v1: giải phóng ký quỹ của phần đã chốt
     # ở chốt lời một phần ngay lúc chốt. Đặt "false" để giữ đến lúc đóng cuối.
     release_margin_on_partial: bool = os.getenv(

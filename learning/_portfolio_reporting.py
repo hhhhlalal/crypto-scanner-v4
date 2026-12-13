@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from config import LEARNING
-from learning import account_ledger, funding_settlement, margin_release
+from learning import account_ledger, fill_fees, funding_settlement, margin_release
 from learning.partial_exit import applied_fraction
 import json
 from typing import Any, Dict, Iterable, List, Optional
@@ -30,7 +30,7 @@ from learning._portfolio_execution import (
 )
 
 
-def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
+def sync(portfolio: Any, observe_at_ms: Optional[int] = None, *, closes_step: bool = False) -> Dict[str, Any]:
     """Đồng bộ fill/close theo event time, gọi lặp không nhân đôi PnL.
 
     R4c: với ``observe_at_ms``, đỉnh vốn cuối bước được ghi trong chính giao dịch này
@@ -49,6 +49,12 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
         account = get_account(portfolio, conn)
         if account is None:
             return {"enabled": False, "error": "paper_account_missing"}
+        if closes_step and observe_at_ms is not None:
+            # R4d: this step's own mark is closed inside the transaction that finishes the
+            # step (its entries, exits and peak). Closed first so the entry gate below never
+            # counts the running step as one that stopped; a failed transaction keeps it.
+            from learning._portfolio_equity import close_step_marks
+            close_step_marks(portfolio, conn, int(observe_at_ms))
         rows = conn.execute(
             """
             SELECT t.*, p.allocation_status AS portfolio_status
@@ -89,7 +95,8 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
 
             if (portfolio_status == "OPEN" or portfolio_status is None) \
                     and trade["partial_time_ms"] is not None \
-                    and margin_release.enabled(portfolio.config):
+                    and (margin_release.enabled(portfolio.config)
+                         or fill_fees.partial_fee_enabled(portfolio.config)):
                 event_queue.append(
                     (max(account_started, int(trade["partial_time_ms"])), 0, 0.0, "PARTIAL", trade)
                 )
@@ -109,9 +116,13 @@ def sync(portfolio: Any, observe_at_ms: Optional[int] = None) -> Dict[str, Any]:
             if kind == "PARTIAL":
                 position = get_position(portfolio, conn, str(trade["paper_trade_id"]))
                 if position is not None and position["allocation_status"] == "OPEN":
+                    strategy = trade["strategy_type"] if "strategy_type" in trade.keys() else None
                     released += margin_release.book_partial_release(
-                        portfolio, conn, position, trade, _now_ms(),
-                        strategy=trade["strategy_type"] if "strategy_type" in trade.keys() else None)
+                        portfolio, conn, position, trade, event_time_ms, strategy=strategy)
+                    # R2b: the partial pays its exchange fee now, not at the close.
+                    observed = int(observe_at_ms) if observe_at_ms is not None else _now_ms()
+                    fill_fees.book_partial_fee(portfolio, conn, position, trade, observed,
+                                               strategy=strategy)
                 continue
             if kind == "OPEN":
                 result = allocate(portfolio, conn, trade, event_time_ms)

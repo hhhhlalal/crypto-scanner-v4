@@ -136,6 +136,7 @@ def update_with_live_prices(
         return result
     transitions = result["transitions"]
     live_allocations = []
+    partials = 0
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     db_started = time.perf_counter()
     with tracker.store._connect() as conn:
@@ -360,6 +361,7 @@ def update_with_live_prices(
                               exit_quantity=sized["exit_quantity"],
                               remaining_quantity=sized["remaining_quantity"],
                               applied_fraction=sized["applied_fraction"], rounding=sized["reason"])
+                        partials += 1
                         continue
                     conn.execute(
                         "UPDATE paper_trades SET entry_quantity=?, partial_rounding_reason=? WHERE paper_trade_id=?",
@@ -426,13 +428,15 @@ def update_with_live_prices(
                        last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",
                     (mfe, mae, mfe_r, mae_r, midpoint, stamp, now, trade_id),
                 )
-        if not (result["filled"] or result["exited"]):
+        if not (result["filled"] or result["exited"] or partials):
             # R4a/R4c: the step records the equity peak at its clock in its own write
             # transaction; a failed peak write is kept as evidence there, never lost.
             from learning._portfolio_equity import observe_step_equity
             result["equity_peak"] = observe_step_equity(tracker.portfolio, conn, now)
-    if result["filled"] or result["exited"]:
-        # With a fill or exit, the step's last write transaction is sync; the peak goes there.
+    # R2b: a partial frees margin and pays its fee at its own step, so it syncs too.
+    if result["filled"] or result["exited"] or partials:
+        # With a fill, exit or partial, the step's last write transaction is sync;
+        # the peak goes there (R4c), once.
         result["portfolio"] = tracker.portfolio.sync(observe_at_ms=now)
         result["equity_peak"] = result["portfolio"].pop("equity_peak", None) or {
             "recorded": False, "reason": "portfolio_disabled", "as_of_ms": now}

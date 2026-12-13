@@ -547,6 +547,28 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
     """Replay causal toàn bộ path đang có; an toàn khi gọi lặp/restart."""
     if not bool(tracker.config.enabled):
         return {"disabled": True, "evaluated": 0, "transitions": []}
+    now = int(now_ms if now_ms is not None else _now_ms())
+    portfolio = getattr(tracker, "portfolio", None)
+    replayed: List[Dict[str, Any]] = []
+    if portfolio is not None:
+        from learning._portfolio_equity import open_step_mark, open_step_marks, replaying_step
+        # R4d: a step that stopped after writing and before its sync is finished first, at
+        # its own clock (bars it could evaluate, the marks it wrote), never with this step's
+        # prices.
+        for stopped_ms in open_step_marks(portfolio, before_ms=now):
+            with replaying_step(stopped_ms, DATA_QUALITY.candle_close_grace_ms):
+                replayed.append(_step(tracker, stopped_ms))
+        open_step_mark(portfolio, now)
+    result = _step(tracker, now)
+    if replayed:
+        result["replayed_steps"] = [{"as_of_ms": item["equity_peak"].get("as_of_ms"),
+                                     "equity_peak": item["equity_peak"],
+                                     "transitions": item["transitions"]} for item in replayed]
+    return result
+
+
+def _step(tracker: Any, now: int) -> Dict[str, Any]:
+    """One candle step at ``now``; its sync observes the peak and closes its R4d mark."""
 
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
     with tracker.store._connect() as conn:
@@ -559,7 +581,6 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
         ).fetchall()
     counters = Counter()
     transitions: List[Dict[str, Any]] = []
-    now = int(now_ms if now_ms is not None else _now_ms())
     for trade in trades:
         if trade["execution_model"] == "bid-ask-single-entry-v1":
             continue
@@ -616,7 +637,7 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
     # R4a review: the candle step records the equity peak at its own clock, as the
     # live step does. R4c: inside the sync transaction, so a failed peak write is kept
     # as evidence in that same transaction and survives a restart.
-    portfolio_update = tracker.portfolio.sync(observe_at_ms=now)
+    portfolio_update = tracker.portfolio.sync(observe_at_ms=now, closes_step=True)
     equity_peak = portfolio_update.pop("equity_peak", None) or {
         "recorded": False, "reason": "portfolio_disabled", "as_of_ms": now}
     intrabar_reconciliation = tracker._reconcile_intrabar_alerts()
