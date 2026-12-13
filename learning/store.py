@@ -106,9 +106,11 @@ class LearningStore:
 
     def append_funding_rates(
         self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]],
-        *, source: str = "unknown",
+        *, source: str = "unknown", replay_received_ms: Optional[int] = None,
     ) -> int:
-        return _store_market_data.append_funding_rates(self, exchange, symbol, rows, source=source)
+        """Supply replay_received_ms only for a batch from one historical receipt."""
+        return _store_market_data.append_funding_rates(
+            self, exchange, symbol, rows, source=source, replay_received_ms=replay_received_ms)
 
     def append_derivatives_metrics(
         self, exchange: str, symbol: str, rows: Iterable[Dict[str, Any]]
