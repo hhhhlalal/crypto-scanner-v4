@@ -18,6 +18,7 @@ import shutil
 import socket
 import sqlite3
 import sys
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -26,11 +27,15 @@ from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    os.environ.setdefault("SCANNER_SKIP_DOTENV", "1")
+
 REST = "https://fapi.binance.com"
 # Match ScalpExecutionService.stream_url in the public research collector.
 WS = "wss://fstream.binance.com/public/stream"
 SYMBOLS = ("BTCUSDT", "ETHUSDT")
-SCANNER_MARKERS = ("ops/service.py", "ops\\service.py", "main.py", "portfolio_research", "agent_wave_tracker")
+SCANNER_MARKERS = ("ops.local_system", "ops.service", "ops.phase_b_session", "ops/service.py", "ops\\service.py", "main.py", "portfolio_research", "agent_wave_tracker")
 
 
 def _get(path: str, timeout: float = 10.0):
@@ -79,23 +84,43 @@ def dns_check() -> dict:
 
 
 def rest_check() -> dict:
-    before = time.time() * 1000
-    status, body, seconds, error = _get("/fapi/v1/time")
-    after = time.time() * 1000
-    out = {"time_status": status, "time_error": error, "time_seconds": round(seconds, 3)}
-    if status == 200 and body:
-        # Lệch đồng hồ ước theo điểm giữa của yêu cầu; dương nghĩa là máy chạy nhanh hơn sàn.
-        out["clock_offset_ms"] = round((before + after) / 2 - body["serverTime"])
-        out["round_trip_ms"] = round(after - before)
+    # A slow response cannot distinguish network delay from clock skew.
+    # Retry uncertain samples only, then keep the tightest interval.
+    samples = []
+    for _ in range(3):
+        before = time.time() * 1000
+        start = monotonic()
+        status, body, seconds, error = _get("/fapi/v1/time")
+        after = time.time() * 1000
+        elapsed = (monotonic() - start) * 1000
+        out = {"time_status": status, "time_error": error, "time_seconds": round(seconds, 3)}
+        stamp = body.get("serverTime") if isinstance(body, dict) else None
+        if status != 200 or type(stamp) is not int or stamp <= 0:
+            break
+        if after < before or abs(after - before - elapsed) > 100:
+            out["time_error"] = "local_clock_changed"
+            break
+        offset = (before + after) / 2 - stamp
+        radius = (after - before) / 2
+        out.update(clock_offset_ms=round(offset, 2), round_trip_ms=round(2 * radius, 2),
+                   clock_bound_ms=math.ceil(abs(offset) + radius))
+        samples.append(out)
+        if abs(offset) + radius <= 1000:
+            break
+    if out.get("clock_bound_ms", 0) > 1000:
+        out = min(samples, key=lambda row: row["round_trip_ms"])
+    out["clock_samples"] = len(samples)
     status, body, seconds, error = _get("/fapi/v1/exchangeInfo")
     out["exchange_info_status"] = status
     out["exchange_info_error"] = error
-    if status == 200 and body:
-        contracts = {row["symbol"]: row for row in body.get("symbols", []) if row["symbol"] in SYMBOLS}
+    if status == 200 and isinstance(body, dict) and isinstance(body.get("symbols"), list):
+        contracts = {row["symbol"]: row for row in body["symbols"]
+                     if isinstance(row, dict) and row.get("symbol") in SYMBOLS}
         out["contracts"] = {
             symbol: {"contractType": row.get("contractType"), "status": row.get("status"),
                      "marginAsset": row.get("marginAsset"),
-                     "filters": sorted(f["filterType"] for f in row.get("filters", []))}
+                     "filters": sorted(f["filterType"] for f in (row.get("filters") or [])
+                                       if isinstance(f, dict) and isinstance(f.get("filterType"), str))}
             for symbol, row in contracts.items()}
     return out
 
@@ -103,7 +128,12 @@ def rest_check() -> dict:
 async def _ws(seconds: float) -> dict:
     import aiohttp
 
-    counts = {symbol: 0 for symbol in SYMBOLS}
+    from ops.research_capture import book_event
+
+    contracts = {symbol: symbol.removesuffix("USDT") + "/USDT" for symbol in SYMBOLS}
+    counts = dict.fromkeys(SYMBOLS, 0)
+    rejected = dict.fromkeys(SYMBOLS, 0)
+    previous = {}
     lags = []
     stage = "connect"
     try:
@@ -129,16 +159,19 @@ async def _ws(seconds: float) -> dict:
                             row = payload.get("data", payload) if isinstance(payload, dict) else None
                             if not isinstance(row, dict) or row.get("e") != "bookTicker" or row.get("s") not in counts:
                                 continue
-                            bid, ask, bid_qty, ask_qty = (float(row[k]) for k in ("b", "a", "B", "A"))
-                            event_ms = int(row["E"])
+                            received = int(time.time() * 1000)
+                            quote = book_event(row, contracts, received)
                         except (ValueError, KeyError, TypeError, OverflowError):
                             continue
-                        if not all(math.isfinite(v) and v > 0 for v in (bid, ask, bid_qty, ask_qty)):
+                        symbol = row["s"]
+                        seq, stamp = previous.get(symbol, (0, 0))
+                        if (not quote or quote["update_id"] <= seq
+                                or not stamp <= quote["event_ms"] <= received):
+                            rejected[symbol] += 1
                             continue
-                        if ask < bid or event_ms <= 0:
-                            continue
-                        counts[row["s"]] += 1
-                        lags.append(time.time() * 1000 - event_ms)
+                        previous[symbol] = (quote["update_id"], quote["event_ms"])
+                        counts[symbol] += 1
+                        lags.append(received - quote["event_ms"])
                     elif message.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED,
                                           aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.ERROR):
                         raise ConnectionError(f"WebSocket ended during observation: {message.type.name}")
@@ -149,7 +182,8 @@ async def _ws(seconds: float) -> dict:
                 "quotes": counts}
     lags.sort()
     pick = (lambda q: round(lags[min(len(lags) - 1, int(q * len(lags)))])) if lags else (lambda q: None)
-    return {"ok": all(counts.values()), "stage": stage, "quotes": counts, "seconds": seconds,
+    return {"ok": all(counts.values()) and not any(rejected.values()), "stage": stage,
+            "quotes": counts, "rejected_quotes": rejected, "seconds": seconds,
             "missing_symbols": [symbol for symbol, count in counts.items() if not count],
             "receive_lag_ms": {"p50": pick(.5), "p95": pick(.95), "p99": pick(.99)}}
 
@@ -174,17 +208,33 @@ def sqlite_check() -> dict:
 def running_scanners() -> list:
     found = []
     proc = Path("/proc")
-    if not proc.exists():
-        return ["not_checked: no /proc (Windows: dùng ops/windows.ps1 -Action Status)"]
+    if os.name == "nt":
+        # Only return matching PIDs. Never emit a process command line or secrets.
+        query = r"""
+        $ErrorActionPreference = "Stop"
+        Get-CimInstance Win32_Process -Filter "Name LIKE 'python%.exe'" |
+          Where-Object { $_.CommandLine -match 'ops\.(local_system|service|phase_b_session)|ops[\\/]service\.py|agent_wave_tracker|portfolio_research|\bmain\.py\b' } |
+          ForEach-Object { $_.ProcessId }
+        """
+        try:
+            output = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+                                    capture_output=True, check=True, timeout=15)
+            return [{"pid": int(pid)} for pid in output.stdout.split()]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return ["not_checked: windows_process_query_failed"]
+    if not proc.is_dir():
+        return ["not_checked: no process list"]
     for entry in proc.iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
         try:
-            command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+            args = (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")
         except OSError:
             continue
-        if "python" in command and any(marker in command for marker in SCANNER_MARKERS):
-            found.append({"pid": int(entry.name), "command": command.strip()[:200]})
+        if Path(args[0]).name.startswith("python") and any(
+                arg == marker or arg.endswith("/" + marker) or arg.endswith("/" + marker + ".py")
+                or arg == marker + ".py" for arg in args[1:] for marker in SCANNER_MARKERS):
+            found.append({"pid": int(entry.name)})
     return found
 
 
@@ -199,6 +249,8 @@ def main(argv=None) -> int:
     parser.add_argument("--ws-seconds", type=float, default=10.0)
     parser.add_argument("--output")
     args = parser.parse_args(argv)
+    if not math.isfinite(args.ws_seconds) or args.ws_seconds < 0:
+        parser.error("--ws-seconds must be finite and non-negative")
     report = {"checked_at_ms": int(time.time() * 1000), "system": system_info(), "dns": dns_check(),
               "rest": rest_check(), "websocket": asyncio.run(_ws(args.ws_seconds)),
               "sqlite": sqlite_check(), "running_scanners": running_scanners(),
@@ -208,17 +260,27 @@ def main(argv=None) -> int:
     failures = []
     if rest.get("time_status") != 200:
         failures.append(f"rest_time:{rest.get('time_status') or rest.get('time_error')}")
-    if abs(rest.get("clock_offset_ms") or 0) > 1000:
+    elif "clock_bound_ms" not in rest:
+        failures.append("clock_not_measured")
+    elif abs(rest["clock_offset_ms"]) - rest["round_trip_ms"] / 2 > 1000:
         failures.append("clock_offset_over_1000ms")
+    elif rest["clock_bound_ms"] > 1000:
+        failures.append("clock_uncertain")
     if sorted(contracts) != sorted(SYMBOLS) or any(
-            row["contractType"] != "PERPETUAL" or row["marginAsset"] != "USDT" for row in contracts.values()):
+            row["contractType"] != "PERPETUAL" or row["marginAsset"] != "USDT"
+            or row["status"] != "TRADING" for row in contracts.values()):
         failures.append("usdm_perpetual_not_confirmed")
     if not report["websocket"]["ok"]:
-        failures.append("websocket_no_quotes")
+        failures.append("websocket_invalid_quotes" if any(report["websocket"].get("rejected_quotes", {}).values())
+                        else "websocket_no_quotes")
     if not report["sqlite"]["ok"]:
         failures.append("sqlite_backup_restore")
     if any(isinstance(row, dict) for row in report["running_scanners"]):
         failures.append("scanner_already_running")
+    if any(isinstance(row, str) for row in report["running_scanners"]):
+        failures.append("scanner_status_unknown")
+    if any(str(value).startswith("missing:") for value in report["system"].values()):
+        failures.append("missing_dependency")
     report["failures"] = failures
     report["ok"] = not failures
     text = json.dumps(report, ensure_ascii=False, indent=2)
