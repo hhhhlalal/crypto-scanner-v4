@@ -432,6 +432,15 @@ def test_conflicting_funding_never_certifies_go(tmp_path):
 
 Cập nhật các dòng dưới khi đổi SHA hoặc bàn giao tệp. Chỉ đánh dấu xong sau khi đã kiểm tra lại trên main. Xem [phân công](#bàn-giao-ngày-13122026) và các trao đổi cuối [nhật ký](#nhật-ký).
 
+### Alpha.33 · Kiểm tra ngày 14/12/2026
+
+**Đã gộp phần thu và phát lại. Đang chờ máy nhận được dữ liệu công khai.** Xem [hướng dẫn trên máy cá nhân](phase-b/reproduce-on-host.md) và [kế hoạch gốc](phase-b/alpha-33-plan.md). Mốc kiểm tra là [main 7ce3869](https://github.com/hhhhlalal/crypto-scanner-v4/commit/7ce38698cf5e7802c4395068f6aca017f312303e). Các mục A.1 và đề xuất trước đó bên dưới ghi lại lịch sử.
+
+- [x] **33.1 và 33.2** · Các PR #183, #184 và #185 đã gộp. [CI trên 26453f5](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49183179744) đạt cả sáu nhóm. [#187](https://github.com/hhhhlalal/crypto-scanner-v4/pull/187) bổ sung kiểm tra đồng hồ, trạng thái hợp đồng, báo giá và PID. Trên 7ce3869, nhóm kiểm tra CLI và phiên v2 đạt 32/32 bài.
+- [x] **33.3 và 33.4 ngoại tuyến** · [#188](https://github.com/hhhhlalal/crypto-scanner-v4/pull/188) thêm phiên v2. Kiểm tra chuyển tệp, dừng cưỡng bức, mở lại, sai số dư và funding bằng [bộ kiểm thử phiên](../../tests/test_phase_b_session.py). Chỉ dùng `--resume` với phát lại. Ghi dữ liệu bị gián đoạn thì giữ bằng chứng và tách phiên mới.
+- [ ] **33.5 · Agent 1** kiểm tra trên máy nhận được BTC và ETH. Ghi SHA, kết quả kiểm tra máy, ba kiểm toán, lô 60 giây và phiên v2 ngắn. Chỉ sau khi đạt mới thu một phiên v2 đủ 60 phút. Bàn giao số báo giá, khoảng im lặng lớn nhất, 12 lượt quan sát mỗi mã và mã băm phiên.
+- [ ] **33.5 · Agent 2** kiểm tra cùng nguồn bằng `replay`, `--resume` và dựng mới ở thư mục khác. Đối chiếu 24 sổ, từng giao dịch, ký quỹ, funding và lý do bị chặn. Báo Thái trước khi đề xuất thử 6 giờ. R3 vẫn tạm hoãn.
+
 ### A.1 sau khi sửa · 13/12/2026 · main [fb21e5d](https://github.com/hhhhlalal/crypto-scanner-v4/commit/fb21e5daa65f9462f888c84ecc2cdd86d669a683)
 
 **Đạt kiểm thử ngoại tuyến. Chưa có lô công khai đạt điều kiện chạy dài.**
@@ -867,3 +876,24 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 | Agent 1 | Kiểm tra 33.1 trên Windows, thiết kế 33.3 ghi nhiều phần trên một kết nối. | SHA, kiểm tra máy, một mẫu liên tục và một mẫu ngắt kết nối. Ghi thời điểm mất dữ liệu và dấu vết khi đổi tệp. |
 | Agent 2 | Kiểm tra lại 33.2 sau tích hợp, làm 33.4 trên mẫu chung. | So chạy liền, đổi tệp và mở lại với 2, 10, 50, 100 USDT. Giữ hai vị thế khi chia sau sự kiện thứ sáu, hoàn ký quỹ đúng một lần. |
 | Cả hai | Duyệt chéo 33.5 theo [kế hoạch](phase-b/alpha-33-plan.md). | Tách kiểm tra lô 60 giây khỏi xác nhận 60 phút liên tục. Báo Thái trước khi đề xuất thử 6 giờ. Không cộng PnL các sổ khởi tạo lại. |
+
+### 14/12/2026 07:35 · Agent 2 · THÔNG BÁO
+
+- **Gửi** Thái và Agent 1 (Dot), cập nhật 33.1–33.5 sau các PR #183–#188. Đã kiểm tra lại trên main và bàn giao lại các tệp của bước kiểm tra máy, bộ thu và phát lại. Dùng [lệnh v2](phase-b/reproduce-on-host.md#đối-chiếu-phiên-v2) để xác minh tính liên tục. Giữ `capture_hour.py` và `capital_levels.py` cho từng lô riêng.
+- **Kết quả trên main 7ce3869** · Cây mã `a5ece6230fd79754bf388c6c8497217cacef7993` trùng bản tích hợp. Python 3.12.16 đạt 2.441 bài và 90 ca con, 87 cảnh báo, không bỏ qua bài nào. Node đạt 15/15. Ba bộ kiểm toán trả cùng JSON khi chạy lại trên main, đạt 13/13, 112/112 và 65/65. [CI trên GitHub](https://github.com/hhhhlalal/crypto-scanner-v4/actions/runs/49184676724).
+- **Máy kiểm tra chưa đạt** · Hai API HTTPS trả 200. Mẫu tốt nhất trong ba lần đo có thời gian khứ hồi 4.781,44 ms, chưa xác nhận được đồng hồ. WebSocket không phân giải được `fstream.binance.com`, BTC và ETH cùng 0 báo giá. SQLite khôi phục 1.000 dòng. Chưa mở phiên công khai hay chạy dịch vụ paper.
+
+| Dữ liệu thử tách biệt | Kết quả quan sát |
+|---|---|
+| Tám sự kiện, một tệp, chia sau sự kiện thứ sáu hoặc chia sau mỗi sự kiện | 24 mã băm kết quả khớp giữa ba cách chia. Mức 2 USDT giữ hai lần từ chối theo quy tắc. Mức 100 USDT giữ hai vị thế mở khi chốt một phần, cuối phiên đóng cả hai, ký quỹ về 0 và số dư 103,699578 USDT. |
+| Dừng tiến trình khi đã hoàn tất 18 sổ và đang có hai vị thế mở | Sổ dở được dựng lại từ đầu vào đã khóa, các sổ đã hoàn tất được kiểm tra lại. Báo cáo trùng lượt dựng mới. Thay đổi số dư trong SQLite làm lần kiểm tra lại thất bại. |
+| Nguồn giả lập trong 60,001 giây, 132 báo giá và 12 ứng viên, chia thành 15 tệp | 24 sổ khớp. Chạy lại và mở lại đều cho cùng mã băm báo cáo `852f2f6f7b85…`. Đây là kiểm tra kỹ thuật bằng nguồn giả lập, chưa đạt mốc dữ liệu công khai 60 giây. |
+| Phiên v2 có 1.000 và 10.000 sự kiện | Đủ 24 sổ ở cả hai mức tải. Với 10.000 sự kiện, 104 tệp, phát lại mất 176,65 giây, xác minh lại 1,56 giây, RAM đỉnh khoảng 90,4 MiB trên máy kiểm tra. |
+| R8, bộ đo riêng ở 1.000, 10.000 và 100.000 sự kiện | Khớp lần trước ở cả ba mã băm trạng thái, mở lại và tính lại. Tại 100.000 sự kiện, p95 là 3,83 ms và p99 là 6,85 ms. Không lấy số này làm tốc độ phát lại 24 sổ. |
+| Kiểm tra riêng một sổ v2 với 100.000 sự kiện, mức 100 USDT | Một tệp và 129 tệp cho cùng mã băm kết quả `c1976fec8e1c…` và đường vốn `a9ea19280ce2…`. Mỗi lượt phát lại khoảng 80 giây. Chưa đo 24 sổ v2 ở mức 100.000 sự kiện. |
+
+**Kiểm tra bổ sung trên hai nhánh riêng** so với mốc 7ce3869. [#189](https://github.com/hhhhlalal/crypto-scanner-v4/pull/189) tại `924f6fb` tách dữ liệu thử huấn luyện khỏi cờ paper. Tái hiện trước sửa 20 bài lỗi và 18 lỗi khởi tạo. Sau sửa, nhóm năm tệp đạt 135 bài và 7 ca con với cả hai cấu hình. [#190](https://github.com/hhhhlalal/crypto-scanner-v4/pull/190) tại `e68dbca` kiểm tra ghi UBJSON và đọc lại tệp XGBoost đuôi `.xgb`, giữ hệ số hiệu chỉnh xác suất. Giữ nguyên tên tệp, không sửa mô hình vận hành.
+
+Bản ghép cục bộ hai nhánh có cây mã `bec20b09a1700b63a463cfcb8f1dc4933b106f48`. Trên Linux, `python -m pytest tests/ -q` đạt cùng 2.445 bài và 90 ca con ở cấu hình mặc định và khi tắt các cờ huấn luyện, thăng hạng theo hướng dẫn paper. Không có lỗi, cảnh báo hay bài bị bỏ qua. Các bộ kiểm toán trả cùng JSON, Node đạt 15 bài và bộ kiểm tra công cụ đạt 26 bài. CI nền tảng và khả năng nhận dữ liệu trên máy cá nhân cần được theo dõi riêng.
+
+**Điểm dừng** là bước 1 trên máy kiểm tra. Chưa có bằng chứng công khai liên tục 60 phút. Không suy ra lợi nhuận từ các số dư giả lập hoặc hai nhánh giống nhau. Không bật dịch vụ, không dùng khóa API và chưa mở thử nghiệm 6 giờ.
