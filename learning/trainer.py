@@ -141,7 +141,9 @@ class AdaptiveTrainer:
             
         def save_model(self, path):
             self.lgb_model.save_model(path)
-            self.xgb_model.save_model(path + ".xgb")
+            # Keep the registered .xgb filename. Specify the wire format instead
+            # of relying on XGBoost to infer it from a non-standard suffix.
+            Path(str(path) + ".xgb").write_bytes(self.xgb_model.save_raw(raw_format="ubj"))
 
     @staticmethod
     def _fit_ensemble(lgb, xgb, X: np.ndarray, y: np.ndarray, weights: np.ndarray):
@@ -201,7 +203,8 @@ class AdaptiveTrainer:
             logits = np.log(raw / (1.0 - raw)).reshape(-1, 1)
         else:
             logits = np.log(raw / (1.0 - raw))
-        model = LogisticRegression(C=1.0, solver="lbfgs", random_state=42)
+        # Unit regularization is the default under both the C and alpha APIs.
+        model = LogisticRegression(solver="lbfgs", random_state=42)
         model.fit(logits, y, sample_weight=weights)
         return model.coef_[0].tolist(), float(model.intercept_[0])
 
@@ -373,7 +376,7 @@ class AdaptiveTrainer:
             xgb_path = f"{path}.xgb"
             if os.path.exists(xgb_path):
                 xgb_model = xgb.Booster()
-                xgb_model.load_model(xgb_path)
+                xgb_model.load_model(bytearray(Path(xgb_path).read_bytes()))
                 booster = AdaptiveTrainer.EnsembleBooster(lgb_model, xgb_model)
                 is_2d = True
             else:

@@ -881,9 +881,9 @@ class EconomicSetupTrainer:
             profit_xgb_path = profit_path + ".xgb"
             if os.path.exists(fill_xgb_path) and os.path.exists(profit_xgb_path):
                 fill_xgb = xgb.Booster()
-                fill_xgb.load_model(fill_xgb_path)
+                fill_xgb.load_model(bytearray(Path(fill_xgb_path).read_bytes()))
                 profit_xgb = xgb.Booster()
-                profit_xgb.load_model(profit_xgb_path)
+                profit_xgb.load_model(bytearray(Path(profit_xgb_path).read_bytes()))
                 fill_model = AdaptiveTrainer.EnsembleBooster(fill_model, fill_xgb)
                 profit_model = AdaptiveTrainer.EnsembleBooster(profit_model, profit_xgb)
                 
@@ -1537,7 +1537,7 @@ class EconomicSetupPredictor:
                 x_path = path + ".xgb"
                 if os.path.exists(x_path):
                     x_model = xgb.Booster()
-                    x_model.load_model(x_path)
+                    x_model.load_model(bytearray(Path(x_path).read_bytes()))
                     return EnsemblePredictor(l_model, x_model)
                 return l_model
                 
