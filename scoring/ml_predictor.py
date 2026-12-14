@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from typing import Any, Dict, Optional
 import numpy as np
 from utils.logger import get_logger
@@ -171,7 +172,7 @@ class MLTrendPredictor:
             xgb_model = xgb.Booster()
             xgb_path = self.model_path + ".xgb"
             if os.path.exists(xgb_path):
-                xgb_model.load_model(xgb_path)
+                xgb_model.load_model(bytearray(Path(xgb_path).read_bytes()))
                 model = EnsemblePredictor(lgb_model, xgb_model)
             else:
                 model = lgb_model
