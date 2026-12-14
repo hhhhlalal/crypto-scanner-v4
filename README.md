@@ -1,5 +1,7 @@
 # Crypto Scanner v4 — Training App Alpha
 
+[Kiểm định paper P0–P7](docs/PAPER_RESEARCH_P0_P7.md) hướng dẫn thu tín hiệu RSI, phát lại hai sổ, huấn luyện ngoại tuyến và đánh giá PnL sau chi phí vận hành.
+
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng
 bid/ask và đo độ trễ. Xem [cấu hình, replay và kế hoạch kiểm chứng](docs/SINGLE_ENTRY_SCALP.md).
 

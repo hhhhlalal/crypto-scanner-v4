@@ -54,6 +54,11 @@ def main(argv=None):
     walk.add_argument('--policy')
     walk.add_argument('--holdout', action='store_true', help='Explicitly evaluate the reserved final 15 percent')
     walk.add_argument('--output', required=True)
+    stability = sub.add_parser('stability', help='Audit daily paired PnL after operating expenses')
+    stability.add_argument('--report', required=True)
+    stability.add_argument('--daily-cost-usdt', type=float, required=True)
+    stability.add_argument('--registration', help='Original locked P9 registration, when available')
+    stability.add_argument('--output', required=True)
     register = sub.add_parser('register', help='Preregister a locked experiment')
     register.add_argument('--spec', required=True)
     stage = sub.add_parser('register-stage', help='Lock a holdout or forward window before it starts')
@@ -89,6 +94,12 @@ def main(argv=None):
                 **({'scalp_rsi': True, 'observe_seconds': 60} if args.scalp_rsi else {})))
             write_report(receipt)
             return int(args.scalp_rsi and receipt['status'] != 'captured')
+        elif args.command == 'stability':
+            from learning.paper_stability import analyze
+            report = analyze(read_json(args.report), args.daily_cost_usdt,
+                             read_json(args.registration) if args.registration else None)
+            write_report(report, args.output)
+            return int(report['status'] == 'blocked')
         elif args.command == 'shadow-walk':
             from learning.shadow_walk import from_database
             report = from_database(args.database, strategy=args.strategy, policy=args.policy, holdout=args.holdout)
