@@ -240,6 +240,10 @@ def _validate(events, contract, branches):
         if (kind == 'bar' and source_time is not None
                 and source_time + timeframe_to_milliseconds(event['timeframe']) > received):
             raise ValueError('Only closed causal bars may enter the replay store')
+        if kind == 'bar' and event.get('timeframe') == '1m':
+            from learning.market_observatory import valid_candle
+            if not valid_candle({**event, 'event_time_ms': source_time}):
+                raise ValueError('Invalid confirmation candle')
     _integer(contract.get('order_latency_ms', 0), 'order_latency_ms')
     _integer(contract.get('stress', {}).get('order_latency_ms', 0), 'stress.order_latency_ms')
     for branch in branches:
@@ -564,6 +568,12 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
     # opportunity-ranking-v1: a branch may hold admitted setups for a window
     # and take only the best ones; held setups register when the batch closes.
     ranking = opportunity_ranking.Batcher(branch) if opportunity_ranking.active(branch) else None
+    next_close = branch.get('entry_filter') == 'next_1m_break'
+    last_bar, waiting = {}, {}
+
+    def rejected_confirmation(key, event, reason):
+        rejections[reason] += 1
+        accounting.note(key, event, stage='filtered', reason=reason)
 
     order_latency = contract.get('order_latency_ms', 0)
     if extra_bps:
@@ -613,12 +623,38 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                     accounting.note(key, event, stage='missing_geometry', reason='missing_captured_geometry')
             if reason or setup is None:
                 rejections[reason or 'missing_captured_geometry'] += 1
+            elif next_close:
+                identity = replay_policy.minute_key(event)
+                trigger = last_bar.get(identity)
+                close_ms = event.get('candle_close_ms', {}).get('1m')
+                if (event.get('method') != 'scalp_rsi' or not trigger
+                        or trigger['event_ms'] + 60_000 != close_ms
+                        or close_ms > event.get('data_as_of_ms', -1)):
+                    rejected_confirmation(key, event, 'missing_trigger_bar')
+                elif identity in waiting:
+                    rejected_confirmation(key, event, 'duplicate_trigger')
+                else:
+                    waiting[identity] = (key, event, setup, trigger)
             elif ranking is not None:
                 ranking.add(index, key, event, setup)
             else:
                 register(key, event, setup)
         elif kind == 'bar':
             _feed_context(store, event)
+            if next_close and event['timeframe'] == '1m':
+                identity = replay_policy.minute_key(event)
+                if event['event_ms'] <= last_bar.get(identity, {}).get('event_ms', -1):
+                    raise ValueError('Confirmation bars must be strictly increasing')
+                last_bar[identity] = event
+                if identity in waiting:
+                    key, signal, setup, trigger = waiting.pop(identity)
+                    if (event['event_ms'] != trigger['event_ms'] + 60_000
+                            or event['received_ms'] >= event['event_ms'] + 120_000):
+                        rejected_confirmation(key, signal, 'missing_confirmation_bar')
+                    elif replay_policy.confirms(trigger, event, setup['plan']['side']):
+                        register(key, signal, {**setup, 'received_ms': event['received_ms']})
+                    else:
+                        rejected_confirmation(key, signal, 'no_confirmation')
         elif kind == 'funding':
             group = funding_groups.pop(event['received_ms'], ())
             if group:
@@ -669,6 +705,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                       'missing_marks': state['missing_marks']})
     while ranking is not None and ranking.held:
         flush()
+    for key, event, _, _ in waiting.values():
+        rejected_confirmation(key, event, 'missing_confirmation_bar')
     ledger, virtual = _ledger(tracker, labels, fill_received, close_received)
     with store._connect() as conn:
         ledger = _settled_results(conn, tracker.portfolio.account_id, ledger)
@@ -687,6 +725,9 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
         blockers.append('synthetic_source')
     if missing:
         blockers.append('missing_capture_metadata')
+    for reason in ('missing_confirmation_bar', 'missing_trigger_bar', 'missing_regime_snapshot'):
+        if rejections[reason]:
+            blockers.append(reason)
     if metrics['open_positions']:
         blockers.append('unsettled_funded_positions')
     pending = sum(row['exit_time_ms'] is None and row['terminal_at_ms'] is None for row in virtual)

@@ -4,6 +4,7 @@ from __future__ import annotations
 from learning.partial_exit import exit_mode, FULL_AT_TP1, FULL_AT_TP2
 
 POLICIES = {"cost_filter": ("target", "partial_then_entry"),
+            "entry_filter": ("cancel_on_stop", "next_1m_break"),
             "regime_filter": ("method_alignment",)}
 
 
@@ -26,9 +27,26 @@ def regime_block(event):
 
 
 def validate(policy):
+    if policy.get("entry_filter") == "next_1m_break" and policy.get("batch_window_ms"):
+        raise ValueError("Test ranking and next-candle confirmation separately")
     for key, choices in POLICIES.items():
         if key in policy and policy[key] not in choices:
             raise ValueError("Invalid replay policy: " + key)
+
+
+def minute_key(event):
+    from learning._tracker_helpers import _canonical_symbol
+    venue = event.get("exchange", "binance")
+    return ("binance" if venue == "binanceusdm" else venue, _canonical_symbol(event["symbol"]))
+
+
+def confirms(trigger, bar, side):
+    """The next close must cross the trigger extreme, not merely wick through."""
+    if bar["event_ms"] != trigger["event_ms"] + 60_000:
+        return False
+    if side == "LONG":
+        return float(bar["close"]) > float(trigger["high"])
+    return side == "SHORT" and float(bar["close"]) < float(trigger["low"])
 
 
 def exit_scenarios(trade, entry, stamp, costs):

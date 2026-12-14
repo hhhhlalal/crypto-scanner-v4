@@ -156,6 +156,7 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
         'first_event_ms': None, 'last_event_ms': None,
         'observation_received_ms': None, 'post_observation_quotes': 0} for symbol in symbols}
     observed_symbols = set()
+    minute_closes = {}
     registration = {'format': 'public-market-capture-v1', 'registered_at_ms': started,
                     'requested_symbols': requested, 'ccxt_symbols': ccxt_symbols,
                     'source': 'observed_feed', 'symbols': symbols, 'config_hash': config.fingerprint(),
@@ -305,6 +306,16 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
                 if SCALP.tide_timeframe in bundle.ohlcv:
                     frames[SCALP.tide_timeframe] = bundle.ohlcv[SCALP.tide_timeframe]
                 captured = [await in_thread(observe_scalp, symbol, ta, frames, cutoff, signal_ms)]
+                minute = frames.get('1m')
+                if minute is not None and len(minute):
+                    opened = int(minute.index[-1].timestamp()*1000)
+                    if (opened + 60_000 <= min(signal_ms, cutoff)
+                            and opened > minute_closes.get(symbol, -1)):
+                        minute_closes[symbol] = opened
+                        append(dict(kind='bar', exchange='binance', symbol=symbol,
+                                    timeframe='1m', received_ms=clock_ms(), event_ms=opened,
+                                    **{k: float(minute.iloc[-1][k]) for k in
+                                       ('open', 'high', 'low', 'close', 'volume')}))
                 if captured[0]['status'].startswith('missing'):
                     issues.append(captured[0]['status'] + ':' + symbol)
             for item in captured:
