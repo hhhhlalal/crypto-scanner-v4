@@ -149,16 +149,21 @@ def test_environment_websocket_matches_capture_and_observes_after_subscribe(monk
     import aiohttp
     from scalp_execution import ScalpExecutionService
 
-    for both, disconnect in ((True, False), (False, False), (True, True)):
+    for both, disconnect, invalid in ((True, False, {}), (False, False, {}), (True, True, {}),
+                                      (True, False, {"A": "0"}), (True, False, {"E": 1}),
+                                      (True, False, {"u": 0}), (True, False, {"E": 2**52})):
         env = _load("check_env")
         clock = [0.0]
         requests = []
-        valid = {"e": "bookTicker", "E": 1700000000000, "b": "10", "a": "11", "B": "2", "A": "3"}
+        valid = {"e": "bookTicker", "E": int(env.time.time() * 1000), "u": 1, "b": "10", "a": "11", "B": "2", "A": "3"}
         frames = [
             {"result": None, "id": 1},
             {"stream": "btcusdt@bookTicker", "data": dict(valid, s="BTCUSDT")},
-            dict(valid, s="ETHUSDT", A="0"),
+            dict(valid, s="OUTOFSCOPE", A="0"),
         ] + ([dict(valid, s="ETHUSDT")] if both else [])
+
+        if invalid:
+            frames.append(dict(valid, s="ETHUSDT", u=2) | invalid)
 
         class Socket:
             async def send_json(self, payload):
@@ -195,7 +200,9 @@ def test_environment_websocket_matches_capture_and_observes_after_subscribe(monk
                               "id": 1}, "closed"]
         assert result["stage"] == "observe"
         assert result["quotes"] == {"BTCUSDT": 1, "ETHUSDT": int(both)}
-        assert result["ok"] is (both and not disconnect)
+        assert result["ok"] is (both and not disconnect and not invalid)
+        if invalid:
+            assert result["rejected_quotes"]["ETHUSDT"] == 1
 
 
 def test_environment_websocket_reports_connect_failure(monkeypatch):
@@ -220,3 +227,54 @@ def test_environment_websocket_reports_connect_failure(monkeypatch):
     assert report["stage"] == "connect"
     assert report["ok"] is False and "DNS probe failure" in report["error"]
     assert report["quotes"] == {"BTCUSDT": 0, "ETHUSDT": 0}
+
+
+@pytest.mark.parametrize("delay,offset,status,expected", [
+    (20, 0, "TRADING", []), (20, None, "TRADING", ["clock_not_measured"]),
+    (2500, 0, "TRADING", ["clock_uncertain"]),
+    (100, -1200, "TRADING", ["clock_offset_over_1000ms"]),
+    (100, 0, "HALT", ["usdm_perpetual_not_confirmed"]),
+])
+def test_preflight_clock_interval_and_contract(monkeypatch, capsys, delay, offset, status, expected):
+    from types import SimpleNamespace
+    env = _load("check_env")
+    now = [1_700_000_000_000]
+    clock = lambda: now[0] / 1000
+    monkeypatch.setattr(env, "time", SimpleNamespace(time=clock))
+    monkeypatch.setattr(env, "monotonic", clock)
+    monkeypatch.setattr(env, "running_scanners", lambda: [])
+    monkeypatch.setattr(env, "system_info", dict)
+    monkeypatch.setattr(env, "dns_check", dict)
+
+    def get(path):
+        if path.endswith("/time"):
+            now[0] += delay
+            body = {} if offset is None else {"serverTime": now[0] - delay // 2 - offset}
+            return 200, body, delay / 1000, None
+        return 200, {"symbols": [dict(symbol=s, status=status, contractType="PERPETUAL",
+                                      marginAsset="USDT") for s in env.SYMBOLS]}, 0, None
+
+    async def good(seconds):
+        return {"ok": True}
+
+    monkeypatch.setattr(env, "_get", get)
+    monkeypatch.setattr(env, "_ws", good)
+    assert env.main([]) == int(bool(expected))
+    result = json.loads(capsys.readouterr().out)
+    assert result["failures"] == expected
+    if delay > 2000:
+        assert result["rest"]["clock_samples"] == 3
+
+
+def test_windows_preflight_only_reports_pids_and_fails_closed(monkeypatch):
+    from types import SimpleNamespace
+    env = _load("check_env")
+    monkeypatch.setattr(env, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(env.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=b"12\r\n34\r\n"))
+    assert env.running_scanners() == [{"pid": 12}, {"pid": 34}]
+
+    def denied(*args, **kwargs):
+        raise OSError()
+
+    monkeypatch.setattr(env.subprocess, "run", denied)
+    assert env.running_scanners() == ["not_checked: windows_process_query_failed"]

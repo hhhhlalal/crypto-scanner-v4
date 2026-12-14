@@ -79,7 +79,7 @@ if ($LASTEXITCODE) { throw "Capture failed" }
 if ($LASTEXITCODE) { throw "Capture is not eligible" }
 ~~~
 
-Checker không đọc bảng tiến trình Windows; kiểm tra thêm trạng thái và PID ở trên. Nếu gate 60 giây đạt như trên Linux, chạy `& $py deploy/phase-b/capture_hour.py --run (Join-Path $run.FullName "hour") --symbols BTC/USDT ETH/USDT --batches 6 --batch-seconds 600`. Kiểm tra wake/sleep, cửa sổ cập nhật và dung lượng: terminal đóng không được làm dừng quá trình cần đo.
+Bộ kiểm tra đọc PID qua PowerShell trên Windows. Nếu không truy vấn được, dừng ở `scanner_status_unknown`. Khi gặp `clock_uncertain`, kiểm tra lại mạng và đồng bộ giờ rồi đo lại. Bộ kiểm tra tính cả sai số do thời gian đi và về, tối đa ba lần đo. Nếu gate 60 giây đạt như trên Linux, chạy `& $py deploy/phase-b/capture_hour.py --run (Join-Path $run.FullName "hour") --symbols BTC/USDT ETH/USDT --batches 6 --batch-seconds 600`. Kiểm tra wake/sleep, cửa sổ cập nhật và dung lượng: terminal đóng không được làm dừng quá trình cần đo.
 
 ## Bước 3: điểm dừng và đường dịch vụ chính thức
 
