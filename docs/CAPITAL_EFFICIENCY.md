@@ -19,7 +19,15 @@ hệt trước khi thêm báo cáo.
 
 `reconciliation.ok` là sai khi một trong ba phép đối soát sai; `report["reconciled"]` chỉ
 đúng khi mọi mức và mọi nhánh đều khớp. Không tìm thấy sổ của nhánh thì phép khởi động
-lại ghi `checked = false`, không coi là đã khớp.
+lại ghi `checked = false` và đối soát thất bại. Khi phát lại không có giao dịch,
+báo cáo vẫn mở SQLite ở chế độ chỉ đọc theo `account_id` của cấu hình đã khóa,
+xác nhận vốn ban đầu, số dư, danh sách vị thế rỗng và không có bút toán. Nếu gọi
+`branch_efficiency` riêng cho sổ rỗng, truyền cả `account_id` và `database_path`.
+
+Mỗi mức có `coverage` kèm lý do chặn từ báo cáo phát lại. Nếu đối soát vốn
+không đạt, thêm `capital_reconciliation_failed` và giữ
+`eligible_for_economic_evidence=false`. Đối soát thành công chỉ áp dụng cho
+lần phát lại hiện tại. Mỗi lô khởi tạo sổ mới, không cộng kết quả thành một phiên.
 
 Để có các số trên, mỗi điểm của `equity_curve` trong `replay_portfolios` có thêm
 `free_balance_usdt`, `exit_cost_reserve_usdt`, `long_open_risk_usdt`,

@@ -20,7 +20,9 @@ Với mỗi mức vốn và mỗi nhánh (baseline, candidate), báo cáo tách:
 from __future__ import annotations
 
 import copy
+import sqlite3
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
@@ -142,33 +144,72 @@ def _partial_releases(funded: List[Mapping[str, Any]]) -> Dict[str, Any]:
     return {"positions_with_partial": checked, "ok": not problems, "problems": problems}
 
 
-def _restart(database_path: Any, account_id: str, ledger: List[Mapping[str, Any]],
-             reported_balance: Optional[float]) -> Dict[str, Any]:
+def _restart(database_path: Any, account_id: Optional[str], ledger: List[Mapping[str, Any]],
+             reported_balance: Optional[float], capital_usdt: float) -> Dict[str, Any]:
     """Mở lại sổ của nhánh bằng kết nối mới và đọc lại số dư cùng kết quả từng lệnh."""
     from learning import account_ledger
-    from learning.store import LearningStore
-
+    if database_path is None:
+        return {"checked": False, "reason": "no_database_path"}
     path = Path(database_path)
-    if not path.exists():
+    if not path.is_file():
         return {"checked": False, "reason": "missing_branch_database"}
-    store = LearningStore(str(path))
-    with store._connect() as conn:
-        account = account_ledger.reconcile(conn, account_id)
-        outcomes = {item["paper_trade_id"]: float(item["net_usdt"])
-                    for item in account_ledger.trade_outcomes(conn, account_id, as_of_ms=2**62)}
+    if not account_id or any(row.get("account_id") != account_id for row in ledger):
+        return {"checked": False, "reason": "invalid_branch_account"}
+    # Reopening a report must never initialise a missing schema or create an account.
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            initial = conn.execute("SELECT initial_balance_usdt FROM paper_accounts WHERE account_id=?",
+                                   (account_id,)).fetchone()
+            if initial is None:
+                return {"checked": False, "reason": "missing_branch_account"}
+            account = account_ledger.reconcile(conn, account_id)
+            outcomes = {item["paper_trade_id"]: _number(item["net_usdt"])
+                        for item in account_ledger.trade_outcomes(conn, account_id, as_of_ms=2**62)}
+            positions = dict(conn.execute(
+                "SELECT paper_trade_id, allocation_status FROM paper_portfolio_positions WHERE account_id=?",
+                (account_id,)))
+            entries = {(trade, kind): count for trade, kind, count in conn.execute(
+                """SELECT paper_trade_id, kind, COUNT(*) FROM paper_account_ledger
+                   WHERE account_id=? AND kind IN ('RESERVE','FILL','RELEASE','SETTLE')
+                   GROUP BY paper_trade_id, kind""", (account_id,))}
+            if not ledger and conn.execute(
+                    "SELECT 1 FROM paper_account_ledger WHERE account_id=? LIMIT 1", (account_id,)).fetchone():
+                return {"checked": False, "reason": "unexpected_ledger_activity"}
+    except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError):
+        return {"checked": False, "reason": "unreadable_branch_database"}
     problems = []
+    starting = _number(initial[0])
+    if starting is None or _number(capital_usdt) is None or abs(starting - capital_usdt) > _TOLERANCE_USDT:
+        problems.append({"reason": "initial_balance_differs_after_restart"})
+    expected_positions = {row["paper_trade_id"]: row["allocation_status"] for row in ledger}
+    if len(positions) != len(ledger) or positions != expected_positions:
+        problems.append({"reason": "positions_differ_after_restart"})
+    if set(outcomes) != {key for key, status in expected_positions.items() if status == "CLOSED"}:
+        problems.append({"reason": "closed_trades_differ_after_restart"})
+    if any(trade not in positions for trade, _ in entries):
+        problems.append({"reason": "orphaned_ledger_entries"})
     balance = _number(account.get("ledger_balance_usdt"))
     if reported_balance is None or balance is None or abs(balance - reported_balance) > _TOLERANCE_USDT:
         problems.append({"reason": "balance_differs_after_restart",
                          "reported_usdt": reported_balance, "reopened_usdt": balance})
     for row in ledger:
+        trade_id = str(row["paper_trade_id"])
+        if row.get("allocation_status") in _FUNDED:
+            releases = len((row.get("margin_tranches") or {}).get("releases") or [])
+            counts = {"RESERVE": 1, "FILL": 1, "RELEASE": releases,
+                      "SETTLE": int(row["allocation_status"] == "CLOSED")}
+            for kind, count in counts.items():
+                if entries.get((trade_id, kind), 0) != count:
+                    problems.append({"paper_trade_id": trade_id, "kind": kind,
+                                     "reason": "entry_count_differs_after_restart"})
         if row.get("allocation_status") != "CLOSED":
             continue
-        trade_id = str(row["paper_trade_id"])
         expected = row.get("settled_net_pnl_usdt")
-        expected = float(row.get("net_pnl_usdt") or 0.0) if expected is None else float(expected)
+        expected = _number(row.get("net_pnl_usdt") if expected is None else expected)
         reopened = outcomes.get(trade_id)
-        if reopened is None or abs(reopened - expected) > _TOLERANCE_USDT:
+        if reopened is None or expected is None or abs(reopened - expected) > _TOLERANCE_USDT:
             problems.append({"paper_trade_id": trade_id, "reason": "settled_result_differs_after_restart",
                              "reported_usdt": expected, "reopened_usdt": reopened})
     return {"checked": True, "ok": bool(account.get("ok")) and not problems,
@@ -176,7 +217,7 @@ def _restart(database_path: Any, account_id: str, ledger: List[Mapping[str, Any]
 
 
 def branch_efficiency(branch: Mapping[str, Any], *, capital_usdt: float, as_of_ms: int,
-                      database_path: Any = None) -> Dict[str, Any]:
+                      database_path: Any = None, account_id: Optional[str] = None) -> Dict[str, Any]:
     """Báo cáo hiệu quả vốn của một nhánh đã phát lại."""
     as_of_ms = int(as_of_ms)
     ledger = list(branch["ledger"])
@@ -211,9 +252,9 @@ def branch_efficiency(branch: Mapping[str, Any], *, capital_usdt: float, as_of_m
 
     money = branch.get("money_reconciliation") or {}
     account = money.get("account") or {}
-    account_id = str(ledger[0]["account_id"]) if ledger else None
-    restart = ({"checked": False, "reason": "no_database_path"} if database_path is None or account_id is None
-               else _restart(database_path, account_id, ledger, _number(account.get("account_balance_usdt"))))
+    if account_id is None and ledger:
+        account_id = ledger[0].get("account_id")
+    restart = _restart(database_path, account_id, ledger, _number(account.get("account_balance_usdt")), capital_usdt)
     partial = _partial_releases(funded)
     last = curve[-1] if curve else {}
     return {
@@ -256,7 +297,7 @@ def branch_efficiency(branch: Mapping[str, Any], *, capital_usdt: float, as_of_m
             "account_balance_usdt": _number(account.get("account_balance_usdt")),
             "partial_exit": partial,
             "restart": restart,
-            "ok": bool(money.get("ok")) and partial["ok"] and restart.get("ok", True) is not False,
+            "ok": bool(money.get("ok")) and partial["ok"] and restart["checked"] and restart.get("ok") is True,
         },
     }
 
@@ -271,7 +312,7 @@ def capital_efficiency_report(events: Iterable[Mapping[str, Any]], contract: Map
     events = list(events)
     locked = copy.deepcopy(dict(contract))
     chosen = sorted({float(level) for level in levels})
-    if not chosen or any(level <= 0 for level in chosen):
+    if not chosen or any(_number(level) is None or level <= 0 for level in chosen):
         raise ValueError("capital levels must be positive")
     as_of_ms = int(locked["as_of_ms"])
     rows = []
@@ -285,9 +326,16 @@ def capital_efficiency_report(events: Iterable[Mapping[str, Any]], contract: Map
         for name, branch in report["branches"].items():
             branches[name] = branch_efficiency(
                 branch, capital_usdt=level, as_of_ms=as_of_ms,
+                account_id=report["effective_configs"]["portfolio"]["account_id"],
                 database_path=directory.resolve() / "base" / name / "ledger.db")
-        rows.append({"capital_usdt": level, "branches": branches,
-                     "reconciled": all(item["reconciliation"]["ok"] for item in branches.values())})
+        reconciled = set(branches) == {"baseline", "candidate"} and all(
+            item["reconciliation"]["ok"] for item in branches.values())
+        coverage = dict(report["coverage"])
+        if not reconciled:
+            coverage["eligible_for_economic_evidence"] = False
+            coverage["blocking_reasons"] = [*coverage["blocking_reasons"], "capital_reconciliation_failed"]
+        rows.append({"capital_usdt": level, "branches": branches, "coverage": coverage,
+                     "reconciled": reconciled})
     return {"version": VERSION, "levels": rows, "as_of_ms": as_of_ms,
             "only_changed": "portfolio.initial_balance_usdt", "leverage_changed": False,
             "reconciled": all(row["reconciled"] for row in rows)}
