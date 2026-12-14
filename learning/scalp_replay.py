@@ -13,11 +13,14 @@ from learning.store import LearningStore
 from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
-def register_replay_setup(tracker, event):
+def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None):
     """Restore captured signal context before the first possible execution tick."""
     import pandas as pd
+    from learning.candle_context import CANDLE_FEATURES, closed_context
 
     received = int(event['received_ms'])
+    if type(order_latency_ms) is not int or order_latency_ms < 0:
+        raise ValueError("Order latency must be a nonnegative integer")
     symbol = str(event['symbol']).upper()
     metadata = event.get('metadata', {})
     history = event.get('history', [])
@@ -28,26 +31,31 @@ def register_replay_setup(tracker, event):
     bundle = SimpleNamespace(max_leverage=metadata.get('max_leverage'),
                              execution_rules=metadata.get('execution_rules', {}),
                              ohlcv={'5m': frame} if frame is not None else {})
+    closes = event.get('candle_close_ms', {})
+    cutoff = event.get('data_as_of_ms')
+    if (not isinstance(closes, dict) or any(type(v) is not int or v <= 0 for v in closes.values())
+            or (cutoff is not None and (type(cutoff) is not int or not 0 < cutoff <= received))):
+        raise ValueError('Invalid captured candle clocks')
+    if (event.get('method') == 'scalp_rsi' or cutoff is not None) and ('1m' not in closes or cutoff is None):
+        raise ValueError('Scalp replay needs the 1m close and data cutoff')
     signal = ScalpSignal(symbol=symbol, tide=event.get('tide', 'BULLISH'),
                          rsi=ScalpRSISnapshot(), ripple_confirmed=event.get('confirmed', False),
                          confluence_factors=event.get('confluence_factors', []),
+                         candle_close_ms=dict(closes), data_as_of_ms=cutoff,
                          trade_plan=ScalpTradePlan(**event['plan']))
+    feature = event.get('feature_available_at_ms', event.get('event_ms', received))
+    if type(feature) is not int or not 0 < feature <= received:
+        raise ValueError('Invalid signal feature clock')
+    decision_features = {k: (event.get('features') or {}).get(k)
+                         for k in ('trend_score', 'adx_1h', 'bb_bandwidth_pctile_1h')}
+    context = closed_context(history, event.get('event_ms', received))
+    if context:
+        decision_features.update({k: context[k] for k in (*CANDLE_FEATURES, 'relative_volume')})
     report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
         scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
-        ta_by_symbol={symbol: SimpleNamespace(as_of_ms=int(event.get('event_ms', received)))})
-    # Scalp registration's shared sizing context currently only copies rules and
-    # leverage. Preserve captured depth/funding instead of its absent defaults.
-    for setup in report.get('new_setups', []):
-        with tracker.store._connect() as conn:
-            conn.execute('''UPDATE paper_trades SET funding_rate=?, funding_rate_mean=?,
-                funding_interval_hours=?, next_funding_time_ms=?, spread_bps_at_signal=?,
-                bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?,
-                order_book_observed_at_ms=?, market_regime=? WHERE paper_trade_id=?''',
-                (metadata.get('funding_rate'), metadata.get('funding_rate_mean'),
-                 metadata.get('funding_interval_hours'), metadata.get('next_funding_time_ms'),
-                 metadata.get('spread_bps'), metadata.get('bid_depth_notional'),
-                 metadata.get('ask_depth_notional'), metadata.get('observed_at_ms'),
-                 event.get('regime'), setup['paper_trade_id']))
+        replay_metadata={**metadata, 'regime': event.get('regime'), 'decision_features': decision_features},
+        order_latency_ms=order_latency_ms, replay_exit_rule=exit_rule,
+        ta_by_symbol={symbol: SimpleNamespace(as_of_ms=feature)})
     return report
 
 

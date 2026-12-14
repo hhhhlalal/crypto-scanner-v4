@@ -11,6 +11,7 @@ from learning import account_ledger
 from learning import funding_settlement
 from learning import opportunity_accounting
 from learning import opportunity_ranking
+from learning import replay_policy
 import copy
 import hashlib
 import json
@@ -239,12 +240,19 @@ def _validate(events, contract, branches):
         if (kind == 'bar' and source_time is not None
                 and source_time + timeframe_to_milliseconds(event['timeframe']) > received):
             raise ValueError('Only closed causal bars may enter the replay store')
+        if kind == 'bar' and event.get('timeframe') == '1m':
+            from learning.market_observatory import valid_candle
+            if not valid_candle({**event, 'event_time_ms': source_time}):
+                raise ValueError('Invalid confirmation candle')
+    _integer(contract.get('order_latency_ms', 0), 'order_latency_ms')
+    _integer(contract.get('stress', {}).get('order_latency_ms', 0), 'stress.order_latency_ms')
     for branch in branches:
         unknown = set(branch) - {'allowed_method', 'allowed_regime', 'geometry_key',
-                                 *opportunity_ranking.POLICY_KEYS}
+                                 *opportunity_ranking.POLICY_KEYS, *replay_policy.POLICIES}
         if unknown:
             raise ValueError('Branch policy cannot change common execution or capital: ' + str(sorted(unknown)))
         opportunity_ranking.validate_policy(branch)
+        replay_policy.validate(branch)
         for key in ('allowed_method', 'allowed_regime'):
             allowed = branch.get(key)
             if allowed is not None and not (isinstance(allowed, str) or
@@ -254,6 +262,10 @@ def _validate(events, contract, branches):
 
 
 def _admit(event, policy):
+    if policy.get('regime_filter'):
+        reason = replay_policy.regime_block(event)
+        if reason:
+            return reason
     for label in ('method', 'regime'):
         allowed = policy.get('allowed_' + label)
         if allowed is not None:
@@ -275,6 +287,10 @@ def _setup(event, policy, depth_multiplier):
     if event['kind'] == 'opportunity':
         result['confirmed'] = event.get('status') == 'accepted'
     geometry = policy.get('geometry_key')
+    if policy.get('stop_rule') == 'structure':
+        result['plan'] = replay_policy.structure_plan(event)
+        if not result['plan']:
+            return None
     if geometry is not None:
         if geometry not in event.get('plan_variants', {}):
             return None
@@ -328,7 +344,8 @@ def _ledger(tracker, labels, fill_received, close_received):
             elif trade_id in tranches and data.get('released_margin_usdt') is not None:
                 tranches[trade_id]['releases'].append([int(occurred), float(data['released_margin_usdt'])])
         virtual = [dict(row) for row in conn.execute('''SELECT paper_trade_id, symbol, side,
-            status, signal_time_ms, fill_time_ms, partial_time_ms, exit_time_ms,
+            status, signal_time_ms, fill_eligible_at_ms, fill_time_ms, partial_time_ms, exit_time_ms,
+            terminal_at_ms, terminal_known_at_ms,
             actual_entry_price, exit_price, gross_r, cost_r, net_r
             FROM paper_trades ORDER BY paper_trade_id''')]
     for row in positions:
@@ -518,6 +535,8 @@ def _metrics(ledger, virtual, curve, events, initial):
             'open_positions': len(funded) - len(closed),
             'fill_rate': len(filled) / len(virtual) if virtual else None,
             'allocation_rate': len(funded) / len(filled) if filled else None,
+            'partial_at_entry_net_losses': sum(r['tracker_status'] == 'BREAKEVEN_AFTER_PARTIAL'
+                                                and _settled_pnl(r) < 0 for r in closed),
             'observation_days': (events[-1]['received_ms'] - events[0]['received_ms']) / DAY_MS if events else 0,
             'net_cost_usdt': sum(row['cost_usdt'] for row in closed),
             'turnover_usdt': sum(row['notional_usdt'] for row in funded) + sum(_exit_turnover(row) for row in closed),
@@ -555,9 +574,20 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
     # opportunity-ranking-v1: a branch may hold admitted setups for a window
     # and take only the best ones; held setups register when the batch closes.
     ranking = opportunity_ranking.Batcher(branch) if opportunity_ranking.active(branch) else None
+    next_close = branch.get('entry_filter') == 'next_1m_break'
+    last_bar, waiting = {}, {}
+
+    def rejected_confirmation(key, event, reason):
+        rejections[reason] += 1
+        accounting.note(key, event, stage='filtered', reason=reason)
+
+    order_latency = contract.get('order_latency_ms', 0)
+    if extra_bps:
+        order_latency += contract.get('stress', {}).get('order_latency_ms', 0)
 
     def register(key, event, setup):
-        result = register_replay_setup(tracker, setup)
+        result = register_replay_setup(tracker, setup, order_latency_ms=order_latency,
+                                       exit_rule=branch.get('exit_rule'))
         accounting.note_registration(key, event, result)
         for name in ('invalid', 'duplicate', 'blocked_active'):
             rejections[name] += result.get(name, 0)
@@ -600,12 +630,38 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                     accounting.note(key, event, stage='missing_geometry', reason='missing_captured_geometry')
             if reason or setup is None:
                 rejections[reason or 'missing_captured_geometry'] += 1
+            elif next_close:
+                identity = replay_policy.minute_key(event)
+                trigger = last_bar.get(identity)
+                close_ms = event.get('candle_close_ms', {}).get('1m')
+                if (event.get('method') != 'scalp_rsi' or not trigger
+                        or trigger['event_ms'] + 60_000 != close_ms
+                        or close_ms > event.get('data_as_of_ms', -1)):
+                    rejected_confirmation(key, event, 'missing_trigger_bar')
+                elif identity in waiting:
+                    rejected_confirmation(key, event, 'duplicate_trigger')
+                else:
+                    waiting[identity] = (key, event, setup, trigger)
             elif ranking is not None:
                 ranking.add(index, key, event, setup)
             else:
                 register(key, event, setup)
         elif kind == 'bar':
             _feed_context(store, event)
+            if next_close and event['timeframe'] == '1m':
+                identity = replay_policy.minute_key(event)
+                if event['event_ms'] <= last_bar.get(identity, {}).get('event_ms', -1):
+                    raise ValueError('Confirmation bars must be strictly increasing')
+                last_bar[identity] = event
+                if identity in waiting:
+                    key, signal, setup, trigger = waiting.pop(identity)
+                    if (event['event_ms'] != trigger['event_ms'] + 60_000
+                            or event['received_ms'] >= event['event_ms'] + 120_000):
+                        rejected_confirmation(key, signal, 'missing_confirmation_bar')
+                    elif replay_policy.confirms(trigger, event, setup['plan']['side']):
+                        register(key, signal, {**setup, 'received_ms': event['received_ms']})
+                    else:
+                        rejected_confirmation(key, signal, 'no_confirmation')
         elif kind == 'funding':
             group = funding_groups.pop(event['received_ms'], ())
             if group:
@@ -631,7 +687,7 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
             else:
                 latest[key] = quote
                 result = update_with_live_prices(tracker, {symbol: quote}, now_ms=clock,
-                                                 execution_config=configs['execution'])
+                                                 execution_config=configs['execution'], replay_policy=branch)
                 rejections['rejected_quotes'] += result['rejected_quotes']
                 for blocked in result['entry_blocks']:
                     rejections[blocked['reason']] += 1
@@ -656,6 +712,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                       'missing_marks': state['missing_marks']})
     while ranking is not None and ranking.held:
         flush()
+    for key, event, _, _ in waiting.values():
+        rejected_confirmation(key, event, 'missing_confirmation_bar')
     ledger, virtual = _ledger(tracker, labels, fill_received, close_received)
     with store._connect() as conn:
         ledger = _settled_results(conn, tracker.portfolio.account_id, ledger)
@@ -674,9 +732,12 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
         blockers.append('synthetic_source')
     if missing:
         blockers.append('missing_capture_metadata')
+    for reason in ('missing_confirmation_bar', 'missing_trigger_bar', 'missing_regime_snapshot'):
+        if rejections[reason]:
+            blockers.append(reason)
     if metrics['open_positions']:
         blockers.append('unsettled_funded_positions')
-    pending = sum(row['exit_time_ms'] is None for row in virtual)
+    pending = sum(row['exit_time_ms'] is None and row['terminal_at_ms'] is None for row in virtual)
     if pending:
         blockers.append('unmatured_virtual_outcomes')
     missing_marks = curve.missing if compact else any(point['missing_marks'] for point in curve)
@@ -718,7 +779,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                          'missing_metadata': missing, 'source': contract['source'],
                          'open_positions': metrics['open_positions'], 'unmatured_virtual_outcomes': pending,
                          'funding_missing_positions': funding['missing_positions']},
-            'semantics': {'funding': 'runtime_context_estimate', 'partial_margin_release': 'terminal_settlement',
+            'semantics': {'order_latency_ms': order_latency, 'processing_latency_ms': latency_ms,
+                          'funding': 'runtime_context_estimate', 'partial_margin_release': 'terminal_settlement',
                           'spread': 'executable_bid_ask_only', 'slippage': 'configured_model',
                           'cost_stress': 'extra_slippage_bps_per_side'}}
 

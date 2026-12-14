@@ -121,6 +121,7 @@ def refresh_live_marks(tracker: Any, universe: Dict[str, Any]) -> Dict[str, int]
 def update_with_live_prices(
     tracker: Any, quotes: Dict[str, Dict[str, Any]], *,
     now_ms: Optional[int] = None, allow_entries: bool = True, execution_config=None,
+    replay_policy=None,
 ) -> Dict[str, Any]:
     """Apply fresh executable quotes in order; marks never trigger fills."""
     from config.execution import EXECUTION
@@ -239,10 +240,27 @@ def update_with_live_prices(
                 if policy.require_retest_confirmation:
                     continue
                 deadline = int(trade["signal_time_ms"]) + policy.entry_expiry_bars * timeframe_to_milliseconds(trade["timeframe"])
-                if stamp >= deadline:
-                    conn.execute("UPDATE paper_trades SET status='NO_FILL_EXPIRED', last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?",
-                                 (stamp, now, trade_id))
-                    event("NO_FILL_EXPIRED", midpoint)
+                invalidated = (replay_policy and replay_policy.get("entry_filter") == "cancel_on_stop"
+                               and direction * ((quote["bid"] if side == "LONG" else quote["ask"])
+                                                - float(trade["stop_loss"])) <= 0)
+                if stamp >= deadline or invalidated:
+                    conn.execute("""UPDATE paper_trades SET status='NO_FILL_EXPIRED',
+                                 terminal_at_ms=?, terminal_known_at_ms=?, last_evaluated_ms=?,
+                                 updated_at_ms=? WHERE paper_trade_id=?""",
+                                 (stamp, max(stamp, now), stamp, now, trade_id))
+                    if invalidated and stamp < deadline:
+                        result["blocked_entries"] += 1
+                        result["entry_blocks"].append({"paper_trade_id": trade_id,
+                                                       "reason": "stop_before_fill"})
+                        event("NO_FILL_EXPIRED", midpoint, reason="stop_before_fill")
+                    else:
+                        event("NO_FILL_EXPIRED", midpoint)
+                    continue
+                # Exchange time, not a delayed processing clock, decides whether
+                # this quote can be used. Exits on existing positions stay live.
+                if stamp < int(trade["fill_eligible_at_ms"] or 0):
+                    result["blocked_entries"] += 1
+                    result["entry_blocks"].append({"paper_trade_id": trade_id, "reason": "order_not_effective"})
                     continue
                 price = quote["ask"] if side == "LONG" else quote["bid"]
                 stop = float(trade["stop_loss"])
@@ -250,6 +268,14 @@ def update_with_live_prices(
                         not float(trade["entry_low"]) <= price <= float(trade["entry_high"]) or
                         direction * (price - stop) <= 0):
                     continue
+                if replay_policy and replay_policy.get("cost_filter"):
+                    from learning.replay_policy import exit_scenarios
+                    net = exit_scenarios(trade, price, stamp, tracker.cost_model)
+                    if net is None or net[replay_policy["cost_filter"]] <= 0:
+                        result["blocked_entries"] += 1
+                        result["entry_blocks"].append({"paper_trade_id": trade_id,
+                            "reason": "nonpositive_" + replay_policy["cost_filter"], "net_r": net})
+                        continue
                 gate = entry_data_gate(tracker.portfolio, conn, now, EXECUTION.quote_max_age_ms)
                 if not gate["allowed"]:
                     result["blocked_entries"] += 1
@@ -435,15 +461,22 @@ def update_with_live_prices(
                 conn.execute(
                     """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
                        mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?,
-                       exit_target_level=?, funding_cost_pct=? WHERE paper_trade_id=?""",
+                       exit_target_level=?, funding_cost_pct=?, terminal_at_ms=?, terminal_known_at_ms=?
+                       WHERE paper_trade_id=?""",
                     (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
-                     target_level, funding_part, trade_id),
+                     target_level, funding_part, stamp, max(stamp, now), trade_id),
                 )
                 base_qty = open_base_quantity(conn, tracker.portfolio.account_id, trade_id)
                 event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level,
                       **exit_label(None if base_qty is None else base_qty * (1 - fraction), exit_touch_qty))
                 result["exited"] += 1
             else:
+                if partial and replay_policy and replay_policy.get("exit_rule") == "trail_after_tp1":
+                    # Move only for the next quote and never loosen the active stop.
+                    new_stop = price - direction * risk
+                    if direction * (new_stop - active_stop) > 0:
+                        conn.execute("UPDATE paper_trades SET active_stop=? WHERE paper_trade_id=?",
+                                     (new_stop, trade_id))
                 conn.execute(
                     """UPDATE paper_trades SET mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?,
                        last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",

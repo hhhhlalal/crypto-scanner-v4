@@ -220,6 +220,23 @@ class EconomicLearningTests(unittest.TestCase):
         self.assertNotIn("plan_status", ECONOMIC_FEATURE_ORDER)
         self.assertNotIn("fill_time_ms", ECONOMIC_FEATURE_ORDER)
 
+    def test_settlement_and_fill_book_do_not_replace_decision_inputs(self):
+        score = self._score("BTC/USDT", "LONG")
+        self._register(score)
+        for realized in (0.0, 0.01, None):
+            with self.store._connect() as conn:
+                conn.execute("""UPDATE paper_trades SET status='SL', fill_time_ms=?, exit_time_ms=?,
+                    actual_entry_price=100, gross_r=-1, funding_cost_pct=?,
+                    spread_bps_at_signal=999, ask_depth_notional_at_signal=1,
+                    bid_depth_notional_at_signal=1""",
+                    (self.start_ms + 1, self.start_ms + 3_600_000, realized))
+            row = build_economic_learning_frame(
+                self.store, CostModel(0, 0, 0), strategy_version="economic-strategy-v1",
+                policy_version="economic-policy-v1").iloc[0]
+            self.assertEqual(row.funding_cost_pct, 0.01)
+            self.assertAlmostEqual(row.spread_bps_signal, score.liquidity.spread_bps)
+            self.assertAlmostEqual(row.log_bid_depth_signal, np.log1p(score.liquidity.bid_notional))
+
     def test_mixed_outcome_sources_do_not_emit_concat_future_warning(self):
         historical = pd.DataFrame(
             {

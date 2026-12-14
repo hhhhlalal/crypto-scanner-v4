@@ -548,7 +548,12 @@ def load_paper_trade_outcomes(
                    net_r AS observed_net_r,
                    fill_time_ms, actual_entry_price, entry_touch_time_ms,
                    confirmation_time_ms, partial_time_ms, wait_bars,
-                   holding_bars, mfe_r, mae_r, exit_time_ms AS outcome_time_ms,
+                   holding_bars, mfe_r, mae_r,
+                   COALESCE(terminal_at_ms, exit_time_ms) AS outcome_time_ms,
+                   terminal_known_at_ms, last_evaluated_ms, updated_at_ms, execution_model,
+                   decision_snapshot_version, signal_decided_at_ms,
+                   decision_funding_cost_pct, decision_spread_bps,
+                   decision_bid_depth, decision_ask_depth,
                    mfe_pct, mae_pct, funding_rate, funding_rate_mean,
                    funding_interval_hours, next_funding_time_ms,
                    funding_cost_pct, funding_adjusted_rr1,
@@ -581,8 +586,17 @@ def load_paper_trade_outcomes(
         )
     for record in records:
         interval_ms = timeframe_to_milliseconds(str(record["timeframe"]))
+        # Pre-migration quote expirations wrote the quote and receipt clocks
+        # but had no exit. Never infer a terminal date from the setup alone.
+        if (record["outcome_time_ms"] is None and record["plan_status"] == "NO_FILL_EXPIRED"
+                and record["execution_model"] == "bid-ask-single-entry-v1"
+                and record["last_evaluated_ms"] is not None
+                and record["last_evaluated_ms"] > record["event_time_ms"]
+                and record["updated_at_ms"] is not None):
+            record["outcome_time_ms"] = record["last_evaluated_ms"]
+            record["terminal_known_at_ms"] = max(record["updated_at_ms"], record["last_evaluated_ms"])
         record["funding_exit_time_ms"] = (
-            int(record["outcome_time_ms"]) + interval_ms
+            int(record["outcome_time_ms"]) + (0 if record["terminal_known_at_ms"] is not None else interval_ms)
             if record.get("outcome_time_ms") is not None
             else None
         )
