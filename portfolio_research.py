@@ -41,6 +41,7 @@ def main(argv=None):
     capture = sub.add_parser('capture', help='Capture a bounded public book feed and independent shadow observations')
     capture.add_argument('--symbols', nargs='+', required=True)
     capture.add_argument('--seconds', type=int, default=60)
+    capture.add_argument('--scalp-rsi', action='store_true', help='Capture scanner RSI decisions once a minute in a separate cohort')
     capture.add_argument('--output', required=True)
     replay = sub.add_parser('replay', help='Replay a sealed cohort into two independent paper ledgers')
     replay.add_argument('--cohort', required=True)
@@ -78,8 +79,10 @@ def main(argv=None):
         elif args.command == 'capture':
             import asyncio
             from ops.research_capture import capture_public_market
-            write_report(asyncio.run(capture_public_market(args.output, args.symbols, duration_seconds=args.seconds)))
-            return 0
+            receipt = asyncio.run(capture_public_market(args.output, args.symbols, duration_seconds=args.seconds,
+                **({'scalp_rsi': True, 'observe_seconds': 60} if args.scalp_rsi else {})))
+            write_report(receipt)
+            return int(args.scalp_rsi and receipt['status'] != 'captured')
         elif args.command == 'freeze':
             events = [json.loads(row) for row in Path(args.events).read_text(encoding='utf-8-sig').splitlines() if row.strip()]
             report = freeze_cohort(events, read_json(args.contract), args.output)

@@ -40,10 +40,13 @@ def register_replay_setup(tracker, event):
                          confluence_factors=event.get('confluence_factors', []),
                          candle_close_ms=dict(closes), data_as_of_ms=cutoff,
                          trade_plan=ScalpTradePlan(**event['plan']))
+    feature = event.get('feature_available_at_ms', event.get('event_ms', received))
+    if type(feature) is not int or not 0 < feature <= received:
+        raise ValueError('Invalid signal feature clock')
     report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
         scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
         replay_metadata={**metadata, 'regime': event.get('regime')},
-        ta_by_symbol={symbol: SimpleNamespace(as_of_ms=int(event.get('event_ms', received)))})
+        ta_by_symbol={symbol: SimpleNamespace(as_of_ms=feature)})
     return report
 
 
