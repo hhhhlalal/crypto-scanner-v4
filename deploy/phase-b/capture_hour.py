@@ -52,29 +52,50 @@ def main(argv=None) -> int:
             (run / f"batch-{index:03d}.quality.json").write_text(quality.stdout, encoding="utf-8")
             try:
                 receipt = json.loads((folder / "receipt.json").read_text(encoding="utf-8"))
+                if not isinstance(receipt, dict):
+                    receipt = {}
             except (OSError, ValueError):
                 receipt = {}
             try:
                 report = json.loads(quality.stdout)
+                if not isinstance(report, dict) or not isinstance(report.get("blocking_reasons"), list):
+                    raise ValueError("invalid quality report")
             except ValueError:
-                report = {"status": "unreadable", "blocking_reasons": [quality.stderr.strip()[-300:]]}
+                report = {"status": "unreadable", "blocking_reasons": ["invalid_quality_report"]}
+            reasons = list(report["blocking_reasons"])
+            if capture.returncode:
+                reasons.append("capture_process_failed")
+            if quality.returncode:
+                reasons.append("quality_process_failed")
             start, end = receipt.get("received_start_ms"), receipt.get("received_end_ms")
+            if type(start) is not int or type(end) is not int or not 0 < start <= end:
+                reasons.append("invalid_receipt_window")
+                start, end = None, None
+            quotes = receipt.get("quotes")
+            if type(quotes) is not int or quotes <= 0:
+                reasons.append("no_valid_quotes")
+                quotes = 0
+            status = report.get("status")
+            if status != "replay_input_only" and not reasons:
+                reasons.append("invalid_quality_status")
             if previous_end is not None and start is not None:
                 gap = {"after": f"batch-{index - 1:03d}", "before": f"batch-{index:03d}",
                        "gap_ms": start - previous_end}
                 gaps.append(gap)
-            previous_end = end if end is not None else previous_end
+            previous_end = end
             batches.append({"batch": folder.name, "capture_exit": capture.returncode,
-                            "quality_exit": quality.returncode, "status": report.get("status"),
-                            "quotes": receipt.get("quotes"), "opportunities": receipt.get("opportunities"),
+                            "quality_exit": quality.returncode, "status": "quarantine" if reasons else status,
+                            "cohort_hash": report.get("cohort_hash"),
+                            "quotes": quotes, "opportunities": receipt.get("opportunities"),
                             "received_start_ms": start, "received_end_ms": end,
-                            "blocking_reasons": report.get("blocking_reasons", [])})
+                            "blocking_reasons": reasons})
             print(json.dumps(batches[-1], ensure_ascii=False), flush=True)
     with open(run / "gaps.jsonl", "w", encoding="utf-8") as handle:
         for gap in gaps:
             handle.write(json.dumps(gap) + "\n")
     accepted = [row["batch"] for row in batches if row["status"] == "replay_input_only"]
     summary = {"run": str(run), "symbols": args.symbols, "batches": batches, "gaps": gaps,
+               "continuous_session": False, "eligible_for_economic_evidence": False,
                "replay_input_only": accepted, "quarantined": len(batches) - len(accepted),
                "quotes": sum(row["quotes"] or 0 for row in batches)}
     (run / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

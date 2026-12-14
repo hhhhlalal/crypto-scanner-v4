@@ -4,17 +4,21 @@ Chỉ paper và dữ liệu công khai. Không cần khóa API, không gửi l�
 vận hành. Không đổi tham số trong thời gian thử. Mọi thư mục dữ liệu là thư mục mới, không
 commit lên GitHub (`data/` đã nằm trong `.gitignore`).
 
-Máy chạy phải: truy cập được `https://fapi.binance.com` và `wss://fstream.binance.com` (không
-bị HTTP 451 theo vị trí), luôn bật trong 72 giờ, có systemd (Linux) hoặc chạy được
-`ops/windows.ps1` (Windows). Môi trường cloud của Claude không đạt hai điều kiện đầu, xem
-`docs/reviews/phase-b/00-environment-check.md`.
+Trên máy cá nhân, xem [cách kiểm tra riêng cho Windows và Linux](../../docs/reviews/phase-b/reproduce-on-host.md).
+Máy cần nhận được cả HTTPS và WebSocket công khai của Binance USD-M và duy trì kết nối
+trong suốt thời gian đo. Chỉ tắt màn hình nếu cần. Bước kiểm tra không bật dịch vụ.
+Chưa chạy thử dài hạn khi chưa đạt [các điều kiện Alpha.33](../../docs/reviews/phase-b/alpha-33-plan.md).
 
 ## Bước 1 · kiểm tra môi trường
 
 ```bash
+set -euo pipefail
 git fetch origin && git checkout --detach origin/main && git rev-parse HEAD
-python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+python -m venv .venv && . .venv/bin/activate && python -m pip install -r requirements.txt pytest
+python -m pip check
 export SCANNER_SKIP_DOTENV=1 NTFY_ENABLED=false PAPER_ACCOUNT_REQUIRE_RULES_AND_DEPTH=true
+export LEARNING_AUTO_TRAIN=false LEARNING_AUTO_PROMOTE=false META_LABEL_AUTO_TRAIN=false
+export ECONOMIC_AUTO_TRAIN=false ECONOMIC_AUTO_PROMOTE_SHADOW=false ACTIVE_LEARNING_TRAINING_ENABLED=false
 python deploy/phase-b/check_env.py --ws-seconds 10 --output env.json   # mã 0 mới đi tiếp
 python -m tests.a2_a1_acceptance && python -m tests.a2_phase_a_audit && python -m tests.a2_money_audit
 ```
@@ -32,7 +36,7 @@ python -m portfolio_research capture --symbols BTC/USDT ETH/USDT --seconds 60 --
 python -m ops.capture_quality data/phase-b/preflight-001     # cần status replay_input_only, mã 0
 ```
 
-Chỉ đi tiếp khi lô đạt. Sau đó thu 60 phút thành 6 lô 10 phút liên tiếp (mỗi lô dưới
+Chỉ đi tiếp khi lô đạt. Có thể kiểm tra 6 lô độc lập, mỗi lô 10 phút (mỗi lô dưới
 `max_events` 50 000; nếu một lô báo `capture_event_budget_exhausted`, chạy lại với lô ngắn hơn
 ở thư mục mới):
 
@@ -40,37 +44,37 @@ Chỉ đi tiếp khi lô đạt. Sau đó thu 60 phút thành 6 lô 10 phút li�
 python deploy/phase-b/capture_hour.py --run data/phase-b/hour-001 --batches 6 --batch-seconds 600
 ```
 
-`summary.json` ghi trạng thái, số báo giá và lý do chặn từng lô; `gaps.jsonl` ghi khoảng trống
-giữa hai lô. Các lô không bị ghép. Mã thoát 1 khi có lô quarantine: tìm nguyên nhân trong
-`batch-NNN.quality.json` trước khi sang bước 3.
+`summary.json` ghi mã thoát, trạng thái, số báo giá và lý do chặn từng lô.
+`gaps.jsonl` ghi khoảng trống giữa các lô có đủ thời điểm nhận. Mã thoát 1 khi có lô
+bị cách ly. Nếu có lỗi, xem thêm `batch-NNN.quality.json` và `batch-NNN.capture.log`.
 
-## Bước 3 · paper 24 giờ
+### Kiểm tra đủ lô ở bốn mức vốn
 
-Hai đường chạy song song trên cùng một máy:
+Chạy từ gốc repo cho dữ liệu mới thu bằng phiên bản này.
 
-1. Dịch vụ paper chính thức (một tài khoản, mặc định 100 USDT, giữ nguyên cấu hình rủi ro).
-   Linux theo `docs/LINUX_DEPLOYMENT.md`:
+```bash
+python deploy/phase-b/capital_levels.py --run data/phase-b/hour-001 --output data/phase-b/levels-001 --expected-batches 6
+```
 
-   ```bash
-   sudo bash deploy/linux/install.sh "$PWD"
-   sudoedit /etc/crypto-scanner/scanner.env        # không thêm khóa giao dịch
-   sudo -u crypto-scanner /opt/crypto-scanner/current/.venv/bin/python /opt/crypto-scanner/current/ops/service.py preflight
-   sudo systemctl enable --now crypto-scanner
-   ```
+Mỗi lô có sổ riêng cho 2, 10, 50 và 100 USDT. Với `--expected-batches`, mã thoát 0 yêu cầu
+đủ đúng số lô, đúng mã băm cohort từ bản ghi thu, hai tiến trình thành công, dữ liệu đạt
+kiểm tra lại và tất cả mức vốn đối soát đạt. Xem `all_batches_verified` và `blocking_reasons`.
+Nếu bỏ tùy chọn, lệnh chỉ chẩn đoán các lô đọc được, kể cả dữ liệu cũ thiếu mã băm trong
+tóm tắt. Khi đó `all_reconciled` chỉ áp dụng cho những lô đã phát lại và
+`all_batches_verified` luôn là false.
 
-   Windows theo `docs/WINDOWS_SETUP.md`: `powershell -NoProfile -ExecutionPolicy Bypass -File .\ops\windows.ps1 -Action Start -NoNotifications`.
+Mỗi lô tạo sổ mới. Sáu lô đạt vẫn chưa xác nhận một giờ liên tục.
+Không cộng PnL, drawdown hoặc vốn chiếm dụng giữa các lô.
 
-2. So sánh bốn mức vốn 2, 10, 50, 100 USDT: thu các lô liên tiếp như bước 2 (một bộ thu duy nhất),
-   rồi phát lại từng lô đạt cho bốn mức, mỗi mức một sổ SQLite riêng, chỉ khác số dư ban đầu:
+## Bước 3 · dịch vụ paper sau khi đủ điều kiện và được phép
 
-   ```bash
-   python deploy/phase-b/capital_levels.py --run data/phase-b/hour-001 --output data/phase-b/levels-001
-   ```
+Chỉ dùng phần này sau khi có xác nhận riêng cho thử nghiệm dài hạn theo
+[điều kiện bàn giao](../../docs/reviews/phase-b/reproduce-on-host.md). Dùng thư mục
+và cơ sở dữ liệu mới, tách biệt với dữ liệu vận hành.
 
-   Lô quarantine không được phát lại và được ghi lý do trong `summary.json`.
-
-Cho 24 giờ, chạy `capture_hour.py --batches 144 --batch-seconds 600` trong một service hoặc
-tmux trên máy luôn bật.
+Dịch vụ paper chính thức dùng một tài khoản, mặc định 100 USDT, giữ nguyên cấu hình rủi ro.
+Dùng hướng dẫn [Linux](../../docs/LINUX_DEPLOYMENT.md) hoặc [Windows](../../docs/WINDOWS_SETUP.md).
+Chỉ khởi động sau khi đã đối chiếu đường dẫn SQLite và xác nhận không có scanner thứ hai.
 
 ## Kiểm tra trạng thái và dừng an toàn
 
