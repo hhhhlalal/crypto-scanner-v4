@@ -31,6 +31,7 @@ def engine_fingerprint() -> str:
              "learning/_setup_registration.py", "learning/execution_simulator.py",
              "learning/scalp_replay.py", "learning/economic_portfolio.py",
              "learning/scalp_observation.py", "learning/signal_clock.py", "ops/research_capture.py",
+             "learning/replay_policy.py", "learning/partial_exit.py", "learning/regime.py",
              "learning/economic_evidence.py", "learning/market_router.py",
              "learning/experiment_matrix.py", "learning/research_cohort.py",
              "learning/market_producers.py", "config/router.py", "config/execution.py",

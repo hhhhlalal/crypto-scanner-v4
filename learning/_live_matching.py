@@ -121,6 +121,7 @@ def refresh_live_marks(tracker: Any, universe: Dict[str, Any]) -> Dict[str, int]
 def update_with_live_prices(
     tracker: Any, quotes: Dict[str, Dict[str, Any]], *,
     now_ms: Optional[int] = None, allow_entries: bool = True, execution_config=None,
+    replay_policy=None,
 ) -> Dict[str, Any]:
     """Apply fresh executable quotes in order; marks never trigger fills."""
     from config.execution import EXECUTION
@@ -246,12 +247,26 @@ def update_with_live_prices(
                                  (stamp, max(stamp, now), stamp, now, trade_id))
                     event("NO_FILL_EXPIRED", midpoint)
                     continue
+                # Exchange time, not a delayed processing clock, decides whether
+                # this quote can be used. Exits on existing positions stay live.
+                if stamp < int(trade["fill_eligible_at_ms"] or 0):
+                    result["blocked_entries"] += 1
+                    result["entry_blocks"].append({"paper_trade_id": trade_id, "reason": "order_not_effective"})
+                    continue
                 price = quote["ask"] if side == "LONG" else quote["bid"]
                 stop = float(trade["stop_loss"])
                 if (quote["spread_bps"] > EXECUTION.max_entry_spread_bps or
                         not float(trade["entry_low"]) <= price <= float(trade["entry_high"]) or
                         direction * (price - stop) <= 0):
                     continue
+                if replay_policy and replay_policy.get("cost_filter"):
+                    from learning.replay_policy import exit_scenarios
+                    net = exit_scenarios(trade, price, stamp, tracker.cost_model)
+                    if net is None or net[replay_policy["cost_filter"]] <= 0:
+                        result["blocked_entries"] += 1
+                        result["entry_blocks"].append({"paper_trade_id": trade_id,
+                            "reason": "nonpositive_" + replay_policy["cost_filter"], "net_r": net})
+                        continue
                 gate = entry_data_gate(tracker.portfolio, conn, now, EXECUTION.quote_max_age_ms)
                 if not gate["allowed"]:
                     result["blocked_entries"] += 1

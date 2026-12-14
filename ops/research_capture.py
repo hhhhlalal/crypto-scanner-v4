@@ -134,6 +134,8 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
                'execution': asdict(EXECUTION), 'tracker': asdict(PAPER_TRACKER),
                'policy': asdict(TRADE_LIFECYCLE), 'live_prices': asdict(LIVE_PRICES)}
     stress = {'latency_ms': 250, 'depth_multiplier': .5}
+    if scalp_rsi:
+        stress['order_latency_ms'] = 250
     connected = asyncio.Event()
     feed_window = {}
     schedule = []

@@ -405,6 +405,7 @@ def register_scalp_setups(
     universe: Optional[Dict[str, Any]] = None,
     flow_snapshots: Optional[Dict[str, Any]] = None,
     replay_metadata: Optional[Dict[str, Any]] = None,
+    order_latency_ms: int = 0,
     source: str = "scanner",
     ranked_out: Optional[Iterable[Any]] = None,
 ) -> Dict[str, Any]:
@@ -557,7 +558,7 @@ def register_scalp_setups(
                 "updated_at_ms": now,
                 "feature_available_at_ms": feature_ms,
                 "signal_decided_at_ms": now,
-                "fill_eligible_at_ms": now,
+                "fill_eligible_at_ms": now + order_latency_ms,
                 "signal_clock_status": clock_status,
                 "signal_age_ms": signal_age_ms,
                 **{column: decision[column] for column in signal_clock.FINE_COLUMNS},

@@ -13,11 +13,13 @@ from learning.store import LearningStore
 from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
-def register_replay_setup(tracker, event):
+def register_replay_setup(tracker, event, *, order_latency_ms=0):
     """Restore captured signal context before the first possible execution tick."""
     import pandas as pd
 
     received = int(event['received_ms'])
+    if type(order_latency_ms) is not int or order_latency_ms < 0:
+        raise ValueError("Order latency must be a nonnegative integer")
     symbol = str(event['symbol']).upper()
     metadata = event.get('metadata', {})
     history = event.get('history', [])
@@ -46,6 +48,7 @@ def register_replay_setup(tracker, event):
     report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
         scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
         replay_metadata={**metadata, 'regime': event.get('regime')},
+        order_latency_ms=order_latency_ms,
         ta_by_symbol={symbol: SimpleNamespace(as_of_ms=feature)})
     return report
 

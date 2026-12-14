@@ -11,6 +11,7 @@ from learning import account_ledger
 from learning import funding_settlement
 from learning import opportunity_accounting
 from learning import opportunity_ranking
+from learning import replay_policy
 import copy
 import hashlib
 import json
@@ -239,12 +240,15 @@ def _validate(events, contract, branches):
         if (kind == 'bar' and source_time is not None
                 and source_time + timeframe_to_milliseconds(event['timeframe']) > received):
             raise ValueError('Only closed causal bars may enter the replay store')
+    _integer(contract.get('order_latency_ms', 0), 'order_latency_ms')
+    _integer(contract.get('stress', {}).get('order_latency_ms', 0), 'stress.order_latency_ms')
     for branch in branches:
         unknown = set(branch) - {'allowed_method', 'allowed_regime', 'geometry_key',
-                                 *opportunity_ranking.POLICY_KEYS}
+                                 *opportunity_ranking.POLICY_KEYS, *replay_policy.POLICIES}
         if unknown:
             raise ValueError('Branch policy cannot change common execution or capital: ' + str(sorted(unknown)))
         opportunity_ranking.validate_policy(branch)
+        replay_policy.validate(branch)
         for key in ('allowed_method', 'allowed_regime'):
             allowed = branch.get(key)
             if allowed is not None and not (isinstance(allowed, str) or
@@ -328,7 +332,8 @@ def _ledger(tracker, labels, fill_received, close_received):
             elif trade_id in tranches and data.get('released_margin_usdt') is not None:
                 tranches[trade_id]['releases'].append([int(occurred), float(data['released_margin_usdt'])])
         virtual = [dict(row) for row in conn.execute('''SELECT paper_trade_id, symbol, side,
-            status, signal_time_ms, fill_time_ms, partial_time_ms, exit_time_ms,
+            status, signal_time_ms, fill_eligible_at_ms, fill_time_ms, partial_time_ms, exit_time_ms,
+            terminal_at_ms, terminal_known_at_ms,
             actual_entry_price, exit_price, gross_r, cost_r, net_r
             FROM paper_trades ORDER BY paper_trade_id''')]
     for row in positions:
@@ -556,8 +561,12 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
     # and take only the best ones; held setups register when the batch closes.
     ranking = opportunity_ranking.Batcher(branch) if opportunity_ranking.active(branch) else None
 
+    order_latency = contract.get('order_latency_ms', 0)
+    if extra_bps:
+        order_latency += contract.get('stress', {}).get('order_latency_ms', 0)
+
     def register(key, event, setup):
-        result = register_replay_setup(tracker, setup)
+        result = register_replay_setup(tracker, setup, order_latency_ms=order_latency)
         accounting.note_registration(key, event, result)
         for name in ('invalid', 'duplicate', 'blocked_active'):
             rejections[name] += result.get(name, 0)
@@ -631,7 +640,7 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
             else:
                 latest[key] = quote
                 result = update_with_live_prices(tracker, {symbol: quote}, now_ms=clock,
-                                                 execution_config=configs['execution'])
+                                                 execution_config=configs['execution'], replay_policy=branch)
                 rejections['rejected_quotes'] += result['rejected_quotes']
                 for blocked in result['entry_blocks']:
                     rejections[blocked['reason']] += 1
@@ -676,7 +685,7 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
         blockers.append('missing_capture_metadata')
     if metrics['open_positions']:
         blockers.append('unsettled_funded_positions')
-    pending = sum(row['exit_time_ms'] is None for row in virtual)
+    pending = sum(row['exit_time_ms'] is None and row['terminal_at_ms'] is None for row in virtual)
     if pending:
         blockers.append('unmatured_virtual_outcomes')
     missing_marks = curve.missing if compact else any(point['missing_marks'] for point in curve)
@@ -718,7 +727,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                          'missing_metadata': missing, 'source': contract['source'],
                          'open_positions': metrics['open_positions'], 'unmatured_virtual_outcomes': pending,
                          'funding_missing_positions': funding['missing_positions']},
-            'semantics': {'funding': 'runtime_context_estimate', 'partial_margin_release': 'terminal_settlement',
+            'semantics': {'order_latency_ms': order_latency, 'processing_latency_ms': latency_ms,
+                          'funding': 'runtime_context_estimate', 'partial_margin_release': 'terminal_settlement',
                           'spread': 'executable_bid_ask_only', 'slippage': 'configured_model',
                           'cost_stress': 'extra_slippage_bps_per_side'}}
 
