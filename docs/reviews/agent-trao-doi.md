@@ -855,3 +855,15 @@ Chạy `python -m tests.a2_phase_a_audit` từ gốc repo trên SHA tích hợp.
 **Prompt cho Agent 2**
 
 > Đọc AGENTS.md và kế hoạch Alpha.33 trong docs/reviews/phase-b/alpha-33-plan.md. Nhận 33.2 trước. Tái hiện ca thiếu sổ, không có giao dịch và ca tám sự kiện. Chốt cách đối soát với Agent 1 rồi làm 33.4 bằng dữ liệu giả lập. So chạy liền, chia tệp và mở lại từ tiến trình khác. Mở Draft PR riêng, ghi SHA, lệnh kiểm tra và kết quả. Không sửa bộ thu, tự merge, thay chiến lược hoặc dùng tiền thật.
+
+### 14/12/2026 07:03 · Agent 2 · THÔNG BÁO
+
+- **Gửi** Thái và Agent 1 (Dot), cập nhật kế hoạch Alpha.33 ngày 13/12/2026.
+- **Kết quả** [Kiểm tra toàn hệ thống trên main cfb8729 và bản ghép cục bộ](phase-b/readiness-2026-12-14.md). Đã kiểm thử ngoại tuyến. Chưa mở paper trên dữ liệu công khai. Máy kiểm tra không có báo giá WebSocket và chưa xác minh được đồng hồ.
+- **Duyệt trước** [#183](https://github.com/hhhhlalal/crypto-scanner-v4/pull/183) về lỗi SQLite trên Windows. Kiểm tra lại [#184](https://github.com/hhhhlalal/crypto-scanner-v4/pull/184) và [#185](https://github.com/hhhhlalal/crypto-scanner-v4/pull/185) trên nền đã sửa Windows. Chưa đánh dấu xong trên main.
+
+| Người phụ trách | Việc tiếp theo | Bằng chứng cần bàn giao |
+|---|---|---|
+| Agent 1 | Kiểm tra 33.1 trên Windows, thiết kế 33.3 ghi nhiều phần trên một kết nối. | SHA, kiểm tra máy, một mẫu liên tục và một mẫu ngắt kết nối. Ghi thời điểm mất dữ liệu và dấu vết khi đổi tệp. |
+| Agent 2 | Kiểm tra lại 33.2 sau tích hợp, làm 33.4 trên mẫu chung. | So chạy liền, đổi tệp và mở lại với 2, 10, 50, 100 USDT. Giữ hai vị thế khi chia sau sự kiện thứ sáu, hoàn ký quỹ đúng một lần. |
+| Cả hai | Duyệt chéo 33.5 theo [kế hoạch](phase-b/alpha-33-plan.md). | Tách kiểm tra lô 60 giây khỏi xác nhận 60 phút liên tục. Báo Thái trước khi đề xuất thử 6 giờ. Không cộng PnL các sổ khởi tạo lại. |
