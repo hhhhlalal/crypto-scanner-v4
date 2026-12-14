@@ -12,7 +12,6 @@ import numpy as np
 import test_active_learning as active_fixtures
 from test_execution_replay import insert_plan, plan_fixture, INTERVAL
 from config import FORWARD_TRIAL
-from learning.economic_learning import EconomicSetupTrainer
 from learning.feedback_store import FeedbackStore
 from learning.feedback import FeedbackEngine
 from learning.forward_trial import ForwardTrial, FEATURE_HASH, trial_status
@@ -28,7 +27,7 @@ class ForwardTrialTests(unittest.TestCase):
         cls.fx.setUp()
         cls.addClassCleanup(cls.fx.doCleanups)
         cls.fx.insert(n=30)
-        trainer = EconomicSetupTrainer(cls.fx.store,cls.fx.learning,cls.fx.config,cls.fx.policy)
+        trainer = cls.fx.make_trainer()
         with mock.patch.object(trainer,'dataset',return_value=cls.fx.frame):
             cls.result = trainer.train(promote=False)
         cls.source_report = cls.result['learning_efficacy']

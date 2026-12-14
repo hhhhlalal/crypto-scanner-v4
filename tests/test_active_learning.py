@@ -205,6 +205,8 @@ class ActiveTrainingTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.store = LearningStore(self.tmp.name+"/learning.db")
         self.ledger = FeedbackStore(self.store)
+        # Explicit synthetic experiment. The surrounding paper process may disable training.
+        self.active_config = replace(ACTIVE_LEARNING, enabled=True, training_enabled=True)
         self.learning = replace(LEARNING, strategy_version="active-test", candidate_dir=self.tmp.name+"/candidates")
         self.policy = replace(TRADE_LIFECYCLE, policy_version="active-policy")
         self.config = replace(ECONOMIC_LEARNING, active_fill_model_path=self.tmp.name+"/fill.txt",
@@ -250,7 +252,12 @@ class ActiveTrainingTests(unittest.TestCase):
                         (batch, row["strategy_version"], row["policy_version"], "binance", signal, signal+1000,
                          json.dumps({"captured_prediction_ids": [identifier], "selector_version": SELECTOR_VERSION})))
 
+    def make_trainer(self):
+        return EconomicSetupTrainer(self.store, self.learning, self.config, self.policy,
+                                    active_config=self.active_config)
+
     def augment(self, **kwargs):
+        kwargs.setdefault("config", self.active_config)
         return augment_probability_training(self.store, self.train, self.frame,
             cutoff_ms=kwargs.pop("cutoff_ms", self.cutoff), now_ms=kwargs.pop("now_ms", self.cutoff+HOUR),
             strategy=self.learning.strategy_version, policy=self.policy.policy_version,
@@ -325,7 +332,7 @@ class ActiveTrainingTests(unittest.TestCase):
         result, audit = augment_probability_training(fx.store, self.train, self.frame,
             cutoff_ms=self.cutoff, now_ms=self.cutoff+HOUR,
             strategy=fx.learning.strategy_version, policy=fx.policy.policy_version,
-            target=self.config.target_version, feature_order=ECONOMIC_FEATURE_ORDER)
+            target=self.config.target_version, feature_order=ECONOMIC_FEATURE_ORDER, config=self.active_config)
         self.assertEqual(audit["added_samples"], 1)
         self.assertEqual(len(result), len(self.train)+1)
 
@@ -336,7 +343,7 @@ class ActiveTrainingTests(unittest.TestCase):
 
     def test_selection_and_training_can_be_disabled_separately(self):
         self.insert(n=10)
-        for config in (replace(ACTIVE_LEARNING, enabled=False), replace(ACTIVE_LEARNING, training_enabled=False)):
+        for config in (replace(self.active_config, enabled=False), replace(self.active_config, training_enabled=False)):
             result, audit = self.augment(config=config)
             self.assertEqual(audit["added_samples"], 0)
             pd.testing.assert_frame_equal(result, self.train)
@@ -351,7 +358,7 @@ class ActiveTrainingTests(unittest.TestCase):
 
     def test_added_labels_do_not_relax_readiness_gates(self):
         self.insert()
-        trainer = EconomicSetupTrainer(self.store, self.learning, self.config, self.policy)
+        trainer = self.make_trainer()
         with mock.patch.object(trainer, "dataset", return_value=self.frame.iloc[:20]), \
                 mock.patch("learning.active_learning.augment_probability_training") as augment:
             result = trainer.train()
@@ -361,7 +368,7 @@ class ActiveTrainingTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("lightgbm") and importlib.util.find_spec("xgboost"), "LightGBM and XGBoost required for full integration")
     def test_real_training_uses_proxies_only_in_probability_fit_and_keeps_payoff_base(self):
         self.insert()
-        trainer = EconomicSetupTrainer(self.store, self.learning, self.config, self.policy)
+        trainer = self.make_trainer()
         with mock.patch.object(trainer, "dataset", return_value=self.frame):
             result = trainer.train(promote=False)
         self.assertEqual(result["status"], "trained_shadow")

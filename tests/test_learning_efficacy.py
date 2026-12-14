@@ -16,7 +16,7 @@ import test_economic_payoff as payoff_fixtures
 import test_feedback as feedback_fixtures
 
 from config import ECONOMIC_LEARNING, LEARNING_EFFICACY, TRADE_LIFECYCLE
-from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
+from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor
 from learning.learning_efficacy import (EFFICACY_VERSION, EfficacyLedger, compare_predictions,
     evidence_ready, initial_report, load_efficacy_report, paper_holdout, passes_efficacy_gate, seal_report)
 from learning.store import LearningStore
@@ -281,7 +281,7 @@ class EfficacyTrainingTests(unittest.TestCase):
         self.fx.setUp()
         self.addCleanup(self.fx.doCleanups)
         self.fx.insert(n=30)
-        self.trainer = EconomicSetupTrainer(self.fx.store, self.fx.learning, self.fx.config, self.fx.policy)
+        self.trainer = self.fx.make_trainer()
 
     def train(self):
         with mock.patch.object(self.trainer, "dataset", return_value=self.fx.frame):
