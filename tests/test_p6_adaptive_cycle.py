@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import json
@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from config import ECONOMIC_LEARNING
 from learning.regime_calibration import CalibrationGuard, calibration_guard, reliability
 from learning.adaptive_cycle import AdaptiveCycle, DAY
 from learning.store import LearningStore
@@ -72,10 +73,20 @@ def cycle(tmp_path):
     manager.trainer.train.return_value={'run_id':'new-run'}
     manager.start.return_value={'status':'trial'}
     with patch('learning.adaptive_cycle.ModelGovernance',return_value=manager):
-        item=AdaptiveCycle(LearningStore(str(tmp_path/'db')))
+        item=AdaptiveCycle(LearningStore(str(tmp_path/'db')), economic=replace(ECONOMIC_LEARNING, auto_train=True))
         item._data_marker=Mock(return_value='first-data')
     with patch('learning.adaptive_cycle.enabled',return_value=True):
         yield item,manager
+
+
+def test_paper_auto_train_disabled_blocks_fit_and_enrollment(cycle):
+    item, manager = cycle
+    item.economic = replace(item.economic, auto_train=False)
+    result = item.run(now_ms=10 * DAY)
+    assert result["status"] == "blocked_auto_train_disabled"
+    assert not result["promoted"] and item.latest() == result
+    manager.trainer.train.assert_not_called()
+    manager.start.assert_not_called()
 
 
 def test_daily_fit_never_promotes_directly_or_repeats(cycle):
