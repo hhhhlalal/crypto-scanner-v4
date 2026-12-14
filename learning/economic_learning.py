@@ -73,7 +73,7 @@ ECONOMIC_FEATURE_ORDER = list(MODEL_FEATURE_ORDER) + ECONOMIC_CONTEXT_FEATURES
 # replay lịch sử (không có sổ lệnh) và paper (có sổ lệnh) khác nhau đúng ở các
 # số 0 giả này nên model có thể học ra nguồn dữ liệu. Model train theo chính
 # sách cũ bị từ chối khi nạp.
-ECONOMIC_MISSING_POLICY = "nan-missing-v1"
+ECONOMIC_MISSING_POLICY = "nan-decision-snapshot-v2"
 _MISSING = float("nan")
 ECONOMIC_TERMINAL_STATUSES = frozenset(FILLED_STATUSES | NO_FILL_STATUSES)
 
@@ -246,6 +246,18 @@ def _combine_terminal_outcomes(
         policy_version=policy_version,
         include_no_fill=True,
     )
+    if not paper.empty:
+        # Trade accounting needs the actual costs and fill book. The predictor
+        # must see only the registration snapshot, including its missing values.
+        paper = paper.copy()
+        for feature, frozen in (
+            ("funding_cost_pct", "decision_funding_cost_pct"),
+            ("spread_bps_at_signal", "decision_spread_bps"),
+            ("bid_depth_notional_at_signal", "decision_bid_depth"),
+            ("ask_depth_notional_at_signal", "decision_ask_depth"),
+        ):
+            paper[feature] = paper.get(frozen, np.nan)
+        paper = paper.loc[paper["outcome_time_ms"].notna()]
     # pandas 2.2+ cảnh báo khi concat frame có cột toàn NA vì quy tắc suy luận
     # dtype sẽ đổi ở phiên bản tương lai. Mỗi nguồn có schema hơi khác nhau;
     # bỏ riêng các cột không mang một giá trị nào trước khi lấy union vừa giữ
@@ -323,7 +335,7 @@ def build_economic_learning_frame(
         "shadow_prediction_mode",
         *ECONOMIC_FEATURE_ORDER,
     ]
-    if raw.empty:
+    if raw.empty or "outcome_time_ms" not in raw:
         return pd.DataFrame(columns=columns)
 
     enriched = enrich_plan_outcomes(raw, cost_model)
@@ -359,12 +371,16 @@ def build_economic_learning_frame(
         paper_observed = row.get("outcome_source") == "paper_tracker" and (not filled or observed is not None)
         if paper_observed and filled:
             net_r = observed
+        # Exchange ticks already mark a terminal event. Candle rows use the
+        # opening timestamp and only become usable when that candle closes.
+        known = _optional_number(row.get("terminal_known_at_ms"))
+        available = (int(known) if known is not None else int(row["outcome_time_ms"])
+                     + timeframe_to_milliseconds(str(row.get("timeframe") or LEARNING.label_timeframe)))
         records.append(
             {
                 "event_time_ms": int(row["event_time_ms"]),
                 "outcome_time_ms": int(row["outcome_time_ms"]),
-                "label_available_at_ms": int(row["outcome_time_ms"]) + timeframe_to_milliseconds(
-                    str(row.get("timeframe") or LEARNING.label_timeframe)),
+                "label_available_at_ms": available,
                 "exchange": str(row.get("exchange") or ""),
                 "timeframe": str(row.get("timeframe") or ""),
                 "symbol": str(row.get("symbol") or ""),

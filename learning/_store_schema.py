@@ -550,6 +550,13 @@ def initialize_schema(store: Any) -> None:
             "partial_rounding_reason": "TEXT",
             "exit_target_level": "INTEGER",
             "funding_cost_pct": "REAL",
+            # Never backfill these from mutable execution/settlement columns.
+            "decision_funding_cost_pct": "REAL",
+            "decision_spread_bps": "REAL",
+            "decision_bid_depth": "REAL",
+            "decision_ask_depth": "REAL",
+            "terminal_at_ms": "INTEGER",
+            "terminal_known_at_ms": "INTEGER",
             "feature_available_at_ms": "INTEGER",
             "signal_decided_at_ms": "INTEGER",
             "fill_eligible_at_ms": "INTEGER",

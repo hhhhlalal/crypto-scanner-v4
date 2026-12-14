@@ -240,8 +240,10 @@ def update_with_live_prices(
                     continue
                 deadline = int(trade["signal_time_ms"]) + policy.entry_expiry_bars * timeframe_to_milliseconds(trade["timeframe"])
                 if stamp >= deadline:
-                    conn.execute("UPDATE paper_trades SET status='NO_FILL_EXPIRED', last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?",
-                                 (stamp, now, trade_id))
+                    conn.execute("""UPDATE paper_trades SET status='NO_FILL_EXPIRED',
+                                 terminal_at_ms=?, terminal_known_at_ms=?, last_evaluated_ms=?,
+                                 updated_at_ms=? WHERE paper_trade_id=?""",
+                                 (stamp, max(stamp, now), stamp, now, trade_id))
                     event("NO_FILL_EXPIRED", midpoint)
                     continue
                 price = quote["ask"] if side == "LONG" else quote["bid"]
@@ -435,9 +437,10 @@ def update_with_live_prices(
                 conn.execute(
                     """UPDATE paper_trades SET status=?, exit_time_ms=?, exit_price=?, gross_r=?, cost_r=?, net_r=?,
                        mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?, last_evaluated_ms=?, updated_at_ms=?,
-                       exit_target_level=?, funding_cost_pct=? WHERE paper_trade_id=?""",
+                       exit_target_level=?, funding_cost_pct=?, terminal_at_ms=?, terminal_known_at_ms=?
+                       WHERE paper_trade_id=?""",
                     (terminal, stamp, price, gross_r, cost_r, net_r, mfe, mae, mfe_r, mae_r, midpoint, stamp, now,
-                     target_level, funding_part, trade_id),
+                     target_level, funding_part, stamp, max(stamp, now), trade_id),
                 )
                 base_qty = open_base_quantity(conn, tracker.portfolio.account_id, trade_id)
                 event(terminal, price, net_r, gross_r=gross_r, cost_r=cost_r, target_level=target_level,

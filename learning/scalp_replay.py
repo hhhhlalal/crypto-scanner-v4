@@ -28,26 +28,22 @@ def register_replay_setup(tracker, event):
     bundle = SimpleNamespace(max_leverage=metadata.get('max_leverage'),
                              execution_rules=metadata.get('execution_rules', {}),
                              ohlcv={'5m': frame} if frame is not None else {})
+    closes = event.get('candle_close_ms', {})
+    cutoff = event.get('data_as_of_ms')
+    if (not isinstance(closes, dict) or any(type(v) is not int or v <= 0 for v in closes.values())
+            or (cutoff is not None and (type(cutoff) is not int or not 0 < cutoff <= received))):
+        raise ValueError('Invalid captured candle clocks')
+    if (event.get('method') == 'scalp_rsi' or cutoff is not None) and ('1m' not in closes or cutoff is None):
+        raise ValueError('Scalp replay needs the 1m close and data cutoff')
     signal = ScalpSignal(symbol=symbol, tide=event.get('tide', 'BULLISH'),
                          rsi=ScalpRSISnapshot(), ripple_confirmed=event.get('confirmed', False),
                          confluence_factors=event.get('confluence_factors', []),
+                         candle_close_ms=dict(closes), data_as_of_ms=cutoff,
                          trade_plan=ScalpTradePlan(**event['plan']))
     report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
         scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
+        replay_metadata={**metadata, 'regime': event.get('regime')},
         ta_by_symbol={symbol: SimpleNamespace(as_of_ms=int(event.get('event_ms', received)))})
-    # Scalp registration's shared sizing context currently only copies rules and
-    # leverage. Preserve captured depth/funding instead of its absent defaults.
-    for setup in report.get('new_setups', []):
-        with tracker.store._connect() as conn:
-            conn.execute('''UPDATE paper_trades SET funding_rate=?, funding_rate_mean=?,
-                funding_interval_hours=?, next_funding_time_ms=?, spread_bps_at_signal=?,
-                bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?,
-                order_book_observed_at_ms=?, market_regime=? WHERE paper_trade_id=?''',
-                (metadata.get('funding_rate'), metadata.get('funding_rate_mean'),
-                 metadata.get('funding_interval_hours'), metadata.get('next_funding_time_ms'),
-                 metadata.get('spread_bps'), metadata.get('bid_depth_notional'),
-                 metadata.get('ask_depth_notional'), metadata.get('observed_at_ms'),
-                 event.get('regime'), setup['paper_trade_id']))
     return report
 
 
