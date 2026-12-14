@@ -22,6 +22,7 @@ from learning.market_session import SESSION, PartWriter, write_json
 
 def captured_opportunity(item, bundle, liquidity, received_ms):
     """Adapt every producer observation; rejected and missing records are retained."""
+    from learning.candle_context import closed_context
     history = getattr(bundle, 'ohlcv', {}).get('5m')
     rows = []
     if history is not None:
@@ -39,7 +40,8 @@ def captured_opportunity(item, bundle, liquidity, received_ms):
         'symbol': item['symbol'], 'exchange': item['exchange'], 'status': item['status'],
         'method': item['method'], 'regime': item['regime'].get('combined_regime'),
         'regime_version': item['regime_version'], 'plan': item['plan'], 'confirmed': item['status'] == 'accepted',
-        'history': rows, 'metadata': {'observed_at_ms': item['signal_time_ms'],
+        'history': rows, 'candle_context': closed_context(rows, item['signal_time_ms']),
+        'metadata': {'observed_at_ms': item['signal_time_ms'],
             'source': 'public_market_observation', 'max_leverage': bundle.max_leverage,
             'execution_rules': bundle.execution_rules,
             'spread_bps': getattr(liquidity, 'spread_bps', None),

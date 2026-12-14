@@ -3,7 +3,26 @@ from __future__ import annotations
 
 from learning.partial_exit import exit_mode, FULL_AT_TP1, FULL_AT_TP2
 
-POLICIES = {"cost_filter": ("target", "partial_then_entry")}
+POLICIES = {"cost_filter": ("target", "partial_then_entry"),
+            "regime_filter": ("method_alignment",)}
+
+
+def regime_block(event):
+    """Use the original two axes. Never infer direction from the trade result."""
+    from learning.regime import alignment_for_side, effective_regime_version
+    state = event.get("regime_snapshot") or {}
+    if (not isinstance(state, dict) or state.get("regime_version") != effective_regime_version()
+            or state.get("volatility_regime") not in ("LOW_VOL", "NORMAL_VOL", "HIGH_VOL")):
+        return "missing_regime_snapshot"
+    if state["volatility_regime"] == "HIGH_VOL":
+        return "high_volatility"
+    trend = state.get("trend_regime")
+    if event.get("method") == "sweep_reclaim":
+        return None if trend == "RANGE" else "outside_range"
+    if event.get("method") not in ("breakout_retest", "order_flow", "scalp_rsi"):
+        return "unsupported_regime_method"
+    side = (event.get("plan") or {}).get("side")
+    return None if alignment_for_side(trend, side) == "WITH_TREND" else "not_with_trend"
 
 
 def validate(policy):

@@ -258,6 +258,10 @@ def _validate(events, contract, branches):
 
 
 def _admit(event, policy):
+    if policy.get('regime_filter'):
+        reason = replay_policy.regime_block(event)
+        if reason:
+            return reason
     for label in ('method', 'regime'):
         allowed = policy.get('allowed_' + label)
         if allowed is not None:
