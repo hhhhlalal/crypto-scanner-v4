@@ -1,15 +1,15 @@
-"""Offline, read-only preflight for public-market-capture-v1 directories."""
+"""Read-only preflight for single batches (v1) and continuous sessions (v2)."""
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
 
 from learning.execution_quotes import executable_quote
 from learning.market_producers import METHODS
+from learning.market_session import SESSION, SessionEvents, read_json
 from learning.replay_inputs import rule_at
 from learning.research_cohort import digest, encode, load_cohort
 from live_prices import contract_id
@@ -20,15 +20,21 @@ def _positive(value):
 
 
 def _inspect(path):
-    # Bind to the recorded configuration. This checks the input, not engine parity.
-    manifest, events = load_cohort(path / "cohort", require_current_engine=False)
+    registration = read_json(path / "capture-registration.json")
+    continuous = registration["format"] == SESSION
+    if continuous:
+        events = SessionEvents(path)
+        manifest = events.manifest
+        if registration != events.registration:
+            raise ValueError("Registration changed during audit")
+    else:
+        manifest, events = load_cohort(path / "cohort", require_current_engine=False)
     contract = manifest["contract"]
-    registration = json.loads((path / "capture-registration.json").read_text(encoding="utf-8"))
-    receipt = json.loads((path / "receipt.json").read_text(encoding="utf-8"))
+    receipt = read_json(path / "receipt.json")
     symbols = registration["symbols"]
     start, end = registration["registered_at_ms"], contract["as_of_ms"]
     max_age = contract["configs"]["execution"]["quote_max_age_ms"]
-    if (registration["format"] != "public-market-capture-v1"
+    if (registration["format"] not in ("public-market-capture-v1", SESSION)
             or not all(obj["source"] == "observed_feed" for obj in (registration, contract, receipt))
             or not isinstance(symbols, list) or not 1 <= len(symbols) <= 10
             or any(not isinstance(s, str) or not contract_id("binance", s) for s in symbols)
@@ -39,7 +45,8 @@ def _inspect(path):
             or not 0 < len(events) <= registration["max_events"]):
         raise ValueError("invalid capture scope")
     if (digest(registration) != contract["capture_registration_hash"]
-            or hashlib.sha256((path / "arrival.jsonl").read_bytes()).hexdigest() != manifest["dataset_hash"]
+            or (not continuous and hashlib.sha256((path / "arrival.jsonl").read_bytes()).hexdigest()
+                != manifest["dataset_hash"])
             or any(receipt[k] != manifest[k] for k in ("dataset_hash", "cohort_hash"))
             or receipt["received_start_ms"] != start or receipt["received_end_ms"] != end
             or receipt["paper_capital_changed"] is not False
@@ -50,6 +57,30 @@ def _inspect(path):
     issues = set(contract["capture_issues"]) | set(receipt["blocking_reasons"])
     if receipt["status"] != "captured":
         issues.add("incomplete_capture")
+    if continuous:
+        from ops.research_capture import _capture_scope
+        contracts, full = _capture_scope(registration["requested_symbols"])
+        if (list(contracts.values()) != symbols or full != registration["ccxt_symbols"]
+                or not registration["revision"] or not registration["config_hash"]
+                or registration["max_silence_ms"] != 15000):
+            raise ValueError("Invalid continuous session scope")
+        window = contract["feed_window"]
+        first = window.get("start_ms", start)
+        last = window.get("end_ms", end)
+        schedule = contract["observation_times_ms"]
+        duration, step = registration["duration_seconds"], registration["observe_seconds"]
+        if (type(duration) is not int or not 1 <= duration <= 3600
+                or type(step) is not int or step < 1 or type(first) is not int or type(last) is not int):
+            raise ValueError("Invalid session duration")
+        if (set(window) != {"start_ms", "end_ms"} or not start <= first <= last <= end
+                or last - first < duration * 1000):
+            issues.add("incomplete_feed_window")
+        offsets = range(0, duration, step)
+        if len(schedule) != len(offsets) or any(
+                type(t) is not int or not first + offset * 1000 <= t < first + min(duration, offset + step) * 1000
+                for t, offset in zip(schedule, offsets)):
+            issues.add("missed_observation_window")
+        groups = {s: [] for s in symbols}
     stats = {s: dict(valid_quotes=0, invalid_quotes=0, first_received_ms=None, last_received_ms=None,
                      first_event_ms=None, last_event_ms=None, observation_received_ms=None,
                      post_observation_quotes=0) for s in symbols}
@@ -73,6 +104,8 @@ def _inspect(path):
         if type(stamp) is not int or not 0 < stamp <= now:
             raise ValueError("invalid event clock")
         count, info = stats[s], details[s]
+        if continuous and not first <= now <= last:
+            issues.add("outside_feed_window:" + s)
         if kind == "opportunity":
             meta = row["metadata"]
             if meta["source"] != "public_market_observation" or meta["observed_at_ms"] != stamp:
@@ -86,6 +119,14 @@ def _inspect(path):
                     row["candidate_id"] not in {digest([expected, row["method"], side])
                                                for side in ("LONG", "SHORT")}):
                 issues.add("unexpected_identity:" + s)
+            if continuous and (not groups[s] or groups[s][-1] != stamp):
+                if groups[s]:
+                    if len(candidates[s]) != 2 * len(METHODS):
+                        issues.add("incomplete_candidate_set:" + s)
+                    if not count["post_observation_quotes"]:
+                        issues.add("missing_observation_or_followup:" + s)
+                candidates[s].clear()
+                groups[s].append(stamp)
             candidates[s].add((expected, row["candidate_id"]))
             if any(bar["event_time_ms"] + 300_000 > stamp for bar in row["history"]):
                 issues.add("unclosed_history:" + s)
@@ -125,6 +166,15 @@ def _inspect(path):
             count["post_observation_quotes"] += 1
 
     for s, count in stats.items():
+        if continuous:
+            details[s]["observation_groups"] = len(groups[s])
+            if groups[s] != schedule:
+                issues.add("missing_observation_group:" + s)
+            if count["valid_quotes"] and max(count["first_received_ms"] - first,
+                                             last - count["last_received_ms"],
+                                             details[s]["max_spacing_ms"]) > registration["max_silence_ms"]:
+                # Silence is a coverage failure, not proof of a socket disconnect.
+                issues.add("quote_silence:" + s)
         if (len(candidates[s]) != 2 * len(METHODS)
                 or len({key for key, _ in candidates[s]}) != 1):
             issues.add("incomplete_candidate_set:" + s)
@@ -134,7 +184,9 @@ def _inspect(path):
             or receipt["quotes"] != sum(c["valid_quotes"] for c in stats.values())
             or receipt["opportunities"] != sum(d["observations"] for d in details.values())):
         issues.add("coverage_mismatch")
-    return dict(cohort_hash=manifest["cohort_hash"], dataset_hash=manifest["dataset_hash"],
+    extra = dict(session_id=registration["session_id"], parts=len(contract["parts"]),
+                 feed_window=window, observed_ms=last - first) if continuous else {}
+    return dict(**extra, cohort_hash=manifest["cohort_hash"], dataset_hash=manifest["dataset_hash"],
                 status="quarantine" if issues else "replay_input_only", blocking_reasons=sorted(issues),
                 quote_max_age_ms=max_age, coverage=stats, observations=details)
 

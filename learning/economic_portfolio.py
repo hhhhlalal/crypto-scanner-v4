@@ -99,10 +99,19 @@ def current_financial_binding():
 
 
 def _input_hashes(events, contract, baseline, candidate, manifest):
-    dataset_hash = hashlib.sha256(''.join(_encoded(event) + '\n' for event in events).encode()).hexdigest()
+    # Preserve both v1 encodings without constructing an entire JSON array or file in RAM.
+    dataset, array = hashlib.sha256(), hashlib.sha256(b'[')
+    for index, event in enumerate(events):
+        raw = _encoded(event).encode()
+        dataset.update(raw + b'\n')
+        if index:
+            array.update(b',')
+        array.update(raw)
+    array.update(b']')
+    dataset_hash = dataset.hexdigest()
     contract_hash = _hash(contract)
     engine_hash = engine_fingerprint()
-    event_hash = _hash(events)
+    event_hash = array.hexdigest()
     if manifest is not None:
         unsigned = {key: value for key, value in manifest.items() if key != 'cohort_hash'}
         if (manifest.get('format') != 'portfolio-cohort-v1'
@@ -449,27 +458,58 @@ def _daily_blocks(events, ledgers):
     return list(blocks.values())
 
 
+class _CurveSummary:
+    """Accumulate the same peaks and drawdown while retaining just the final mark."""
+
+    def __init__(self, initial, *, fingerprint=False):
+        self.peak, self.drawdown = initial, 0.0
+        self.margin = self.risk = 0
+        self.last = None
+        self.missing = False
+        self.hash = hashlib.sha256() if fingerprint else None
+        self.count = 0
+
+    def append(self, point):
+        self.count += 1
+        self.last = point
+        equity = point['equity_usdt']
+        if equity is not None:
+            self.peak = max(self.peak, equity)
+            self.drawdown = max(self.drawdown, (self.peak - equity) / self.peak * 100)
+        else:
+            self.missing = True
+        margin, risk = point['reserved_margin_usdt'], point['total_open_risk_usdt']
+        self.margin = max(self.margin, margin) if self.count > 1 else margin
+        self.risk = max(self.risk, risk) if self.count > 1 else risk
+        if self.hash is not None:
+            self.hash.update((_encoded(point) + '\n').encode())
+
+    def receipt(self):
+        return dict(points=self.count, sha256=self.hash.hexdigest(), final=self.last,
+                    peak_equity_usdt=self.peak, missing_marks=self.missing)
+
+
 def _metrics(ledger, virtual, curve, events, initial):
     funded = [row for row in ledger if row['allocation_status'] in ('OPEN', 'CLOSED')]
     closed = [row for row in funded if row['allocation_status'] == 'CLOSED']
     pnl = [_settled_pnl(row) for row in closed]
     positive, negative = sum(max(0, value) for value in pnl), -sum(min(0, value) for value in pnl)
     filled = [row for row in virtual if row['fill_time_ms'] is not None]
-    peak, drawdown = initial, 0.0
-    for point in curve:
-        if point['equity_usdt'] is not None:
-            peak = max(peak, point['equity_usdt'])
-            drawdown = max(drawdown, (peak - point['equity_usdt']) / peak * 100)
+    if not isinstance(curve, _CurveSummary):
+        summary = _CurveSummary(initial)
+        for point in curve:
+            summary.append(point)
+        curve = summary
     blocks = _daily_blocks(events, {'baseline': ledger})
     daily = sorted(block['baseline_pnl_usdt'] / initial * 100 for block in blocks)
     tail = daily[:max(1, math.ceil(len(daily) * .05))]
-    equity = curve[-1]['equity_usdt'] if curve else initial
+    equity = curve.last['equity_usdt'] if curve.count else initial
     return {'initial_capital_usdt': initial, 'net_pnl_usdt': sum(pnl),
             'closed_net_pnl_known_at_close_usdt': sum(row['net_pnl_usdt'] for row in closed),
             'closed_positions_adjusted_after_close': sum(bool(row.get('adjusted_after_close')) for row in closed),
             'return_pct': sum(pnl) / initial * 100, 'equity_usdt': equity,
             'equity_return_pct': (equity / initial - 1) * 100 if equity is not None else None,
-            'max_drawdown_pct': drawdown if curve and all(p['equity_usdt'] is not None for p in curve) else None,
+            'max_drawdown_pct': curve.drawdown if curve.count and not curve.missing else None,
             'cvar_95_pct': max(0, -sum(tail) / len(tail)) if len(daily) >= 20 else None,
             'profit_factor': positive / negative if negative else None,
             'expectancy_usdt': sum(pnl) / len(pnl) if pnl else None,
@@ -481,25 +521,26 @@ def _metrics(ledger, virtual, curve, events, initial):
             'observation_days': (events[-1]['received_ms'] - events[0]['received_ms']) / DAY_MS if events else 0,
             'net_cost_usdt': sum(row['cost_usdt'] for row in closed),
             'turnover_usdt': sum(row['notional_usdt'] for row in funded) + sum(_exit_turnover(row) for row in closed),
-            'margin_peak_usdt': max((p['reserved_margin_usdt'] for p in curve), default=0),
-            'risk_peak_usdt': max((p['total_open_risk_usdt'] for p in curve), default=0),
+            'margin_peak_usdt': curve.margin,
+            'risk_peak_usdt': curve.risk,
             'signal_to_fill_ms': _percentiles([row['fill_received_ms'] - row['signal_time_ms'] for row in funded])}
 
 
-def _run(events, directory, configs, branch, missing, contract, extra_bps, latency_ms, depth_multiplier):
+def _run(events, directory, configs, branch, missing, contract, extra_bps, latency_ms, depth_multiplier,
+         *, compact=False):
     # R8 sqlite-reuse-v1: the replay is single-threaded on its own new database, so its
     # store keeps connections between transactions. Closed on every exit, errors included,
     # so the branch directory can be removed (Windows keeps open files locked).
     store = LearningStore(str(directory / 'ledger.db'), reuse_connections=True)
     try:
         return _run_branch(store, events, directory, configs, branch, missing, contract,
-                           extra_bps, latency_ms, depth_multiplier)
+                           extra_bps, latency_ms, depth_multiplier, compact=compact)
     finally:
         store.close()
 
 
 def _run_branch(store, events, directory, configs, branch, missing, contract, extra_bps, latency_ms,
-                depth_multiplier):
+                depth_multiplier, *, compact=False):
     costs = replace(configs['learning'], database_path=str(directory / 'ledger.db'),
                     slippage_bps_per_side=configs['learning'].slippage_bps_per_side + extra_bps / 2)
     tracker = PaperTradeTracker(store, configs['tracker'], configs['policy'], costs, configs['portfolio'])
@@ -509,7 +550,7 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                      (first, tracker.portfolio.account_id))
     labels, fill_received, close_received, latest = {}, {}, {}, {}
     rejections = Counter()
-    curve = []
+    curve = _CurveSummary(configs['portfolio'].initial_balance_usdt, fingerprint=True) if compact else []
     accounting = opportunity_accounting.Tracker()
     # opportunity-ranking-v1: a branch may hold admitted setups for a window
     # and take only the best ones; held setups register when the batch closes.
@@ -638,7 +679,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
     pending = sum(row['exit_time_ms'] is None for row in virtual)
     if pending:
         blockers.append('unmatured_virtual_outcomes')
-    if any(point['missing_marks'] for point in curve):
+    missing_marks = curve.missing if compact else any(point['missing_marks'] for point in curve)
+    if missing_marks:
         blockers.append('missing_portfolio_marks')
     if rejections['missing_captured_geometry']:
         blockers.append('missing_captured_geometry')
@@ -652,6 +694,9 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
         if funding['conflicted_trade_ids']:
             blockers.append('funding_source_conflict')
         funded = {row['paper_trade_id'] for row in ledger if row['allocation_status'] in ('OPEN', 'CLOSED')}
+        if compact:
+            funding['settled_trade_ids'] = sorted(funded & settled)
+            funding['unverified_trade_ids'] = sorted(funded - settled)
         if not funded or not funded <= settled:
             blockers.append('runtime_funding_is_context_estimate')
     if funding['missing_positions']:
@@ -661,7 +706,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
     if not opportunities['every_opportunity_has_one_state']:
         blockers.append('opportunity_without_final_state')
     return {'metrics': metrics, 'ledger': ledger, 'ledger_hash': _hash(ledger),
-            'equity_curve': curve, 'virtual_outcomes': virtual,
+            **({'curve_summary': curve.receipt()} if compact else {'equity_curve': curve}),
+            'virtual_outcomes': virtual,
             'funding_diagnostics': funding,
             'opportunity_accounting': opportunities, 'money_reconciliation': money,
             'selection_policy': ranking.summary() if ranking is not None else None,
@@ -677,6 +723,15 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
                           'cost_stress': 'extra_slippage_bps_per_side'}}
 
 
+def _stress_parameters(contract):
+    stress = contract.get('stress', {})
+    latency = _integer(stress.get('latency_ms', 0), 'stress.latency_ms')
+    depth = float(stress.get('depth_multiplier', 1.0))
+    if not math.isfinite(depth) or not 0 < depth <= 1:
+        raise ValueError('stress.depth_multiplier must be in (0, 1]')
+    return latency, depth
+
+
 def replay_portfolios(events, *, output_directory, baseline, candidate, contract, manifest=None):
     """Replay one locked feed into two new funded ledgers per registered scenario."""
     events, contract = copy.deepcopy(list(events)), copy.deepcopy(contract)
@@ -685,10 +740,7 @@ def replay_portfolios(events, *, output_directory, baseline, candidate, contract
     missing = _validate(events, contract, (baseline, candidate))
     hashes = _input_hashes(events, contract, baseline, candidate, manifest)
     stress = contract.get('stress', {})
-    latency = _integer(stress.get('latency_ms', 0), 'stress.latency_ms')
-    depth = float(stress.get('depth_multiplier', 1.0))
-    if not math.isfinite(depth) or not 0 < depth <= 1:
-        raise ValueError('stress.depth_multiplier must be in (0, 1]')
+    latency, depth = _stress_parameters(contract)
     path = Path(output_directory).resolve()
     if path.suffix.lower() in ('.db', '.sqlite', '.sqlite3'):
         raise ValueError('Output must be a new directory, never a database path')
