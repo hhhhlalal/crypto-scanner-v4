@@ -471,6 +471,12 @@ def update_with_live_prices(
                       **exit_label(None if base_qty is None else base_qty * (1 - fraction), exit_touch_qty))
                 result["exited"] += 1
             else:
+                if partial and replay_policy and replay_policy.get("exit_rule") == "trail_after_tp1":
+                    # Move only for the next quote and never loosen the active stop.
+                    new_stop = price - direction * risk
+                    if direction * (new_stop - active_stop) > 0:
+                        conn.execute("UPDATE paper_trades SET active_stop=? WHERE paper_trade_id=?",
+                                     (new_stop, trade_id))
                 conn.execute(
                     """UPDATE paper_trades SET mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, last_mark_price=?,
                        last_evaluated_ms=?, updated_at_ms=? WHERE paper_trade_id=?""",

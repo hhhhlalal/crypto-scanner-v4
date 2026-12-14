@@ -406,6 +406,7 @@ def register_scalp_setups(
     flow_snapshots: Optional[Dict[str, Any]] = None,
     replay_metadata: Optional[Dict[str, Any]] = None,
     order_latency_ms: int = 0,
+    replay_exit_rule: Optional[str] = None,
     source: str = "scanner",
     ranked_out: Optional[Iterable[Any]] = None,
 ) -> Dict[str, Any]:
@@ -567,6 +568,10 @@ def register_scalp_setups(
             # Replay registers the captured book in the same transaction as the
             # intent. An executable quote may subsequently replace the sizing book.
             if replay_metadata is not None:
+                if replay_exit_rule == "full_tp1":
+                    payload.update(partial_tp_fraction=1., take_profit_2=None)
+                elif replay_exit_rule == "stall_5m":
+                    payload["time_stop_bars"] = 1
                 for key, captured in (
                     ("funding_rate", "funding_rate"), ("funding_rate_mean", "funding_rate_mean"),
                     ("funding_interval_hours", "funding_interval_hours"),

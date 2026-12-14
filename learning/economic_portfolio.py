@@ -287,6 +287,10 @@ def _setup(event, policy, depth_multiplier):
     if event['kind'] == 'opportunity':
         result['confirmed'] = event.get('status') == 'accepted'
     geometry = policy.get('geometry_key')
+    if policy.get('stop_rule') == 'structure':
+        result['plan'] = replay_policy.structure_plan(event)
+        if not result['plan']:
+            return None
     if geometry is not None:
         if geometry not in event.get('plan_variants', {}):
             return None
@@ -531,6 +535,8 @@ def _metrics(ledger, virtual, curve, events, initial):
             'open_positions': len(funded) - len(closed),
             'fill_rate': len(filled) / len(virtual) if virtual else None,
             'allocation_rate': len(funded) / len(filled) if filled else None,
+            'partial_at_entry_net_losses': sum(r['tracker_status'] == 'BREAKEVEN_AFTER_PARTIAL'
+                                                and _settled_pnl(r) < 0 for r in closed),
             'observation_days': (events[-1]['received_ms'] - events[0]['received_ms']) / DAY_MS if events else 0,
             'net_cost_usdt': sum(row['cost_usdt'] for row in closed),
             'turnover_usdt': sum(row['notional_usdt'] for row in funded) + sum(_exit_turnover(row) for row in closed),
@@ -580,7 +586,8 @@ def _run_branch(store, events, directory, configs, branch, missing, contract, ex
         order_latency += contract.get('stress', {}).get('order_latency_ms', 0)
 
     def register(key, event, setup):
-        result = register_replay_setup(tracker, setup, order_latency_ms=order_latency)
+        result = register_replay_setup(tracker, setup, order_latency_ms=order_latency,
+                                       exit_rule=branch.get('exit_rule'))
         accounting.note_registration(key, event, result)
         for name in ('invalid', 'duplicate', 'blocked_active'):
             rejections[name] += result.get(name, 0)
