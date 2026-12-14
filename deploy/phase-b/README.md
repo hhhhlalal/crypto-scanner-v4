@@ -36,7 +36,50 @@ python -m portfolio_research capture --symbols BTC/USDT ETH/USDT --seconds 60 --
 python -m ops.capture_quality data/phase-b/preflight-001     # cần status replay_input_only, mã 0
 ```
 
-Chỉ đi tiếp khi lô đạt. Có thể kiểm tra 6 lô độc lập, mỗi lô 10 phút (mỗi lô dưới
+### Một phiên liên tục, nhiều tệp
+
+Sau khi bước 1 và lô 60 giây đều đạt, dùng đường v2 dưới đây để kiểm tra tính liên tục.
+Chạy từ một checkout Git riêng, cùng cấu hình và phiên bản mã cho cả lượt thu và phát lại.
+Mỗi lệnh cần trả 0 trước khi chạy lệnh sau. Trên PowerShell, dùng Python trong môi trường ảo
+và kiểm tra `$LASTEXITCODE` sau từng lệnh. Thử v2 trong 60 giây trước.
+
+~~~bash
+python -m ops.phase_b_session capture data/phase-b/short-001 --seconds 60 --part-events 1000
+python -m ops.capture_quality data/phase-b/short-001
+python -m ops.phase_b_session replay data/phase-b/short-001 --output data/phase-b/check-001
+~~~
+
+Khi đã xem kết quả ngắn đạt, thử tối đa một giờ ở thư mục mới.
+
+~~~bash
+python -m ops.phase_b_session capture data/phase-b/stream-001 --seconds 3600
+python -m ops.capture_quality data/phase-b/stream-001
+python -m ops.phase_b_session replay data/phase-b/stream-001 --output data/phase-b/replay-001
+~~~
+
+- `capture` chỉ dùng một WebSocket BTC và ETH. Quan sát ngay sau đăng ký rồi mỗi 300 giây.
+  Đổi tệp sau 50.000 sự kiện, giới hạn mặc định hai triệu sự kiện gồm chỗ cho lỗi cuối.
+  Dùng `--max-events` và `--part-events` trước khi thu theo dung lượng trống và tốc độ đã đo.
+  Kiểm tra `observed_ms`, `feed_window`, `coverage` và `observations`. Phiên một giờ cần ít nhất
+  3.600.000 ms và 12 lượt quan sát cho từng mã. Mỗi lượt cần báo giá theo sau.
+- Cách ly phiên khi thiếu dữ liệu, mất kết nối, vượt ngân sách, thiếu tệp hoặc thiếu biên nhận.
+  Khoảng im lặng trên 15 giây ở một mã bị chặn để kiểm tra chất lượng. Khoảng này tự nó
+  chưa chứng minh mạng đã ngắt. Bước nhảy ID dương được phép. Không nối lại nguồn bị ngắt.
+- `replay` đọc các tệp theo thứ tự nhận, giữ vị thế mở và phần đã chốt qua lần đổi tệp.
+  Kết quả nằm trong `report.json`. Xem đủ 24 sổ của 2, 10, 50 và 100 USDT, hai nhánh cùng
+  chính sách, phí tăng thêm 0, 6 và 12 điểm cơ bản. So `result_hash` khi dựng lần nữa trong
+  thư mục khác. Mỗi `checkpoint.json` ghi chi tiết giao dịch, trạng thái funding và sổ.
+- Nếu tiến trình **phát lại** dừng, giữ nguyên đầu vào cùng toàn bộ thư mục kết quả.
+  Chạy lại đúng lệnh `replay` với `--resume`. Chương trình kiểm tra lại từng sổ hoàn tất,
+  phát lại sổ dang dở từ sự kiện đầu trong thư mục mới và giữ `unfinished-*` để điều tra.
+  Sổ đã cam kết bị sai sẽ chặn kết quả. Không ghi tiếp vào SQLite đang dở.
+- `reconciled=true` chỉ xác nhận tiền và khôi phục. Hai nhánh giống nhau kiểm tra tính lặp lại.
+  Dữ liệu công khai hiện chưa xác minh quyết toán funding. Không dùng để kết luận hiệu quả
+  kinh tế, tự thăng hạng mô hình hoặc bật giao dịch thật.
+
+### Chẩn đoán theo lô riêng
+
+Có thể kiểm tra 6 lô độc lập, mỗi lô 10 phút (mỗi lô dưới
 `max_events` 50 000; nếu một lô báo `capture_event_budget_exhausted`, chạy lại với lô ngắn hơn
 ở thư mục mới):
 

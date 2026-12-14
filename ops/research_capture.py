@@ -6,6 +6,8 @@ from dataclasses import asdict, replace
 import json
 import math
 import os
+import subprocess
+import uuid
 from pathlib import Path
 import time
 
@@ -14,7 +16,8 @@ import aiohttp
 from config import EXCHANGE, LEARNING, LIVE_PRICES, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from config.execution import EXECUTION
 from config.router import ROUTER
-from learning.research_cohort import digest, encode, freeze_cohort
+from learning.research_cohort import digest, encode, engine_fingerprint, freeze_cohort
+from learning.market_session import SESSION, PartWriter, write_json
 
 
 def captured_opportunity(item, bundle, liquidity, received_ms):
@@ -91,10 +94,14 @@ def _capture_scope(requested):
 
 
 async def capture_public_market(output_directory, symbols, *, duration_seconds=60, config=ROUTER,
-                                max_events=50_000):
+                                max_events=50_000, part_events=None, observe_seconds=300):
     """Capture all scoped book quotes without orders, trade allocation or notifications."""
     if not 1 <= duration_seconds <= 3600 or type(max_events) is not int or max_events < 1:
         raise ValueError('Capture duration or event budget is invalid')
+    continuous = part_events is not None
+    if continuous and (type(duration_seconds) is not int or type(observe_seconds) is not int
+                       or observe_seconds < 1 or type(part_events) is not int or part_events < 1):
+        raise ValueError('Invalid session timing or rotation')
     requested = list(symbols)
     if not 1 <= len(requested) <= min(config.max_symbols, 10):
         raise ValueError('Capture needs 1 to 10 symbols within the observation budget')
@@ -113,7 +120,18 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
     recorder = ShadowRecorder(LearningStore(str(path / 'shadow.db')),
                               config=replace(config, enabled=True, mode='shadow'))
     collector = DataCollector(public_only=True)
-    events, issues, quotes = [], [], 0
+    events, issues, quotes, opportunities_count = [], [], 0, 0
+    configs = {'portfolio': asdict(PAPER_PORTFOLIO), 'learning': asdict(LEARNING),
+               'execution': asdict(EXECUTION), 'tracker': asdict(PAPER_TRACKER),
+               'policy': asdict(TRADE_LIFECYCLE), 'live_prices': asdict(LIVE_PRICES)}
+    stress = {'latency_ms': 250, 'depth_multiplier': .5}
+    connected = asyncio.Event()
+    feed_window = {}
+    schedule = []
+    if continuous:
+        root = Path(__file__).resolve().parents[1]
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+        engine = engine_fingerprint()
     started = int(time.time()*1000)
     started_monotonic = time.monotonic()
     deadline = started_monotonic + duration_seconds
@@ -124,13 +142,19 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
         'first_received_ms': None, 'last_received_ms': None,
         'first_event_ms': None, 'last_event_ms': None,
         'observation_received_ms': None, 'post_observation_quotes': 0} for symbol in symbols}
-    observation_indices = {}
+    observed_symbols = set()
     registration = {'format': 'public-market-capture-v1', 'registered_at_ms': started,
                     'requested_symbols': requested, 'ccxt_symbols': ccxt_symbols,
                     'source': 'observed_feed', 'symbols': symbols, 'config_hash': config.fingerprint(),
                     'duration_seconds': duration_seconds, 'max_events': max_events}
-    (path / 'capture-registration.json').write_text(encode(registration), encoding='utf-8')
-    stream = (path / 'arrival.jsonl').open('x', encoding='utf-8', newline='\n')
+    if continuous:
+        registration.update(format=SESSION, session_id=uuid.uuid4().hex, revision=revision,
+                            engine_hash=engine, configs_hash=digest(configs), stress=stress,
+                            part_events=part_events, observe_seconds=observe_seconds, max_silence_ms=15000)
+        parts = PartWriter(path, registration)
+    else:
+        (path / 'capture-registration.json').write_text(encode(registration), encoding='utf-8')
+        stream = (path / 'arrival.jsonl').open('x', encoding='utf-8', newline='\n')
 
     class CaptureFailure(ValueError):
         pass
@@ -149,13 +173,17 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
     def append(event, *, terminal=False):
         # One record remains available for terminal health even on budget exhaustion.
         limit = max_events if terminal else max_events - 1
-        if len(events) >= limit:
+        if (parts.count if continuous else len(events)) >= limit:
             raise CaptureFailure('capture_event_budget_exhausted')
-        if events and event['received_ms'] < events[-1]['received_ms']:
+        last = parts.last if continuous else events[-1] if events else None
+        if last and event['received_ms'] < last['received_ms']:
             raise CaptureFailure('local_receipt_clock_moved_backwards')
-        stream.write(encode(event) + '\n')
-        stream.flush()
-        events.append(event)
+        if continuous:
+            parts.append(event)
+        else:
+            stream.write(encode(event) + '\n')
+            stream.flush()
+            events.append(event)
 
     async def in_thread(function, *args, **kwargs):
         # Shield the worker so cancelling its caller cannot leave a writer behind sealing.
@@ -168,12 +196,16 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
         stop.set()
 
     async def feed():
-        nonlocal quotes
+        nonlocal quotes, deadline
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=20)) as session:
                 async with session.ws_connect(ScalpExecutionService.stream_url, heartbeat=20) as socket:
                     await socket.send_json({'method': 'SUBSCRIBE',
                         'params': [contract.lower() + '@bookTicker' for contract in contracts], 'id': 1})
+                    if continuous:
+                        feed_window['start_ms'] = clock_ms()
+                        deadline = time.monotonic() + duration_seconds
+                        connected.set()
                     while time.monotonic() < deadline and not stop.is_set():
                         remaining = max(.001, deadline-time.monotonic())
                         try:
@@ -196,57 +228,84 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
                                     issues.append('future_book_quote:'+symbol)
                                 continue
                             if value is not None:
+                                if continuous and time.monotonic() > deadline:
+                                    break
                                 append(value)
                                 quotes += 1
                                 count = coverage[symbol]
+                                if symbol in observed_symbols:
+                                    count['post_observation_quotes'] += 1
                                 count['valid_quotes'] += 1
                                 if count['first_received_ms'] is None:
                                     count['first_received_ms'] = received
                                     count['first_event_ms'] = value['event_ms']
                                 count['last_received_ms'] = received
                                 count['last_event_ms'] = value['event_ms']
-                        elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                        elif message.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING,
+                                              aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                             raise ConnectionError('Public book feed disconnected')
+                    if continuous and not stop.is_set():
+                        feed_window['end_ms'] = clock_ms()
         except Exception as exc:
             failure(exc)
 
+    async def observe_once():
+        nonlocal opportunities_count
+        cutoff = await collector.get_server_time_ms()
+        if cutoff > clock_ms() + EXECUTION.quote_future_tolerance_ms:
+            raise CaptureFailure('future_server_time')
+        universe = await collector.fetch_universe(ccxt_symbols, include_derivatives=True, as_of_ms=cutoff)
+        fine, books, flows = await asyncio.gather(
+            asyncio.gather(*(collector.fetch_fine_timeframes(key, ['5m'], as_of_ms=cutoff) for key in ccxt_symbols)),
+            collector.fetch_order_books(ccxt_symbols), collector.fetch_taker_volume_flows(ccxt_symbols))
+        observed = clock_ms()
+        if time.monotonic() >= deadline:
+            issues.append('observations_after_book_capture_window')
+        # Source data is already known; receipt time establishes this decision's cutoff.
+        signal_ms = observed
+        if continuous:
+            schedule.append(signal_ms)
+        opportunities = []
+        for symbol, key, history in zip(symbols, ccxt_symbols, fine):
+            if key not in universe:
+                issues.append('missing_symbol_bundle')
+                continue
+            bundle = universe[key]
+            bundle.ohlcv.update(history)
+            ta = await in_thread(analyze_symbol, symbol, bundle.ohlcv)
+            flow = flows.get(key)
+            payload = None if flow is None else {'source': 'exchange_taker',
+                'window_end_ms': flow.window_end_ms, 'observed_at_ms': observed,
+                'imbalance': flow.taker_imbalance_ratio}
+            items = observe_market(symbol, bundle, ta, signal_ms, flow=payload, config=config)
+            liquidity = analyze_order_book(symbol, books[key]) if key in books else None
+            for item in items:
+                arrival = clock_ms()
+                append(captured_opportunity(item, bundle, liquidity, arrival))
+                opportunities_count += 1
+            if items:
+                coverage[symbol].update(observation_received_ms=arrival, post_observation_quotes=0)
+                observed_symbols.add(symbol)
+            opportunities.extend(items)
+        shadow = replace(config, enabled=True, mode='shadow')
+        decision = route(opportunities, prepare_evidence_cells([]), config=shadow)
+        await in_thread(recorder.capture, opportunities, decision, source='prospective_capture')
+
     async def observations():
         try:
-            cutoff = await collector.get_server_time_ms()
-            if cutoff > clock_ms() + EXECUTION.quote_future_tolerance_ms:
-                raise CaptureFailure('future_server_time')
-            universe = await collector.fetch_universe(ccxt_symbols, include_derivatives=True, as_of_ms=cutoff)
-            fine, books, flows = await asyncio.gather(
-                asyncio.gather(*(collector.fetch_fine_timeframes(key, ['5m'], as_of_ms=cutoff) for key in ccxt_symbols)),
-                collector.fetch_order_books(ccxt_symbols), collector.fetch_taker_volume_flows(ccxt_symbols))
-            observed = clock_ms()
-            if time.monotonic() >= deadline:
-                issues.append('observations_after_book_capture_window')
-            # Source data is already known; receipt time establishes this decision's cutoff.
-            signal_ms = observed
-            opportunities = []
-            for symbol, key, history in zip(symbols, ccxt_symbols, fine):
-                if key not in universe:
-                    issues.append('missing_symbol_bundle')
-                    continue
-                bundle = universe[key]
-                bundle.ohlcv.update(history)
-                ta = await in_thread(analyze_symbol, symbol, bundle.ohlcv)
-                flow = flows.get(key)
-                payload = None if flow is None else {'source': 'exchange_taker',
-                    'window_end_ms': flow.window_end_ms, 'observed_at_ms': observed,
-                    'imbalance': flow.taker_imbalance_ratio}
-                items = observe_market(symbol, bundle, ta, signal_ms, flow=payload, config=config)
-                liquidity = analyze_order_book(symbol, books[key]) if key in books else None
-                for item in items:
-                    append(captured_opportunity(item, bundle, liquidity, clock_ms()))
-                if items:
-                    coverage[symbol]['observation_received_ms'] = events[-1]['received_ms']
-                    observation_indices[symbol] = len(events)-1
-                opportunities.extend(items)
-            shadow = replace(config, enabled=True, mode='shadow')
-            decision = route(opportunities, prepare_evidence_cells([]), config=shadow)
-            await in_thread(recorder.capture, opportunities, decision, source='prospective_capture')
+            if not continuous:
+                await observe_once()
+                return
+            await connected.wait()
+            # Rotation cannot trigger or postpone a scheduled observation.
+            origin = deadline - duration_seconds
+            for offset in range(0, duration_seconds, observe_seconds):
+                await asyncio.sleep(max(0, origin + offset - time.monotonic()))
+                if stop.is_set():
+                    return
+                await observe_once()
+                if time.monotonic() >= min(deadline, origin + offset + observe_seconds):
+                    raise CaptureFailure('missed_observation_window')
         except Exception as exc:
             failure(exc, 'observations_')
 
@@ -289,18 +348,17 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
                 issues.append(str(exc))
                 # A terminal diagnostic uses the last reliable clock, never rewrites arrivals.
                 ended = last_clock
+            if continuous and 'end_ms' not in feed_window:
+                issues.append('incomplete_feed_window')
+                feed_window['interrupted_ms'] = ended
             ended = max(ended, events[-1]['received_ms'] if events else started)
             for symbol, count in coverage.items():
                 if count['invalid_quotes']:
                     issues.append('invalid_book_quotes:'+symbol)
                 if not count['valid_quotes']:
                     issues.append('no_book_quotes:'+symbol)
-                if symbol not in observation_indices:
+                if symbol not in observed_symbols:
                     issues.append('missing_observation:'+symbol)
-                else:
-                    count['post_observation_quotes'] = sum(
-                        event['kind'] == 'quote' and event['symbol'] == symbol
-                        for event in events[observation_indices[symbol]+1:])
                 if not count['post_observation_quotes']:
                     issues.append('no_post_observation_quote:'+symbol)
             if quotes == 0:
@@ -309,28 +367,33 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
                 append({'kind': 'gap', 'received_ms': ended, 'start_ms': started,
                     'end_ms': ended, 'source': 'capture_health',
                     'reasons': sorted(set(issues)), 'quote_coverage': coverage}, terminal=True)
-            stream.flush()
-            os.fsync(stream.fileno())
+            if not continuous:
+                stream.flush()
+                os.fsync(stream.fileno())
         finally:
-            stream.close()
+            if continuous:
+                parts.close_part('end')
+            else:
+                stream.close()
     if cancelled:
         raise asyncio.CancelledError
     contract = {'source': 'observed_feed', 'as_of_ms': ended,
                 'scope': {'exchange': 'binance', 'symbols': symbols, 'timeframe': '5m'},
-                'configs': {'portfolio': asdict(PAPER_PORTFOLIO), 'learning': asdict(LEARNING),
-                    'execution': asdict(EXECUTION), 'tracker': asdict(PAPER_TRACKER),
-                    'policy': asdict(TRADE_LIFECYCLE), 'live_prices': asdict(LIVE_PRICES)},
-                'stress': {'latency_ms': 250, 'depth_multiplier': .5},
+                'configs': configs, 'stress': stress,
                 'capture_registration_hash': digest(registration), 'capture_issues': sorted(set(issues)),
                 'quote_coverage': coverage,
                 'funding_settlement_coverage': 'not_claimed'}
-    manifest = freeze_cohort(events, contract, path / 'cohort')
+    if continuous:
+        contract.update(feed_window=feed_window, observation_times_ms=schedule)
+        manifest = parts.seal(contract)
+    else:
+        manifest = freeze_cohort(events, contract, path / 'cohort')
     receipt = {'source': 'observed_feed', 'prospective_economic_validation': False,
         'cohort_hash': manifest['cohort_hash'], 'dataset_hash': manifest['dataset_hash'],
-        'quotes': quotes, 'opportunities': sum(event['kind'] == 'opportunity' for event in events),
+        'quotes': quotes, 'opportunities': opportunities_count,
         'quote_coverage': coverage,
         'received_start_ms': started, 'received_end_ms': ended,
         'status': 'captured' if not issues else 'incomplete_capture',
         'blocking_reasons': sorted(set(issues)), 'paper_capital_changed': False}
-    (path / 'receipt.json').write_text(encode(receipt), encoding='utf-8')
+    write_json(path / 'receipt.json', receipt)
     return receipt
