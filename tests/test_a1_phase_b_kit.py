@@ -1,7 +1,10 @@
 """Giai đoạn B: bộ lệnh deploy/phase-b chạy được ngoại tuyến, không ghép lô, không bỏ qua quarantine."""
 import importlib.util
 import json
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from learning.research_cohort import freeze_cohort
 from tests import test_a1_capital_efficiency as eff
@@ -80,6 +83,48 @@ def test_capture_batches_keep_their_gaps_and_refuse_an_existing_run(tmp_path, mo
         assert stop.code == 2
     else:
         raise AssertionError("an existing run folder must be refused")
+
+
+@pytest.mark.parametrize("backup_fails", [False, True])
+def test_probe_closes_databases_before_removing_temporary_files(monkeypatch, backup_fails):
+    env = _load("check_env")
+    connect = sqlite3.connect
+    opened = []
+    closed_before_cleanup = []
+
+    class ProbeConnection(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            if backup_fails:
+                raise sqlite3.OperationalError("probe backup failed")
+            return super().backup(target, **kwargs)
+
+    def track(path):
+        connection = connect(path, factory=ProbeConnection)
+        opened.append(connection)
+        return connection
+
+    class ProbeDirectory(env.tempfile.TemporaryDirectory):
+        def __exit__(self, *args):
+            # Linux allows deleting open files. Check the handles before cleanup
+            # so this catches the Windows WinError 32 regression on either OS.
+            for connection in opened:
+                try:
+                    connection.execute("SELECT 1")
+                except sqlite3.ProgrammingError:
+                    closed_before_cleanup.append(True)
+                else:
+                    closed_before_cleanup.append(False)
+                    connection.close()
+            return super().__exit__(*args)
+
+    monkeypatch.setattr(env.tempfile, "TemporaryDirectory", ProbeDirectory)
+    monkeypatch.setattr(env.sqlite3, "connect", track)
+    if backup_fails:
+        with pytest.raises(sqlite3.OperationalError, match="probe backup failed"):
+            env.sqlite_check()
+    else:
+        assert env.sqlite_check() == {"ok": True, "rows": 1000, "integrity": "ok"}
+    assert len(closed_before_cleanup) >= 2 and all(closed_before_cleanup)
 
 
 def test_environment_check_fails_closed_without_the_exchange(monkeypatch, capsys):
