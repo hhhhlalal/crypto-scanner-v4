@@ -551,6 +551,7 @@ def load_paper_trade_outcomes(
                    holding_bars, mfe_r, mae_r,
                    COALESCE(terminal_at_ms, exit_time_ms) AS outcome_time_ms,
                    terminal_known_at_ms, last_evaluated_ms, updated_at_ms, execution_model,
+                   decision_snapshot_version, signal_decided_at_ms,
                    decision_funding_cost_pct, decision_spread_bps,
                    decision_bid_depth, decision_ask_depth,
                    mfe_pct, mae_pct, funding_rate, funding_rate_mean,

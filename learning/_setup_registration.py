@@ -153,7 +153,7 @@ def register_setups(
                     funding_rate, funding_rate_mean,
                     funding_interval_hours, next_funding_time_ms,
                     mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
-                    decision_funding_cost_pct, decision_spread_bps,
+                    decision_snapshot_version, decision_funding_cost_pct, decision_spread_bps,
                     decision_bid_depth, decision_ask_depth,
                     max_leverage_at_signal, best_bid_at_signal,
                     best_ask_at_signal, spread_bps_at_signal,
@@ -182,7 +182,7 @@ def register_setups(
                     :funding_rate, :funding_rate_mean,
                     :funding_interval_hours, :next_funding_time_ms,
                     :mark_index_basis_pct, :funding_cost_pct,
-                    :funding_adjusted_rr1, :funding_cost_pct, :spread_bps_at_signal,
+                    :funding_adjusted_rr1, 1, :funding_cost_pct, :spread_bps_at_signal,
                     :bid_depth_notional_at_signal, :ask_depth_notional_at_signal,
                     :max_leverage_at_signal,
                     :best_bid_at_signal, :best_ask_at_signal,
@@ -564,10 +564,14 @@ def register_scalp_setups(
                 "signal_age_ms": signal_age_ms,
                 **{column: decision[column] for column in signal_clock.FINE_COLUMNS},
                 "fine_data_cutoff_ms": decision["fine_data_cutoff_ms"],
+                "decision_snapshot_version": 1,
             }
             # Replay registers the captured book in the same transaction as the
             # intent. An executable quote may subsequently replace the sizing book.
             if replay_metadata is not None:
+                features = json.loads(payload["feature_json"])
+                features.update(replay_metadata.get("decision_features", {}))
+                payload["feature_json"] = json.dumps(features, allow_nan=False)
                 if replay_exit_rule == "full_tp1":
                     payload.update(partial_tp_fraction=1., take_profit_2=None)
                 elif replay_exit_rule == "stall_5m":

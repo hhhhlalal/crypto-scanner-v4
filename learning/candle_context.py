@@ -4,6 +4,8 @@ from __future__ import annotations
 from learning.market_observatory import valid_candle
 
 INTERVAL = 300_000
+CANDLE_FEATURES = ("body", "upper_wick", "lower_wick", "close_location", "range_atr",
+                   "high_distance_atr", "low_distance_atr")
 
 
 def closed_context(history, cutoff):

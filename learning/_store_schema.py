@@ -552,6 +552,7 @@ def initialize_schema(store: Any) -> None:
             "funding_cost_pct": "REAL",
             # Never backfill these from mutable execution/settlement columns.
             "decision_funding_cost_pct": "REAL",
+            "decision_snapshot_version": "INTEGER",
             "decision_spread_bps": "REAL",
             "decision_bid_depth": "REAL",
             "decision_ask_depth": "REAL",

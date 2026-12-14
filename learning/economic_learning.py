@@ -305,6 +305,7 @@ def build_economic_learning_frame(
     *,
     strategy_version: str = LEARNING.strategy_version,
     policy_version: str = TRADE_LIFECYCLE.policy_version,
+    shadow_context: bool = False,
 ) -> pd.DataFrame:
     """Dataset point-in-time gồm cả no-fill; không dùng outcome làm feature."""
     raw = _combine_terminal_outcomes(
@@ -335,6 +336,9 @@ def build_economic_learning_frame(
         "shadow_prediction_mode",
         *ECONOMIC_FEATURE_ORDER,
     ]
+    if shadow_context:
+        from learning.candle_context import CANDLE_FEATURES
+        columns.extend(["decision_snapshot_version", "signal_decided_at_ms", *CANDLE_FEATURES])
     if raw.empty or "outcome_time_ms" not in raw:
         return pd.DataFrame(columns=columns)
 
@@ -374,6 +378,11 @@ def build_economic_learning_frame(
         # Exchange ticks already mark a terminal event. Candle rows use the
         # opening timestamp and only become usable when that candle closes.
         known = _optional_number(row.get("terminal_known_at_ms"))
+        extra = {}
+        if shadow_context:
+            extra = {"decision_snapshot_version": row.get("decision_snapshot_version"),
+                     "signal_decided_at_ms": row.get("signal_decided_at_ms"),
+                     **{k: _feature_value(base_features.get(k)) for k in CANDLE_FEATURES}}
         available = (int(known) if known is not None else int(row["outcome_time_ms"])
                      + timeframe_to_milliseconds(str(row.get("timeframe") or LEARNING.label_timeframe)))
         records.append(
@@ -381,6 +390,7 @@ def build_economic_learning_frame(
                 "event_time_ms": int(row["event_time_ms"]),
                 "outcome_time_ms": int(row["outcome_time_ms"]),
                 "label_available_at_ms": available,
+                **extra,
                 "exchange": str(row.get("exchange") or ""),
                 "timeframe": str(row.get("timeframe") or ""),
                 "symbol": str(row.get("symbol") or ""),

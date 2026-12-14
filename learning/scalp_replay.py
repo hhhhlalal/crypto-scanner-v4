@@ -16,6 +16,7 @@ from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None):
     """Restore captured signal context before the first possible execution tick."""
     import pandas as pd
+    from learning.candle_context import CANDLE_FEATURES, closed_context
 
     received = int(event['received_ms'])
     if type(order_latency_ms) is not int or order_latency_ms < 0:
@@ -45,9 +46,14 @@ def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None)
     feature = event.get('feature_available_at_ms', event.get('event_ms', received))
     if type(feature) is not int or not 0 < feature <= received:
         raise ValueError('Invalid signal feature clock')
+    decision_features = {k: (event.get('features') or {}).get(k)
+                         for k in ('trend_score', 'adx_1h', 'bb_bandwidth_pctile_1h')}
+    context = closed_context(history, event.get('event_ms', received))
+    if context:
+        decision_features.update({k: context[k] for k in (*CANDLE_FEATURES, 'relative_volume')})
     report = tracker.register_scalp_setups(exchange=event.get('exchange', 'binance'),
         scalp_signals=[signal], now_ms=received, universe={symbol: bundle},
-        replay_metadata={**metadata, 'regime': event.get('regime')},
+        replay_metadata={**metadata, 'regime': event.get('regime'), 'decision_features': decision_features},
         order_latency_ms=order_latency_ms, replay_exit_rule=exit_rule,
         ta_by_symbol={symbol: SimpleNamespace(as_of_ms=feature)})
     return report
