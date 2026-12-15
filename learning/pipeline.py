@@ -109,6 +109,7 @@ class AdaptiveLearningCoordinator:
         scores: Dict[str, Any],
         ta_by_symbol: Dict[str, Any],
         trade_setups: Optional[list] = None,
+        collection_cutoff_ms: Optional[int] = None,
     ) -> Dict[str, Any]:
         bars = self.store.record_universe(
             EXCHANGE.exchange_id, universe, tail=self.config.live_bar_tail
@@ -161,7 +162,8 @@ class AdaptiveLearningCoordinator:
             exchange=EXCHANGE.exchange_id,
             universe=universe,
         )
-        paper_update = self.paper_tracker.update_active()
+        paper_update = (self.paper_tracker.update_active() if collection_cutoff_ms is None
+                        else self.paper_tracker.update_active(collection_cutoff_ms=collection_cutoff_ms))
         try:
             feedback_result["resolution"] = self.feedback.resolve()
         except Exception as exc:
