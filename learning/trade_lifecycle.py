@@ -276,6 +276,17 @@ def simulate_retest_plan(
         same_bar_fill = index == fill_index and execution is None
         favorable_price = close if same_bar_fill else (high if side == "LONG" else low)
         adverse_price = low if side == "LONG" else high
+        hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
+        if hit_stop:
+            stop_fill = active_stop
+            if execution is not None or index > fill_index:
+                # A bar that opens beyond the stop fills there, not at the stop.
+                # (The fill bar's open predates the entry, so it is skipped.)
+                open_price = float(_value(bar, "open"))
+                stop_fill = min(active_stop, open_price) if side == "LONG" else max(active_stop, open_price)
+            # The rest of the wick is outside the simulated holding period.
+            # Use the fill, not a hard 1R cap: gap losses are observable.
+            adverse_price = stop_fill
         favorable_pct = direction * (favorable_price - actual_entry) / actual_entry * 100.0
         adverse_pct = direction * (adverse_price - actual_entry) / actual_entry * 100.0
         mfe_pct = max(mfe_pct, favorable_pct)
@@ -283,7 +294,6 @@ def simulate_retest_plan(
         mfe_r = max(0.0, mfe_pct / 100.0 * actual_entry / risk)
         mae_r = max(0.0, -mae_pct / 100.0 * actual_entry / risk)
 
-        hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
         hit_target = favorable_price >= target if side == "LONG" else favorable_price <= target
         hit_partial = (
             not partial_taken
@@ -299,12 +309,6 @@ def simulate_retest_plan(
         # Không có tick path: nếu cùng nến vừa chạm stop vừa chạm mức lời,
         # luôn xử lý stop trước để không tự tặng backtest một đường giá đẹp.
         if hit_stop:
-            stop_fill = active_stop
-            if execution is not None or index > fill_index:
-                # A bar that opens beyond the stop fills there, not at the stop.
-                # (The fill bar's open predates the entry, so it is skipped.)
-                open_price = float(_value(bar, "open"))
-                stop_fill = min(active_stop, open_price) if side == "LONG" else max(active_stop, open_price)
             stop_r = direction * (stop_fill - actual_entry) / risk
             total_r = realized_r + remaining * stop_r
             if break_even_armed:
