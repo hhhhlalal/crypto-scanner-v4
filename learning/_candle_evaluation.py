@@ -543,7 +543,8 @@ def transition_record(
     }
 
 
-def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, Any]:
+def update_active(tracker: Any, *, now_ms: Optional[int] = None,
+                  collection_cutoff_ms: Optional[int] = None) -> Dict[str, Any]:
     """Replay causal toàn bộ path đang có; an toàn khi gọi lặp/restart."""
     if not bool(tracker.config.enabled):
         return {"disabled": True, "evaluated": 0, "transitions": []}
@@ -559,7 +560,7 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
             with replaying_step(stopped_ms, DATA_QUALITY.candle_close_grace_ms):
                 replayed.append(_step(tracker, stopped_ms))
         open_step_mark(portfolio, now)
-    result = _step(tracker, now)
+    result = _step(tracker, now, collection_cutoff_ms)
     if replayed:
         result["replayed_steps"] = [{"as_of_ms": item["equity_peak"].get("as_of_ms"),
                                      "equity_peak": item["equity_peak"],
@@ -567,7 +568,7 @@ def update_active(tracker: Any, *, now_ms: Optional[int] = None) -> Dict[str, An
     return result
 
 
-def _step(tracker: Any, now: int) -> Dict[str, Any]:
+def _step(tracker: Any, now: int, collection_cutoff_ms: Optional[int] = None) -> Dict[str, Any]:
     """One candle step at ``now``; its sync observes the peak and closes its R4d mark."""
 
     placeholders = ",".join("?" for _ in ACTIVE_STATUSES)
@@ -610,6 +611,18 @@ def _step(tracker: Any, now: int) -> Dict[str, Any]:
         )
         due_bars = min(int(trade["tracking_horizon_bars"]), max(0,
             (now - DATA_QUALITY.candle_close_grace_ms - int(trade["signal_time_ms"])) // interval_ms))
+        # The scan can cross a candle boundary after its data was frozen.
+        # Defer only a new, missing tail not yet due at collection time. Never
+        # synthesize a bar, clear an existing gap or hide an internal hole.
+        # Valuation and crash-replay clocks remain unchanged.
+        if (collection_cutoff_ms is not None and trade["status"] != DATA_REPAIR_STATUS
+                and len(contiguous) == len(bars) < due_bars
+                and result.get("plan_status") in ACTIVE_STATUSES):
+            next_due = (int(trade["signal_time_ms"]) + (len(contiguous)+1) * interval_ms
+                        + DATA_QUALITY.candle_close_grace_ms)
+            if int(collection_cutoff_ms) < next_due:
+                counters["deferred_tail"] += 1
+                due_bars = len(contiguous)
         if len(contiguous) < due_bars and result.get("plan_status") in ACTIVE_STATUSES:
             expected_ms = int(trade["signal_time_ms"]) + len(contiguous) * interval_ms
             actual_ms = int(bars[len(contiguous)]["event_time_ms"]) if len(contiguous) < len(bars) else None
@@ -646,6 +659,7 @@ def _step(tracker: Any, now: int) -> Dict[str, Any]:
         "evaluated": int(counters["evaluated"]),
         "changed": int(counters["changed"]),
         "data_gap": int(counters["data_gap"]),
+        "deferred_tail": int(counters["deferred_tail"]),
         "current_status": {
             key.split(":", 1)[1]: int(value)
             for key, value in sorted(counters.items())

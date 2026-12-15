@@ -42,6 +42,7 @@ class PaperRecovery:
             trades = conn.execute(f"""SELECT t.* FROM paper_trades t
                 LEFT JOIN paper_recovery_state r USING(paper_trade_id)
                 WHERE t.exchange=? AND t.status IN ({marks}) AND COALESCE(r.next_retry_ms,0)<=?
+                  AND COALESCE(t.execution_model,'') <> 'bid-ask-single-entry-v1'
                 ORDER BY COALESCE(r.checked_at_ms,0),t.signal_time_ms,t.paper_trade_id LIMIT 200""",
                 (exchange, *sorted(ACTIVE_STATUSES), now_ms)).fetchall()
             for trade in trades:

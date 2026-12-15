@@ -226,9 +226,11 @@ class PaperTradeTracker:
     ) -> Optional[Dict[str, Any]]:
         return _candle_evaluation.transition_record(self, trade, result, bars, interval_ms)
 
-    def update_active(self, *, now_ms: Optional[int] = None) -> Dict[str, Any]:
+    def update_active(self, *, now_ms: Optional[int] = None,
+                      collection_cutoff_ms: Optional[int] = None) -> Dict[str, Any]:
         """Replay causal toàn bộ path đang có; an toàn khi gọi lặp/restart."""
-        return _candle_evaluation.update_active(self, now_ms=now_ms)
+        return _candle_evaluation.update_active(
+            self, now_ms=now_ms, collection_cutoff_ms=collection_cutoff_ms)
 
     # =========================================================================
     # Intrabar & Execution Audit (→ _intrabar_audit.py)

@@ -35,6 +35,7 @@ class AsyncRateLimiter:
         # coroutine vừa gặp lỗi.
         self._paused_until = 0.0
         self._pause_reason = ""
+        self.pause_counts = {}
 
     def pause(self, seconds: float, reason: str = "") -> float:
         """Dừng mọi request mới trong ``seconds`` giây; trả về số giây còn chờ.
@@ -52,6 +53,9 @@ class AsyncRateLimiter:
         if until > self._paused_until:
             self._paused_until = until
             self._pause_reason = str(reason or "")
+            key = self._pause_reason if self._pause_reason in (
+                "http_429", "http_418", "weight_soft_limit") else "other"
+            self.pause_counts[key] = self.pause_counts.get(key, 0) + 1
         return self.paused_for()
 
     def paused_for(self) -> float:

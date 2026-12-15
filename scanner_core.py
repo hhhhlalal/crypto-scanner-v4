@@ -89,6 +89,8 @@ class ScanCycleResult:
     learning_summary: Dict[str, object] = field(default_factory=dict)
     paper_board: Dict[str, object] = field(default_factory=dict)
     paper_events: List[Dict[str, object]] = field(default_factory=list)
+    phase_ms: Dict[str, float] = field(default_factory=dict)
+    rate_limit_pauses: Dict[str, int] = field(default_factory=dict)
 
 
 class ScannerCore:
@@ -625,17 +627,43 @@ class ScannerCore:
 
     # ------------------------------------------------------------------
     async def run_cycle(self, symbols: Optional[List[str]] = None, *, record_learning=True) -> ScanCycleResult:
-        cycle_start = time.perf_counter()
+        cycle_start = last_phase = time.perf_counter()
         result = ScanCycleResult()
+        pauses = getattr(getattr(self.collector, "_limiter", None), "pause_counts", {})
+        pauses = pauses if isinstance(pauses, dict) else {}
+        before = pauses.copy()
+
+        def phase(name):
+            nonlocal last_phase
+            end = time.perf_counter()
+            result.phase_ms[name] = round((end-last_phase)*1000, 3)
+            last_phase = end
+
+        def finish():
+            phase("finalize")
+            result.duration_seconds = last_phase - cycle_start
+            result.rate_limit_pauses = {k: v-before.get(k, 0) for k, v in pauses.items()
+                                        if v > before.get(k, 0)}
+            paper = result.learning_summary.get("paper_tracker") or {}
+            update = paper.get("update") or {}
+            recovery = paper.get("recovery") or {}
+            log.info("Cutoff={} phase_ms={} limiter_pauses={} gaps={} deferred_tail={} "
+                     "repair_requests={} repair_results={}", result.as_of_ms,
+                     result.phase_ms, result.rate_limit_pauses, update.get("data_gap"),
+                     update.get("deferred_tail"), recovery.get("requested"), recovery.get("results"))
 
         if EXECUTION.trading_mode == "SCALP_ONLY":
             focused = symbols or await self.collector.get_top_n_usdt_pairs(EXECUTION.max_scalp_symbols)
             focused = list(dict.fromkeys(focused))[:EXECUTION.max_scalp_symbols]
             result.as_of_ms = await self.collector.get_server_time_ms()
+            phase("universe")
             universe = await self.collector.fetch_universe(focused, include_derivatives=False, as_of_ms=result.as_of_ms)
+            phase("collect")
             ta = await self._compute_ta_pool(universe)
             self.last_universe, self.last_ta_by_symbol = universe, ta
+            phase("ta")
             result.scalp_signals = await self._run_scalp_pass(ta, universe, as_of_ms=result.as_of_ms)
+            phase("scalp")
             result.symbols_scanned = len(ta)
             if record_learning and self.learning is not None:
                 from learning.market_observations import capture_observations_safely
@@ -647,8 +675,9 @@ class ScannerCore:
                 result.learning_summary = {"scalp_registration": registration}
                 result.paper_events = registration.get("new_setups", [])
                 result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)
+            phase("learning")
             self._schedule_router_shadow(ta, universe, record_learning=record_learning)
-            result.duration_seconds = time.perf_counter() - cycle_start
+            finish()
             return result
 
         # 1. Vũ trụ coin
@@ -658,6 +687,7 @@ class ScannerCore:
         result.clock_skew_ms = self.collector.clock_skew_ms
         log.info(f"Bắt đầu chu kỳ quét cho {len(symbols)} symbol")
 
+        phase("universe")
         # 2. Market data, sentiment và OHLCV chạy đồng thời. Vòng đầu chỉ
         # lấy OHLCV + bulk ticker; derivatives được trì hoãn tới shortlist.
         base_currencies = sorted({s.split("/")[0] for s in symbols})
@@ -672,9 +702,11 @@ class ScannerCore:
         )
         result.market_news = self.sentiment.market_news_digest()
 
+        phase("collect")
         # 3. Tính TA song song (CPU-bound); cache bỏ qua coin chưa có nến đóng mới.
         ta_by_symbol = await self._compute_ta_pool(universe)
 
+        phase("ta")
         kronos = None
         if KRONOS_FEATURES.enabled:
             from learning.kronos_features import kronos_features_for, shared_forecaster
@@ -746,6 +778,7 @@ class ScannerCore:
                     result.scores[symbol] = outcome
                     result.symbols_scanned += 1
 
+        phase("score")
         # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
         # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
         derivative_symbols = self._select_derivatives_candidates(result.scores)
@@ -789,6 +822,7 @@ class ScannerCore:
             except Exception as e:  # fail-open: giữ score sơ bộ trung lập
                 log.warning(f"Không enrich được derivatives shortlist: {e}")
 
+        phase("derivatives")
         # 6. Xếp hạng sơ bộ hai phía trước vòng xác nhận order book
         ranked_desc = sorted(result.scores.values(), key=lambda s: s.total_score, reverse=True)
         ranked_asc = list(reversed(ranked_desc))
@@ -812,6 +846,7 @@ class ScannerCore:
         # 6b. Movers dùng giá 24h + volume có hướng; không lẫn với setup vào lệnh.
         result.pump_movers, result.dump_movers = self._build_movers(universe, ta_by_symbol)
 
+        phase("ranking")
         # 6c. Fetch order book CHỈ cho shortlist rồi hoàn thiện entry/liquidity.
         try:
             result.trade_setups = await self._finalize_trade_setups(
@@ -820,6 +855,7 @@ class ScannerCore:
             log.error(f"Không thể hoàn thiện setup bằng order book: {e}")
             result.trade_setups = []
 
+        phase("books")
         # 7. Vòng quét scalp (Triple Screen) — CHỈ cho coin đã qua vòng lọc
         # con nước, xem docstring _run_scalp_pass.
         try:
@@ -830,6 +866,7 @@ class ScannerCore:
             log.error(f"Scalp pass thất bại toàn bộ (không ảnh hưởng kết quả swing chính): {e}")
             result.scalp_signals = []
 
+        phase("scalp")
         # P0.7: khi tắt HYBRID_REGISTER_SCALP, tín hiệu scalp ở HYBRID chỉ để
         # hiển thị, không được đăng ký vào paper_trades. Ghi chúng vào nhật ký
         # quyết định để phễu theo chế độ thấy được phần này thay vì coi là thiếu
@@ -864,21 +901,25 @@ class ScannerCore:
             try:
                 from learning.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta_by_symbol)
+                phase("capture")
                 recovery = getattr(self.learning, "paper_recovery", None)
                 repair_result = {}
                 if recovery is not None:
                     try:
-                        repair_result = await recovery.run(self.collector, universe)
+                        repair_result = await recovery.run(self.collector, universe, now_ms=result.as_of_ms)
                     except Exception as exc:
                         log.exception(f"Paper recovery lỗi: {exc}")
                         repair_result = {"status": "error", "reason": type(exc).__name__}
+                phase("recovery")
                 result.learning_summary = await asyncio.to_thread(
                     self.learning.record_cycle,
                     universe=universe,
                     scores=result.scores,
                     ta_by_symbol=ta_by_symbol,
                     trade_setups=result.trade_setups,
+                    collection_cutoff_ms=result.as_of_ms,
                 )
+                phase("learning")
                 paper_summary = dict(
                     result.learning_summary.get("paper_tracker") or {}
                 )
@@ -894,6 +935,7 @@ class ScannerCore:
                         "error": str(audit_exc),
                         "audit_only": True,
                     }
+                phase("fill_audit")
                 paper_summary["fill_execution_audit"] = fill_audit
                 if int(fill_audit.get("audited") or 0) > 0:
                     paper_summary["board"] = await asyncio.to_thread(
@@ -921,7 +963,7 @@ class ScannerCore:
             result.learning_summary['ai_shadow'] = shadow.status()
         self._schedule_router_shadow(ta_by_symbol, universe, record_learning=record_learning)
         result.learning_summary['market_router_shadow'] = getattr(self, '_router_shadow_status', {'status': 'not_started'})
-        result.duration_seconds = time.perf_counter() - cycle_start
+        finish()
         log.info(
             f"Hoàn tất chu kỳ quét: {result.symbols_scanned} coin đã chấm điểm, "
             f"{result.symbols_failed} lỗi, {len(result.trade_setups)} setup hợp lệ, "
