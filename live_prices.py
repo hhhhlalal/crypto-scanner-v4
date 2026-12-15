@@ -114,26 +114,36 @@ class PriceStore:
                          ('live_prices:'+exchange, json.dumps(health), now_ms()))
 
 
-def price_snapshot(store):
+def price_snapshot(store, *, exchange=None):
     """Read-only, also works on an unmigrated/offline dashboard database."""
     with store._connect() as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_prices'").fetchone():
             return {}, []
-        rows = conn.execute('SELECT * FROM live_prices').fetchall()
-        health = conn.execute("SELECT value FROM learning_metadata WHERE key LIKE 'live_prices:%'").fetchall()
-    return {(r['exchange'], r['contract']): dict(r) for r in rows}, [json.loads(r[0]) for r in health]
+        if exchange is None:
+            rows = conn.execute('SELECT * FROM live_prices').fetchall()
+            health = conn.execute("SELECT key,value FROM learning_metadata WHERE key LIKE 'live_prices:%'").fetchall()
+        else:
+            rows = conn.execute('SELECT * FROM live_prices WHERE exchange=?', (exchange,)).fetchall()
+            health = conn.execute("SELECT key,value FROM learning_metadata WHERE key=?",
+                                  ('live_prices:'+exchange,)).fetchall()
+    feeds = {key.partition(':')[2]: json.loads(value) for key, value in health}
+    quotes = {}
+    for row in rows:
+        feed = feeds.get(row['exchange'], {})
+        if row['source'] == 'mark_ws' and (
+                feed.get('mode') == 'reconnecting'
+                or row['received_ms'] <= int(feed.get('last_disconnect_ms') or 0)):
+            continue
+        quotes[(row['exchange'], row['contract'])] = dict(row)
+    return quotes, list(feeds.values())
 
 
 def get_latest_live_prices(store, exchange='binance', *, as_of_ms=None, max_age_ms=15000) -> dict[str, dict]:
     """Snapshot giá live mới nhất từ DB theo symbol hoặc contract."""
-    with store._connect() as conn:
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_prices'").fetchone():
-            return {}
-        rows = conn.execute('SELECT * FROM live_prices WHERE exchange=?', (exchange,)).fetchall()
+    quotes, _ = price_snapshot(store, exchange=exchange)
     result = {}
     cutoff = now_ms() if as_of_ms is None else int(as_of_ms)
-    for r in rows:
-        d = dict(r)
+    for d in quotes.values():
         if not 0 <= cutoff - d['event_ms'] <= max_age_ms:
             continue
         contract = d['contract']
@@ -169,6 +179,8 @@ class LivePriceService:
         self.ws = None
         self.mode = 'starting'
         self.reconnects = 0
+        self.last_disconnect_ms = 0
+        self.last_disconnect_phase = None
 
     def accept(self, payload, source):
         quote = parse_quote(payload, self.watched, now_ms(), source=source,
@@ -214,16 +226,25 @@ class LivePriceService:
             if not self.watched:
                 await self._wait(stop, 1)
                 continue
-            connected = time.monotonic()
+            phase = 'connect'
             try:
-                async with session.ws_connect(self.stream_url, heartbeat=20, receive_timeout=12,
+                # A ping and its half-period pong timeout must fit within
+                # the receive deadline. No change to executable quote TTL.
+                async with session.ws_connect(self.stream_url, heartbeat=5,
                                               max_msg_size=1024*1024) as ws:
+                    connected = time.monotonic()
+                    initial_stamp = self.last_ws_ms
+                    phase = 'subscribe'
                     self.ws = ws
                     subscribed = set(self.watched)
                     await ws.send_json({'method':'SUBSCRIBE', 'id':'initial',
                                         'params':[s.lower()+self.stream_suffix for s in sorted(subscribed)]})
                     self.mode = 'connecting'
                     while not stop.is_set():
+                        if not self.watched:
+                            self.mode = 'idle'
+                            break
+                        phase = 'subscribe'
                         # Subscription changes are coalesced to the 5s watchlist cadence.
                         for method, changed in (('UNSUBSCRIBE', subscribed-self.watched),
                                                 ('SUBSCRIBE', self.watched-subscribed)):
@@ -231,20 +252,27 @@ class LivePriceService:
                                 await ws.send_json({'method':method, 'id':str(now_ms())+method,
                                     'params':[s.lower()+self.stream_suffix for s in sorted(changed)]})
                         subscribed = set(self.watched)
+                        phase = 'receive'
                         message = await ws.receive(timeout=10)
                         if message.type == aiohttp.WSMsgType.TEXT:
                             payload = json.loads(message.data)
                             if isinstance(payload, dict) and ('code' in payload or 'error' in payload):
                                 raise ValueError('Price subscription rejected')
+                            phase = 'payload'
                             accepted = self.accept(payload, 'mark_ws')
                             if inspect.isawaitable(accepted):
                                 await accepted
+                            if self.last_ws_ms > initial_stamp and time.monotonic()-connected >= 30:
+                                delay = 1
                         elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
                             raise ConnectionError('Price stream disconnected')
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, ConnectionError, OSError) as exc:
                 self.mode = 'reconnecting'
                 self.reconnects += 1
-                log.warning('Price stream reconnect: {}', type(exc).__name__)
+                self.last_disconnect_ms = now_ms()
+                self.last_disconnect_phase = phase
+                log.warning('Price stream reconnect: {} stream={} phase={} backoff_s={}',
+                            type(exc).__name__, self.stream_suffix, phase, delay)
                 if self.event_bus:
                     evt = Event(
                         type="price.reconnect",
@@ -257,13 +285,16 @@ class LivePriceService:
                         pass
             finally:
                 self.ws = None
-            delay = 1 if time.monotonic()-connected > 30 else min(30, delay*2)
-            await self._wait(stop, delay)
+            if self.mode == 'reconnecting':
+                await self._wait(stop, delay)
+                delay = min(30, delay*2)
+            else:
+                delay = 1
 
     async def _rest(self, stop):
         while not stop.is_set():
             # Bulk fallback, no per-position requests and no cached freshness.
-            if self.watched and now_ms()-self.last_ws_ms > 4000:
+            if self.watched and (self.mode == 'reconnecting' or now_ms()-self.last_ws_ms > 4000):
                 try:
                     rows = await asyncio.wait_for(self.collector.fetch_live_mark_prices(), timeout=8)
                     for row in rows:
@@ -290,7 +321,10 @@ class LivePriceService:
                             log.warning('Price watchlist retry: {}', type(exc).__name__)
                         next_watch = time.monotonic()+5
                     batch, self.pending = self.pending, {}
-                    health = {'mode':'streaming' if now_ms()-self.last_ws_ms <= 4000 else self.mode,
+                    fresh = self.last_ws_ms > self.last_disconnect_ms and now_ms()-self.last_ws_ms <= 4000
+                    health = {'mode':'streaming' if fresh else self.mode,
+                              'last_disconnect_ms':self.last_disconnect_ms,
+                              'last_disconnect_phase':self.last_disconnect_phase,
                               'updated_at_ms':now_ms(), 'last_ws_ms':self.last_ws_ms,
                               'watched_symbols':len(self.watched), 'reconnects':self.reconnects,
                               'stale_seconds':self.config.stale_seconds}

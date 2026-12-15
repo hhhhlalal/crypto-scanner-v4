@@ -101,6 +101,8 @@ class ScalpExecutionService(LivePriceService):
                          quote["update_id"] <= previous["update_id"]):
             self.rejected += 1
             return
+        # Bind queued books to the socket that actually observed them.
+        quote["_stream_epoch"] = self.reconnects
         self.latest[key] = quote
         self.last_ws_ms = received
         if self.queue.full():
@@ -134,6 +136,12 @@ class ScalpExecutionService(LivePriceService):
         stream_ms = None
         for quote, enqueued in batch:
             start = time.perf_counter()
+            if quote.get("_stream_epoch", self.reconnects) != self.reconnects:
+                # A new socket may be healthy before its predecessor's backlog
+                # drains. Do not use old books for fills, exits or markouts.
+                samples.append((quote["received_ms"] - quote["event_ms"], (start-enqueued)*1000,
+                                0., now_ms()-quote["event_ms"], 1, 0, None, 0., False))
+                continue
             from learning._live_matching import update_with_live_prices
             result = update_with_live_prices(self.tracker, {quote["contract"]: quote},
                                              allow_entries=self.tape_error is None)
@@ -206,6 +214,8 @@ class ScalpExecutionService(LivePriceService):
                 "queue_high_water": self.queue_high_water, "backpressure": self.backpressure,
                 "enqueue_wait_ms": percentiles(self.enqueue_wait_ms),
                 "last_error": self.last_error, "last_quote_ms": self.last_ws_ms,
+                "reconnects": self.reconnects, "last_disconnect_ms": self.last_disconnect_ms,
+                "last_disconnect_phase": self.last_disconnect_phase,
                 "recording": self.tape.status() if self.tape else {
                     "enabled": TAPE.enabled, "state": "error" if self.tape_error else "disabled",
                     "error": self.tape_error, "blocks_new_entries": bool(self.tape_error)},
