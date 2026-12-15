@@ -57,12 +57,14 @@ def register_setups(
             trading_mode=trading_mode, feature_available_at_ms=feature, signal_age_ms=age,
             clock_status=clock_status, outcome=outcome, reason=reason,
             paper_trade_id=trade_id if outcome in ("registered", "duplicate") else None,
-            strategy_type="SWING", source="scanner"))
+            strategy_type="SWING", source="scanner",
+            **signal_clock.swing_clock(ta_result, bundle, selected_timeframe, now_ms)))
 
     for index, score in enumerate(setups):
         plan = getattr(score, "trade_plan", None)
         symbol = str(getattr(score, "symbol", "")).upper()
         ta_result = ta_by_symbol.get(getattr(score, "symbol", symbol))
+        bundle = tracker._universe_bundle(universe, symbol) if symbol else None
         if plan is None or not symbol or ta_result is None:
             counters["invalid"] += 1
             decide(index, symbol, None, None, "invalid", "missing_plan_symbol_or_ta")
@@ -107,7 +109,9 @@ def register_setups(
             if (value := _number(raw)) is not None
         }
         regime = classify_regime(safe_features, side=side).storage_values()
-        bundle = tracker._universe_bundle(universe, symbol)
+        # Scanner bundles have a frozen cutoff. Untimed historical inputs keep
+        # their original lifecycle; never retrofit existing positions.
+        decided_ms = now_ms if getattr(bundle, "as_of_ms", None) is not None else None
         max_leverage = _number(getattr(score, "max_leverage", None))
         if max_leverage is None and bundle is not None:
             max_leverage = _number(getattr(bundle, "max_leverage", None))
@@ -166,7 +170,8 @@ def register_setups(
                     economic_fill_probability, economic_profit_probability,
                     economic_expected_net_r, economic_prediction_mode,
                     status, active_stop, exit_policy_version,
-                    created_at_ms, updated_at_ms
+                    created_at_ms, updated_at_ms, feature_available_at_ms,
+                    signal_decided_at_ms, fill_eligible_at_ms
                 ) VALUES (
                     :paper_trade_id, :exchange, :symbol, :timeframe,
                     :signal_time_ms, :strategy_version, :policy_version,
@@ -196,7 +201,8 @@ def register_setups(
                     :economic_fill_probability, :economic_profit_probability,
                     :economic_expected_net_r, :economic_prediction_mode,
                     'WAIT_ENTRY', :active_stop, :exit_policy_version,
-                    :created_at_ms, :updated_at_ms
+                    :created_at_ms, :updated_at_ms, :signal_time_ms,
+                    :decided_ms, :decided_ms
                 )
                 """,
                 {
@@ -315,6 +321,7 @@ def register_setups(
                         getattr(score, "economic_prediction_mode", "") or ""
                     ) or None,
                     "active_stop": stop,
+                    "decided_ms": decided_ms,
                     "created_at_ms": now_ms,
                     "updated_at_ms": now_ms,
                 },

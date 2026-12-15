@@ -120,6 +120,11 @@ def simulate_retest_plan(
     fill_time_ms: Optional[int] = None
     actual_entry: Optional[float] = None
 
+    # A candle overlapping the decision cannot prove that its high/low
+    # occurred AFTER the decision. Count it towards expiry, not as a touch.
+    # Legacy records have no eligibility floor. Scalp uses a quote clock.
+    eligible_at = int(_value(row, "fill_eligible_at_ms", 0)) if (
+        _value(row, "strategy_type") == "WAVE") else 0
     for index in range(expiry):
         bar = future[index]
         open_price = float(_value(bar, "open"))
@@ -127,6 +132,8 @@ def simulate_retest_plan(
         low = float(_value(bar, "low"))
         close = float(_value(bar, "close"))
         bar_time_ms = int(_value(bar, "event_time_ms"))
+        if bar_time_ms < eligible_at:
+            continue
         touches_zone = low <= entry_high and high >= entry_low
 
         if not bool(policy.require_retest_confirmation):

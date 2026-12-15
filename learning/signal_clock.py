@@ -75,6 +75,9 @@ _ADDED_COLUMNS = {"strategy_type": "TEXT", "source": "TEXT", "signal_rank": "INT
                   "ranked_count": "INTEGER", "fine_1m_close_ms": "INTEGER",
                   "fine_5m_close_ms": "INTEGER", "fine_age_ms": "INTEGER",
                   "fine_clock_status": "TEXT", "fine_data_cutoff_ms": "INTEGER"}
+_SWING_COLUMNS = {"swing_cutoff_ms": "INTEGER", "swing_close_ms": "INTEGER",
+                  "swing_bar_status": "TEXT", "swing_timeframe": "TEXT"}
+_ADDED_COLUMNS.update(_SWING_COLUMNS)
 FINE_COLUMNS = ("fine_1m_close_ms", "fine_5m_close_ms", "fine_age_ms", "fine_clock_status")
 
 
@@ -93,6 +96,38 @@ def classify(feature_available_ms: Optional[int], decided_ms: int) -> Tuple[str,
     if age < 0:
         return "future", age
     return ("fresh" if age < MAX_FRESH_AGE_MS else "stale"), age
+
+
+def swing_clock(ta: Any, bundle: Any, timeframe: str, decided_ms: int) -> Dict[str, Any]:
+    """Explain SWING bar freshness without changing the raw 300s age label.
+
+    TA.as_of_ms is the maximum close across frames, not necessarily the primary
+    candle. Compare that candle itself to both the frozen data cutoff and the
+    decision. The difference between decision and cutoff also includes clock skew.
+    """
+    from learning.data_quality import timeframe_to_milliseconds
+    interval = timeframe_to_milliseconds(timeframe)
+    cutoff = getattr(bundle, "as_of_ms", None)
+    primary = (getattr(ta, "per_tf", None) or {}).get(timeframe)
+    opened = getattr(primary, "event_time_ms", None)
+    close = int(opened) + interval if opened is not None else None
+    grace = _close_grace_ms()
+    if cutoff is None:
+        status = "missing_cutoff"
+    elif close is None:
+        status = "missing_frame"
+    elif close + grace > cutoff:
+        status = "not_closed_at_cutoff"
+    elif cutoff > decided_ms:
+        status = "cutoff_after_decision"
+    elif close + interval + grace <= cutoff:
+        status = "behind_at_cutoff"
+    elif close + interval + grace <= decided_ms:
+        status = "advanced_during_scan"
+    else:
+        status = "current"
+    return {"swing_timeframe": timeframe, "swing_close_ms": close,
+            "swing_cutoff_ms": cutoff, "swing_bar_status": status}
 
 
 def fine_clock(signal: Any, decided_ms: int) -> Dict[str, Any]:
@@ -181,16 +216,18 @@ def log_decision(conn: Any, **row: Any) -> None:
                policy_version, trading_mode, feature_available_at_ms, signal_age_ms,
                clock_status, outcome, reason, paper_trade_id, version,
                strategy_type, source, signal_rank, ranked_count, fine_1m_close_ms,
-               fine_5m_close_ms, fine_age_ms, fine_clock_status, fine_data_cutoff_ms)
+               fine_5m_close_ms, fine_age_ms, fine_clock_status, fine_data_cutoff_ms,
+               swing_cutoff_ms, swing_close_ms, swing_bar_status, swing_timeframe)
            VALUES (:intent_id, :signal_decided_at_ms, :exchange, :symbol, :side,
                :strategy_version, :policy_version, :trading_mode, :feature_available_at_ms,
                :signal_age_ms, :clock_status, :outcome, :reason, :paper_trade_id, :version,
                :strategy_type, :source, :signal_rank, :ranked_count, :fine_1m_close_ms,
-               :fine_5m_close_ms, :fine_age_ms, :fine_clock_status, :fine_data_cutoff_ms)""",
+               :fine_5m_close_ms, :fine_age_ms, :fine_clock_status, :fine_data_cutoff_ms,
+               :swing_cutoff_ms, :swing_close_ms, :swing_bar_status, :swing_timeframe)""",
         {"paper_trade_id": None, "reason": None, "version": CLOCK_VERSION,
          "strategy_type": "SCALP", "source": "scanner", "signal_rank": None,
          "ranked_count": None, "fine_data_cutoff_ms": None,
-         **{column: None for column in FINE_COLUMNS}, **row},
+         **dict.fromkeys(_SWING_COLUMNS), **dict.fromkeys(FINE_COLUMNS), **row},
     )
 
 
@@ -204,7 +241,7 @@ def coverage(conn: Any, start_ms: Optional[int] = None, end_ms: Optional[int] = 
         sql += " AND signal_decided_at_ms<?"
         args.append(int(end_ms))
     modes: Dict[str, Dict[str, Any]] = defaultdict(lambda: {
-        "signals": 0, "outcomes": Counter(), "clock": Counter(), "fine_clock": Counter(),
+        "signals": 0, "swing_bar": Counter(), "outcomes": Counter(), "clock": Counter(), "fine_clock": Counter(),
         "registered_by_cycle_minute": Counter(),
         "signals_by_cycle_minute": Counter()})
     funnel: Dict[str, Dict[str, Dict[str, Counter]]] = defaultdict(
@@ -220,6 +257,9 @@ def coverage(conn: Any, start_ms: Optional[int] = None, end_ms: Optional[int] = 
         entry["signals"] += 1
         entry["outcomes"][row["outcome"]] += 1
         entry["clock"][row["clock_status"]] += 1
+        if strategy == "SWING":
+            bar = row["swing_bar_status"] if "swing_bar_status" in keys else None
+            entry["swing_bar"][str(bar or "unknown_legacy")] += 1
         if strategy == "SCALP":
             fine = row["fine_clock_status"] if "fine_clock_status" in keys else None
             entry["fine_clock"][str(fine or "missing")] += 1
