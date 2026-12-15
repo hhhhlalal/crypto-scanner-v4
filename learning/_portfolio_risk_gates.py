@@ -406,6 +406,7 @@ def correlation_gate(
     adjacency = {node["id"]: set() for node in nodes}
     pairwise: List[Dict[str, Any]] = []
     insufficient = set()
+    interval_ms = timeframe_to_milliseconds(timeframe)
     for left_index, left in enumerate(nodes):
         for right in nodes[left_index + 1 :]:
             corr = compute_correlation(
@@ -413,6 +414,7 @@ def correlation_gate(
                 series[right["id"]],
                 lookback,
                 min_observations=min_observations,
+                interval_ms=interval_ms,
             )
             if not math.isfinite(corr):
                 insufficient.update((left["symbol"], right["symbol"]))

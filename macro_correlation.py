@@ -346,11 +346,14 @@ def compute_correlation(
     lookback: int,
     *,
     min_observations: int = 10,
+    interval_ms: int | None = None,
 ) -> float:
     """
     Hệ số tương quan Pearson giữa % thay đổi giá BTC và coin khác, trên
     `lookback` điểm dữ liệu gần nhất. Trả về NaN nếu không đủ dữ liệu hoặc
     một trong hai chuỗi không có biến động (std=0, vd giá đứng yên).
+    Khi truyền interval_ms, cả hai index là timestamp mili giây; không
+    đếm biến động bắc qua nến thiếu như một return của khung đã chọn.
     """
     aligned = pd.concat(
         [_clean_close(btc_close).rename("left"), _clean_close(other_close).rename("right")],
@@ -358,7 +361,10 @@ def compute_correlation(
         join="inner",
     ).dropna()
     aligned = aligned.tail(max(2, int(lookback)) + 1)
-    returns = aligned.pct_change(fill_method=None).replace([np.inf, -np.inf], np.nan).dropna()
+    returns = aligned.pct_change(fill_method=None)
+    if interval_ms is not None:
+        returns = returns.loc[aligned.index.to_series().diff().eq(interval_ms)]
+    returns = returns.replace([np.inf, -np.inf], np.nan).dropna()
     if len(returns) < max(2, int(min_observations)):
         return float("nan")
     left_r = returns["left"].to_numpy(dtype=float)
