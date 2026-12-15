@@ -393,18 +393,22 @@ def write_evaluation(
                    WHERE paper_trade_id=?""",
                 ("filled_quantity_unknown", trade_id),
             )
+        partial_price = partial_realized_r = None
         if trade["partial_time_ms"] is None and result.get("partial_time_ms") is not None:
             entry = _number(result.get("actual_entry_price"), float(trade["planned_entry"]))
             risk = abs(float(entry) - float(trade["stop_loss"]))
             direction = 1.0 if trade["side"] == "LONG" else -1.0
-            partial_price = float(entry) + direction * risk * float(policy.partial_tp_r)
+            # Same unweighted fill R as PARTIAL_TP and bid/ask matching.
+            # The applied fraction is accounted for separately in gross_r.
+            partial_realized_r = float(policy.partial_tp_r)
+            partial_price = float(entry) + direction * risk * partial_realized_r
             tracker._insert_event(
                 conn,
                 trade_id,
                 "PARTIAL_TP",
                 int(result["partial_time_ms"]),
                 price=partial_price,
-                r_multiple=float(policy.partial_tp_r),
+                r_multiple=partial_realized_r,
                 metadata={
                     "applied_fraction": float(policy.partial_tp_fraction),
                     "exit_quantity": (sizing or {}).get("exit_quantity"),
@@ -432,6 +436,8 @@ def write_evaluation(
             UPDATE paper_trades SET
                 status=?, entry_touch_time_ms=?, confirmation_time_ms=?,
                 fill_time_ms=?, actual_entry_price=?, partial_time_ms=?,
+                partial_exit_price=COALESCE(partial_exit_price, ?),
+                partial_realized_r=COALESCE(partial_realized_r, ?),
                 exit_time_ms=?, exit_price=?, wait_bars=?, holding_bars=?,
                 mfe_pct=?, mae_pct=?, mfe_r=?, mae_r=?, gross_r=?, cost_r=?,
                 net_r=?, realized_funding_rate_sum_long=?, funding_cost_pct=?,
@@ -447,6 +453,8 @@ def write_evaluation(
                 result.get("fill_time_ms"),
                 result.get("actual_entry_price"),
                 result.get("partial_time_ms"),
+                partial_price,
+                partial_realized_r,
                 result.get("outcome_time_ms") if status not in ACTIVE_STATUSES else None,
                 result.get("exit_price") if status not in ACTIVE_STATUSES else None,
                 result.get("wait_bars"),
