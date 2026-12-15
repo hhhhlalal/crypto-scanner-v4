@@ -9,8 +9,8 @@ Với mỗi mức vốn và mỗi nhánh (baseline, candidate), báo cáo tách:
   mở và phần còn dùng được sau dự phòng, thấp nhất và bình quân theo thời gian;
 - ``occupied``: ký quỹ x giờ (R6, theo từng phần ``RESERVE``/``RELEASE``), tỷ lệ chiếm
   dụng so với vốn x thời gian quan sát, thời gian giữ vị thế;
-- ``liquidity``: tỷ lệ khớp so với khối lượng yêu cầu, số lệnh bị giới hạn bởi độ sâu và
-  số lệnh chỉ hụt do làm tròn bước khối lượng;
+- ``liquidity``: tỷ lệ khớp so với khối lượng yêu cầu, giới hạn độ sâu, trần
+  hợp đồng, phần chỉ hụt do làm tròn và phần thiếu bằng chứng;
 - ``allocation``: số cơ hội, số được cấp vốn, tỷ lệ cấp vốn và lý do từ chối;
 - ``sides``: cùng các số trên tách LONG và SHORT, cộng chênh lệch giữa hai chiều;
 - ``reconciliation``: tiền khớp sổ, ký quỹ được nhả đủ sau chốt một phần, và đọc lại sổ
@@ -84,7 +84,10 @@ def _refusal_reason(row: Mapping[str, Any]) -> str:
 def _liquidity(funded: List[Mapping[str, Any]]) -> Dict[str, Any]:
     import json
 
+    from learning.execution_simulator import _floor_step
+
     fractions, depth_limited, rounding_only = [], 0, 0
+    exchange_limited = both = unattributed = 0
     for row in funded:
         fraction = _number(row.get("execution_fill_fraction"))
         if fraction is not None:
@@ -93,16 +96,42 @@ def _liquidity(funded: List[Mapping[str, Any]]) -> Dict[str, Any]:
             execution = json.loads(row.get("execution_json") or "{}")
         except (TypeError, ValueError):
             execution = {}
+        if not isinstance(execution, dict):
+            execution = {}
+        rules = execution.get("rules")
+        if not isinstance(rules, dict):
+            rules = {}
         cap = _number(execution.get("depth_cap_notional_usdt"))
         requested = _number(row.get("requested_notional_usdt"))
-        if cap is not None and requested is not None and cap < requested:
-            depth_limited += 1
-        elif fraction is not None and fraction < 1.0:
-            rounding_only += 1
+        quantity = _number(execution.get("requested_quantity"))
+        max_qty = _number(rules.get("max_quantity"))
+        max_notional = _number(rules.get("max_notional"))
+        # Count caps below the request, not mutually exclusive causal claims.
+        depth_hit = cap is not None and requested is not None and cap < requested
+        exchange_hit = (
+            (max_qty is not None and quantity is not None and max_qty < quantity)
+            or (max_notional is not None and requested is not None and max_notional < requested)
+        )
+        depth_limited += int(depth_hit)
+        exchange_limited += int(exchange_hit)
+        both += int(depth_hit and exchange_hit)
+        if not (depth_hit or exchange_hit) and fraction is not None and fraction < 1.0:
+            step = _number(rules.get("quantity_step"))
+            filled = _number(execution.get("filled_quantity"))
+            if (step and step > 0 and quantity is not None and filled is not None
+                    and "depth_cap_notional_usdt" in execution
+                    and "max_quantity" in rules and "max_notional" in rules
+                    and 0 < filled < quantity and filled == _floor_step(quantity, step)):
+                rounding_only += 1
+            else:
+                unattributed += 1
     return {"funded": len(funded),
             "mean_fill_fraction": sum(fractions) / len(fractions) if fractions else None,
             "min_fill_fraction": min(fractions) if fractions else None,
             "depth_limited": depth_limited,
+            "exchange_limited": exchange_limited,
+            "both_caps_below_request": both,
+            "unattributed_shortfall": unattributed,
             "below_request_by_rounding_only": rounding_only}
 
 
