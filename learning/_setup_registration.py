@@ -394,6 +394,9 @@ def register_setups(
 
     return {
         "registered": int(counters["registered"]),
+        "registered_bar_status": dict(Counter(
+            row["swing_bar_status"] for row in decisions if row["outcome"] == "registered"
+        )),
         "duplicate": int(counters["duplicate"]),
         "blocked_active": int(counters["blocked_active"]),
         "invalid": int(counters["invalid"]),

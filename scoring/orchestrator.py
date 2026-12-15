@@ -190,8 +190,25 @@ class MultiFactorScorer:
             else:
                 verdict = "WEAK_BEARISH"
 
+        # Record the first failed qualified predicate using the values already
+        # computed. Never rescore, reorder, or require the stronger Grade A gate.
+        wave_gate = "below_direction_thresholds"
+        if verdict != "NEUTRAL":
+            long_side = verdict.endswith("BULLISH")
+            side = "LONG" if long_side else "SHORT"
+            checks = (
+                ("confluence", qualified_confluence),
+                ("volume_direction", ta_result.volume_direction == ("BULLISH" if long_side else "BEARISH")),
+                ("volume", qualified_long_volume_ok if long_side else qualified_short_volume_ok),
+                ("trend", qualified_long_trend_ok if long_side else qualified_short_trend_ok),
+                ("price_or_atr", can_build_plan),
+            )
+            reason = "plan" if trade_plan else next((name for name, ok in checks if not ok), "geometry")
+            wave_gate = side + "." + reason
+
         return ScoreResult(
             symbol=symbol,
+            wave_gate=wave_gate,
             trend_score=ta_result.trend_score,
             volume_score=ta_result.volume_score,
             derivatives_score=derivatives_score,
