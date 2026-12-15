@@ -12,7 +12,7 @@ hệt trước khi thêm báo cáo.
 |---|---|
 | `available` | số dư đã chốt, equity, số dư tự do (`risk_equity - ký quỹ`), phí thoát dự phòng của vị thế mở, phần còn dùng được sau dự phòng (thấp nhất, bình quân theo thời gian, cuối kỳ), đỉnh ký quỹ và % vốn |
 | `occupied` | ký quỹ x giờ theo từng phần `RESERVE`/`RELEASE` (R6), tỷ lệ chiếm dụng so với vốn x thời gian quan sát, giờ giữ vị thế (tổng, bình quân, lâu nhất) |
-| `liquidity` | tỷ lệ khớp so với khối lượng yêu cầu, số lệnh bị giới hạn bởi độ sâu (`depth_cap_notional_usdt` < notional yêu cầu), số lệnh chỉ hụt do làm tròn bước khối lượng |
+| `liquidity` | tỷ lệ khớp so với khối lượng yêu cầu, số lệnh bị giới hạn bởi độ sâu (`depth_cap_notional_usdt` < notional yêu cầu), trần hợp đồng, số lệnh chỉ hụt do làm tròn và phần chưa xác định; xem [cách phân loại và tính cận dưới vốn](PAPER_10_EXECUTION_FLOOR.md) |
 | `allocation` | số cơ hội, số được cấp vốn, tỷ lệ cấp vốn, trạng thái cơ hội và lý do từ chối (`trạng_thái:lý_do`) |
 | `sides`, `long_minus_short` | các số trên tách LONG và SHORT, cộng đỉnh rủi ro mở theo chiều, và chênh lệch LONG trừ SHORT |
 | `reconciliation` | tiền khớp sổ (R2a), ký quỹ nhả không vượt và nhả đủ sau chốt một phần, đọc lại sổ sau khi mở lại cơ sở dữ liệu (khởi động lại) cho cùng số dư và cùng kết quả từng lệnh |
