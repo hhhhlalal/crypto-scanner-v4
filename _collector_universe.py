@@ -14,33 +14,54 @@ log = get_logger("data_collector")
 
 
 async def get_server_time_ms(collector: Any, *, force: bool = False) -> int:
-    """Thời gian sàn đã hiệu chỉnh độ trễ; fallback an toàn về local UTC."""
-    synced_at = getattr(collector, "_server_time_synced_at", 0.0)
-    if (
-        not force
-        and getattr(collector, "_server_time_available", False)
-        and time.monotonic() - synced_at < DATA_QUALITY.server_time_refresh_seconds
-    ):
-        return int(time.time() * 1000) + int(collector._server_clock_offset_ms)
-
-    local_before_ms = int(time.time() * 1000)
-    try:
-        async with collector._limiter:
-            server_ms = int(await collector._exchange_call(collector.exchange.fetch_time))
-        local_after_ms = int(time.time() * 1000)
-        local_midpoint_ms = (local_before_ms + local_after_ms) // 2
-        collector._server_clock_offset_ms = server_ms - local_midpoint_ms
-        collector._server_time_synced_at = time.monotonic()
-        collector._server_time_available = True
-        if abs(collector._server_clock_offset_ms) >= DATA_QUALITY.clock_skew_warn_ms:
-            log.warning(
-                "Đồng hồ local lệch server "
-                f"{collector._server_clock_offset_ms:+d}ms; đã dùng server cutoff"
-            )
-        return int(time.time() * 1000) + collector._server_clock_offset_ms
-    except Exception as exc:
+    """Share a bounded /time sample. Queueing for a permit is not network RTT."""
+    lock = getattr(collector, "_clock_sync_lock", None)
+    if lock is None:
+        lock = collector._clock_sync_lock = asyncio.Lock()
+    async with lock:
+        now = time.monotonic()
+        if not force:
+            if (getattr(collector, "_server_time_available", False)
+                    and now - collector._server_time_synced_at < DATA_QUALITY.server_time_refresh_seconds):
+                return int(time.time() * 1000) + int(collector._server_clock_offset_ms)
+            if now < getattr(collector, "_clock_retry_after", 0.0):
+                return int(time.time() * 1000)
+        try:
+            async with collector._limiter:
+                start = time.monotonic()
+                before_ms = int(time.time() * 1000)
+                server_ms = int(await collector._exchange_call(collector.exchange.fetch_time))
+                after_ms = int(time.time() * 1000)
+                end = time.monotonic()
+            # The call may still include a ccxt throttle, retries or an event
+            # loop stall. Do not advance the candle cutoff using a noisy sample.
+            rtt = round((end - start) * 1000)
+            offset = server_ms - (before_ms + after_ms) // 2
+            threshold = DATA_QUALITY.clock_skew_warn_ms
+            sample = {"queue_ms": round((start-now)*1000), "rtt_ms": rtt,
+                      "offset_ms": offset, "accepted": False}
+            collector._server_time_sample = sample
+            if server_ms <= 0 or rtt >= threshold or abs(after_ms - before_ms - rtt) > 100:
+                log.debug("Bỏ mẫu server time nhiễu: {}", sample)
+            else:
+                sample["accepted"] = True
+                collector._server_clock_offset_ms = offset
+                collector._server_time_synced_at = end
+                collector._server_time_available = True
+                collector._clock_retry_after = 0.0
+                # Even an asymmetric request cannot explain an offset whose
+                # whole [server-after, server-before] interval is outside ±limit.
+                if ((server_ms - after_ms >= threshold or server_ms - before_ms <= -threshold)
+                        and end >= getattr(collector, "_clock_warning_after", 0.0)):
+                    collector._clock_warning_after = end + 300
+                    log.warning("Ước tính server-local {:+d}ms; RTT={}ms, chờ limiter={}ms",
+                                offset, rtt, sample["queue_ms"])
+                return int(time.time() * 1000) + offset
+        except Exception as exc:
+            collector._server_time_sample = {"accepted": False, "error": type(exc).__name__}
+            log.debug("Không đồng bộ được server time, dùng local UTC: {}", type(exc).__name__)
         collector._server_time_available = False
-        log.debug(f"Không đồng bộ được server time, dùng local UTC: {exc}")
+        collector._clock_retry_after = time.monotonic() + 5
         return int(time.time() * 1000)
 
 
