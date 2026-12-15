@@ -121,7 +121,7 @@ def refresh_live_marks(tracker: Any, universe: Dict[str, Any]) -> Dict[str, int]
 def update_with_live_prices(
     tracker: Any, quotes: Dict[str, Dict[str, Any]], *,
     now_ms: Optional[int] = None, allow_entries: bool = True, execution_config=None,
-    replay_policy=None,
+    replay_policy=None, stream_current=None,
 ) -> Dict[str, Any]:
     """Apply fresh executable quotes in order; marks never trigger fills."""
     from config.execution import EXECUTION
@@ -148,6 +148,11 @@ def update_with_live_prices(
         # Explicit replay clocks remain deterministic and never use wall time.
         if now_ms is None:
             now = _now_ms()
+        # A disconnect can occur after dequeue while BEGIN IMMEDIATE waits.
+        # Bind acceptance to the transaction, before tape, marks or orders.
+        if stream_current is not None and not stream_current():
+            result.update(rejected_quotes=len(quotes), obsolete_stream=True)
+            return result
         trades = conn.execute(
             f"SELECT * FROM paper_trades WHERE status IN ({placeholders}) ORDER BY signal_time_ms, paper_trade_id",
             tuple(sorted(ACTIVE_STATUSES)),

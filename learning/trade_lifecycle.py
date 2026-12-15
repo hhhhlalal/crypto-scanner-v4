@@ -294,14 +294,24 @@ def simulate_retest_plan(
             # The rest of the wick is outside the simulated holding period.
             # Use the fill, not a hard 1R cap: gap losses are observable.
             adverse_price = stop_fill
-        favorable_pct = direction * (favorable_price - actual_entry) / actual_entry * 100.0
+        # Excursions are diagnostic. Keep the full high/low for the existing
+        # stop-first conflict label, but never credit an unobserved post-stop wick.
+        hit_target = favorable_price >= target if side == "LONG" else favorable_price <= target
+        measured_best = favorable_price
+        if hit_stop:
+            measured_best = actual_entry if same_bar_fill else open_price
+        elif hit_target:
+            measured_best = target
+            if not same_bar_fill and direction * (float(_value(bar, "open")) - target) >= 0:
+                # Already at/past TP on open. The opposite wick occurs after exit.
+                adverse_price = target
+        favorable_pct = direction * (measured_best - actual_entry) / actual_entry * 100.0
         adverse_pct = direction * (adverse_price - actual_entry) / actual_entry * 100.0
         mfe_pct = max(mfe_pct, favorable_pct)
         mae_pct = min(mae_pct, adverse_pct)
         mfe_r = max(0.0, mfe_pct / 100.0 * actual_entry / risk)
         mae_r = max(0.0, -mae_pct / 100.0 * actual_entry / risk)
 
-        hit_target = favorable_price >= target if side == "LONG" else favorable_price <= target
         hit_partial = (
             not partial_taken
             and partial_fraction > 0

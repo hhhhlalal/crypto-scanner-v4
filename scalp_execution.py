@@ -102,7 +102,7 @@ class ScalpExecutionService(LivePriceService):
             self.rejected += 1
             return
         # Bind queued books to the socket that actually observed them.
-        quote["_stream_epoch"] = self.reconnects
+        quote["_stream_epoch"] = self.stream_epoch
         self.latest[key] = quote
         self.last_ws_ms = received
         if self.queue.full():
@@ -136,20 +136,24 @@ class ScalpExecutionService(LivePriceService):
         stream_ms = None
         for quote, enqueued in batch:
             start = time.perf_counter()
-            if quote.get("_stream_epoch", self.reconnects) != self.reconnects:
+            epoch = quote.get("_stream_epoch", self.stream_epoch)
+            if epoch != self.stream_epoch:
                 # A new socket may be healthy before its predecessor's backlog
                 # drains. Do not use old books for fills, exits or markouts.
                 samples.append((quote["received_ms"] - quote["event_ms"], (start-enqueued)*1000,
                                 0., now_ms()-quote["event_ms"], 1, 0, None, 0., False))
                 continue
             from learning._live_matching import update_with_live_prices
-            result = update_with_live_prices(self.tracker, {quote["contract"]: quote},
-                                             allow_entries=self.tape_error is None)
+            result = update_with_live_prices(
+                self.tracker, {quote["contract"]: quote}, allow_entries=self.tape_error is None,
+                stream_current=lambda expected=epoch: self.stream_epoch == expected)
             samples.append((quote["received_ms"] - quote["event_ms"],
                             (start-enqueued)*1000, (time.perf_counter()-start)*1000,
                             now_ms()-quote["event_ms"], result["rejected_quotes"], result["blocked_entries"],
                             result["entry_blocks"][-1]["reason"] if result["entry_blocks"] else None,
                             result.get('db_wait_ms', 0.0), bool(result["filled"] or result["exited"])))
+            if result.get("obsolete_stream"):
+                continue
             self.markout_backlog.extend(self.markouts.observe(quote["contract"], quote))
             stream_ms = max(stream_ms or 0, int(quote["event_ms"]))
             for transition in result.get("transitions") or ():

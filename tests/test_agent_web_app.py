@@ -27,7 +27,9 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         self.agent = WaveTrackerAgent(capital=250.0, database_path=self.db_path)
         self.agent.portfolio.initialize()
 
-        app = create_agent_app(self.agent)
+        # HTTP fixtures own the feed. A real WS worker would overwrite the
+        # injected streaming state with "starting" while the request is in flight.
+        app = create_agent_app(self.agent, start_live_prices=False)
         self.client = TestClient(TestServer(app))
         await self.client.start_server()
 
@@ -208,6 +210,14 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["prices"]["BTC/USDT"]["price"], 68500.5)
         self.assertIn("XAU/USDT", data["prices"])
         self.assertEqual(data["prices"]["XAU/USDT"]["price"], 2680.0)
+
+        # The same endpoint must drop both aliases as soon as the socket is lost.
+        prices.write("binance", [], {"mode": "reconnecting", "last_disconnect_ms": stamp})
+        response = await self.client.get("/api/live_prices")
+        self.assertEqual(response.status, 200)
+        after_disconnect = await response.json()
+        self.assertEqual(after_disconnect["prices"], {})
+        self.assertIsNone(after_disconnect["matching"])
 
     async def test_unified_ml_dashboard_routes(self):
         # 1. UI static HTML routes
