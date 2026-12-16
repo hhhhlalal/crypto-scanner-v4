@@ -3,10 +3,11 @@ from types import SimpleNamespace as NS
 
 import pandas as pd
 import pytest
+
 from learning.optimizer_entry import (
-    Case,
     BAR,
     MINUTE,
+    Case,
     find_trigger,
     freeze_levels,
     price_boundary,
@@ -34,49 +35,49 @@ def tape(side="LONG", fine=False):
             ],
         },
     }
-    row = dict(
-        paper_trade_id="trade",
-        exchange="binance",
-        symbol="BTC/USDT",
-        timeframe="1m" if fine else "15m",
-        signal_time_ms=T,
-        signal_decided_at_ms=T + 2000,
-        fill_eligible_at_ms=T + 2000,
-        side=side,
-        wave_context_json=json.dumps(context),
-        entry_low=99.7,
-        entry_high=100.3,
-        planned_entry=100.0,
-        entry_expiry_bars=40 if fine else 8,
-        stop_loss=100 - d,
-        take_profit_1=100 + 2 * d,
-        take_profit_2=100 + 3 * d,
-        decision_spread_bps=2.0,
-        spread_bps_at_signal=2.0,
-        funding_rate=0.0,
-        funding_rate_mean=0.0,
-        funding_interval_hours=8.0,
-        next_funding_time_ms=None,
-        exchange_rules_json='{"price_tick":0.01}',
-        time_stop_bars=12,
-        time_stop_min_mfe_r=0.3,
-        require_retest_confirmation=1,
-        confirmation_max_bars=2,
-        partial_tp_fraction=0.5,
-        partial_tp_r=0.8,
-        break_even_trigger_r=1.0,
-        policy_version="test",
-    )
+    row = {
+        "paper_trade_id": "trade",
+        "exchange": "binance",
+        "symbol": "BTC/USDT",
+        "timeframe": "1m" if fine else "15m",
+        "signal_time_ms": T,
+        "signal_decided_at_ms": T + 2000,
+        "fill_eligible_at_ms": T + 2000,
+        "side": side,
+        "wave_context_json": json.dumps(context),
+        "entry_low": 99.7,
+        "entry_high": 100.3,
+        "planned_entry": 100.0,
+        "entry_expiry_bars": 40 if fine else 8,
+        "stop_loss": 100 - d,
+        "take_profit_1": 100 + 2 * d,
+        "take_profit_2": 100 + 3 * d,
+        "decision_spread_bps": 2.0,
+        "spread_bps_at_signal": 2.0,
+        "funding_rate": 0.0,
+        "funding_rate_mean": 0.0,
+        "funding_interval_hours": 8.0,
+        "next_funding_time_ms": None,
+        "exchange_rules_json": '{"price_tick":0.01}',
+        "time_stop_bars": 12,
+        "time_stop_min_mfe_r": 0.3,
+        "require_retest_confirmation": 1,
+        "confirmation_max_bars": 2,
+        "partial_tp_fraction": 0.5,
+        "partial_tp_r": 0.8,
+        "break_even_trigger_r": 1.0,
+        "policy_version": "test",
+    }
     iv = MINUTE if fine else BAR
     bars = [
-        dict(
-            event_time_ms=T + iv * i,
-            open=100 - 0.1 * d,
-            high=100.4,
-            low=99.6,
-            close=100 + 0.1 * d,
-            volume=10.0,
-        )
+        {
+            "event_time_ms": T + iv * i,
+            "open": 100 - 0.1 * d,
+            "high": 100.4,
+            "low": 99.6,
+            "close": 100 + 0.1 * d,
+            "volume": 10.0,
+        }
         for i in range(60 if fine else 12)
     ]
     return Case(row, bars, iv)
@@ -111,8 +112,31 @@ def test_five_minute_then_one_minute_then_open(side, d):
 
 def test_pivot_never_reads_forming_candle():
     frame = pd.DataFrame(
-        dict(low=[9, 8, 7, 8, 9, 1], high=[11, 12, 13, 12, 11, 18]),
+        {"low": [9, 8, 7, 8, 9, 1], "high": [11, 12, 13, 12, 11, 18]},
         index=pd.to_datetime([T + i * BAR for i in range(-5, 1)], unit="ms", utc=True),
     )
     snap = freeze_levels(NS(per_tf={}), NS(ohlcv={"15m": frame}), NS(), T, "15m")
     assert snap["pivots"] == {"low": 7, "high": 13}
+
+
+def test_fresh_levels_from_real_ranking_do_not_move_registered_zone():
+    from scoring.trade_planner import _select_retest_zone
+
+    sig = NS(
+        event_time_ms=T - 4 * BAR,
+        ema20=99.0,
+        ema50=98.0,
+        ichimoku_kijun=98.0,
+        vwap=99.0,
+        volume_profile=None,
+        donchian_breakout=1,
+        breakout_level=99.0,
+        trend_sub_score=70,
+    )
+    plan = NS(current_price=100.0, atr=1.0, entry_low=99.7, entry_high=100.1, side="LONG")
+    stale = NS(event_time_ms=T, trend_sub_score=5)
+    result = freeze_levels(NS(per_tf={"1h": sig, "4h": stale}), NS(ohlcv={}), plan, T, "15m")
+    first = _select_retest_zone("LONG", 100.0, 1.0, {"1h": sig})
+    assert first[0] == result["zones"][0][0] == 99.0
+    assert result["zones"][1][0] == 98.0 and result["breakout_1h"] == 1
+    assert "trend_4h" not in result and plan.entry_low == 99.7

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from math import isfinite
 
 from learning._tracker_helpers import _json_dict
@@ -120,7 +120,15 @@ def anchors(row):
     if ctx.get("cutoff") != row["signal_time_ms"] or ctx.get("timeframe") != "15m":
         return {}, {}
     meta = _json_dict(ctx.get("optimizer"))
-    return ctx, meta if meta.get("version") == 1 else {}
+    if (
+        meta.get("version") != 1
+        or not isinstance(meta.get("pivots", {}), dict)
+        or not isinstance(meta.get("hvn", []), list)
+        or not isinstance(meta.get("zones", []), list)
+        or number(meta.get("funding_shift", 0)) is None
+    ):
+        return ctx, {}
+    return ctx, meta
 
 
 def zones(row):

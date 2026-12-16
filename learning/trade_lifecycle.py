@@ -226,17 +226,37 @@ def simulate_retest_plan(
             )
 
     return simulate_position(
-        future, side=side, stop=stop, target=target, actual_entry=actual_entry,
-        fill_index=fill_index, fill_time_ms=fill_time_ms, first_touch_time_ms=first_touch_time_ms,
-        confirmation_time_ms=confirmation_time_ms, policy=policy, observation_complete=observation_complete,
+        future,
+        side=side,
+        stop=stop,
+        target=target,
+        actual_entry=actual_entry,
+        fill_index=fill_index,
+        fill_time_ms=fill_time_ms,
+        first_touch_time_ms=first_touch_time_ms,
+        confirmation_time_ms=confirmation_time_ms,
+        policy=policy,
+        observation_complete=observation_complete,
         execution=execution,
     )
 
 
 def simulate_position(
-    future, *, side, stop, target, actual_entry, fill_index, fill_time_ms,
-    first_touch_time_ms, confirmation_time_ms, policy, observation_complete=True,
-    execution=None, open_fill=False, management=None,
+    future,
+    *,
+    side,
+    stop,
+    target,
+    actual_entry,
+    fill_index,
+    fill_time_ms,
+    first_touch_time_ms,
+    confirmation_time_ms,
+    policy,
+    observation_complete=True,
+    execution=None,
+    open_fill=False,
+    management=None,
 ):
     """Shared single-entry exit engine. Only offline research supplies open_fill or management."""
     direction = 1.0 if side == "LONG" else -1.0
@@ -306,6 +326,10 @@ def simulate_position(
         favorable_price = close if same_bar_fill else (high if side == "LONG" else low)
         adverse_price = low if side == "LONG" else high
         hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
+        # In the open-fill experiment a standing TP already executable at
+        # the open precedes any later adverse wick on that candle.
+        if open_fill and direction * (float(_value(bar, "open")) - target) >= 0:
+            hit_stop = False
         if hit_stop:
             stop_fill = active_stop
             if execution is not None or open_fill or index > fill_index:
@@ -425,26 +449,49 @@ def simulate_position(
 
         if management is not None:
             active_stop, exit_early = management.step(
-                bar, active_stop, actual_entry, direction, partial_taken, mfe_r,
+                bar,
+                active_stop,
+                actual_entry,
+                direction,
+                partial_taken,
+                mfe_r,
             )
-            break_even_armed = break_even_armed or direction*(active_stop-actual_entry) >= 0
+            break_even_armed = break_even_armed or direction * (active_stop - actual_entry) >= 0
             # A closed-bar invalidation cannot execute retroactively at that close.
-            if exit_early and index + 1 < len(future):
+            time_exit = holding_bars >= int(policy.time_stop_bars) and mfe_r < float(
+                policy.time_stop_min_mfe_r
+            )
+            if exit_early and not time_exit and index + 1 < len(future):
                 following = future[index + 1]
                 price = float(_value(following, "open"))
+                if direction * (price - target) >= 0:
+                    continue  # Standing TP fills at the following open.
                 gap = direction * (price - active_stop) <= 0
                 exit_status = "SL" if gap else "TIME_STOP"
                 if partial_taken:
                     exit_status += "_AFTER_PARTIAL"
-                move = direction * (price-actual_entry)/risk
+                move = direction * (price - actual_entry) / risk
+                change_pct = move * risk / actual_entry * 100
+                mfe_pct, mae_pct = max(mfe_pct, change_pct), min(mae_pct, change_pct)
                 result = _result(
-                    exit_status, plan_r_multiple=realized_r + remaining*move,
-                    fill_time_ms=fill_time_ms, outcome_time_ms=int(_value(following, "event_time_ms")),
-                    touch_time_ms=first_touch_time_ms, confirmation_time_ms=confirmation_time_ms,
-                    partial_time_ms=partial_time_ms, actual_entry_price=actual_entry,
-                    wait_bars=fill_index+1, holding_bars=holding_bars, mfe_pct=mfe_pct, mae_pct=mae_pct,
-                    mfe_r=max(mfe_r, move), mae_r=max(mae_r, -move), exit_price=price, current_price=price,
-                    active_stop=active_stop, break_even_armed=break_even_armed,
+                    exit_status,
+                    plan_r_multiple=realized_r + remaining * move,
+                    fill_time_ms=fill_time_ms,
+                    outcome_time_ms=int(_value(following, "event_time_ms")),
+                    touch_time_ms=first_touch_time_ms,
+                    confirmation_time_ms=confirmation_time_ms,
+                    partial_time_ms=partial_time_ms,
+                    actual_entry_price=actual_entry,
+                    wait_bars=fill_index + 1,
+                    holding_bars=holding_bars,
+                    mfe_pct=mfe_pct,
+                    mae_pct=mae_pct,
+                    mfe_r=max(mfe_r, move),
+                    mae_r=max(mae_r, -move),
+                    exit_price=price,
+                    current_price=price,
+                    active_stop=active_stop,
+                    break_even_armed=break_even_armed,
                 )
                 result["exit_reason"] = "gap_through_stop" if gap else "structure_failed"
                 return result

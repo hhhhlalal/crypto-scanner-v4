@@ -128,6 +128,8 @@ def cost_r(
     if event_end_ms is None and bars:
         event_end_ms = int(bars[-1]["event_time_ms"])
     funding_exit_ms = int(event_end_ms) + interval_ms if event_end_ms is not None else int(fill_time_ms)
+    if isinstance(trade, dict) and trade.get("_research_horizon_ms") and result.get("known_at_ms"):
+        funding_exit_ms = int(result["known_at_ms"])
     holding_hours = max(0.0, (funding_exit_ms - int(fill_time_ms)) / 3_600_000.0)
 
     realized_funding = realized_funding_sum(
@@ -223,6 +225,11 @@ def realized_funding_sum(
             (trade["exchange"], canonical_symbol, int(entry_time_ms)),
         ).fetchone()
         if first is None:
+            return None
+        # Offline replay may have a sealed horizon. A later observation cannot
+        # supply funding coverage to a completed training sample.
+        horizon = trade.get("_research_horizon_ms") if isinstance(trade, dict) else None
+        if horizon is not None and int(first["funding_time_ms"]) > horizon:
             return None
         interval_hours = _number(trade["funding_interval_hours"], 8.0) or 8.0
         max_gap_ms = max(2.0, interval_hours * 1.5) * 3_600_000

@@ -58,3 +58,35 @@ def test_cancel_no_reentry_and_actual_funding(tracker):
     c = tape()
     c.row.update(next_funding_time_ms=T + 2 * BAR + 1, funding_rate=0.01, funding_rate_mean=0.01)
     assert evaluate(tracker, c, plan)["reason"] == "plan_rr_or_cost"
+
+
+@pytest.mark.parametrize("side,d", [("LONG", 1), ("SHORT", -1)])
+def test_open_exit_precedes_both_wicks_and_later_funding(tracker, side, d):
+    c = tape(side)
+    c.row["_research_horizon_ms"] = T + 12 * BAR
+    plan = Plan(0, "original", "fixed")
+    with tracker.store._connect() as conn:
+        conn.execute(
+            "INSERT INTO funding_rates VALUES (?,?,?,?,?,?)",
+            ("binance", c.row["symbol"], T + 3 * BAR + 100, 0.05, None, T + 3 * BAR + 100),
+        )
+    c.bars[3].update(open=100 + 2.5 * d, high=103.0, low=97.0)
+    p = evaluate(tracker, c, plan)
+    assert p["plan_status"] == "TP1" and p["known_at_ms"] == T + 3 * BAR
+    assert p["realized_funding_rate_sum_long"] == 0.0
+    c.bars[3].update(open=100 - 2 * d)
+    q = evaluate(tracker, c, plan)
+    assert q["gross_r"] < -1.0 and q["known_at_ms"] == T + 3 * BAR
+    assert q["realized_funding_rate_sum_long"] == 0.0
+
+
+def test_invalid_snapshot_and_tight_stop_fail_closed(tracker):
+    import json
+
+    c = tape()
+    plan = Plan(0, "original", "fixed")
+    assert evaluate(tracker, c, plan, limits=Limits(min_stop_atr=3.0))["reason"] == "plan_stop_too_tight"
+    context = json.loads(c.row["wave_context_json"])
+    context["optimizer"]["pivots"] = ["bad"]
+    c.row["wave_context_json"] = json.dumps(context)
+    assert evaluate(tracker, c, plan)["plan_status"] == "UNKNOWN"

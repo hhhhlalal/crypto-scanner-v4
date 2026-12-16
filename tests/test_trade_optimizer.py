@@ -20,7 +20,9 @@ def sample(index, loss=False):
     case = tape()
     shift = index * DAY
     ctx = json.loads(case.row["wave_context_json"])
-    ctx.update(cutoff=T + shift, shadow_blocks=[], settings_sha256="unit")
+    ctx.update(
+        cutoff=T + shift, shadow_blocks=[], ledger_ok=True, pending_gap=False, settings_sha256="unit"
+    )
     case.row.update(
         signal_time_ms=ctx["cutoff"],
         signal_decided_at_ms=T + shift + 2000,
@@ -86,6 +88,8 @@ def test_readonly_snapshot_and_minute_coverage(tmp_path):
             "cutoff": row[0],
             "atr": 1.0,
             "shadow_blocks": [],
+            "ledger_ok": True,
+            "pending_gap": False,
             "settings_sha256": "unit",
             "optimizer": {"version": 1, "trend_4h": 70},
         }

@@ -146,6 +146,8 @@ def evaluate(tracker, case, plan, *, limits=Limits(), mode="retest", noise_atr=0
     info["plan"] = check
     if check["net_policy_rr"] < limits.net_rr or check["cost_r"] > limits.max_cost_r:
         return skip("plan_rr_or_cost")
+    if check["stop_atr"] < limits.min_stop_atr:
+        return skip("plan_stop_too_tight")
     if trigger is None:
         return skip("no_confirmation")
     earlier = case.bars[: trigger.index]
@@ -166,6 +168,8 @@ def evaluate(tracker, case, plan, *, limits=Limits(), mode="retest", noise_atr=0
         or fill["cost_r"] > limits.max_cost_r
     ):
         return skip("fill_rr_or_cost")
+    if fill["stop_atr"] < limits.min_stop_atr:
+        return skip("fill_stop_too_tight")
     control = StructureExit(
         zone.low if d > 0 else zone.high,
         tick,
@@ -190,8 +194,15 @@ def evaluate(tracker, case, plan, *, limits=Limits(), mode="retest", noise_atr=0
     if path["plan_status"] not in RESOLVED_EXIT_STATUSES:
         return skip("unresolved", True)
     path.update(partial_fraction_used=0.0, partial_tp_r=policy.partial_tp_r)
+    exit_ms = path["outcome_time_ms"]
+    exit_bar = case.bars[(exit_ms - row["signal_time_ms"]) // case.interval]
+    opened_beyond = (
+        path["plan_status"].startswith(("SL", "BREAKEVEN"))
+        and d * (exit_bar["open"] - path["active_stop"]) <= 0
+    ) or (path["plan_status"] == "TP1" and d * (exit_bar["open"] - target) >= 0)
+    at_open = opened_beyond or path.get("exit_reason") in ("structure_failed", "gap_through_stop")
+    path["known_at_ms"] = exit_ms if at_open else exit_ms + case.interval
     path.update(cost_r(tracker, row, path, case.bars, case.interval))
-    path["known_at_ms"] = path["outcome_time_ms"] + case.interval
     result = {**info, **path}
     result.pop("reason", None)
     result["barriers"] = barriers(case, trigger.index, price, stop)

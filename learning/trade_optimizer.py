@@ -6,12 +6,13 @@ import json
 import math
 import time
 from collections import Counter, defaultdict
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from types import SimpleNamespace
 
 from config import DATA_QUALITY, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.optimizer_entry import MODES, anchors, fine_case
+from learning.optimizer_guard import Guard, integrity
 from learning.optimizer_regime import History, candidates, regime
 from learning.optimizer_stops import after_exit, instrument_tick
 from learning.optimizer_targets import abstain, evaluate
@@ -72,6 +73,7 @@ class Walk:
         self.matrix = matrix
         self.early = early
         self.history = history or History()
+        self.guard = Guard()
         self.pending = []
         self.reference = {}
         self.selected = {}
@@ -84,18 +86,23 @@ class Walk:
 
     def flush(self, before):
         while self.pending and self.pending[0][0] < before:
-            at, _, row, base, outcomes = heapq.heappop(self.pending)
-            self.history.learn(row, base, outcomes, at)
+            at, _, row, base, outcomes, path, train = heapq.heappop(self.pending)
+            if train:
+                self.history.learn(row, base, outcomes, at)
+            self.guard.observe(at, path, base)
 
     def process(self, original, case, available, *, train, score):
         row = case.row
         stamp = row["signal_decided_at_ms"]
-        if train:
-            self.flush(stamp)
+        self.flush(stamp)
         if available <= stamp:
             raise ValueError("Invalid observation horizon")
         plans = candidates(row, self.matrix)
-        chosen, forecast = self.history.choose(row, plans)
+        reason = self.guard.block(row)
+        if reason or self.guard.trip:
+            chosen, forecast = None, {"reason": reason or "guard_paused"}
+        else:
+            chosen, forecast = self.history.choose(row, plans)
         buffer = self.history.buffer(row)
         # Commit before reading a single future candle, never retry another zone.
         decision = {
@@ -109,6 +116,10 @@ class Walk:
             "choice": chosen.key if chosen else None,
             "forecast": forecast,
         }
+        # A later settlement cannot turn missing funding into a measured zero.
+        end = row["signal_time_ms"] + len(case.bars) * case.interval
+        original = replace(original, row=dict(original.row, _research_horizon_ms=end))
+        case = replace(case, row=dict(row, _research_horizon_ms=end))
         base = replay(self.tracker, original, "E0", self.limits)
         if base["plan_status"] == "UNKNOWN":
             self.excluded["unknown_E0"] += 1
@@ -126,13 +137,14 @@ class Walk:
                 early=self.early,
             )
             for p in plans
-            if train or p == chosen
+            if not reason and (train or p == chosen)
         }
-        if train:
-            heapq.heappush(self.pending, (available, case.key, row, base, outcomes))
+        selected = outcomes[chosen.key] if chosen else None
+        if not reason and (train or chosen):
+            heapq.heappush(self.pending, (available, case.key, row, base, outcomes, selected, train))
         if not score:
             return
-        path = outcomes[chosen.key] if chosen else abstain(case, forecast["reason"])
+        path = selected or abstain(case, forecast["reason"])
         self.decisions[chosen.key if chosen else forecast["reason"]] += 1
         self.details.append(
             dict(decision, path=path, baseline_r=base["net_r"], label_available_ms=available)
@@ -162,8 +174,7 @@ class Walk:
                 self.unavailable_symbols[reason][original.row["symbol"]] += 1
                 continue
             self.process(original, case, at, train=train, score=score)
-        if train:
-            self.flush(cutoff)
+        self.flush(cutoff)
 
     def report(self, daily, detail):
         book = new_book(self.tracker)
@@ -186,6 +197,7 @@ class Walk:
             delta["net_usdt"] = alt_book["net_usdt"] - ref_book["net_usdt"]
         result = {
             "paired_setups": len(alt),
+            "guard": self.guard.report(),
             "unavailable": dict(self.excluded),
             "unavailable_by_symbol": {k: dict(v) for k, v in self.unavailable_symbols.items()},
             "training": dict(
@@ -278,8 +290,14 @@ def run(
                 walk.feed(conn, test, as_of + 1, train=False, score=True)
         report = walk.report(daily_cost_usdt, detail)
         status = "shadow" if walk.history.ready() and report["strategy"]["fills"] else "insufficient_data"
+        blockers = integrity(coverage, report)
+        if walk.guard.trip:
+            status = "paused"
+        if blockers:
+            status = "unverified"
         return dict(
             status=status,
+            integrity_blocks=blockers,
             auto_promote=False,
             paper_only=True,
             as_of_ms=as_of,
