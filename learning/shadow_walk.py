@@ -34,6 +34,24 @@ def _predict(train, sample, label):
     return model.predict_proba(sample[FEATURES])[:, 1]
 
 
+def _tp_first(filled, sample, cfg):
+    """Competing barriers only. Time exits and BE are censored, never invented SLs."""
+    if "plan_status" not in filled:
+        return {"status": "missing_labels"}
+    decisive = ("TP1", "SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL", "SL_GAP", "SL_GAP_AFTER_PARTIAL")
+    train = filled.loc[filled.plan_status.isin(decisive)].copy()
+    test = sample.loc[sample.plan_status.isin(decisive) & (sample.fill_label == 1)]
+    train["tp_first"] = (train.plan_status == "TP1").astype(int)
+    counts = dict(training=len(train), evaluation=len(test), censored=int(sample.fill_label.sum())-len(test))
+    if len(train) < cfg.min_filled_samples or train.tp_first.nunique() < 2 or test.empty:
+        return dict(counts, status="insufficient_data")
+    prediction = _predict(train, test, "tp_first")
+    actual = (test.plan_status == "TP1").to_numpy(dtype=float)
+    return dict(counts, status="shadow", predicted_mean=float(prediction.mean()),
+                observed_rate=float(actual.mean()), brier=float(np.mean((prediction-actual)**2)),
+                constant_brier=float(np.mean((train.tp_first.mean()-actual)**2)))
+
+
 def _fold(train, sample, cfg):
     filled = train.loc[train.fill_label == 1]
     span = (train.clock.max() - train.clock.min()) / DAY if len(train) else 0.
@@ -68,6 +86,11 @@ def _fold(train, sample, cfg):
     baseline = float(actual.mean())
     selected = float(np.where(take, actual, 0.).mean())
     return dict(row, payoff_mode=model["mode"], training_label_max_ms=int(train.label_available_at_ms.max()),
+                tp_before_sl=_tp_first(filled, sample, cfg),
+                mean_predicted_net_r=float(ev.mean()), expected_net_r_mae=float(np.mean(abs(ev-actual))),
+                constant_net_r_mae=float(np.mean(abs(train.realized_utility_r.mean()-actual))),
+                fill_constant_brier=float(np.mean((train.fill_label.mean()-matched.astype(float))**2)),
+                profit_constant_brier=float(np.mean((filled.profit_label.mean()-profit)**2)) if matched.any() else None,
                 fill_brier=float(np.mean((pf-matched.astype(float))**2)),
                 profit_brier=float(np.mean((pp[matched]-profit)**2)) if matched.any() else None,
                 accepted=int(take.sum()), accepted_fills=int((take & matched).sum()),
@@ -75,7 +98,7 @@ def _fold(train, sample, cfg):
                 delta_r_per_setup=selected-baseline)
 
 
-def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING):
+def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING, decision_times=None):
     """Three expanding development folds. The last 15% is a separate, explicit run."""
     mask = ((frame.outcome_source == "paper_tracker") &
             (frame.utility_provenance == "paper_tracker_observation") &
@@ -91,7 +114,8 @@ def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING):
                                   net_r=config.min_expected_net_r),
                   eligible_rows=len(data), excluded_rows=len(frame)-len(data), folds=[],
                   status="insufficient_data")
-    times = data.clock.unique()
+    # Paired lab can supply the shared split before dropping unlabeled rows.
+    times = data.clock.unique() if decision_times is None else sorted(set(decision_times))
     if len(times) < 20:
         return dict(report, blockers=["insufficient_distinct_decision_times"])
     report["holdout_start_ms"] = int(times[len(times)*85//100])

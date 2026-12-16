@@ -1,8 +1,9 @@
+import math
 from typing import Optional
 from market_data import MarketCapInfo
 from scoring.models import DerivativesSignal
 
-def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapInfo] = None) -> float:
+def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapInfo] = None, *, symmetric: bool = False) -> float:
     """
     Chuyển funding rate + % thay đổi Open Interest + long/short ratio
     thành một điểm [0, 100], có thêm PHẠT ĐIỂM nếu dữ liệu vốn hóa
@@ -52,7 +53,12 @@ def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapI
     if deriv.long_short_ratio is not None:
         has_data = True
         ls_ratio = float(deriv.long_short_ratio)
-        if ls_ratio > 1.2:
+        if symmetric:
+            if ls_ratio > 0 and math.isfinite(ls_ratio):
+                distance = math.log(ls_ratio)
+                amount = min(15., 10 * max(0., abs(distance) - math.log(1.2)))
+                score -= math.copysign(amount, distance)
+        elif ls_ratio > 1.2:
             score -= min(15.0, (ls_ratio - 1.2) * 10.0)
         elif ls_ratio < 0.8:
             score += min(15.0, (0.8 - ls_ratio) * 10.0)
@@ -68,7 +74,7 @@ def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapI
     if not has_data:
         return 50.0
 
-    if market_info:
+    if market_info and not symmetric:
         if "dilution_risk" in market_info.risk_flags:
             score -= 10.0
         if "pump_risk" in market_info.risk_flags:

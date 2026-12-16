@@ -100,3 +100,29 @@ def test_direction_independent_risk_flags_lower_the_direction_score():
     flags = SimpleNamespace(risk_flags=["dilution_risk", "pump_risk"])
     assert score_derivatives(deriv) == 50.
     assert score_derivatives(deriv, flags) == 32.
+
+
+def test_shadow_only_ties_reciprocals_and_structural_flags():
+    for d in (-1, 1):
+        tied = TimeframeSignal(timeframe="1h", close=100, adx=40, plus_di=20, minus_di=20,
+                               ema20=100, ema50=100+d, ema200=100)
+        votes = _compute_method_votes(tied, symmetric=True)
+        assert votes["adx_di"] == votes["ema_ribbon"] == 0
+    info = SimpleNamespace(risk_flags=["dilution_risk", "pump_risk"])
+    for ratio in [1., 1.2, 2., 5., 100.]:
+        assert sum(score_derivatives(DerivativesSignal(long_short_ratio=r), info, symmetric=True)
+                   for r in (ratio, 1/ratio)) == pytest.approx(100.)
+    assert score_derivatives(DerivativesSignal(long_short_ratio=0), symmetric=True) == 50
+
+
+def test_shadow_gate_is_diagnostic_only():
+    from scoring.wave_direction import first_empty
+    assert first_empty({"SHORT.plan": 4}, "LONG") == "threshold"
+    assert first_empty({"LONG.trend": 4, "LONG.volume": 2}, "LONG") == "trend"
+    assert first_empty({"LONG.geometry": 1, "LONG.plan": 2}, "LONG") == "reached_plan"
+    for sign, side in [(1, "LONG"), (-1, "SHORT")]:
+        scorer = MultiFactorScorer(ml_predictor=SimpleNamespace(is_ready=False))
+        ta = _trend(sign)
+        score = scorer.score_symbol(ta.symbol, ta, DerivativesSignal(), 50.)
+        assert score.shadow_wave_gate == side + ".eligible"
+        assert score.wave_gate == side + ".plan"

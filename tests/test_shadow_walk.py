@@ -69,3 +69,30 @@ def test_walk_reads_a_disposable_copy_only(tmp_path):
     with closing(sqlite3.connect(db)) as conn:
         strategy = conn.execute("SELECT strategy_version FROM paper_trades").fetchone()[0]
     assert from_database(db, strategy=strategy)["eligible_rows"] == 1
+
+
+def test_shadow_tp_first_uses_decisive_fills_and_train_only_baselines():
+    data = dataset()
+    data["plan_status"] = np.where(data.fill_label == 0, "NO_FILL_EXPIRED",
+                                   np.where(data.profit_label == 1, "TP1", "SL"))
+    data.loc[data.index % 11 == 0, "plan_status"] = "TIME_STOP"
+    for fold in walk_forward(data)["folds"]:
+        tp = fold["tp_before_sl"]
+        assert tp["status"] == "shadow" and tp["censored"] > 0
+        assert all(0 <= tp[k] <= 1 for k in ("brier", "constant_brier"))
+        assert 0 <= fold["fill_constant_brier"] <= 1 and 0 <= fold["profit_constant_brier"] <= 1
+        assert fold["expected_net_r_mae"] >= 0 and fold["constant_net_r_mae"] >= 0
+
+
+def test_job_reasons_are_counted_by_component(tmp_path):
+    from learning.wave_training import diagnostics
+    with closing(LearningStore(str(tmp_path/"empty.db"))) as store:
+        with store._connect() as conn:
+            conn.execute("INSERT INTO training_jobs(job_id,job_type,scheduled_for_ms,trigger_source,status,"
+                         "started_at_ms,created_at_ms,updated_at_ms,result_json) VALUES"
+                         "('abc','daily',1,'timer','SKIPPED',2,2,3,?)",
+                         (json.dumps(dict(reason="no_labels",economic_setup_shadow={"reason":"need_200_filled_outcomes"})),))
+        diag = diagnostics(store, "v")
+        assert diag["strategy_model_runs"] == diag["all_model_runs"] == 0
+        assert diag["skipped_reasons"] == {"primary.no_labels":1,
+                                           "economic_setup_shadow.need_200_filled_outcomes":1}
