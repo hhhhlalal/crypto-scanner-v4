@@ -81,7 +81,7 @@ Historical backfill forecasts every post-cutoff event, which is slow on CPU.
 ## Attribution
 
 Kronos is by ShiYu and contributors, MIT License, Copyright (c) 2025 ShiYu.
-This repository does not copy Kronos source; `learning/kronos_features.py`
+This repository does not copy Kronos source; `learning/features/kronos.py`
 calls its public `KronosTokenizer`, `Kronos` and `KronosPredictor` API from a
 local checkout. The Kronos license is reproduced in
 `third_party/kronos/LICENSE`. Paper: Shi et al., "Kronos: A Foundation Model

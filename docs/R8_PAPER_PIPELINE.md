@@ -47,8 +47,8 @@ không có tải khác khi đo. Lần 100k trước khi sửa chạy không có 
 | Thay đổi | File | Ảnh hưởng kết quả tài chính |
 |---|---|---|
 | `LearningStore(..., reuse_connections=True)` (sqlite-reuse-v1): mỗi luồng giữ tối đa 4 kết nối rỗi đã kết thúc transaction. Mỗi `_connect` vẫn là một transaction riêng, commit hoặc rollback như cũ. Kết nối lỗi giữa transaction hoặc đổi `row_factory` bị bỏ, không giữ lại. `close()` đóng hết. | `learning/store.py` | Không. Mặc định tắt. |
-| Replay có cấp vốn bật dùng lại kết nối, và luôn đóng store khi nhánh kết thúc, kể cả khi lỗi (Windows khóa file đang mở). | `learning/economic_portfolio.py` | Không. Hash replay giống hệt. |
-| Chỉ mục `(account_id, kind, leg, occurred_at_ms)` trên sổ cái paper. `CREATE INDEX IF NOT EXISTS`, cơ sở dữ liệu cũ tự có khi mở. | `learning/account_ledger.py` | Không. Chỉ đổi cách SQLite tìm dòng. |
+| Replay có cấp vốn bật dùng lại kết nối, và luôn đóng store khi nhánh kết thúc, kể cả khi lỗi (Windows khóa file đang mở). | `learning/research/economic_portfolio.py` | Không. Hash replay giống hệt. |
+| Chỉ mục `(account_id, kind, leg, occurred_at_ms)` trên sổ cái paper. `CREATE INDEX IF NOT EXISTS`, cơ sở dữ liệu cũ tự có khi mở. | `learning/portfolio/account_ledger.py` | Không. Chỉ đổi cách SQLite tìm dòng. |
 
 Đã thử và bỏ: tắt checkpoint khi đóng (chậm gấp 2), giữ một kết nối "neo" mở (không nhanh
 hơn), viết lại `trade_outcomes` bắt đầu từ giao dịch đã `SETTLE` (chậm hơn: 0,55 so với

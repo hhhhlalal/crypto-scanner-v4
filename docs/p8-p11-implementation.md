@@ -31,7 +31,7 @@ Kết quả chạy tại `.setup/p8-p11/`; code và tài liệu được giữ t
 Đây là bản cập nhật tiếp nối theo checklist, chuẩn bị đưa code đã kiểm chứng lên
 GitHub. Các ô ở trên là nghiệm thu toàn bộ roadmap; vẫn để mở khi còn thiếu
 dữ liệu vận hành, bằng chứng kinh tế hoặc tích hợp thực tế. Hướng dẫn CLI và
-giới hạn hiện tại ở [P9_P11_RESEARCH.md](docs/P9_P11_RESEARCH.md).
+giới hạn hiện tại ở [P9_P11_RESEARCH.md](P9_P11_RESEARCH.md).
 
 | Phần | Đã triển khai và kiểm chứng phần mềm | Chưa nghiệm thu |
 |---|---|---|
@@ -77,16 +77,16 @@ Theo yêu cầu mới, phiên này chỉ chốt và push các thay đổi hiện
 ở trên vẫn chưa được đánh dấu hoàn tất.
 
 - Đã ổn định launcher Windows, cleanup worker, xử lý SQLite bận và truy vấn
-  funding có giới hạn; hướng dẫn tại [WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md).
+  funding có giới hạn; hướng dẫn tại [WINDOWS_SETUP.md](WINDOWS_SETUP.md).
 - Đã kiểm chứng archive và phục hồi bản sao database: integrity đạt, số hàng
   của 52 bảng khớp; 24 file cấu hình/model/dependency có checksum backup khớp.
   Backup và receipt ở `.setup/p8-p11/`, chỉ lưu trên máy.
 - P8: 16 kiểm thử LONG/SHORT, sizing và circuit breaker đạt. Audit chỉ đọc trên
   bản sao database có 672 setup WAVE, chưa có cohort SCALP trưởng thành;
   không suy ra hiệu quả SCALP từ dữ liệu WAVE này.
-- P9: thêm `learning/research_cohort.py` để audit snapshot và khóa input arrival-order
+- P9: thêm `learning/research/cohort.py` để audit snapshot và khóa input arrival-order
   bằng hashes. `as_of_ms` của audit là nhãn snapshot, không lọc lịch sử theo thời gian;
-  cutoff của cohort được kiểm tra riêng. `learning/economic_portfolio.py` replay
+  cutoff của cohort được kiểm tra riêng. `learning/research/economic_portfolio.py` replay
   hai ledger độc lập, cùng allocator/matcher P8, có stress thêm 6/12 bps và
   bảo toàn metadata replay. Đây là nền tảng nghiên cứu, chưa có gate kinh tế.
 - P11: thêm cấu hình mặc định tắt và producers quan sát độc lập cho ba phương pháp,

@@ -25,13 +25,13 @@ mức lãi khi bỏ nhóm.
 ## Vì sao không đọc thẳng báo cáo hiệu chuẩn P6?
 
 Tại `982874d`, `learning/regime.py:182–215` giữ hai trục nhưng ưu tiên xu hướng
-trong `market_regime`. `learning/feedback.py:186–191` chụp nhãn kết hợp.
-`learning/regime_calibration.py:35–38` chỉ dùng phần trước dấu phân cách.
+trong `market_regime`. `learning/training/feedback.py:186–191` chụp nhãn kết hợp.
+`learning/training/regime_calibration.py:35–38` chỉ dùng phần trước dấu phân cách.
 Cả `TREND_DOWN__HIGH_VOL` và `TREND_DOWN__NORMAL_VOL` về `TREND_DOWN`.
 Đây là phạm vi của kiểm định hiện tại, không phải bằng chứng P6 đã kiểm tra
 được bộ lọc HIGH_VOL. Đọc `volatility_regime` đã biết lúc quyết định, không
 dùng duy nhất `market_regime`. WAVE và SCALP có cách ghi grade khác nhau
-(`learning/_setup_registration.py:235–241,549–556`), cần tách riêng.
+(`learning/tracking/setup_registration.py:235–241,549–556`), cần tách riêng.
 
 ## Thiết kế đề xuất, không thực thi
 
@@ -56,7 +56,7 @@ dùng duy nhất `market_regime`. WAVE và SCALP có cách ghi grade khác nhau
 5. **Điều kiện đánh giá**: dùng nguyên kiểm tra dữ liệu, nhãn, thời hạn và
    ghép cặp của P6 (`learning/forward_trial.py:484–570`). Phần hiệu chuẩn
    có mốc mặc định 40 mẫu, 20 fills, 10 mốc tín hiệu mỗi regime, đủ lớp nhãn
-   và ≥90% regime biết được (`learning/regime_calibration.py:14–23,60+`).
+   và ≥90% regime biết được (`learning/training/regime_calibration.py:14–23,60+`).
    Đó là điều kiện cho mô hình dự báo, không phải bảo đảm bộ lọc có lợi.
    So độ bất định theo khối thời gian (giữ cụm đồng thời chung khối), hiệu
    chỉnh hai so sánh và kiểm tra độ nhạy khi bỏ riêng giờ lỗ lớn. Nếu kết
@@ -69,7 +69,7 @@ Cần một báo cáo so sánh riêng ở chế độ shadow nếu triển khai 
 ## Kiểm tra cách đọc P6
 
 ```bash
-python -c "from learning.regime_calibration import regime_name as f; print([f('TREND_DOWN__'+v) for v in ('HIGH_VOL','NORMAL_VOL','UNKNOWN_VOL')])"
+python -c "from learning.training.regime_calibration import regime_name as f; print([f('TREND_DOWN__'+v) for v in ('HIGH_VOL','NORMAL_VOL','UNKNOWN_VOL')])"
 python -m pytest -q tests/test_p6_adaptive_cycle.py tests/test_forward_trial.py tests/test_regime_evaluation.py tests/test_paper_only_guard.py
 ```
 

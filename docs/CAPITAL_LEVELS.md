@@ -1,6 +1,6 @@
 # P1.3c · So các mức vốn (capital-levels-v1)
 
-`learning/capital_levels.py` có hai phép kiểm, đều chỉ đọc và không đổi đòn bẩy.
+`learning/research/capital_levels.py` có hai phép kiểm, đều chỉ đọc và không đổi đòn bẩy.
 
 ## Rổ chia đều: `basket_leg_check(capital, prices, rules_by_symbol, gross=1)`
 

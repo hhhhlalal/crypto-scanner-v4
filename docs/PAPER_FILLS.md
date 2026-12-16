@@ -156,7 +156,7 @@ Rollback: revert the commit. v2 tables can stay; v1 tables were never changed.
 
 # Funding completeness (P0.4)
 
-`learning/_store_datasets.py` `funding_coverage` is the one check that decides
+`learning/storage/datasets.py` `funding_coverage` is the one check that decides
 whether stored funding can be summed over a holding window `(entry, exit]`.
 It is used by labels and replays (`attach_realized_funding`,
 `realized_funding_between`) and by rule-paper periods.
@@ -451,7 +451,7 @@ data changes.
 
 ## Per-contract schedule (funding-schedule-v1)
 
-`learning/funding_schedule.py` keeps what is known about each contract's
+`learning/sources/funding_schedule.py` keeps what is known about each contract's
 funding schedule, next to the stored settlements:
 
 - `contract_lifecycle`: listing and delisting time per contract and source

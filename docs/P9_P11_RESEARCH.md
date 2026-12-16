@@ -2,30 +2,30 @@
 
 Đối chiếu ngày 13/10/2026 (Việt Nam), trên nền
 `4.0.0-alpha.32-p8-sizing-correctness`. Tiến độ và kết quả kiểm chứng ở
-[p8-p11-implementation.md](../p8-p11-implementation.md). Đây là công cụ paper/replay
+[p8-p11-implementation.md](p8-p11-implementation.md). Đây là công cụ paper/replay
 và shadow: single-entry, không DCA; chưa có bằng chứng kinh tế đủ để bật pilot.
 
 ## Dữ liệu và khóa nghiên cứu
 
-- `learning/research_cohort.py` audit SQLite chỉ đọc và khóa JSONL theo thứ tự
+- `learning/research/cohort.py` audit SQLite chỉ đọc và khóa JSONL theo thứ tự
   nhận. Không sort lại arrival để sửa timestamp. `as_of_ms` của audit là nhãn
   snapshot; cutoff cohort được kiểm tra riêng.
-- `learning/economic_portfolio.py` chạy baseline/candidate vào DB mới độc lập,
+- `learning/research/economic_portfolio.py` chạy baseline/candidate vào DB mới độc lập,
   dùng allocator/matcher P8. Scenario base, thêm 6 và 12 bps roundtrip tạo sáu
   ledger; stress giữ latency/depth đã đăng ký. Report khóa config, chi phí,
   engine, cohort, branch policies, ledger và report hashes.
-- `learning/economic_evidence.py` đối chiếu funded ledger, tiền/phí/equity,
+- `learning/economics/evidence.py` đối chiếu funded ledger, tiền/phí/equity,
   drawdown/CVaR và bootstrap ghép cặp theo daily blocks. Sàn mặc định: 200
   positions đã đóng mỗi nhánh, 30 ngày quan sát, 30 blocks; moving blocks mặc
   định dài 7 ngày.
   CI điều chỉnh theo ngân sách thử nghiệm; khoảng cải thiện và utility tuyệt
   đối phải đạt gate cùng stress. Brier tốt không thay gate tiền.
-- `learning/experiment_matrix.py` giữ registration, kết quả và báo cáo bất biến,
+- `learning/research/experiment_matrix.py` giữ registration, kết quả và báo cáo bất biến,
   kể cả blocked/failed. Holdout/forward phải khóa cửa sổ tương lai trước khi
   bắt đầu. Candidate selection không chứng nhận chiến lược đã đạt gate.
   Interaction/covariance là diagnostics, không tự thay sizing hay risk caps.
-- `learning/market_producers.py` quan sát ba phương pháp, LONG/SHORT, kể cả
-  rejected/missing; dùng nến đóng và telemetry có TTL. `learning/market_router.py`
+- `learning/capture/market_producers.py` quan sát ba phương pháp, LONG/SHORT, kể cả
+  rejected/missing; dùng nến đóng và telemetry có TTL. `learning/capture/market_router.py`
   chọn một candidate hoặc ABSTAIN, yêu cầu evidence phù hợp scope và financial
   binding hiện tại được chuẩn bị ngoài đường xử lý quote.
 - `ops/research_capture.py` thu dữ liệu Binance USD-M công khai qua collector

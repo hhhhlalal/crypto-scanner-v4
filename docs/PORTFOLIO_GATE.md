@@ -1,6 +1,6 @@
 # Portfolio gate (P0.1)
 
-`learning/decision_gate.py` (`portfolio-gate-v1`) is the one verdict for a direction
+`learning/governance/decision_gate.py` (`portfolio-gate-v1`) is the one verdict for a direction
 model run. `research-report`, `learning_cli.py train` and the scheduled trainer all
 call it. Plan item P0.1 in `docs/reviews/crypto-scanner-v4-ke-hoach-nang-cap.md`.
 

@@ -20,7 +20,7 @@ keep it in the event's `metadata_json` with `exit_quantity_base` and
 `touch_quantity`. Rows written before this version, and every fill from the
 candle engine, carry no label and count as approximate (`unlabeled`).
 
-`learning.fill_quality.summary(conn)` gives the share of approximate fills per
+`learning.execution.fill_quality.summary(conn)` gives the share of approximate fills per
 strategy, version and leg, and a confidence for review:
 
 - `full`: no approximate fill.
@@ -30,7 +30,7 @@ strategy, version and leg, and a confidence for review:
   blocking reason `approximate_execution_data` and reports the summary under
   `fill_quality`.
 
-`learning.execution_costs.cost_breakdown(conn)` gives the cost of closed
+`learning.execution.costs.cost_breakdown(conn)` gives the cost of closed
 positions in bps of entry notional (mean, p50, p95) by symbol, UTC hour of
 entry, notional size and volatility (ATR at signal over price).
 

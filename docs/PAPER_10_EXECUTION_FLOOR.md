@@ -28,13 +28,13 @@ phiên bản/nhóm dữ liệu; đây là DB nâng cấp tại chỗ từ hai b�
 - `learning/risk_engine.py:165–218`: giá trị yêu cầu **đã** chịu trần rủi ro,
   chi phí, ký quỹ, đòn bẩy và khoảng an toàn thanh lý. Giảm do ngân sách trước
   bước này khác với khớp một phần sau đó.
-- `learning/execution_simulator.py:89–141`: giới hạn độ sâu và trần hợp
+- `learning/execution/simulator.py:89–141`: giới hạn độ sâu và trần hợp
   đồng, rồi làm tròn **xuống** theo bước khối lượng và kiểm tra các mức
   tối thiểu. Tỷ lệ dưới 0,999999 nhưng vẫn hợp lệ cùng mang nhãn
   `PARTIAL:depth_or_exchange_cap`. Mức hụt rất nhỏ do bước lượng cũng có thể
   nhận nhãn này. `below_min_notional` xét **sau** mọi giới hạn, không chứng
   minh thiếu vốn.
-- Ở bản `982874d`, `learning/capital_efficiency.py:84–106` đếm mọi trường
+- Ở bản `982874d`, `learning/research/capital_efficiency.py:84–106` đếm mọi trường
   hợp hụt ngoài trần độ sâu vào nhóm chỉ làm tròn. Bản sửa chỉ tách **báo
   cáo ngoại tuyến** dựa trên dữ liệu được lưu ở bước sizing, trước điều chỉnh
   giá/khối lượng do đi qua nhiều mức sổ lệnh nếu có. Không sửa sổ, logic
@@ -77,9 +77,9 @@ Phép làm tròn lên chỉ dùng để tính sàn, không áp vào lệnh. Côn
 r, m dương; phía đóng/mở, phí, trượt giá, spread và funding lấy đúng từ
 adapter và cấu hình. Tỷ lệ ký quỹ phòng thanh lý khi bật là
 `d + MMR × (1 + d) + buffer`, với `d = |P − stop| / P`. Xem
-`learning/capital_levels.py:leg_minimum_notional`,
-`learning/perpetual_risk.py:min_margin_fraction_for_stop` và
-`learning/_portfolio_sizing.py:calculate_sizing`.
+`learning/research/capital_levels.py:leg_minimum_notional`,
+`learning/portfolio/perpetual_risk.py:min_margin_fraction_for_stop` và
+`learning/portfolio/sizing.py:calculate_sizing`.
 
 Khi có vị thế khác, cả ngân sách còn lại theo chiều và toàn tài khoản
 phải đủ cho `N_min × k`, ký quỹ tự do ít nhất `N_min × a`; các gate khác

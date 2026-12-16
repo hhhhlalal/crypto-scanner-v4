@@ -76,7 +76,7 @@ data). The forward report adds `clock_status_counts` (`fresh`, `stale`,
 the same comparison without stale plans; that is a diagnostic and never the
 verdict.
 
-Changing `learning/scalp_research.py` changes the research engine fingerprint,
+Changing `learning/research/scalp_research.py` changes the research engine fingerprint,
 so an experiment started before this version stops with `engine_changed`
 instead of mixing the two capture rules. Rollback: revert the commit; captured
 rows stay as they are (the table is append-only).

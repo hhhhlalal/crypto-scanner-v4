@@ -9,7 +9,7 @@ Nền: main `3137232`, P5–P7 đã merge và toàn bộ 5 job CI thành công.
   stop kể cả caller truyền danh sách FVG vào builder. Các phần còn lại của
   scalp vẫn chạy, gồm volume-profile fallback.
 - Agent preview và allocation paper gọi cùng `RiskEngine` qua
-  `learning/_portfolio_sizing.py`. Loại công thức sizing riêng của agent và
+  `learning/portfolio/sizing.py`. Loại công thức sizing riêng của agent và
   allocator. Cùng entry, stop, snapshot vốn, cost, contract metadata và giới
   hạn sẽ cho cùng khối lượng/notional/risk/margin.
 - Ngân sách tính từ risk equity; trần loss-at-stop gồm phí, slippage, dự phòng

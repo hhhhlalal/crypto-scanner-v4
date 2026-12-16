@@ -1,6 +1,6 @@
 # Opportunity ranking (P1.2b · `opportunity-ranking-v1`)
 
-The two-account replay (`learning/economic_portfolio.py`) can now compare
+The two-account replay (`learning/research/economic_portfolio.py`) can now compare
 how a branch chooses among opportunities when capital is finite. A branch
 policy may add three keys. A policy without them behaves exactly as before.
 
@@ -28,7 +28,7 @@ policy may add three keys. A policy without them behaves exactly as before.
 
 `expected_incremental_usdt(fill_probability, expected_net_r_if_filled,
 risk_usdt)` multiplies the three. The R estimate must already be net of fees,
-slippage and funding, as the payoff heads in `learning/economic_payoff.py` are,
+slippage and funding, as the payoff heads in `learning/economics/payoff.py` are,
 so costs are not subtracted again. Do not pass a fill probability that the R
 estimate already includes. `per_capital_hour` divides by margin × expected
 hold hours when ranking by capital use.

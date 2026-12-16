@@ -1,6 +1,6 @@
 # Opportunity accounting (P1.2a · `opportunity-accounting-v1`)
 
-The two-account replay in `learning/economic_portfolio.py` already runs the
+The two-account replay in `learning/research/economic_portfolio.py` already runs the
 baseline and the candidate on two independent simulated accounts, with the same
 starting capital, feed, limits, costs and arrival order. This version adds
 three things to its report. It changes no trading path.

@@ -1,0 +1,40 @@
+# Mục lục Crypto Scanner
+
+[Chạy nhanh](../README.md) · [Bản đồ mã nguồn](ARCHITECTURE.md) · [Đổi import Python](IMPORTS.md)
+
+## Bắt đầu và vận hành
+
+- [Cài đặt, chạy scanner và nhận thông báo](guides/START.md)
+- [Cách hình thành tín hiệu LONG và SHORT](guides/SIGNALS.md)
+- [Thu thập dữ liệu, huấn luyện và kiểm định](guides/LEARNING.md)
+- [Windows](WINDOWS_SETUP.md) · [Ubuntu](LINUX_DEPLOYMENT.md) · [Huấn luyện trên VPS](VPS_TRAINING_GUIDE.md)
+
+## Từ tín hiệu đến kết quả
+
+| Câu hỏi | Tài liệu |
+| --- | --- |
+| Điều kiện vào lệnh và khớp mô phỏng là gì? | [Một lần vào lệnh](SINGLE_ENTRY_SCALP.md) · [Thời điểm ghi nhận](SCALP_CLOCKS.md) · [Khớp lệnh](PAPER_FILLS.md) |
+| Tại sao lệnh bị từ chối hoặc giảm khối lượng? | [Điều kiện cấp vốn](CAPITAL_ELIGIBILITY.md) · [Mức vốn](CAPITAL_LEVELS.md) · [Giới hạn danh mục](PORTFOLIO_GATE.md) |
+| Rủi ro và chi phí được tính thế nào? | [Phơi nhiễm](RISK_EXPOSURE.md) · [Kịch bản bất lợi](STRESS_LOSS_GATE.md) · [Sổ cái](ACCOUNT_LEDGER.md) |
+| Đánh giá sau khi khớp bằng cách nào? | [Chất lượng khớp](EXECUTION_QUALITY.md) · [Giá sau khi khớp](EXECUTION_MARKOUTS.md) · [Thoát từng phần](PARTIAL_EXITS.md) |
+| So sánh điểm vào, SL và TP ở đâu? | [WAVE trên cùng tập tín hiệu](WAVE_PAIRED_VALIDATION.md) · [Bộ tối ưu WAVE](WAVE_OPTIMIZER.md) |
+
+## Nghiên cứu và kiểm định
+
+- Các nguồn đặc trưng gồm [dữ liệu phái sinh](DERIVATIVE_OBSERVER.md), [lịch sử thị trường](MARKET_MEMORY.md) và [Kronos](KRONOS_FEATURES.md).
+- Đánh giá chiến lược qua [nghiên cứu xu hướng](TREND_RESEARCH.md), [xác suất](PROBABILITY_EVALUATION.md), [chất lượng phát lại](REPLAY_ACCEPTANCE.md) và [vòng đời thử nghiệm](LAB_LIFECYCLE.md).
+- Đối chiếu [cơ hội đã ghi nhận](OPPORTUNITY_ACCOUNTING.md), [xếp hạng cơ hội](OPPORTUNITY_RANKING.md) và [hiệu quả sử dụng vốn](CAPITAL_EFFICIENCY.md).
+- Theo dõi [nghiên cứu P0–P7](PAPER_RESEARCH_P0_P7.md), [quy trình R8](R8_PAPER_PIPELINE.md), [nhóm đối chứng](PAPER_08_SHADOW_COHORTS.md) và [điều kiện khớp tối thiểu](PAPER_10_EXECUTION_FLOOR.md).
+
+## Các đợt nâng cấp
+
+- [P1 tính đúng đắn](P1_CORRECTNESS.md) · [P2 rủi ro và khớp lệnh](P2_RISK_EXECUTION.md) · [P3 hiệu năng](P3_PERFORMANCE.md) · [P4 toàn vẹn dữ liệu](P4_DATA_INTEGRITY.md)
+- [P5 scalp](P5_SCALP_RESEARCH.md) · [P6 quản lý mô hình](P6_ADAPTIVE_GOVERNANCE.md) · [P7 ứng dụng nghiên cứu](P7_RESEARCH_PWA.md) · [P8 khối lượng lệnh](P8_SIZING_CORRECTNESS.md)
+- [Nghiên cứu P9–P11](P9_P11_RESEARCH.md) · [Nhật ký triển khai P8–P11](p8-p11-implementation.md)
+
+## Bảo trì
+
+- [Hướng dẫn tác nhân phát triển](CODEX_AGENTS.md) · [Bộ công cụ dự án](AGENT_SKILLS.md)
+- [Lịch sử phiên bản](changelog/README.md) · [Đánh giá mã](reviews/) · [Kiểm toán](audits/) · [Số đo hiệu năng](benchmarks/)
+
+Các bản đánh giá và nhật ký cũ lưu tên tệp tại thời điểm viết. Khi tra mã hiện hành, dùng [bảng đổi import](IMPORTS.md).
