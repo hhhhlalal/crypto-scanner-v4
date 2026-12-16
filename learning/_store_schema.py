@@ -561,6 +561,7 @@ def initialize_schema(store: Any) -> None:
             "feature_available_at_ms": "INTEGER",
             "signal_decided_at_ms": "INTEGER",
             "fill_eligible_at_ms": "INTEGER",
+            "wave_context_json": "TEXT",
             "signal_clock_status": "TEXT",
             "signal_age_ms": "INTEGER",
             "fine_1m_close_ms": "INTEGER",

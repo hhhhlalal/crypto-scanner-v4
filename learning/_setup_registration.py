@@ -18,7 +18,7 @@ from learning._tracker_helpers import (
 )
 from learning.regime import classify_regime
 from learning.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
-from learning import signal_clock
+from learning import signal_clock, wave_entry
 
 
 def register_setups(
@@ -171,7 +171,7 @@ def register_setups(
                     economic_expected_net_r, economic_prediction_mode,
                     status, active_stop, exit_policy_version,
                     created_at_ms, updated_at_ms, feature_available_at_ms,
-                    signal_decided_at_ms, fill_eligible_at_ms
+                    signal_decided_at_ms, fill_eligible_at_ms, wave_context_json
                 ) VALUES (
                     :paper_trade_id, :exchange, :symbol, :timeframe,
                     :signal_time_ms, :strategy_version, :policy_version,
@@ -202,7 +202,7 @@ def register_setups(
                     :economic_expected_net_r, :economic_prediction_mode,
                     'WAIT_ENTRY', :active_stop, :exit_policy_version,
                     :created_at_ms, :updated_at_ms, :signal_time_ms,
-                    :decided_ms, :decided_ms
+                    :decided_ms, :decided_ms, :wave_context_json
                 )
                 """,
                 {
@@ -322,6 +322,9 @@ def register_setups(
                     ) or None,
                     "active_stop": stop,
                     "decided_ms": decided_ms,
+                    "wave_context_json": json.dumps(wave_entry.context(
+                        ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)
+                    ), sort_keys=True) if decided_ms is not None else None,
                     "created_at_ms": now_ms,
                     "updated_at_ms": now_ms,
                 },
