@@ -201,6 +201,7 @@ def _observed_outcomes(plans: pd.DataFrame) -> pd.DataFrame:
         return plans.copy()
     mapping = {
         "observed_plan_status": "plan_status",
+        "observed_partial_fraction": "partial_fraction_used",
         "observed_plan_r_multiple": "plan_r_multiple",
         "observed_fill_time_ms": "fill_time_ms",
         "observed_actual_entry_price": "actual_entry_price",
@@ -476,6 +477,13 @@ class EntryPolicyLab:
         records: List[Dict[str, Any]] = []
         missing_bars = 0
         for source in plans.to_dict(orient="records"):
+            # A nullable SQL integer becomes NaN in a mixed historical frame.
+            # Never renew expiry or use the first wick before a known decision.
+            if source.get("strategy_type") == "WAVE":
+                source["fill_eligible_at_ms"] = max(
+                    (int(source[k]) for k in ("fill_eligible_at_ms", "signal_decided_at_ms")
+                     if pd.notna(source.get(k))), default=None,
+                )
             interval_ms = timeframe_to_milliseconds(str(source["timeframe"]))
             horizon = max(1, int(source["tracking_horizon_bars"]))
             series = cache.get(
@@ -505,6 +513,7 @@ class EntryPolicyLab:
                     observation_complete=True,
                 )
                 output.update(result)
+                output["partial_fraction_used"] = policy.partial_tp_fraction
                 outcome = result.get("outcome_time_ms")
                 output["funding_exit_time_ms"] = (
                     int(outcome) + interval_ms if outcome is not None else None
@@ -514,6 +523,17 @@ class EntryPolicyLab:
             self.store._attach_realized_funding(  # noqa: SLF001
                 records, "fill_time_ms", "funding_exit_time_ms"
             )
+            # Use the same funding history on both sides of a partial exit.
+            spans = [(r, dict(r, until_partial_ms=int(r["partial_time_ms"]) +
+                              timeframe_to_milliseconds(r["timeframe"])))
+                     for r in records if r.get("strategy_type") == "WAVE"
+                     and r.get("partial_time_ms") is not None]
+            if spans:
+                self.store._attach_realized_funding(
+                    [prefix for _, prefix in spans], "fill_time_ms", "until_partial_ms"
+                )
+                for record, prefix in spans:
+                    record["funding_before_partial"] = prefix.get("realized_funding_rate_sum_long")
         frame = pd.DataFrame.from_records(records)
         evaluated = len(records) - missing_bars
         return frame, {

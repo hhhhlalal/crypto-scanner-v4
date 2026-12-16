@@ -9,6 +9,8 @@ import pandas as pd
 
 from learning.backtest import CostModel, _cost_for_row
 from learning.data_quality import timeframe_to_milliseconds
+from learning.execution_simulator import effective_slippage_bps
+from learning.partial_exit import remainder_costs_enabled
 
 
 NO_FILL_STATUSES = {"NO_FILL_EXPIRED", "NO_CONFIRMATION_EXPIRED"}
@@ -84,6 +86,9 @@ def enrich_plan_outcomes(
     )
     frame["filled"] = frame["plan_status"].isin(FILLED_STATUSES)
     frame["partial_taken"] = frame["plan_status"].isin(PARTIAL_STATUSES)
+    if "partial_time_ms" in frame:
+        # A TP1 may finish a previously reduced position.
+        frame["partial_taken"] |= frame["partial_time_ms"].notna()
     frame["score_band"] = frame.get(
         "setup_score", pd.Series(0.0, index=frame.index, dtype=float)
     ).map(
@@ -127,14 +132,36 @@ def enrich_plan_outcomes(
         )
         holding_bars.append(hold)
         holding_hours = hold * bar_hours if np.isfinite(hold) else bar_hours
+        wave = (row.get("strategy_type") == "WAVE"
+                and row.get("execution_model") != "bid-ask-single-entry-v1")
+        costs = cost_model
+        if wave:
+            costs = CostModel(cost_model.fee_bps_per_side,
+                              effective_slippage_bps(cost_model.slippage_bps_per_side,
+                                                     row.get("spread_bps_at_signal")),
+                              cost_model.funding_bps_per_8h)
         cost_pct = _cost_for_row(
-            cost_model,
+            costs,
             row,
             side=str(row.get("side") or ""),
             holding_hours=holding_hours,
             entry_time_field="fill_time_ms",
             exit_time_field="funding_exit_time_ms",
         )
+        fraction = _number(row.get("partial_fraction_used"))
+        partial = _number(row.get("partial_time_ms"), np.nan)
+        if (wave and 0 < fraction < 1 and np.isfinite(partial) and np.isfinite(fill_ms)
+                and remainder_costs_enabled()):
+            prefix = row.copy()
+            end = partial + bar_hours * 3_600_000
+            prefix["funding_exit_time_ms"] = end
+            measured = pd.notna(row.get("realized_funding_rate_sum_long"))
+            prefix["realized_funding_rate_sum_long"] = row.get("funding_before_partial") if measured else None
+            if not measured or pd.notna(prefix["realized_funding_rate_sum_long"]):
+                early = _cost_for_row(costs, prefix, side=str(row.get("side") or ""),
+                                      holding_hours=max(0., end-fill_ms)/3_600_000,
+                                      entry_time_field="fill_time_ms", exit_time_field="funding_exit_time_ms")
+                cost_pct += fraction * (early - cost_pct)
         cost_r.append(cost_pct / risk_percent if risk_percent > 0 else 0.0)
         funding_source.append(
             "realized_settlements"

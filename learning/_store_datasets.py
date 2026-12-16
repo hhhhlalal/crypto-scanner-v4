@@ -632,6 +632,11 @@ def load_paper_trade_plans(
         rows = conn.execute(
             f"""
             SELECT paper_trade_id, exchange, symbol, timeframe,
+                   strategy_type, execution_model, signal_decided_at_ms, fill_eligible_at_ms,
+                   CASE WHEN decision_snapshot_version=1 THEN decision_spread_bps
+                        ELSE spread_bps_at_signal END AS spread_bps_at_signal,
+                   partial_fraction_applied AS observed_partial_fraction,
+                   net_r AS observed_net_r, cost_r AS observed_cost_r,
                    signal_time_ms AS event_time_ms, strategy_version,
                    policy_version AS source_policy_version,
                    tracking_horizon_bars, require_retest_confirmation,
