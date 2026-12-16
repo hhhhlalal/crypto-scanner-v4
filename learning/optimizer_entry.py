@@ -82,6 +82,7 @@ def freeze_levels(ta, bundle, plan, cutoff, tf):
             result["trend_4h"] = number(getattr(signals["4h"], "trend_sub_score", None))
         if "1h" not in signals:
             return result
+        result["breakout_1h"] = number(getattr(signals["1h"], "donchian_breakout", None))
         levels = set()
         for sig in signals.values():
             profile = getattr(sig, "volume_profile", None)
