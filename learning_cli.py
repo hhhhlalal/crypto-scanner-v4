@@ -91,6 +91,89 @@ def main() -> None:
             parser.error(str(error))
         _print(report)
         return
+    if args.command == 'rr-guard-replay':
+        import sqlite3
+        import time
+        from contextlib import closing
+        from pathlib import Path
+
+        from config import FUNDING
+        from learning.research.rr_guard_replay import replay
+
+        source = Path(args.db).expanduser().resolve()
+        if not source.is_file():
+            parser.error(f"Không thấy cơ sở dữ liệu: {source}")
+        since_ms = (int(time.time() * 1000 - args.since_days * 86_400_000)
+                    if args.since_days is not None else None)
+        try:
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+                report = replay(conn, learning=LEARNING, lifecycle=TRADE_LIFECYCLE,
+                                min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward or 1.2,
+                                expected_holding_hours=FUNDING.expected_holding_hours,
+                                since_ms=since_ms, limit=args.limit)
+            if args.output:
+                Path(args.output).write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
+                    encoding='utf-8')
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        _print(report)
+        return
+    if args.command == 'target-focus':
+        import sqlite3
+        import time
+        from contextlib import closing
+        from pathlib import Path
+
+        from learning.research.target_focus import load_rows, rank_segments
+
+        source = Path(args.db).expanduser().resolve()
+        if not source.is_file():
+            parser.error(f"Không thấy cơ sở dữ liệu: {source}")
+        if args.min_signals < 2 or args.min_days < 2 or not 0 < args.fdr < 1:
+            parser.error("--min-signals và --min-days phải >= 2, --fdr trong (0, 1)")
+        since_ms = (int(time.time() * 1000 - args.since_days * 86_400_000)
+                    if args.since_days is not None else None)
+        try:
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+                report = rank_segments(load_rows(conn, since_ms), min_signals=args.min_signals,
+                                       min_days=args.min_days, fdr=args.fdr,
+                                       min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward)
+            if args.output:
+                Path(args.output).write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
+                    encoding='utf-8')
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        _print({key: value for key, value in report.items() if key != "segments"}
+               if args.summary else report)
+        return
+    if args.command == 'rr-audit':
+        import sqlite3
+        import time
+        from contextlib import closing
+        from pathlib import Path
+
+        from learning.evaluation.rr_audit import audit
+
+        source = Path(args.db).expanduser().resolve()
+        if not source.is_file():
+            parser.error(f"Không thấy cơ sở dữ liệu: {source}")
+        since_ms = (int(time.time() * 1000 - args.since_days * 86_400_000)
+                    if args.since_days is not None else None)
+        try:
+            # mode=ro: không tạo tệp, không migrate, không ghi vào DB đang chạy.
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
+                report = audit(conn, min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward,
+                               since_ms=since_ms, account_id=args.account_id)
+            if args.output:
+                Path(args.output).write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
+                    encoding='utf-8')
+        except (OSError, ValueError, sqlite3.Error) as error:
+            parser.error(str(error))
+        _print(report)
+        return
     if args.command == 'confluence-audit':
         import sqlite3
         from pathlib import Path

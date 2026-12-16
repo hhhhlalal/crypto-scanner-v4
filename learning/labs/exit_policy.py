@@ -40,6 +40,16 @@ class ExitPolicyCandidate:
     take_profit_r_cap: float = 0.0
 
 
+def min_rr_compliant(candidate: ExitPolicyCandidate) -> bool:
+    """rr-guard-v1: candidate giữ nguyên TP đã qua cổng R:R ròng tối thiểu.
+
+    Chốt một phần trước TP, hoặc giới hạn TP thấp hơn mục tiêu của plan, làm
+    lệnh chạm mức lời nhận ít hơn R:R mà plan đã đạt lúc vào.
+    """
+    partial = float(candidate.partial_tp_r) > 0 and float(candidate.partial_tp_fraction) > 0
+    return not partial and float(candidate.take_profit_r_cap) <= 0
+
+
 def _finite(value: Any, default: Optional[float] = None) -> Optional[float]:
     try:
         result = float(value)
@@ -196,8 +206,36 @@ class ExitPolicyLab:
         return ExitPolicyCandidate(**values)
 
     def candidates(self) -> List[ExitPolicyCandidate]:
-        """Danh sách nhỏ, cố định trước khi nhìn holdout để hạn chế overfit."""
+        """Danh sách nhỏ, cố định trước khi nhìn holdout để hạn chế overfit.
+
+        Ba candidate đầu chốt toàn bộ tại TP và chỉ khác cách bảo vệ vốn, nên
+        đạt R:R tối thiểu. Ba candidate sau chốt một phần dưới TP; chúng vẫn
+        được đo để so sánh nhưng không được chọn khi MIN_NET_RR > 0.
+        """
+        late_be = max(1.2, float(getattr(self.lifecycle, "min_net_risk_reward", 0.0) or 0.0))
+        full_target = dict(partial_tp_r=0.0, partial_tp_fraction=1.0, take_profit_r_cap=0.0)
         return [
+            self._candidate(
+                "rr_full_target_no_be",
+                break_even_trigger_r=0.0,
+                time_stop_bars=12,
+                time_stop_min_mfe_r=0.30,
+                **full_target,
+            ),
+            self._candidate(
+                "rr_full_target_late_be",
+                break_even_trigger_r=late_be,
+                time_stop_bars=12,
+                time_stop_min_mfe_r=0.30,
+                **full_target,
+            ),
+            self._candidate(
+                "rr_full_target_patient",
+                break_even_trigger_r=1.0,
+                time_stop_bars=24,
+                time_stop_min_mfe_r=0.30,
+                **full_target,
+            ),
             self._candidate(
                 "balanced_protect",
                 take_profit_r_cap=1.50,
@@ -347,6 +385,7 @@ class ExitPolicyLab:
                 {
                     "name": policy.name,
                     "policy_version": policy.policy_version,
+                    "min_rr_compliant": min_rr_compliant(policy),
                     "parameters": asdict(policy),
                     "replay": replay,
                     "research": _metrics(
@@ -356,11 +395,13 @@ class ExitPolicyLab:
             )
 
         min_research = int(getattr(self.config, "min_research_filled", 60))
+        min_net_rr = float(getattr(self.lifecycle, "min_net_risk_reward", 0.0) or 0.0)
         eligible = [
             item
             for item in candidate_reports
             if int(item["research"].get("filled") or 0) >= min_research
             and _finite(item["research"].get("average_net_r")) is not None
+            and (item["min_rr_compliant"] or min_net_rr <= 0)
         ]
         if not eligible:
             return self._persist(

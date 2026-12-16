@@ -512,6 +512,30 @@ def register_scalp_setups(
             decisions.append({**decision, "outcome": "invalid", "reason": "invalid_geometry"})
             continue
 
+        # rr-guard-v1: như setup swing, mọi giá khớp trong vùng phải đạt R:R
+        # ròng tối thiểu sau phí hai chiều. Stop scalp hẹp làm phí chiếm phần
+        # lớn 1R, nên vùng được thu hẹp hoặc tín hiệu bị từ chối.
+        min_rr = float(getattr(tracker.policy, "min_net_risk_reward", 0.0) or 0.0)
+        if min_rr > 0:
+            from learning.execution import rr_guard
+
+            costs = tracker.learning_config
+            cost = rr_guard.cost_fraction(
+                fee_bps_per_side=float(costs.fee_bps_per_side),
+                slippage_bps_per_side=float(costs.slippage_bps_per_side),
+                spread_bps=(replay_metadata or {}).get("spread_bps"),
+            )
+            zone = rr_guard.clip_zone(side, entry_low, entry_high, stop, target_1, cost, min_rr)
+            if zone is None:
+                worst = rr_guard.worst_fill(side, entry_low, entry_high)
+                net = rr_guard.net_rr(side, worst, stop, target_1, cost)
+                counters["rejected_rr"] += 1
+                decisions.append({**decision, "outcome": "rejected_rr", "reason": (
+                    "net_rr_worst_fill:" + ("invalid" if net is None else f"{net:.2f}")
+                    + f"<{min_rr:g}")})
+                continue
+            entry_low, entry_high = zone
+
         with tracker.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
@@ -678,6 +702,7 @@ def register_scalp_setups(
         "duplicate": int(counters["duplicate"]),
         "blocked_active": int(counters["blocked_active"]),
         "invalid": int(counters["invalid"]),
+        "rejected_rr": int(counters["rejected_rr"]),
         "new_setups": new_setups,
     }
 

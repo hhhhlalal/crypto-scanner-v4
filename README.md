@@ -38,9 +38,12 @@ Chạy các lệnh sau trong môi trường `.venv` đã kích hoạt. Hai lện
 | Kiểm tra nhật ký huấn luyện | `python learning_cli.py training-jobs` |
 | So sánh các phương án WAVE | `python -m learning.wave_lab data/learning.db --walk` |
 | Đánh giá điểm vào, SL và TP | `python -m learning.trade_optimizer data/learning.db --detail` |
+| Xem R:R thực tế và chỗ R bị mất | `python learning_cli.py rr-audit` |
+| So policy cũ với rr-guard trên tín hiệu đã ghi | `python learning_cli.py rr-guard-replay` |
+| Xếp hạng coin, chiều lệnh, điều kiện thị trường | `python learning_cli.py target-focus --summary` |
 | Tra cứu toàn bộ lệnh | `python learning_cli.py --help` |
 
-Các báo cáo cần dữ liệu đã thu thập. Xem [cách đọc kết quả WAVE](docs/WAVE_OPTIMIZER.md) khi báo cáo thiếu mẫu hoặc thiếu dữ liệu tại thời điểm ra quyết định. Kết quả mô phỏng chưa chứng minh khả năng sinh lời khi giao dịch thật.
+Lệnh mới chỉ nhận khi R:R ròng sau phí tại giá khớp xấu nhất đạt `MIN_NET_RR` (mặc định 1.2) và chốt toàn bộ tại TP; xem [R:R ròng tối thiểu](docs/RR_GUARD.md) nếu `.env` của bạn được chép từ bản cũ. Các báo cáo cần dữ liệu đã thu thập. Xem [cách đọc kết quả WAVE](docs/WAVE_OPTIMIZER.md) khi báo cáo thiếu mẫu hoặc thiếu dữ liệu tại thời điểm ra quyết định. Kết quả mô phỏng chưa chứng minh khả năng sinh lời khi giao dịch thật.
 
 ## Tìm mã nguồn
 

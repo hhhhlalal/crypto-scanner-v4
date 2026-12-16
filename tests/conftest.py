@@ -26,6 +26,18 @@ os.environ["LEARNING_DB_PATH"] = os.path.join(_TEST_STORAGE, "learning.db")
 os.environ["LOG_DIR"] = os.path.join(_TEST_STORAGE, "logs")
 atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)
 
+# Các fixture có sẵn được viết cho policy trước rr-guard-v1 (chốt 50% ở 0.8R,
+# không có cổng R:R ròng) và khóa cơ chế khớp, phí, vốn của policy đó. Chúng
+# chạy với policy cũ; tests/test_rr_guard.py dựng policy rr-guard tường minh và
+# kiểm tra mặc định thật trong một tiến trình con với môi trường sạch.
+LEGACY_POLICY_ENV = {
+    "PLAN_POLICY_VERSION": "confirmed-partial-v1",
+    "PLAN_PARTIAL_TP_R": "0.8",
+    "PLAN_PARTIAL_TP_FRACTION": "0.5",
+    "MIN_NET_RR": "0",
+}
+os.environ.update(LEGACY_POLICY_ENV)
+
 LEGACY_CAPITAL_INPUT_TESTS = frozenset({
     "tests/test_book_walk_entry.py::LiveMatchingBookWalkTests::test_large_position_walks_book_and_stays_within_risk",
     "tests/test_book_walk_entry.py::LiveMatchingBookWalkTests::test_without_ladder_fill_stays_at_ask",

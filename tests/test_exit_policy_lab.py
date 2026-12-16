@@ -24,6 +24,10 @@ class _MemoryStore:
             "balanced_protect": (0.30, 0.25),
             "early_protect": (0.20, -0.10),
             "patient_runner": (0.10, 0.05),
+            # rr-guard candidates keep the whole position to the target.
+            "rr_full_target_no_be": (0.15, 0.12),
+            "rr_full_target_late_be": (0.12, 0.08),
+            "rr_full_target_patient": (0.08, 0.05),
         }[policy.name]
         base.loc[research_mask, "plan_r_multiple"] = values[0]
         base.loc[~research_mask, "plan_r_multiple"] = values[1]
@@ -73,7 +77,7 @@ def _frame(rows=60):
 
 
 class ExitPolicyLabTests(unittest.TestCase):
-    def _lab(self, store, *, minimum=20):
+    def _lab(self, store, *, minimum=20, min_net_rr=None):
         learning = types.SimpleNamespace(
             strategy_version="strategy-v1",
             label_timeframe="15m",
@@ -93,6 +97,8 @@ class ExitPolicyLabTests(unittest.TestCase):
             time_stop_bars=12,
             time_stop_min_mfe_r=0.3,
         )
+        if min_net_rr is not None:
+            lifecycle.min_net_risk_reward = min_net_rr
         config = types.SimpleNamespace(
             enabled=True,
             lab_version="test-lab-v1",
@@ -120,6 +126,16 @@ class ExitPolicyLabTests(unittest.TestCase):
         self.assertGreater(report["split"]["purge_ms"], 0)
         saved = json.loads(store.metadata["exit_policy_lab_latest:strategy-v1"])
         self.assertEqual(saved["status"], "candidate_ready")
+
+    def test_minimum_net_rr_selects_among_candidates_that_keep_the_target(self):
+        store = _MemoryStore(_frame())
+        report = self._lab(store, min_net_rr=1.2).run()
+
+        self.assertEqual(report["status"], "candidate_ready")
+        self.assertEqual(report["selected_candidate"]["name"], "rr_full_target_no_be")
+        flags = {item["name"]: item["min_rr_compliant"] for item in report["candidates"]}
+        self.assertFalse(flags["balanced_protect"])
+        self.assertTrue(flags["rr_full_target_no_be"])
 
     def test_small_sample_does_not_replay_candidates(self):
         store = _MemoryStore(_frame(8))
