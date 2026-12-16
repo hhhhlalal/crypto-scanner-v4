@@ -127,12 +127,11 @@ def _retest_candidates(
     return [c for c in candidates if c.price >= current_price - 0.05 * atr and c.price - current_price <= max_distance]
 
 
-def _select_retest_zone(
-    side: str, current_price: float, atr: float, tf_signals: Dict[str, TimeframeSignal]
-) -> Optional[tuple]:
+def ranked_retests(side, current_price, atr, tf_signals):
+    """Expose the original candidate ranking for offline WAVE research."""
     candidates = _retest_candidates(side, current_price, atr, tf_signals)
     if not candidates:
-        return None
+        return []
 
     cluster_radius = atr * 0.28
     ranked = []
@@ -153,6 +152,15 @@ def _select_retest_zone(
         score = _clip(structure_score + depth_score)
         ranked.append((score, center, sorted(unique), distance_atr))
 
+    return ranked
+
+
+def _select_retest_zone(
+    side: str, current_price: float, atr: float, tf_signals: Dict[str, TimeframeSignal]
+) -> Optional[tuple]:
+    ranked = ranked_retests(side, current_price, atr, tf_signals)
+    if not ranked:
+        return None
     score, center, bases, distance_atr = max(ranked, key=lambda x: x[0])
     half_width = LIQUIDITY.entry_zone_half_width_atr * atr
     entry_low, entry_high = center - half_width, center + half_width
