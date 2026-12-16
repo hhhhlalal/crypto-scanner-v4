@@ -83,12 +83,13 @@ def test_private_helpers_live_inside_their_packages():
         assert not [p.name for p in folder.glob("*.py") if p.name.startswith(prefixes)]
 
 
+# tp1_odds moved to learning/evaluation without an alias: only the CLI may read it.
 MOVED_LEARNING_MODULES = {
     "contract_settlement": "portfolio", "cost_attribution": "evaluation",
     "data_quality": "storage", "execution_tape": "execution", "historical": "sources",
     "overview": "cli", "paper_backtest_reconcile": "research",
     "paper_vps_audit": "evaluation", "replay_inputs": "capture",
-    "stop_cost_audit": "evaluation", "tp1_odds": "evaluation",
+    "stop_cost_audit": "evaluation",
     "trade_lifecycle": "tracking", "us_sessions": "labs",
 }
 
