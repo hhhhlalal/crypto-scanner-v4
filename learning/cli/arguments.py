@@ -58,6 +58,33 @@ def _add_archive(sub, settings) -> None:
     confluence.add_argument("--stride", type=int, default=4, help="Bước lấy mẫu theo số nến label timeframe")
     confluence.add_argument("--as-of-ms", type=int, help="Chỉ dùng nến đã đóng tới epoch-ms này")
     confluence.add_argument("--output", help="Lưu JSON UTF-8 để review; không ghi báo cáo vào DB")
+    rr_audit = sub.add_parser(
+        "rr-audit",
+        help="R:R thực tế của lệnh paper đã đóng: lệnh thắng/thua, R mất ở entry, cách thoát và phí; chỉ đọc DB",
+    )
+    rr_audit.add_argument("--db", default=settings.database_path)
+    rr_audit.add_argument("--since-days", type=float, help="Chỉ tính lệnh đóng trong N ngày gần nhất")
+    rr_audit.add_argument("--account-id", help="Tài khoản paper cho phần USDT; mặc định mọi tài khoản")
+    rr_audit.add_argument("--output", help="Lưu JSON UTF-8; không ghi vào DB")
+    focus = sub.add_parser(
+        "target-focus",
+        help="Xếp hạng coin, chiều lệnh, chế độ thị trường theo R ròng mỗi tín hiệu (co rút mẫu nhỏ, FDR); chỉ đọc DB",
+    )
+    focus.add_argument("--db", default=settings.database_path)
+    focus.add_argument("--since-days", type=float, help="Chỉ tính tín hiệu trong N ngày gần nhất")
+    focus.add_argument("--min-signals", type=int, default=30, help="Số tín hiệu tối thiểu mỗi nhóm")
+    focus.add_argument("--min-days", type=int, default=5, help="Số ngày UTC tối thiểu mỗi nhóm")
+    focus.add_argument("--fdr", type=float, default=0.10, help="Tỉ lệ phát hiện sai tối đa (Benjamini-Hochberg)")
+    focus.add_argument("--summary", action="store_true", help="Chỉ in danh sách focus/avoid, bỏ chi tiết từng nhóm")
+    focus.add_argument("--output", help="Lưu JSON UTF-8; không ghi vào DB")
+    replay = sub.add_parser(
+        "rr-guard-replay",
+        help="Phát lại tín hiệu đã ghi trên nến của chúng: policy lúc đăng ký so với cổng R:R ròng + chốt toàn bộ tại TP; chỉ đọc DB",
+    )
+    replay.add_argument("--db", default=settings.database_path)
+    replay.add_argument("--since-days", type=float, help="Chỉ phát lại tín hiệu trong N ngày gần nhất")
+    replay.add_argument("--limit", type=int, help="Giới hạn số tín hiệu, cũ nhất trước")
+    replay.add_argument("--output", help="Lưu JSON UTF-8; không ghi vào DB")
 
 
 def _add_observations(sub, exchange_config) -> None:

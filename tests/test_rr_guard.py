@@ -215,10 +215,11 @@ def _audit_db(tmp_path, rows):
         gross_r REAL, cost_r REAL, net_r REAL, partial_time_ms INTEGER, fill_time_ms INTEGER,
         exit_time_ms INTEGER)""")
     conn.executemany("INSERT INTO paper_trades VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-    conn.execute("CREATE TABLE paper_portfolio_positions (account_id TEXT, allocation_status TEXT, "
-                 "net_pnl_usdt REAL, closed_at_ms INTEGER)")
-    conn.executemany("INSERT INTO paper_portfolio_positions VALUES ('a','CLOSED',?,1)",
-                     [(0.4,), (-1.1,), (1.3,)])
+    conn.execute("CREATE TABLE paper_portfolio_positions (account_id TEXT, paper_trade_id TEXT, "
+                 "allocation_status TEXT, net_pnl_usdt REAL, closed_at_ms INTEGER)")
+    conn.executemany("INSERT INTO paper_portfolio_positions VALUES ('a',?,?,?,1)",
+                     [("t1", "CLOSED", 0.4), ("t2", "BLOCKED_STRESS_LOSS", None), ("t3", "CLOSED", 1.3),
+                      ("x", "CLOSED", -1.1)])
     conn.commit()
     conn.close()
     return path
@@ -248,6 +249,8 @@ def test_rr_audit_shows_where_reward_leaks(tmp_path):
     assert chain["target_r_at_fill"] == pytest.approx(2.8 / 2.2)
     assert chain["gross_r"] == pytest.approx(1.11) and chain["net_r"] == pytest.approx(1.04)
     assert report["account"]["payoff_ratio"] == pytest.approx(((0.4 + 1.3) / 2) / 1.1)
+    allocation = report["groups"]["allocation_status"]
+    assert allocation["CLOSED"]["trades"] == 2 and allocation["BLOCKED_STRESS_LOSS"]["losses"] == 1
 
 
 def test_rr_audit_command_reads_without_writing(tmp_path):
