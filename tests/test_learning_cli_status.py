@@ -53,7 +53,7 @@ class LearningCliStatusOverviewTests(unittest.TestCase):
                 self.assertIn(section, payload)
 
     def test_no_section_silently_swallowed_into_a_caught_error(self):
-        # _safe() trong learning_cli.py bắt Exception để 1 subsystem lỗi
+        # _safe() trong learning/cli/status.py bắt Exception để 1 subsystem lỗi
         # không làm sập cả status - nhưng trên DB rỗng, KHÔNG subsystem nào
         # trong số mới thêm được PHÉP thực sự rơi vào except đó (nếu có,
         # nghĩa là subsystem đó đang có bug thật trên DB rỗng, không phải

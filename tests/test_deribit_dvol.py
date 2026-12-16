@@ -138,7 +138,7 @@ class DeribitDvolTests(unittest.TestCase):
 
     def test_no_scoring_module_imports_dvol_and_cli_is_wired(self):
         root = pathlib.Path(__file__).resolve().parents[1]
-        allowed = {"market/deribit_dvol.py", "learning_cli.py"}
+        allowed = {"market/deribit_dvol.py", "learning/cli/status.py"}
         for path in root.rglob("*.py"):
             if "tests" in path.parts or path.relative_to(root).as_posix() in allowed or ".venv" in path.parts:
                 continue

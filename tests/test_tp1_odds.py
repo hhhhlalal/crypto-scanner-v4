@@ -122,8 +122,9 @@ class WatchTests(unittest.TestCase):
 
     def test_nothing_outside_cli_reads_the_odds(self):
         root = pathlib.Path(__file__).resolve().parents[1]
+        allowed = {"learning/tp1_odds.py", "learning/cli/status.py"}
         for path in root.rglob("*.py"):
-            if "tests" in path.parts or path.name in {"tp1_odds.py", "learning_cli.py"} or ".venv" in path.parts:
+            if "tests" in path.parts or path.relative_to(root).as_posix() in allowed or ".venv" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             self.assertNotIn("tp1_odds", text, f"{path} must not read TP1 odds")
