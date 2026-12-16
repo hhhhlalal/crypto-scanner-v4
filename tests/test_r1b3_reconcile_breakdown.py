@@ -11,7 +11,6 @@ a fill away from the close and a skipped day all landed in the same number.
 """
 import math
 
-import numpy as np
 import pandas as pd
 import pytest
 

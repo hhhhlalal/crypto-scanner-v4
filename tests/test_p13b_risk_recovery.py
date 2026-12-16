@@ -1,6 +1,5 @@
 """P1.3b: dừng giữa chừng rồi chạy lại, phát lại trùng, gap qua mọi SL và báo cáo rủi ro mở."""
 
-from pathlib import Path
 
 import pytest
 

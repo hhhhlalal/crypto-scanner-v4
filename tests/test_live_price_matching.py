@@ -17,7 +17,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from agent_wave_tracker import WaveTrackerAgent, normalize_symbol, parse_symbols_input
-from config import LEARNING, LIVE_PRICES, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
+from config import LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.training.feedback import FeedbackEngine
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore

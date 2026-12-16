@@ -12,8 +12,6 @@ Sử dụng:
 from __future__ import annotations
 
 import argparse
-import asyncio
-import os
 import sys
 import threading
 import webbrowser
@@ -29,7 +27,7 @@ from aiohttp import web
 from agent_wave_tracker import WaveTrackerAgent
 from agent_web.server import create_agent_app
 from app_version import APP_VERSION
-from config import LEARNING, PAPER_PORTFOLIO
+from config import LEARNING
 
 
 def build_parser() -> argparse.ArgumentParser:

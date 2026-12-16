@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.research.rule_portfolio import Costs, GoCriteria, evaluate_rules, render_markdown, rule_weights, simulate
+from learning.research.rule_portfolio import Costs, evaluate_rules, render_markdown, rule_weights, simulate
 from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules, trend_weights
 from learning.research.trend_research import render_markdown as render_trend_markdown
 

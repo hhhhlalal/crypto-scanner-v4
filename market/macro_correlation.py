@@ -22,7 +22,6 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 import numpy as np
-import pandas as pd
 
 from config import EXCHANGE, MACRO_CORRELATION, MacroCorrelationConfig
 from utils.logger import get_logger

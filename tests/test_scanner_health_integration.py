@@ -5,7 +5,6 @@ import types
 import unittest
 from unittest.mock import AsyncMock, patch
 
-import aiohttp
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 import ccxt.async_support as ccxt

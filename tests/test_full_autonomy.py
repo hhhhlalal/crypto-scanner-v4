@@ -6,14 +6,11 @@ Verifies AC-4.1, AC-4.2, AC-4.3, AC-4.4, and Configuration v2.
 from __future__ import annotations
 
 import asyncio
-import time
 import unittest
 
 from ai.autonomous_loop import AutonomousTradingLoop
-from ai.brain import AIBrain
-from ai.models import TradeAction, TradeDecision
 from ai.self_improving_loop import SelfImprovingLoop
-from ai.smart_alerts import AlertPriority, IntelligentAlertSystem
+from ai.smart_alerts import IntelligentAlertSystem
 from config.system_config import ExchangeConfig, RiskConfig, ScalpConfig, SystemConfig
 from core.event_bus import Event, EventBus
 

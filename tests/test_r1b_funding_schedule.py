@@ -17,7 +17,7 @@ import pandas as pd
 import pytest
 
 from learning.sources import funding_schedule
-from learning.research.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown, rule_weights, simulate
+from learning.research.rule_portfolio import evaluate_rules, load_panel, render_markdown, rule_weights
 from learning.store import LearningStore
 from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules
 

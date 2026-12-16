@@ -1,6 +1,5 @@
 import unittest
-import types
-from learning.risk_engine import RiskEngine, RiskCalculationResult
+from learning.risk_engine import RiskEngine
 
 class QuantRiskEngineTest(unittest.TestCase):
     def setUp(self):

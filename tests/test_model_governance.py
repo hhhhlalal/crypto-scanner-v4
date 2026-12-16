@@ -15,7 +15,7 @@ from learning.economic_learning import EconomicSetupPredictor, EconomicSetupTrai
 from learning.training.feedback_store import FeedbackStore
 from learning.forward_trial import TRIAL_VERSION
 from learning.learning_efficacy import seal_report
-from learning.training.model_bundles import ModelRegistry, active_paths, freeze_bundle, publish_training_pair
+from learning.training.model_bundles import active_paths, publish_training_pair
 from learning.governance.model_governance import ModelGovernance, governance_status
 from learning.governance.policy_registry import encode
 from learning.store import LearningStore

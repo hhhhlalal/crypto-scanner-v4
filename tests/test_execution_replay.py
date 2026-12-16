@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from learning.labs.execution import ExecutionLab
 from learning.execution.replay import (
-    ExecutionScenario, POLICY_DEFAULTS, load_paths, replay_execution,
+    ExecutionScenario, POLICY_DEFAULTS, replay_execution,
 )
 from learning.store import LearningStore
 

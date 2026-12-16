@@ -12,19 +12,11 @@ import time
 import unittest
 
 from ai.brain import AIBrain
-from ai.context_builder import ContextBuilder, detect_trading_session
 from ai.decision_engine import AIDecisionEngine
-from ai.memory.trade_memory import TradeMemory, encode_features
+from ai.memory.trade_memory import TradeMemory
 from ai.models import PastTrade, TradeAction, TradeContext, TradeDecision
 from ai.safety_validator import (
-    MaxCorrelatedExposureRule,
-    MaxDCAStepsRule,
-    MaxDrawdownHaltRule,
-    MaxOpenPositionsRule,
-    MaxRiskPerTradeRule,
-    MinConfidenceRule,
     SafetyValidator,
-    StopLossSanityRule,
 )
 from core.event_bus import Event, EventBus
 

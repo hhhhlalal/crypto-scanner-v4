@@ -7,7 +7,7 @@ to the Layer 2 Rule Engine when LLM is unavailable or times out.
 import json
 import logging
 import os
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Optional
 
 from ai.models import (
     DCAStrategy,

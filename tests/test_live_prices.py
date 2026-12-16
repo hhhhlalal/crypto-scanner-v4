@@ -6,7 +6,6 @@ from unittest import mock
 
 import test_learning_pipeline as fixtures
 from app_dashboard.service import DashboardService
-from config import LIVE_PRICES
 from learning.store import LearningStore
 from market.live_prices import LivePriceService, PriceStore, contract_id, parse_quote, price_snapshot
 

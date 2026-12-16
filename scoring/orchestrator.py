@@ -7,7 +7,7 @@ from utils.logger import get_logger
 from scoring.models import DerivativesSignal, ScoreResult, TradePlan
 from scoring.protocols import MultiFactorScorerProtocol
 from scoring.derivatives_scorer import score_derivatives
-from scoring.trade_planner import _select_retest_zone, build_smart_trade_plan
+from scoring.trade_planner import build_smart_trade_plan
 from scoring.setup_finalizer import enrich_trade_plan_with_liquidity, apply_funding_to_trade_plan, finalize_setup_score
 from scoring.ml_predictor import MLTrendPredictor, build_ml_features
 

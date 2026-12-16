@@ -19,7 +19,6 @@ from learning.backtest import CostModel
 from learning.execution.replay import POLICY_DEFAULTS
 from learning.training.feedback import FeedbackEngine, forecast_snapshot
 from learning.evaluation.feedback import FeedbackEvaluator, load_latest_feedback
-from learning.training.feedback_store import FeedbackStore
 from learning.store import LearningStore
 from test_execution_replay import INTERVAL, START, bars_fixture, insert_plan, plan_fixture
 

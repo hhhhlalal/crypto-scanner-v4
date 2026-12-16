@@ -1,7 +1,7 @@
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 import numpy as np
 from utils.logger import get_logger
 from market.technical import TAResult

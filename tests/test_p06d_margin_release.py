@@ -7,7 +7,7 @@ import pytest
 from learning.portfolio import margin_release
 from learning.portfolio.equity import get_reserved_margin
 from learning.portfolio.reporting import snapshot
-from tests.test_p05_partial_quantity import NOW, _quote, _register, _trade, _tracker
+from tests.test_p05_partial_quantity import _quote, _register, _trade, _tracker
 
 
 def _releases(tracker):

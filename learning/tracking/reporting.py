@@ -23,7 +23,6 @@ from learning.tracking.helpers import (
     ACTIVE_STATUSES,
     WAITING_STATUSES,
     OPEN_STATUSES,
-    OPEN_LIKE_STATUSES,
     NO_FILL_STATUSES,
     TP_STATUSES,
     SL_STATUSES,

@@ -3,7 +3,6 @@ contract rounding in the candle engine and the execution replay."""
 
 import json
 import sqlite3
-from types import SimpleNamespace as Obj
 
 import pytest
 

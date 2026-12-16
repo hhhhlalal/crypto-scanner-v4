@@ -3,7 +3,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import copy
-from dataclasses import replace
 import json
 import threading
 from types import SimpleNamespace

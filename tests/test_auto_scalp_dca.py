@@ -8,10 +8,8 @@ Tests for (single-entry execution regressions live in test_single_entry_executio
 
 from __future__ import annotations
 
-import asyncio
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import numpy as np
@@ -19,15 +17,11 @@ import pandas as pd
 
 from agent_wave_tracker import WaveTrackerAgent
 from agent_web.server import create_agent_app
-from config import PAPER_TRACKER, SCALP
+from config import PAPER_TRACKER
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from scanner.scalp_engine import (
-    ScalpRSISnapshot,
-    ScalpSignal,
-    ScalpTradePlan,
     compute_fair_value_gaps,
-    compute_micro_ema,
     compute_micro_vwap,
 )
 

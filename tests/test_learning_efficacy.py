@@ -17,7 +17,7 @@ import test_feedback as feedback_fixtures
 
 from config import ECONOMIC_LEARNING, LEARNING_EFFICACY, TRADE_LIFECYCLE
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor
-from learning.learning_efficacy import (EFFICACY_VERSION, EfficacyLedger, compare_predictions,
+from learning.learning_efficacy import (EfficacyLedger, compare_predictions,
     evidence_ready, initial_report, load_efficacy_report, paper_holdout, passes_efficacy_gate, seal_report)
 from learning.store import LearningStore
 

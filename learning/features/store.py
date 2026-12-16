@@ -1,7 +1,6 @@
 import os
 import json
-import numpy as np
-from typing import Dict, List, Any
+from typing import Dict, List
 import struct
 
 class FeatureStore:

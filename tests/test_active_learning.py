@@ -4,7 +4,6 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -20,8 +19,6 @@ from config import ACTIVE_LEARNING, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.training.active_learning import SELECTOR_VERSION, augment_probability_training, feature_hash, select_diverse
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
 from learning.economics.payoff import fit_payoff
-from learning.training.feedback import FeedbackEngine
-from learning.evaluation.feedback import FeedbackEvaluator
 from learning.training.feedback_store import FeedbackStore
 from learning.store import LearningStore
 

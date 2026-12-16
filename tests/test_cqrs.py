@@ -8,7 +8,6 @@ Unit tests for CQRS Commands and Queries in core layer:
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 import tempfile
 import unittest

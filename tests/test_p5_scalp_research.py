@@ -1,12 +1,10 @@
-import json
 from dataclasses import replace, asdict
 from unittest.mock import patch
 
-import numpy as np
 import pytest
 
 from learning.research.scalp_research import (DAY, VERSION, HYPOTHESES, ResearchConfig, ScalpResearch,
-    snapshot, compare, observation, encode, digest, engine_fingerprint, capture_plan)
+    snapshot, compare, observation, encode, engine_fingerprint)
 from learning.store import LearningStore
 import test_single_entry_execution as fixtures
 
