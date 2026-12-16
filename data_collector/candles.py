@@ -11,7 +11,7 @@ import aiohttp
 import pandas as pd
 
 from config import DATA_QUALITY, EXCHANGE, INDICATORS, TIMEFRAMES
-from learning.data_quality import (
+from learning.storage.data_quality import (
     sanitize_closed_ohlcv,
     timeframe_to_milliseconds,
     timestamp_to_milliseconds,

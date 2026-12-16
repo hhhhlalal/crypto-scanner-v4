@@ -7,7 +7,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
-from learning.overview import collect_overview, render_overview
+from learning.cli.overview import collect_overview, render_overview
 from learning.store import LearningStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,7 @@ def test_update_times_do_not_use_read_time_or_trial_start():
         'forward-trial-status': lambda: {'status': 'running', 'started_at_ms': 1000},
         'paper-repair-status': lambda: {'pending_trades': 2, 'latest': {'generated_at_ms': 2000}},
     }
-    with patch('learning.overview.status_readers', return_value=readers):
+    with patch('learning.cli.overview.status_readers', return_value=readers):
         rows = collect_overview(None)
     assert rows[0]['updated_at_utc'] == '1970-01-01T00:00:01+00:00'
     assert rows[1]['updated_at_utc'] is None
@@ -67,7 +67,7 @@ def test_update_times_do_not_use_read_time_or_trial_start():
 def test_failure_and_malformed_report_are_isolated_and_table_is_escaped():
     def broken():
         raise ValueError('secret location')
-    with patch('learning.overview.status_readers', return_value={
+    with patch('learning.cli.overview.status_readers', return_value={
         'broken': broken, 'bad-report': lambda: [],
         'healthy': lambda: {'status': 'rejected', 'reason': 'a|b\nc', 'updated_at_ms': float('inf')},
     }):

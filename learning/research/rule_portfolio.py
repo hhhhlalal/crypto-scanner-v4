@@ -101,14 +101,14 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     settlements per contract and ``close.attrs["funding_lifecycle_conflicts"]``
     the contracts whose listed life is disputed.
 
-    Sourced delisting settlements (``learning.contract_settlement``) are put in
+    Sourced delisting settlements (``learning.portfolio.contract_settlement``) are put in
     ``close.attrs["contract_settlements"]`` for ``simulate``; conflicting ones in
     ``close.attrs["contract_settlement_conflicts"]``. For a settled contract no
     funding is owed after the settlement, and none between its last archived
     settlement and the delisting when that is shorter than one funding interval.
     """
     from learning.sources import funding_schedule
-    from learning.contract_settlement import settlements_for
+    from learning.portfolio.contract_settlement import settlements_for
     from learning.storage.helpers import _canonical_contract_symbol
 
     closes: Dict[str, pd.Series] = {}
@@ -140,7 +140,7 @@ def load_panel(store: Any, exchange: str, symbols: Sequence[str], timeframe: str
     # The last bar closes one timeframe after it opens (R1b-3). Leaving its close
     # open-ended made its funding unknown even when the settlement at its close was
     # stored, so the move into the last bar was never measured.
-    from learning.data_quality import timeframe_to_milliseconds
+    from learning.storage.data_quality import timeframe_to_milliseconds
     last_close = int(edges[-1]) + int(timeframe_to_milliseconds(timeframe)) if len(edges) else 0
     opens, closes_at = edges, np.append(edges[1:], last_close).astype(np.int64)
     raw: Dict[str, np.ndarray] = {}

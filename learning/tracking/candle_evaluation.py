@@ -15,9 +15,9 @@ from typing import Any, Dict, List, Optional, Sequence
 from config import DATA_QUALITY
 from config.execution import EXECUTION
 from learning.backtest import CostModel
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.simulator import effective_slippage_bps
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.execution.partial_exit import (
     REMAINDER_COST_VERSION,
     candle_partial_sizing,

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 
 STEP = 900_000
 PLAN = {"side": "LONG", "entry_low": 99.0, "entry_high": 101.0, "planned_entry": 100.0,

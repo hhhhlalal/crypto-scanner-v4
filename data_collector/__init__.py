@@ -30,7 +30,7 @@ from config import (
     SCANNER,
     TIMEFRAMES,
 )
-from learning.data_quality import DataQualityReport
+from learning.storage.data_quality import DataQualityReport
 from utils.http_backoff import (
     IP_BANNED,
     RATE_LIMITED,

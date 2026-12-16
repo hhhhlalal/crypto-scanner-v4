@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from config import INDICATORS, TIMEFRAMES, VOLUME_FLOW
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from market.projection import PriceProjection, compute_price_projection
 from utils.logger import get_logger
 from market.volume_profile import VolumeProfileResult, compute_volume_profile

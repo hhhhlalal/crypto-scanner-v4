@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, List, Optional
 import pandas as pd
 
-from learning.data_quality import timestamp_to_milliseconds
+from learning.storage.data_quality import timestamp_to_milliseconds
 from learning.storage.helpers import (
     _now_ms,
     _canonical_contract_symbol,

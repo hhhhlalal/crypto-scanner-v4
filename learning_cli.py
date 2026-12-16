@@ -132,7 +132,7 @@ def main() -> None:
             parser.error(str(error))
         _print(report)
     elif args.command == 'overview':
-        from learning.overview import collect_overview, render_overview
+        from learning.cli.overview import collect_overview, render_overview
         rows = collect_overview(store)
         if args.json:
             _print({"rows": rows})

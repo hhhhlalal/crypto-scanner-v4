@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from learning.data_quality import DataQualityReport
+from learning.storage.data_quality import DataQualityReport
 
 
 BINANCE_FUTURES_LS_RATIO_URL = "https://fapi.binance.com/futures/data/globalLongShortAccountRatio"

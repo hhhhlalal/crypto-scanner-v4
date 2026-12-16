@@ -14,7 +14,7 @@ import math
 import pandas as pd
 import pytest
 
-from learning.paper_backtest_reconcile import RECONCILE_VERSION, reconcile
+from learning.research.paper_backtest_reconcile import RECONCILE_VERSION, reconcile
 from learning.research.rule_paper import RulePaperTrial, TrialSpec
 from learning.research.rule_portfolio import Costs, load_panel
 from learning.store import LearningStore

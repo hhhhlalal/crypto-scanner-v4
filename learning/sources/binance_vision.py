@@ -28,7 +28,7 @@ from typing import Callable, Dict, Iterable, Iterator, List, Optional, Sequence,
 import pandas as pd
 
 from config import DATA_QUALITY
-from learning.data_quality import sanitize_closed_ohlcv
+from learning.storage.data_quality import sanitize_closed_ohlcv
 
 BASE_URL = "https://data.binance.vision/data/futures/um"
 USER_AGENT = "crypto-scanner-research/1.0"

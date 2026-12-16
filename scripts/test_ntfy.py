@@ -1,7 +1,7 @@
 """Send a single test notification through the configured ntfy topic.
 
 Usage:
-    python test_ntfy.py
+    python scripts/test_ntfy.py
 """
 import asyncio
 import os

@@ -8,7 +8,7 @@ from learning.tracking.helpers import (
     _json_dict,
     _policy_for_trade,
 )
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.wave.entry import Limits, assessment, gates, number
 
 DEFAULT_LIMITS = Limits()

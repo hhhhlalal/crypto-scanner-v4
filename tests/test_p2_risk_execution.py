@@ -205,7 +205,7 @@ def test_raw_replay_refuses_account_contamination(tmp_path, dirty):
 
 def test_blocked_entry_and_recovery_are_replay_deterministic(tmp_path):
     import test_execution_tape as tape_fixtures
-    from learning.execution_tape import replay_tape
+    from learning.execution.execution_tape import replay_tape
     tf = tape_fixtures.ExecutionTapeTests(); tf.setUp()
     try:
         tf.setup_trade(); tf.tick(100, 1)

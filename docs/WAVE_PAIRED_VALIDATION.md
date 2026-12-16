@@ -7,7 +7,7 @@ Bản này dùng dữ liệu nến WAVE đã đăng ký. Mục tiêu là tìm sa
 Tại thư mục gốc đã cài phụ thuộc, kiểm tra bộ mô phỏng bằng dữ liệu tự tạo.
 
 ```bash
-python kiem_tra_wave.py
+python scripts/kiem_tra_wave.py
 ```
 
 Chạy báo cáo từ một bản SQLite có bảng `paper_trades`. Dùng đúng phiên bản chiến lược và chính sách của lần ghi. Lệnh mặc định lấy hai phiên bản từ cấu hình hiện tại.

@@ -12,7 +12,7 @@ Ví dụ trong test: 100 USDT, 20 mã, gross 1 lần cho mỗi chân 5 USDT. Ở
 
 ### R9 · Rule phải đủ và đã biết tại mốc quyết định
 
-Từ R9, mỗi rule đưa vào được kiểm lại bằng `learning.replay_inputs.rule_at` tại `as_of_ms` của rổ (hoặc `as_of_ms` mà `rule_at` đã gắn vào rule). Chân bị chặn, và `minimum_capital_for_all_legs_usdt` là `None`, khi:
+Từ R9, mỗi rule đưa vào được kiểm lại bằng `learning.capture.replay_inputs.rule_at` tại `as_of_ms` của rổ (hoặc `as_of_ms` mà `rule_at` đã gắn vào rule). Chân bị chặn, và `minimum_capital_for_all_legs_usdt` là `None`, khi:
 
 | Lý do | Khi nào |
 |---|---|

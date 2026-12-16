@@ -57,7 +57,7 @@ except ImportError:
 
 from tests._gate_fixtures import gate_metrics
 from learning.backtest import CostModel, EventDrivenBacktester, evaluate_probability_signals
-from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
+from learning.storage.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
 from learning.execution.simulator import simulate_order_size
 from learning.evaluation.outcome_analyzer import analyze_plan_outcomes
 from learning.training.meta_label import META_FEATURE_ORDER, build_meta_label_frame
@@ -65,7 +65,7 @@ from learning.tracking.dashboard import format_paper_account_lines, format_paper
 from learning.paper_portfolio import PaperPortfolio
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.trainer import AdaptiveTrainer
 from learning_cli import _fully_covered_symbols, _select_collection_symbols, _timeframe_csv
 from config import LEARNING, TRADE_LIFECYCLE

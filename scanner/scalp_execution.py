@@ -72,7 +72,7 @@ class ScalpExecutionService(LivePriceService):
         if not TAPE.enabled:
             return
         from pathlib import Path
-        from learning.execution_tape import ExecutionTape
+        from learning.execution.execution_tape import ExecutionTape
         try:
             root = TAPE.directory or str(Path(self.tracker.store.database_path).parent / 'execution_tapes')
             self.tape = ExecutionTape(self.tracker, root, max_bytes=TAPE.max_bytes)

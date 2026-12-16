@@ -7,7 +7,7 @@ import pandas as pd
 
 from learning.labs.entry_policy import EntryPolicyLab, _diagnostics
 from learning.store import LearningStore
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 
 
 def _policy(mode="directional_midpoint", *, expiry=1):

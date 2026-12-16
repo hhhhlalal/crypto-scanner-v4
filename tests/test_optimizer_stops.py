@@ -3,7 +3,7 @@ import pytest
 from learning.tracking.helpers import _policy_for_trade
 from learning.wave.optimizer.entry import find_trigger, zones
 from learning.wave.optimizer.stops import StructureExit, after_exit, stop_level
-from learning.trade_lifecycle import simulate_position
+from learning.tracking.trade_lifecycle import simulate_position
 from tests.test_optimizer_entry import tape
 
 

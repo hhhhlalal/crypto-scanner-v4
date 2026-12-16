@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from config import TIMEFRAMES
 from learning.evaluation.confluence_audit import audit_confluence
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -7,7 +7,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from math import isfinite
 
 from learning.tracking.helpers import _json_dict
-from learning.data_quality import timestamp_to_milliseconds
+from learning.storage.data_quality import timestamp_to_milliseconds
 from learning.wave.entry import _fresh, number
 from learning.wave.replay import Case
 from learning.wave.snapshot import _valid

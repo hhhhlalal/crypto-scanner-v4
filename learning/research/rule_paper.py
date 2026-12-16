@@ -26,7 +26,7 @@ Rules that keep this honest (rule-paper v2):
 * Funding is summed only when every settlement the schedule expects in the
   holding window is stored (``funding_coverage``); a missing one anywhere in
   the window, or one not yet archived, makes the period ``funding_pending``.
-* A contract delisted with a sourced settlement (``learning.contract_settlement``,
+* A contract delisted with a sourced settlement (``learning.portfolio.contract_settlement``,
   delisting-settlement-v1) fills at the settlement price at the settlement time
   for any fill due at or after it; without one the fill stays pending. Only fills
   that were pending forever change, so running trials keep their lock.
@@ -46,9 +46,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.evaluation.robustness import max_drawdown_pct
-from learning.contract_settlement import DELISTING_SETTLEMENT_VERSION, settlements_for
+from learning.portfolio.contract_settlement import DELISTING_SETTLEMENT_VERSION, settlements_for
 from learning.research.rule_portfolio import (Costs, KNOWN_PART_NOTE, funding_coverage, known_part_stats, load_panel,
                                      price_gap_summary, price_gap_text, rule_weights, selection_slice, summarize,
                                      with_settlements)

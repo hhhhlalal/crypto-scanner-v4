@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from config import ACTIVE_LEARNING, ECONOMIC_LEARNING
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.replay import finite
 from learning.governance.policy_registry import encode
 from learning.regime import classify_regime

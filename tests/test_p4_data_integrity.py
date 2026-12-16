@@ -16,7 +16,7 @@ from data_collector.models import SymbolMarketData
 from config import DATA_QUALITY
 from learning.tracking.live_matching import universe_mark_map
 from learning.sources.archive import create_archive, verify_archive
-from learning.data_quality import calculate_psi, feature_drift_alerts
+from learning.storage.data_quality import calculate_psi, feature_drift_alerts
 from learning.sources.dataset_identity import setup_identity
 from learning.feature_schema import (FEATURE_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION,
     finite_feature, schema_metadata, validate_schema, model_matrix)

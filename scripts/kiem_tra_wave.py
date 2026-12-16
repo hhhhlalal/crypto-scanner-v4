@@ -1,7 +1,7 @@
 """Đối chiếu Entry Policy Lab với hàm khớp theo nến WAVE trên SQLite tạm.
 
-Chạy từ thư mục gốc của bản sao crypto-scanner-v4 đã cài phụ thuộc.
-    python kiem_tra_wave.py
+Chạy trong môi trường đã cài phụ thuộc, từ thư mục bất kỳ.
+    python scripts/kiem_tra_wave.py
 Chỉ dùng 16 tình huống tự tạo, không cần learning.db hay kết nối sàn.
 Mã thoát 1 báo phát hiện sai lệch. Mã 0 cho biết các ca này đã khớp.
 Kiểm tra tính nhất quán của hai đường mô phỏng. Không ước tính lợi nhuận.
@@ -55,7 +55,7 @@ def run_case(dbfile, side, result, delay, spread):
     from learning.labs.entry_policy import EntryPolicyLab
     from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
     from learning.store import LearningStore
-    from learning.trade_lifecycle import simulate_retest_plan
+    from learning.tracking.trade_lifecycle import simulate_retest_plan
 
     store = LearningStore(str(dbfile))
     try:
@@ -133,9 +133,9 @@ def run_case(dbfile, side, result, delay, spread):
 def main():
     if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding="utf-8")
-    root = Path.cwd()
-    if not (root / "learning" / "entry_policy_lab.py").is_file():
-        raise SystemExit("Chạy lệnh từ thư mục gốc của crypto-scanner-v4.")
+    root = Path(__file__).resolve().parents[1]
+    if not (root / "learning" / "labs" / "entry_policy.py").is_file():
+        raise SystemExit(f"Không thấy mã nguồn crypto-scanner-v4 tại {root}.")
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(root))
     os.environ["SCANNER_SKIP_DOTENV"] = "1"

@@ -27,8 +27,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
-from learning.replay_inputs import NUMERIC_RULES, rule_at
-from learning import replay_inputs as _inputs
+from learning.capture.replay_inputs import NUMERIC_RULES, rule_at
+from learning.capture import replay_inputs as _inputs
 from learning.sources.contract_identity import contract_identity, identity_mismatch, same_contract
 
 VERSION = "capital-levels-v1"

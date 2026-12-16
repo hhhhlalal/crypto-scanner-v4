@@ -170,7 +170,7 @@ Nếu đang nâng cấp từ bản trước và muốn giữ nguyên API key/top
 chạy một lần:
 
 ```powershell
-.\upgrade_realtime_v3.ps1
+.\scripts\upgrade_realtime_v3.ps1
 ```
 
 Sau đó migration SQLite chạy tự động. Để chấm lại những TradePlan lịch sử

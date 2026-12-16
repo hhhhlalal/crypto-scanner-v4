@@ -86,7 +86,7 @@ def rule_research(args, store, parser, *, settings, exchange_config) -> None:
     from datetime import date, datetime, timezone
     from pathlib import Path
 
-    from learning.data_quality import timeframe_to_milliseconds
+    from learning.storage.data_quality import timeframe_to_milliseconds
     from learning.research.rule_portfolio import (
         Costs,
         evaluate_rules,

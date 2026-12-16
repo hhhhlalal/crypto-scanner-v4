@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from learning.replay_inputs import inspect_file, rule_at
+from learning.capture.replay_inputs import inspect_file, rule_at
 
 DATA = Path(__file__).resolve().parents[1] / "examples" / "replay_c"
 RULE = json.loads((DATA / "complete.jsonl").read_text().splitlines()[0])

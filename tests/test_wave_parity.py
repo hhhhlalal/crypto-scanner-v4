@@ -10,7 +10,7 @@ from learning.tracking.helpers import _policy_for_trade
 from learning.labs.entry_policy import EntryPolicyLab
 from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
 from learning.store import LearningStore
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 
 T = 1735689600000
 IV = 900000

@@ -5,7 +5,7 @@ import asyncio
 import json
 
 from config import DATA_QUALITY, TIMEFRAMES
-from learning.data_quality import timeframe_to_milliseconds, timestamp_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds, timestamp_to_milliseconds
 from learning.paper_trade_tracker import ACTIVE_STATUSES
 from learning.governance.policy_registry import encode
 

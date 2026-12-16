@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning import contract_settlement as cs
+from learning.portfolio import contract_settlement as cs
 from learning.research.rule_paper import RulePaperTrial, TrialSpec
 from learning.research.rule_portfolio import Costs, apply_settlements, evaluate_rules, load_panel, simulate
 from learning.store import LearningStore

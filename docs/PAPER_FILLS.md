@@ -48,7 +48,7 @@ because their fills used prices from before the decision. v2 trials live in
 
 ## Delisted contracts (delisting-settlement-v1)
 
-`learning/contract_settlement.py` keeps settlement events in the table
+`learning/portfolio/contract_settlement.py` keeps settlement events in the table
 `contract_settlements`: contract, settlement time, settlement price, `source`
 (where the time and price come from) and `method`. A settlement without a source
 is refused. Two sources more than 0.05% apart on the price, or more than a minute
@@ -59,10 +59,10 @@ apart on the time, make it `conflicting`, and a conflicting settlement is not us
   archive on data.binance.vision (method `index_twap_30m`) and refuses when any
   of the 30 minutes is missing. The delisting time comes from the announcement:
 
-      python -m learning.contract_settlement derive-index --symbol FTT/USDT --settled-at 2022-11-14T08:00
-      python -m learning.contract_settlement record --symbol FTT/USDT --settled-at 2022-11-14T08:00 \
+      python -m learning.portfolio.contract_settlement derive-index --symbol FTT/USDT --settled-at 2022-11-14T08:00
+      python -m learning.portfolio.contract_settlement record --symbol FTT/USDT --settled-at 2022-11-14T08:00 \
           --price 1.2345 --source "binance announcement"
-      python -m learning.contract_settlement list
+      python -m learning.portfolio.contract_settlement list
 
 - Backtest (`rule_portfolio.simulate`, rule-portfolio v4, trend-research v5): the
   settlement price is the close of the bar during which the contract settled (the
@@ -92,7 +92,7 @@ with it empty every result is the same as before apart from the version numbers.
 
 ## Paper against backtest, per period (paper-backtest-reconcile-v1, v2)
 
-`python -m learning.paper_backtest_reconcile --trial-id ID [--db PATH] [--json out.json]`
+`python -m learning.research.paper_backtest_reconcile --trial-id ID [--db PATH] [--json out.json]`
 reopens a recorded trial with its locked settings and compares each closed paper
 period, from one decision to the next, with the backtest on the same data. It
 reads only; it records nothing and places no order.

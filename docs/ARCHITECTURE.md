@@ -37,6 +37,7 @@ Sơ đồ mô tả đường đi của dữ liệu. [ScannerCore](../scanner/cor
 | CLI và báo cáo trạng thái | [learning_cli.py](../learning_cli.py) | [Tham số](../learning/cli/arguments.py) · [Xử lý lệnh](../learning/cli/) |
 | Bảng điều khiển và ứng dụng web | [training_app.py](../training_app.py) · [agent_web_app.py](../agent_web_app.py) | [agent_web](../agent_web/) · [app_dashboard](../app_dashboard/) |
 | Worker, vòng đời dịch vụ và cài đặt | [ops](../ops/) | [deploy](../deploy/) |
+| Công cụ chẩn đoán chạy tay | [scripts](../scripts/) | [Bảng lệnh](IMPORTS.md#script-công-cụ) |
 
 ## Bên trong learning
 
@@ -53,6 +54,10 @@ Sơ đồ mô tả đường đi của dữ liệu. [ScannerCore](../scanner/cor
 | [research](../learning/research/) · [labs](../learning/labs/) | Thí nghiệm ngoại tuyến, báo cáo và quản lý vòng đời nghiên cứu |
 | [wave](../learning/wave/) · [wave/optimizer](../learning/wave/optimizer/) | Phát lại và so sánh điểm vào, dừng lỗ, chốt lời, điều kiện tạm dừng |
 | [cli](../learning/cli/) | Khai báo tham số, điều phối các nhóm lệnh và định dạng JSON |
+
+Một số tệp vẫn nằm trực tiếp trong `learning/` vì hai lý do. [backtest](../learning/backtest.py), [economic_learning](../learning/economic_learning.py), [feature_schema](../learning/feature_schema.py), [forward_trial](../learning/forward_trial.py), [learning_efficacy](../learning/learning_efficacy.py), [regime](../learning/regime.py), [risk_engine](../learning/risk_engine.py), [scalp_replay](../learning/scalp_replay.py) và [trainer](../learning/trainer.py) có đường dẫn nằm trong mã băm phiên. [store](../learning/store.py), [paper_portfolio](../learning/paper_portfolio.py), [paper_trade_tracker](../learning/paper_trade_tracker.py), [pipeline](../learning/pipeline.py), [wave_lab](../learning/wave_lab.py) và [trade_optimizer](../learning/trade_optimizer.py) là điểm vào hoặc lệnh đã ghi trong tài liệu. Các tệp rời khác chỉ còn để chuyển hướng tên cũ, xem [bảng đổi import](IMPORTS.md#mô-đun-rời-trong-learning).
+
+[Dữ liệu lưu ở đâu](DATA_LAYOUT.md) mô tả thư mục dữ liệu, log, mô hình và các bảng SQLite.
 
 ## Khi nâng cấp
 

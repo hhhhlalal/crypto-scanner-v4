@@ -20,7 +20,7 @@ import pandas as pd
 
 from config import EXIT_POLICY_LAB, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import R_DRAWDOWN_VERSION, CostModel, event_drawdown_r
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
 from learning.store import LearningStore
 

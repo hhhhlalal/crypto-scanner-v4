@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from config.execution import ExecutionConfig
-from learning.execution_tape import ExecutionTape, replay_tape
+from learning.execution.execution_tape import ExecutionTape, replay_tape
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
@@ -100,7 +100,7 @@ class ExecutionTapeTests(unittest.TestCase):
             return conn
 
         try:
-            with patch('learning.execution_tape.sqlite3.connect', side_effect=tracked_connect):
+            with patch('learning.execution.execution_tape.sqlite3.connect', side_effect=tracked_connect):
                 tape = ExecutionTape(self.tracker, self.root/'handle-test',
                     execution=ExecutionConfig(trading_mode='SCALP_ONLY'))
                 tape.close()

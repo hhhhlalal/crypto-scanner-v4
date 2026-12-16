@@ -8,9 +8,9 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from config import TRADE_LIFECYCLE
 from learning.feature_schema import FEATURE_SCHEMA_VERSION, MODEL_FEATURE_ORDER, finite_feature
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.storage.helpers import _now_ms, _finite
 
 

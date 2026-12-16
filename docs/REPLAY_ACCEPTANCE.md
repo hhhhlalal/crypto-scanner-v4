@@ -36,7 +36,7 @@ trade, and a test records the behaviour.
 ## When allocation can change
 
 Sizing depends on the expected cost, and a different cost can fund a different
-set of positions. `learning.cost_attribution.attribute(base, variant)` splits
+set of positions. `learning.evaluation.cost_attribution.attribute(base, variant)` splits
 the change in net P&L between two runs on the same quotes into:
 
 | Part | Meaning |

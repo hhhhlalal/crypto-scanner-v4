@@ -21,9 +21,9 @@ from config import (
     TRADE_LIFECYCLE,
 )
 from learning.labs.entry_policy import EntryPolicyLab
-from learning.historical import HistoricalFeatureBootstrapper
+from learning.sources.historical import HistoricalFeatureBootstrapper
 from learning.store import LearningStore
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from utils.logger import get_logger
 
 

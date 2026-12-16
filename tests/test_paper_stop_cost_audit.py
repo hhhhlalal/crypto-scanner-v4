@@ -53,7 +53,7 @@ def test_reproduce_tracker_r_versus_allocated_loss(monkeypatch, side):
 @pytest.mark.parametrize("side, spread", [("LONG", 0.), ("SHORT", 0.), ("LONG", 30.)])
 def test_shadow_at_stop_uses_costs_and_never_increases_allocated_size(monkeypatch, side, spread):
     row = _stop(monkeypatch, side, spread)
-    from learning.stop_cost_audit import audit_stop
+    from learning.evaluation.stop_cost_audit import audit_stop
     report = audit_stop(row, fee_bps=5., slip_bps=2., funding_bps_8h=0.)
     assert report["cost_residual_r"] == pytest.approx(0.)
     assert report["funded_net_budget_r"] == pytest.approx(row["net_pnl_usdt"])
@@ -63,7 +63,7 @@ def test_shadow_at_stop_uses_costs_and_never_increases_allocated_size(monkeypatc
 
 
 def test_gap_or_actual_funding_cannot_affect_shadow_sizing(monkeypatch):
-    from learning.stop_cost_audit import audit_stop
+    from learning.evaluation.stop_cost_audit import audit_stop
     row = _stop(monkeypatch, "LONG")
     kwargs = dict(fee_bps=5., slip_bps=2., funding_bps_8h=1.)
     first = audit_stop(row, **kwargs)
@@ -78,7 +78,7 @@ def test_gap_or_actual_funding_cannot_affect_shadow_sizing(monkeypatch):
 
 @pytest.mark.parametrize("model, entry_bps", [("touch", 7.), ("book-walk-v1", 5.)])
 def test_bid_ask_spread_and_walked_entry_slippage_are_not_counted_twice(monkeypatch, model, entry_bps):
-    from learning.stop_cost_audit import audit_stop
+    from learning.evaluation.stop_cost_audit import audit_stop
     row = _stop(monkeypatch, "SHORT", spread=30.)
     row.update(execution_model="bid-ask-single-entry-v1", entry_fill_model=model,
                exit_price=102., funding_cost_pct=None, allocation_status="BLOCKED_CORRELATION")
@@ -90,7 +90,7 @@ def test_bid_ask_spread_and_walked_entry_slippage_are_not_counted_twice(monkeypa
 
 def test_snapshot_reads_actual_schema_and_never_creates_a_missing_database(tmp_path):
     import test_learning_pipeline as fixtures
-    from learning.stop_cost_audit import audit_snapshot
+    from learning.evaluation.stop_cost_audit import audit_snapshot
     kwargs = dict(fee_bps=5., slip_bps=2., funding_bps_8h=1.)
     missing = tmp_path / "missing.db"
     with pytest.raises(sqlite3.OperationalError):

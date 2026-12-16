@@ -34,7 +34,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from learning.data_quality import _index_to_epoch_ms, timeframe_to_milliseconds
+from learning.storage.data_quality import _index_to_epoch_ms, timeframe_to_milliseconds
 from utils.logger import get_logger
 
 log = get_logger("kronos_features")

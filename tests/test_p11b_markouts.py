@@ -9,7 +9,7 @@ import pytest
 import learning.tracking.live_matching as live_matching
 from config.execution import ExecutionConfig
 from learning.execution import markout as mk
-from learning.execution_tape import ExecutionTape
+from learning.execution.execution_tape import ExecutionTape
 from scanner.scalp_execution import ScalpExecutionService
 from tests.test_p05_partial_quantity import NOW, _register, _trade, _tracker
 
