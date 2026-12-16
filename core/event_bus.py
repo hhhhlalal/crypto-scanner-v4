@@ -120,23 +120,12 @@ class EventBus:
         conn = None
         try:
             conn = sqlite3.connect(self._db_path, timeout=10)
+            # Cùng định nghĩa với LearningStore; import muộn để core không nạp
+            # learning khi EventBus chạy không có SQLite.
+            from learning.storage.schema import ensure_system_events
+
             with conn:
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS system_events (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        event_type TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        correlation_id TEXT NOT NULL,
-                        payload_json TEXT NOT NULL,
-                        timestamp_ms INTEGER NOT NULL,
-                        created_at TEXT DEFAULT CURRENT_TIMESTAMP
-                    );
-                    """
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_events_type_ts ON system_events(event_type, timestamp_ms);"
-                )
+                ensure_system_events(conn)
         except Exception as exc:
             log.warning(f"Không thể khởi tạo bảng system_events: {exc}")
         finally:
