@@ -260,7 +260,7 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
         lines.append(
             "        DỮ LIỆU TẠM DỪNG KẾT LUẬN "
             f"| thiếu từ {_time_utc(item.get('data_gap_expected_ms'))} "
-            f"| đã thử bù {int(item.get('data_gap_repair_attempts') or 0)} lần"
+            f"| số lần kiểm tra còn thiếu nến {int(item.get('data_gap_repair_attempts') or 0)} lần"
         )
     if item.get("account_margin_usdt") is not None:
         lines.append(

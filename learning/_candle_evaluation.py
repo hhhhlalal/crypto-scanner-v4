@@ -644,11 +644,16 @@ def _step(tracker: Any, now: int, collection_cutoff_ms: Optional[int] = None) ->
             if trade["break_even_armed"]:
                 result["break_even_armed"] = True
             counters["data_gap"] += 1
+            counters["internal" if actual_ms is not None else "tail"] += 1
         result["partial_fraction_used"] = float(policy.partial_tp_fraction)
         result["partial_sizing"] = sizing
         bars = contiguous
         if write_evaluation(tracker, trade, result, bars, interval_ms, policy):
             counters["changed"] += 1
+            if trade["status"] != DATA_REPAIR_STATUS and result["plan_status"] == DATA_REPAIR_STATUS:
+                counters["new"] += 1
+            elif trade["status"] == DATA_REPAIR_STATUS and result["plan_status"] != DATA_REPAIR_STATUS:
+                counters["recovered"] += 1
             transition = transition_record(tracker, trade, result, bars, interval_ms)
             if transition is not None:
                 transitions.append(transition)
@@ -668,6 +673,7 @@ def _step(tracker: Any, now: int, collection_cutoff_ms: Optional[int] = None) ->
         "changed": int(counters["changed"]),
         "data_gap": int(counters["data_gap"]),
         "deferred_tail": int(counters["deferred_tail"]),
+        "gap_detail": {k: counters[k] for k in ("internal", "tail", "new", "recovered")},
         "current_status": {
             key.split(":", 1)[1]: int(value)
             for key, value in sorted(counters.items())

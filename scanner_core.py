@@ -20,6 +20,7 @@ import asyncio
 import copy
 import os
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
@@ -308,6 +309,8 @@ class ScannerCore:
         để không tốn rate-limit vô ích khi vũ trụ coin đã mở rộng lên hàng trăm.
         """
         self.last_scalp_ranked_out = []
+        self.last_scalp_funnel = funnel = Counter()
+        sides = {}
         if not SCALP.enabled:
             return []
 
@@ -317,7 +320,10 @@ class ScannerCore:
         for symbol, ta_result in ta_by_symbol.items():
             tide = determine_tide(ta_result)
             if tide is None:
+                funnel["no_tide"] += 1
                 continue
+            sides[symbol] = {"BULLISH": "LONG", "BEARISH": "SHORT"}.get(tide, "unknown")
+            funnel[sides[symbol]+".tide"] += 1
             sig_1h = ta_result.per_tf.get(SCALP.tide_timeframe)
             strength = abs(sig_1h.trend_sub_score - 50.0) if sig_1h else 0.0
             candidates.append((strength, symbol, ta_result))
@@ -349,6 +355,8 @@ class ScannerCore:
 
         async def _one(symbol: str, ta_result: TAResult) -> Optional[ScalpSignal]:
             try:
+                side = sides[symbol]
+                funnel[side+".scanned"] += 1
                 fine = await self.collector.fetch_fine_timeframes(
                     symbol, SCALP.fine_timeframes, as_of_ms=as_of_ms
                 )
@@ -360,10 +368,17 @@ class ScannerCore:
                 if bundle and SCALP.tide_timeframe in bundle.ohlcv:
                     ohlcv_by_tf[SCALP.tide_timeframe] = bundle.ohlcv[SCALP.tide_timeframe]
                 signal = evaluate_scalp_signal(symbol, ta_result, ohlcv_by_tf)
+                if signal is None:
+                    funnel[side+".no_signal"] += 1
+                elif not signal.ripple_confirmed:
+                    funnel[side+".no_ripple"] += 1
+                else:
+                    funnel[side+".confirmed"] += 1
                 if signal is not None and as_of_ms is not None:
                     signal.data_as_of_ms = int(as_of_ms)
                 return signal
             except Exception as e:  # noqa: BLE001
+                funnel[side+".error"] += 1
                 log.debug(f"[{symbol}] Lỗi scalp pass: {e}")
                 return None
 
@@ -483,6 +498,7 @@ class ScannerCore:
             ),
             reverse=True,
         )
+        self.last_book_funnel = book_funnel = Counter()
         eligible_before_cap = len(candidates)
         eligible_long = sum(score.trade_plan.side == "LONG" for score in candidates)
         eligible_short = sum(score.trade_plan.side == "SHORT" for score in candidates)
@@ -519,6 +535,10 @@ class ScannerCore:
             finalized_score.feedback_eligible = True
             if finalized_score.actionable:
                 finalized.append(finalized_score)
+                book_funnel[score.trade_plan.side+".actionable"] += 1
+            else:
+                reasons = getattr(finalized_score, "setup_rejection_reasons", None) or ["other"]
+                book_funnel[score.trade_plan.side+"."+str(reasons[0])] += 1
 
         finalized.sort(
             key=lambda s: (
@@ -632,6 +652,12 @@ class ScannerCore:
         pauses = getattr(getattr(self.collector, "_limiter", None), "pause_counts", {})
         pauses = pauses if isinstance(pauses, dict) else {}
         before = pauses.copy()
+        self.last_book_funnel = self.last_scalp_funnel = {}
+        wave_before, wave_after = {}, {}
+        clock_sample = None
+
+        def gate_counts():
+            return dict(Counter(getattr(s, "wave_gate", "") or "unknown" for s in result.scores.values()))
 
         def phase(name):
             nonlocal last_phase
@@ -648,14 +674,19 @@ class ScannerCore:
             update = paper.get("update") or {}
             recovery = paper.get("recovery") or {}
             log.info("Cutoff={} phase_ms={} limiter_pauses={} gaps={} deferred_tail={} "
-                     "repair_requests={} repair_results={}", result.as_of_ms,
-                     result.phase_ms, result.rate_limit_pauses, update.get("data_gap"),
-                     update.get("deferred_tail"), recovery.get("requested"), recovery.get("results"))
+                     "repair_requests={} repair_results={} gap_detail={} server_time_sample={} "
+                     "registered_bar_status={} wave_before={} wave_after={} books={} scalp={}",
+                     result.as_of_ms, result.phase_ms, result.rate_limit_pauses, update.get("data_gap"),
+                     update.get("deferred_tail"), recovery.get("requested"), recovery.get("results"),
+                     update.get("gap_detail"), clock_sample,
+                     (paper.get("registration") or {}).get("registered_bar_status"),
+                     wave_before, wave_after, dict(self.last_book_funnel), dict(self.last_scalp_funnel))
 
         if EXECUTION.trading_mode == "SCALP_ONLY":
             focused = symbols or await self.collector.get_top_n_usdt_pairs(EXECUTION.max_scalp_symbols)
             focused = list(dict.fromkeys(focused))[:EXECUTION.max_scalp_symbols]
             result.as_of_ms = await self.collector.get_server_time_ms()
+            clock_sample = getattr(self.collector, "_server_time_sample", None)
             phase("universe")
             universe = await self.collector.fetch_universe(focused, include_derivatives=False, as_of_ms=result.as_of_ms)
             phase("collect")
@@ -685,6 +716,7 @@ class ScannerCore:
             symbols = await self.collector.get_top_n_usdt_pairs(SCANNER.top_n_symbols)
         result.as_of_ms = await self.collector.get_server_time_ms()
         result.clock_skew_ms = self.collector.clock_skew_ms
+        clock_sample = getattr(self.collector, "_server_time_sample", None)
         log.info(f"Bắt đầu chu kỳ quét cho {len(symbols)} symbol")
 
         phase("universe")
@@ -778,6 +810,7 @@ class ScannerCore:
                     result.scores[symbol] = outcome
                     result.symbols_scanned += 1
 
+        wave_before = gate_counts()
         phase("score")
         # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
         # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
@@ -822,6 +855,7 @@ class ScannerCore:
             except Exception as e:  # fail-open: giữ score sơ bộ trung lập
                 log.warning(f"Không enrich được derivatives shortlist: {e}")
 
+        wave_after = gate_counts()
         phase("derivatives")
         # 6. Xếp hạng sơ bộ hai phía trước vòng xác nhận order book
         ranked_desc = sorted(result.scores.values(), key=lambda s: s.total_score, reverse=True)

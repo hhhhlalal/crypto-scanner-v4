@@ -23,7 +23,12 @@ async def get_server_time_ms(collector: Any, *, force: bool = False) -> int:
         if not force:
             if (getattr(collector, "_server_time_available", False)
                     and now - collector._server_time_synced_at < DATA_QUALITY.server_time_refresh_seconds):
-                return int(time.time() * 1000) + int(collector._server_clock_offset_ms)
+                local = int(time.time() * 1000)
+                synced_wall = getattr(collector, "_clock_synced_wall_ms", None)
+                elapsed = round((now - collector._server_time_synced_at) * 1000)
+                # A wall clock correction invalidates the cached server-local offset.
+                if synced_wall is None or abs(local - synced_wall - elapsed) <= 100:
+                    return local + int(collector._server_clock_offset_ms)
             if now < getattr(collector, "_clock_retry_after", 0.0):
                 return int(time.time() * 1000)
         try:
@@ -41,12 +46,22 @@ async def get_server_time_ms(collector: Any, *, force: bool = False) -> int:
             sample = {"queue_ms": round((start-now)*1000), "rtt_ms": rtt,
                       "offset_ms": offset, "accepted": False}
             collector._server_time_sample = sample
-            if server_ms <= 0 or rtt >= threshold or abs(after_ms - before_ms - rtt) > 100:
+            sample["sampled_at_ms"] = after_ms
+            if server_ms <= 0:
+                sample["reason"] = "invalid_server_time"
+            elif abs(after_ms - before_ms - rtt) > 100:
+                sample["reason"] = "wall_step"
+            elif rtt >= threshold:
+                sample["reason"] = "high_rtt"
+            else:
+                sample["reason"] = "accepted"
+            if sample["reason"] != "accepted":
                 log.debug("Bỏ mẫu server time nhiễu: {}", sample)
             else:
                 sample["accepted"] = True
                 collector._server_clock_offset_ms = offset
                 collector._server_time_synced_at = end
+                collector._clock_synced_wall_ms = after_ms
                 collector._server_time_available = True
                 collector._clock_retry_after = 0.0
                 # Even an asymmetric request cannot explain an offset whose
@@ -58,7 +73,8 @@ async def get_server_time_ms(collector: Any, *, force: bool = False) -> int:
                                 offset, rtt, sample["queue_ms"])
                 return int(time.time() * 1000) + offset
         except Exception as exc:
-            collector._server_time_sample = {"accepted": False, "error": type(exc).__name__}
+            collector._server_time_sample = {"accepted": False, "reason": "request_failed",
+                                             "error": type(exc).__name__}
             log.debug("Không đồng bộ được server time, dùng local UTC: {}", type(exc).__name__)
         collector._server_time_available = False
         collector._clock_retry_after = time.monotonic() + 5

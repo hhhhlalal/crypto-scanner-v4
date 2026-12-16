@@ -117,6 +117,9 @@ class PriceStore:
 def price_snapshot(store, *, exchange=None):
     """Read-only, also works on an unmigrated/offline dashboard database."""
     with store._connect() as conn:
+        # Read health and prices from the same SQLite snapshot.
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_prices'").fetchone():
             return {}, []
         if exchange is None:
@@ -131,7 +134,8 @@ def price_snapshot(store, *, exchange=None):
     for row in rows:
         feed = feeds.get(row['exchange'], {})
         if row['source'] == 'mark_ws' and (
-                feed.get('mode') == 'reconnecting'
+                feed.get('mode') in {'reconnecting', 'disabled', 'unsupported_market', 'starting', 'idle'}
+                or row['received_ms'] < int(feed.get('session_start_ms') or 0)
                 or row['received_ms'] <= int(feed.get('last_disconnect_ms') or 0)):
             continue
         quotes[(row['exchange'], row['contract'])] = dict(row)
@@ -181,6 +185,12 @@ class LivePriceService:
         self.reconnects = 0
         self.last_disconnect_ms = 0
         self.last_disconnect_phase = None
+        self._idle_closes = 0
+
+    @property
+    def stream_epoch(self):
+        # Deliberate idle closes also invalidate queued books, but are not faults.
+        return self.reconnects + self._idle_closes
 
     def accept(self, payload, source):
         quote = parse_quote(payload, self.watched, now_ms(), source=source,
@@ -243,6 +253,9 @@ class LivePriceService:
                     while not stop.is_set():
                         if not self.watched:
                             self.mode = 'idle'
+                            self._idle_closes += 1
+                            self.last_disconnect_ms = now_ms()
+                            self.last_disconnect_phase = 'idle'
                             break
                         phase = 'subscribe'
                         # Subscription changes are coalesced to the 5s watchlist cadence.
@@ -312,6 +325,7 @@ class LivePriceService:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
             tasks = [asyncio.create_task(self._stream(stop,session)), asyncio.create_task(self._rest(stop))]
             next_watch = 0.0
+            session_start_ms = now_ms()
             try:
                 while not stop.is_set():
                     if time.monotonic() >= next_watch:
@@ -323,6 +337,7 @@ class LivePriceService:
                     batch, self.pending = self.pending, {}
                     fresh = self.last_ws_ms > self.last_disconnect_ms and now_ms()-self.last_ws_ms <= 4000
                     health = {'mode':'streaming' if fresh else self.mode,
+                              'session_start_ms':session_start_ms,
                               'last_disconnect_ms':self.last_disconnect_ms,
                               'last_disconnect_phase':self.last_disconnect_phase,
                               'updated_at_ms':now_ms(), 'last_ws_ms':self.last_ws_ms,
