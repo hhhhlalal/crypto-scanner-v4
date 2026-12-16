@@ -134,6 +134,9 @@ def simulate_retest_plan(
         bar_time_ms = int(_value(bar, "event_time_ms"))
         if bar_time_ms < eligible_at:
             continue
+        if getattr(policy, "cancel_on_break", False) and direction * (close - stop) <= 0:
+            return _result("INVALIDATED", outcome_time_ms=bar_time_ms, wait_bars=index+1,
+                           touch_time_ms=first_touch_time_ms)
         touches_zone = low <= entry_high and high >= entry_low
 
         if not bool(policy.require_retest_confirmation):
@@ -255,6 +258,9 @@ def simulate_retest_plan(
     partial_price = actual_entry + direction * risk * partial_r
     be_trigger_r = float(policy.break_even_trigger_r)
     be_trigger_price = actual_entry + direction * risk * be_trigger_r
+    # Only disposable WAVE research policies supply these values.
+    be_offset = float(getattr(policy, "be_offset_r", 0.))
+    trail = float(getattr(policy, "trail_distance", 0.))
     active_stop = stop
     remaining = 1.0
     realized_r = 0.0
@@ -391,9 +397,15 @@ def simulate_retest_plan(
             partial_taken = True
             partial_time_ms = bar_time_ms
         # Break-even chỉ có hiệu lực từ nến kế tiếp.
-        if hit_be_trigger:
+        if hit_be_trigger and (not be_offset or direction * (close - actual_entry) >= risk * be_offset):
             break_even_armed = True
-            active_stop = actual_entry
+            active_stop = actual_entry + direction * risk * be_offset
+        # Frozen entry ATR. The just-completed bar cannot hit its own new stop.
+        if trail > 0 and mfe_r >= 1.2:
+            candidate = min(mfe_r * risk - trail, direction * (close - actual_entry))
+            if candidate > direction * (active_stop - actual_entry):
+                active_stop = actual_entry + direction * candidate
+                break_even_armed = candidate >= 0.
 
         if (
             holding_bars >= int(policy.time_stop_bars)
