@@ -132,6 +132,7 @@ class ContextBuilder:
             similar_past_trades=similar_past,
             open_positions_count=open_positions,
             total_exposure_pct=total_exposure,
+            correlated_stop_risk_pct=port.get("correlated_stop_risk_pct"),
             current_drawdown_pct=drawdown,
             available_balance=available_balance,
             equity=equity,

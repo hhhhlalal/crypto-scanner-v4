@@ -154,7 +154,11 @@ def register_setups(
                 )
                 warnings.update(checks["shadow_blocks"])
                 from learning.wave.optimizer.entry import freeze_levels
+                from scoring.direction_shadow import observe_direction
                 context_json = json.dumps({
+                    "grade_experiment_v1": wave_entry.cohort_choices(
+                        getattr(score, "setup_grade", None), regime.get("market_regime")),
+                    "direction_shadow": observe_direction(score, ta_result),
                     "optimizer": freeze_levels(ta_result, bundle, plan, int(signal_time_ms), selected_timeframe),
                     **wave_entry.context(ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)),
                     **checks,

@@ -471,7 +471,9 @@ def load_plan_outcomes(
             FROM plan_evaluations e
             JOIN signal_samples s ON s.sample_id=e.sample_id
             WHERE s.side IS NOT NULL AND e.policy_version=?
-              AND e.plan_status NOT IN ('PENDING', 'WAIT_ENTRY')
+              AND e.plan_status NOT IN ('PENDING', 'WAIT_ENTRY', 'QUARANTINED_POLICY')
+              AND (e.policy_version NOT IN ('confirmed-partial-v1', 'rr-guard-v1')
+                   OR e.fill_time_ms IS NULL OR e.confirmation_time_ms=e.fill_time_ms)
             """ + extra_where + f"""
             ORDER BY s.event_time_ms {order_direction}, s.symbol
             {limit_clause}

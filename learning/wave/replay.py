@@ -12,7 +12,8 @@ from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.wave.entry import Limits, assessment, gates, number
 
 DEFAULT_LIMITS = Limits()
-FILTERS = ("rr", "policy_rr", "cost", "atr", "quality", "extension", "market", "skip_b", "skip_high_vol")
+FILTERS = ("rr", "policy_rr", "cost", "atr", "quality", "extension", "market",
+           "skip_b", "skip_b_transition", "skip_high_vol")
 BOOKS = ("rolling", "cooldown")
 VARIANTS = (
     "E0",

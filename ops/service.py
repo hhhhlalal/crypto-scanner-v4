@@ -101,9 +101,13 @@ def launch_board():
 
 
 def launch_account():
-    from paper_account import main as account_main
-    sys.argv = [sys.argv[0], "--watch", "--interval-seconds", "5"]
-    return account_main()
+    """One read transaction. Never construct LearningStore, sync or migrate here."""
+    os.environ["LOG_FILE_ENABLED"] = "false"
+    from config import LEARNING, PAPER_PORTFOLIO
+    from ops.paper_snapshot import read_snapshot
+    result = read_snapshot(LEARNING.database_path, PAPER_PORTFOLIO.account_id)
+    print(json.dumps(result, allow_nan=False))
+    return 0 if result["ledger"]["ok"] else 2
 
 
 def launch_scanner():
@@ -135,7 +139,7 @@ def main(argv=None):
         print("=" * 64)
         print("1) web     - Unified Web Application (Port 8766)")
         print("2) board   - Paper Position Board (Live Watcher)")
-        print("3) account - Paper Account (Live Watcher)")
+        print("3) account - Paper Account (read-only snapshot)")
         print("4) scanner - Main Scanner Engine Loop")
         print("5) status  - Check System & Database Status")
         print("=" * 64)
@@ -153,6 +157,11 @@ def main(argv=None):
     if args.action == "board":
         return launch_board()
     if args.action == "account":
+        if Path(args.env_file).is_file():
+            prepare_environment(args.env_file, args.state_dir)
+        elif sys.platform == "linux" and Path(args.runtime_dir).exists():
+            print(json.dumps({"status": "error", "reason": "missing_service_env"}))
+            return 2
         return launch_account()
     if args.action == "scanner":
         return launch_scanner()

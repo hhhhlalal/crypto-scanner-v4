@@ -452,7 +452,7 @@ def compute_timeframe_signal(tf: str, df: Optional[pd.DataFrame]) -> Optional[Ti
         # (nhất quán với cách khung đó tự đánh giá xu hướng), tái dùng
         # Donchian/ROC/ADX đã tính ở trên — không tính toán gì nặng thêm.
         try:
-            direction = "UP" if sig.trend_sub_score > 50 else "DOWN"
+            direction = _projection_direction(sig.trend_sub_score)
             sig.price_projection = compute_price_projection(
                 close=sig.close, donchian_upper=sig.donchian_upper, donchian_lower=sig.donchian_lower,
                 roc=sig.roc, adx=sig.adx, direction=direction,
@@ -480,6 +480,11 @@ CONFLUENCE_FAMILIES = {
 _VOTE_FAMILY = {
     method: family for family, methods in CONFLUENCE_FAMILIES.items() for method in methods
 }
+
+
+def _projection_direction(trend: float) -> Optional[str]:
+    """A tie is not a bearish projection. This is display-only."""
+    return "UP" if trend > 50 else "DOWN" if trend < 50 else None
 
 
 def _cmp(left: float, right: float) -> int:

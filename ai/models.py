@@ -147,6 +147,7 @@ class TradeContext:
     atr_current: Optional[float] = None
     atr_average: Optional[float] = None
     bid_ask_spread_pct: Optional[float] = None
+    correlated_stop_risk_pct: Optional[float] = None
 
     def to_prompt_dict(self) -> Dict[str, Any]:
         """Convert context into a compact dictionary suitable for prompt generation."""
@@ -164,6 +165,7 @@ class TradeContext:
             "portfolio": {
                 "open_positions": self.open_positions_count,
                 "total_exposure_pct": self.total_exposure_pct,
+                "correlated_stop_risk_pct": self.correlated_stop_risk_pct,
                 "drawdown_pct": self.current_drawdown_pct,
                 "available_balance": self.available_balance,
                 "equity": self.equity,

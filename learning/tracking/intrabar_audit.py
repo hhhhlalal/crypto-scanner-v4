@@ -11,6 +11,9 @@ import json
 from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence
 
+from config.execution import EXECUTION
+from learning.execution.book_fill import walk_book
+from learning.execution.quotes import executable_quote
 from learning.execution.simulator import simulate_order_size
 from learning.tracking.helpers import (
     OPEN_LIKE_STATUSES,
@@ -27,6 +30,59 @@ from learning.tracking.helpers import (
 
 def intrabar_key(symbol: Any, timeframe: Any) -> tuple[str, str]:
     return str(symbol or "").strip().upper(), str(timeframe or "").lower()
+
+
+def wave_quote_observation(request: Dict[str, Any], liquidity: Any, now_ms: int) -> Dict[str, Any]:
+    """Diagnose one post-confirmation book, never replace a candle fill or its PnL.
+
+    The public book may carry the local analysis timestamp if no exchange time
+    was supplied. This is a snapshot, not proof of the first tradable quote.
+    """
+    stamp = _number(getattr(liquidity, "observed_at_ms", None))
+    result = dict(version="wave-quote-v1", audit_only=True, checked_at_ms=now_ms,
+                  observed_at_ms=stamp, clock_source="book_or_local_analysis")
+    side = request.get("side")
+    entry = _number(request.get("actual_entry_price"))
+    low, high = _number(request.get("entry_low")), _number(request.get("entry_high"))
+    if (side not in ("LONG", "SHORT") or not entry or entry <= 0 or low is None
+            or high is None or not 0 < low <= high):
+        return dict(result, status="invalid_plan")
+    clocks = [_number(request.get(k)) for k in ("signal_decided_at_ms", "confirmation_time_ms", "fill_time_ms")]
+    if not stamp or any(not t or t <= 0 for t in clocks):
+        return dict(result, status="missing_clock")
+    decision, confirmation, fill = clocks
+    if decision > confirmation or confirmation > fill or stamp < fill or stamp > now_ms:
+        return dict(result, status="invalid_clock_order")
+    result.update(delay_after_confirmation_ms=stamp-confirmation, book_age_ms=now_ms-stamp)
+    quote = executable_quote(dict(bid=getattr(liquidity, "best_bid", None),
+                                  ask=getattr(liquidity, "best_ask", None), event_ms=stamp), now_ms)
+    if quote is None or quote["bid"] >= quote["ask"]:
+        return dict(result, status="stale_or_invalid_quote")
+    direction = 1 if side == "LONG" else -1
+    price = quote["ask"] if direction == 1 else quote["bid"]
+    result.update(touch_price=price, spread_bps=quote["spread_bps"],
+                  adverse_move_bps=direction*(price-entry)/entry*10_000)
+    if not low <= price <= high:
+        return dict(result, status="outside_zone")
+    size = _number(request.get("allocated_quantity"))
+    if not size or size <= 0:
+        return dict(result, status="no_allocated_size")
+    rules = _json_dict(request.get("exchange_rules_json"))
+    if _number(rules.get("contract_size")) != 1.0:
+        return dict(result, status="unverified_depth_units")
+    ladder = getattr(liquidity, "depth_ladder", None)
+    levels = ladder.get("ask_levels" if side == "LONG" else "bid_levels") if isinstance(ladder, dict) else None
+    if not isinstance(levels, (list, tuple)) or not levels:
+        return dict(result, status="missing_depth")
+    # Only volume displayed inside the entry zone and the slippage cap counts.
+    edge = high if side == "LONG" else low
+    cap = min(EXECUTION.book_walk_max_slippage_bps, abs(edge-price)/price*10_000)
+    walk = walk_book(levels, side, quantity=size, max_slippage_bps=cap)
+    if walk.touch_price != price:
+        return dict(result, status="inconsistent_depth")
+    return dict(result, status="full_visible" if walk.status == "FULL" else "insufficient_depth",
+                visible_fraction=walk.fill_ratio, average_price=walk.average_price,
+                worst_price=walk.worst_price, levels_used=walk.levels_used)
 
 
 def pending_fill_execution_audits(
@@ -65,10 +121,12 @@ def pending_fill_execution_audits(
         rows = conn.execute(
             f"""
             SELECT t.paper_trade_id, t.exchange, t.symbol, t.side,
-                   t.fill_time_ms, t.actual_entry_price,
+                   t.fill_time_ms, t.actual_entry_price, t.strategy_type,
+                   t.signal_decided_at_ms, t.confirmation_time_ms, t.entry_low, t.entry_high,
                    t.exchange_rules_json, t.fill_audit_attempts,
                    p.requested_notional_usdt,
                    p.notional_usdt AS allocated_notional_usdt,
+                   p.quantity AS allocated_quantity,
                    p.allocation_status
             FROM paper_trades AS t
             LEFT JOIN paper_portfolio_positions AS p
@@ -152,6 +210,8 @@ def record_fill_execution_audits(
                 "reason": "paper_position_not_funded",
                 "requested_notional_usdt": 0.0,
             }
+        if request.get("strategy_type") == "WAVE":
+            execution["wave_quote"] = wave_quote_observation(request, liquidity, attempt_ms)
         latency_ms = max(0, observed_ms - fill_ms)
         metadata = {
             "audit_role": "post_confirmation_execution_proxy",

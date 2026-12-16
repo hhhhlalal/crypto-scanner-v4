@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional, Sequence
 
-from config import TRADE_LIFECYCLE
+from config import TRADE_LIFECYCLE, TradeLifecycleConfig
 from learning.feature_schema import FEATURE_SCHEMA_VERSION, MODEL_FEATURE_ORDER, finite_feature
 from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime
@@ -33,6 +34,7 @@ def upsert_signal_sample(
     actionable: bool = False,
     sample_source: str = "live_scanner",
     research_only: bool = False,
+    plan_decided_at_ms: Optional[int] = None,
 ) -> int:
     if current_price <= 0 or atr <= 0 or not features:
         return 0
@@ -86,6 +88,8 @@ def upsert_signal_sample(
         _now_ms(),
         FEATURE_SCHEMA_VERSION,
         json.dumps([name for name in MODEL_FEATURE_ORDER if finite_feature(features.get(name)) is None]),
+        json.dumps(asdict(TRADE_LIFECYCLE), sort_keys=True, allow_nan=False) if side else None,
+        int(plan_decided_at_ms) if side and plan_decided_at_ms is not None else None,
     )
     with store._connect() as conn:
         before = conn.total_changes
@@ -101,8 +105,9 @@ def upsert_signal_sample(
                 take_profit_1, setup_score, actionable, funding_rate,
                 funding_rate_mean, funding_interval_hours, next_funding_time_ms,
                 mark_index_basis_pct, funding_cost_pct, funding_adjusted_rr1,
-                plan_status, created_at_ms, feature_schema_version, feature_missing_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                plan_status, created_at_ms, feature_schema_version, feature_missing_json,
+                plan_policy_json, plan_decided_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(exchange, symbol, timeframe, event_time_ms, strategy_version)
             DO UPDATE SET
                 sample_source=excluded.sample_source,
@@ -117,6 +122,8 @@ def upsert_signal_sample(
                 regime_quality=excluded.regime_quality,
                 total_score=excluded.total_score,
                 verdict=excluded.verdict,
+                plan_policy_json=excluded.plan_policy_json,
+                plan_decided_at_ms=excluded.plan_decided_at_ms,
                 plan_policy_version=CASE
                     WHEN excluded.side IS NOT NULL
                          AND signal_samples.plan_status IN ('NOT_APPLICABLE', 'WAIT_ENTRY')
@@ -140,8 +147,12 @@ def upsert_signal_sample(
                 plan_status=CASE
                     WHEN excluded.side IS NOT NULL AND signal_samples.plan_status='NOT_APPLICABLE'
                     THEN 'WAIT_ENTRY' ELSE signal_samples.plan_status END
-            WHERE signal_samples.sample_source!='live_scanner'
-               OR excluded.sample_source='live_scanner'
+            WHERE (signal_samples.sample_source!='live_scanner'
+               OR excluded.sample_source='live_scanner')
+              AND signal_samples.label_status='PENDING'
+              AND (signal_samples.side IS NULL OR
+                  (signal_samples.sample_source!='live_scanner' AND excluded.sample_source='live_scanner'
+                   AND excluded.side IS NOT NULL))
             """,
             values,
         )
@@ -187,6 +198,7 @@ def record_scores(
             funding_context=score,
             setup_score=score.setup_score,
             actionable=was_notified,
+            plan_decided_at_ms=_now_ms() if was_notified else None,
         )
     return inserted
 
@@ -269,9 +281,33 @@ def label_path(row: sqlite3.Row, future: Sequence[sqlite3.Row], barrier_atr: flo
     }
 
 
+def _timed_plan(row: sqlite3.Row) -> Dict[str, Any]:
+    plan = dict(row)
+    if plan.get("plan_decided_at_ms") is not None:
+        plan.update(strategy_type="WAVE", fill_eligible_at_ms=plan["plan_decided_at_ms"])
+    return plan
+
+
 def plan_path(row: sqlite3.Row, future: Sequence[sqlite3.Row]) -> Dict[str, Any]:
+    row = _timed_plan(row)
+    if not row.get("side"):
+        return {"plan_status": "NOT_APPLICABLE"}
+    version = row.get("plan_policy_version")
     policy = TRADE_LIFECYCLE
-    if str(row["plan_policy_version"] or "legacy-touch-v1") != policy.policy_version:
+    if row.get("plan_policy_json") is not None:
+        # A restart must not silently reinterpret a pending plan using today's
+        # environment. Missing fields must not inherit current defaults either.
+        try:
+            frozen = json.loads(row["plan_policy_json"])
+            if not isinstance(frozen, dict) or frozen.keys() != asdict(policy).keys():
+                raise ValueError("Incomplete policy")
+            policy = TradeLifecycleConfig(**frozen)
+            policy.validate()
+            if policy.policy_version != version:
+                raise ValueError("Mismatched policy")
+        except (ValueError, TypeError, AttributeError):
+            return {"plan_status": "QUARANTINED_POLICY"}
+    elif version == "legacy-touch-v1":
         class LegacyTouchPolicy:
             require_retest_confirmation = False
             entry_expiry_bars = len(future)
@@ -283,6 +319,8 @@ def plan_path(row: sqlite3.Row, future: Sequence[sqlite3.Row]) -> Dict[str, Any]
             time_stop_min_mfe_r = 0.0
 
         policy = LegacyTouchPolicy()
+    elif version != policy.policy_version:
+        return {"plan_status": "QUARANTINED_POLICY"}
     return simulate_retest_plan(
         row,
         future,
@@ -509,7 +547,7 @@ def replay_plan_policy(
                 invalid_gap += 1
             else:
                 plan = simulate_retest_plan(
-                    row,
+                    _timed_plan(row),
                     future,
                     interval_ms=interval_ms,
                     policy=policy,

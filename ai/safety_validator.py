@@ -4,6 +4,7 @@ Ensures zero-lookahead bias, absolute risk boundaries, and non-bypassable guardr
 """
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from typing import List, Optional
 
@@ -198,11 +199,22 @@ class MaxCorrelatedExposureRule(SafetyRule):
         if decision.action not in (TradeAction.ENTER_LONG.value, TradeAction.ENTER_SHORT.value):
             return SafetyCheckResult(violated=False, rule_name=self.name, reason="Non-entry action")
 
-        if context.total_exposure_pct >= self.max_exposure_pct:
+        risk = context.correlated_stop_risk_pct
+        if risk is None:
+            # Legacy callers lack stop budgets. Preserve the conservative legacy
+            # cap for those callers only, never mix it into scanner risk metrics.
+            risk = context.total_exposure_pct
+            metric = "Legacy gross exposure"
+        else:
+            metric = "Correlated stop risk"
+        if isinstance(risk, bool) or not isinstance(risk, (int, float)) or not math.isfinite(risk) or risk < 0:
+            return SafetyCheckResult(violated=True, rule_name=self.name,
+                                     reason="Invalid exposure evidence", action="REJECT")
+        if risk >= self.max_exposure_pct:
             return SafetyCheckResult(
                 violated=True,
                 rule_name=self.name,
-                reason=f"Portfolio exposure {context.total_exposure_pct:.2f}% >= {self.max_exposure_pct:.2f}%.",
+                reason=f"{metric} {risk:.2f}% >= {self.max_exposure_pct:.2f}%.",
                 action="REJECT",
             )
 

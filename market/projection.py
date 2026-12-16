@@ -15,12 +15,8 @@ kinh điển trên chart, kết hợp với "nhịp độ thị trường" (đo 
      dự đoán target được dùng phổ biến bậc nhất trong giới trading để ước
      lượng điểm chốt lời/đảo chiều tiềm năng của một con sóng.
 
-  3. "NHỊP ĐỘ THỊ TRƯỜNG" (market rhythm): dùng ROC (tốc độ thay đổi giá)
-     và ADX (sức mạnh xu hướng) để đánh giá momentum hiện tại đang TĂNG
-     TỐC hay CHẬM LẠI — quyết định độ tin cậy (confidence) của các target
-     phía trên: momentum mạnh/tăng tốc -> target xa có nhiều khả năng đạt
-     được; momentum yếu/chậm lại -> nên thận trọng với các target xa,
-     giá có thể mất nhiều thời gian hơn hoặc không đạt tới.
+  3. Dùng ROC có dấu theo hướng dự phóng và ADX để mô tả mức ủng hộ
+     của động lượng. Các mức này chưa được hiệu chỉnh thành xác suất.
 
 LƯU Ý QUAN TRỌNG: đây là ƯỚC LƯỢNG dựa trên phương pháp đo đạc kỹ thuật
 kinh điển (được nhiều trader chuyên nghiệp sử dụng), KHÔNG phải một đảm
@@ -29,6 +25,7 @@ khuôn mẫu kỹ thuật. Dùng để THAM KHẢO thêm bối cảnh "tiềm n�
 đâu", không thay thế cho TP1/TP2 (vốn đã được tính cẩn thận theo Volume
 Profile/ATR ở predictor_model.py).
 """
+import math
 from dataclasses import dataclass, field
 from typing import Dict, Optional
 
@@ -52,7 +49,7 @@ def compute_price_projection(
     donchian_lower: float,
     roc: float,
     adx: float,
-    direction: str,
+    direction: Optional[str],
 ) -> Optional[PriceProjection]:
     """
     Tính toán dự đoán giá cho MỘT khung thời gian, dựa trên các chỉ báo
@@ -60,6 +57,10 @@ def compute_price_projection(
 
     Trả về None nếu chưa đủ dữ liệu (vùng dao động = 0, giá không hợp lệ).
     """
+    if direction not in ("UP", "DOWN") or not all(
+        math.isfinite(x) for x in (close, donchian_upper, donchian_lower, roc, adx)
+    ):
+        return None
     if donchian_upper <= donchian_lower or close <= 0:
         return None
 
@@ -69,11 +70,14 @@ def compute_price_projection(
     measured_move_target = close + sign * swing_range
     fib_targets = {label: close + sign * swing_range * ratio for label, ratio in _FIB_RATIOS.items()}
 
-    roc_abs = abs(roc)
-    if adx >= 30 and roc_abs >= 3.0:
+    aligned_roc = sign * roc
+    if aligned_roc < 0:
+        confidence = "thấp"
+        rhythm_note = f"ROC={roc:+.1f}% đi ngược hướng dự phóng (ADX={adx:.0f})"
+    elif adx >= 30 and aligned_roc >= 3.0:
         confidence = "cao"
         rhythm_note = f"Momentum mạnh (ADX={adx:.0f}, ROC={roc:+.1f}%) — nhịp độ ủng hộ giá tiếp tục di chuyển"
-    elif adx >= 20 and roc_abs >= 1.0:
+    elif adx >= 20 and aligned_roc >= 1.0:
         confidence = "trung bình"
         rhythm_note = f"Momentum vừa phải (ADX={adx:.0f}, ROC={roc:+.1f}%) — cần thêm xác nhận trước khi kỳ vọng target xa"
     else:

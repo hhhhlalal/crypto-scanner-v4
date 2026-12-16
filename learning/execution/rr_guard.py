@@ -62,14 +62,20 @@ def cost_fraction(
     return 2.0 * (fee + slippage) / 10_000.0 + funding / 100.0
 
 
-def net_rr(side: Any, entry: float, stop: float, target: float, cost: float) -> Optional[float]:
-    """Net reward:risk at ``entry``; None when the geometry is not a valid plan."""
+def net_rr(side: Any, entry: float, stop: float, target: float, cost: float, *,
+           partial_r: float = 0.0, partial_fraction: float = 0.0) -> Optional[float]:
+    """Net target payout at the proposed fill under the configured exit schedule."""
     sign = _sign(side)
     entry, stop, target = float(entry), float(stop), float(target)
     risk, reward = sign * (entry - stop), sign * (target - entry)
-    if entry <= 0 or risk <= 0 or reward <= 0:
+    if (entry <= 0 or risk <= 0 or reward <= 0
+            or not all(math.isfinite(v) for v in (entry, risk, reward, cost, partial_r, partial_fraction))
+            or partial_r < 0 or not 0 <= partial_fraction <= 1):
         return None
     paid = max(0.0, float(cost)) * entry
+    if partial_r > 0 and partial_fraction > 0:
+        return policy_net_rr(reward / risk, paid / risk, partial_r=partial_r,
+                             partial_fraction=partial_fraction)
     return (reward - paid) / (risk + paid)
 
 
@@ -111,9 +117,22 @@ def clip_zone(
     target: float,
     cost: float,
     min_rr: float,
+    *,
+    partial_r: float = 0.0,
+    partial_fraction: float = 0.0,
 ) -> Optional[Tuple[float, float]]:
-    """The part of the zone whose every fill clears ``min_rr``; None if no part does."""
+    """Intersect the full-target and partial-target payout constraints.
+
+    A partial never pays more than the target. Its payout is the minimum of
+    the full reward and the weighted reward, including when TP precedes it.
+    Each net-ratio constraint is linear after multiplying by the positive
+    stop-plus-cost denominator. A high partial fraction can also cut the
+    near-stop edge, so do not assume only the adverse edge needs clipping.
+    """
     low, high = sorted((float(entry_low), float(entry_high)))
+    if (not all(math.isfinite(v) for v in (low, high, stop, target, cost, min_rr, partial_r, partial_fraction))
+            or partial_r < 0 or not 0 <= partial_fraction <= 1):
+        return None
     limit = entry_limit(side, stop, target, cost, min_rr)
     if limit is None:
         return None
@@ -123,7 +142,27 @@ def clip_zone(
     else:
         low = max(low, limit)
         valid = float(target) < low < high < float(stop)
-    return (low, high) if valid else None
+    if not valid or low <= 0:
+        return None
+    if partial_r > 0 and partial_fraction > 0:
+        sign = _sign(side)
+
+        def slack(entry: float) -> float:
+            risk = sign * (entry - stop)
+            reward = sign * (target - entry)
+            return ((1 - partial_fraction) * reward + (partial_fraction * partial_r - min_rr) * risk
+                    - (1 + min_rr) * max(0.0, cost) * entry)
+
+        left, right = slack(low), slack(high)
+        if max(left, right) < 0:
+            return None
+        if min(left, right) < 0:
+            boundary = low + (high - low) * left / (left - right)
+            if left < 0:
+                low = boundary
+            else:
+                high = boundary
+    return (low, high) if low < high else None
 
 
 def policy_net_rr(

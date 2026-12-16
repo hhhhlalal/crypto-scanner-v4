@@ -20,7 +20,9 @@ from learning.execution.replay import finite
 from learning.governance.policy_registry import encode
 from learning.regime import classify_regime
 
-SELECTOR_VERSION = "active-paper-v1"
+# v1 counterfactuals could use an overlapping candle. Keep their immutable
+# journals for diagnostics, but do not mix them into new training samples.
+SELECTOR_VERSION = "active-paper-v2-clocked"
 
 
 def digest(value):

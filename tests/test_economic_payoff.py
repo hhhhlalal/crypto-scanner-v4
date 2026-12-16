@@ -288,6 +288,11 @@ class PayoffTrainingIntegrationTests(unittest.TestCase):
                                     active_profit_model_path=result["candidate_profit_path"])
             predictor = EconomicSetupPredictor(active_config)
             self.assertTrue(predictor.is_ready)
+            replay = EconomicSetupTrainer(trainer.store, learning, active_config)
+            with mock.patch.object(replay, "dataset", return_value=frame):
+                report = replay.backtest_active()
+            self.assertEqual(report["status"], "ok", report)
+            self.assertEqual(report["report"]["probability"], metadata["metrics"]["probability"])
             score = fixtures.EconomicLearningTests._score("BTC/USDT", "LONG")
             predictor.annotate(score)
             self.assertEqual(score.economic_payoff["mode"], "conditional_ridge")

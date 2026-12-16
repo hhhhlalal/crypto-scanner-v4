@@ -4,6 +4,33 @@ import math
 from dataclasses import asdict, is_dataclass
 
 
+def candidate_board(board, portfolio, candidates, exchange, observed_ms):
+    """Attach read-only candidate risk using the allocation graph on the same open IDs."""
+    state = board.get("portfolio") or {}
+    positions = state.get("positions_by_trade_id") or {}
+    if not positions or portfolio is None or not state.get("risk_equity_usdt"):
+        return board
+    risks = {}
+    with portfolio.store._connect() as conn:
+        conn.execute("BEGIN")
+        ids = {r[0] for r in conn.execute(
+            "SELECT paper_trade_id FROM paper_portfolio_positions "
+            "WHERE account_id=? AND allocation_status='OPEN'", (portfolio.account_id,))}
+        if ids != set(positions):
+            raise ValueError("Portfolio changed during AI snapshot")
+        for symbol, side in candidates:
+            gate = portfolio._correlation_gate(conn, dict(
+                paper_trade_id="ai-review", symbol=symbol, side=side,
+                exchange=exchange), observed_ms)
+            if not gate["enabled"] or gate["insufficient_symbols"]:
+                continue  # All open risk is the conservative upper bound.
+            members = set(gate["cluster_members"])
+            amount = sum(float(p["total_risk_at_stop_usdt"]) for p in positions.values()
+                         if f"{p['symbol']} {p['side']}" in members)
+            risks[(symbol, side)] = 100 * amount / float(state["risk_equity_usdt"])
+    return {**board, "candidate_stop_risks": risks}
+
+
 def portfolio_context(board):
     portfolio = board.get('portfolio') or {}
     mapping = {'open_positions_count': 'open_positions',
@@ -24,6 +51,11 @@ def portfolio_context(board):
     if values['equity'] <= 0 or portfolio.get('missing_marks', 0):
         raise ValueError('Portfolio equity unavailable')
     values['open_positions_count'] = int(values['open_positions_count'])
+    risk = portfolio.get('open_risk_pct')
+    if risk is not None:
+        if isinstance(risk, bool) or not math.isfinite(float(risk)) or float(risk) < 0:
+            raise ValueError('Invalid stop risk')
+        values['correlated_stop_risk_pct'] = float(risk)
     return values
 
 
@@ -50,6 +82,15 @@ async def review_setup(brain, score, board, *, mode='shadow', timeout_seconds=8.
                     direction * (plan.take_profit_2-plan.take_profit_1) < 0))):
             raise ValueError('Invalid original plan geometry')
         port = portfolio_context(board)
+        key = (score.symbol, plan.side)
+        if key in board.get('candidate_stop_risks', {}):
+            port['correlated_stop_risk_pct'] = board['candidate_stop_risks'][key]
+            audit['risk_source'] = 'candidate_cluster'
+        elif 'correlated_stop_risk_pct' in port:
+            audit['risk_source'] = 'all_open_upper_bound'
+        else:
+            audit['risk_source'] = 'legacy_gross_cap'
+        audit['correlated_stop_risk_pct'] = port.get('correlated_stop_risk_pct')
         features = dict(score.ml_features)
         ta = {**features, 'rsi': features.get('rsi_1h'), 'adx': features.get('adx_1h'),
               'atr_pct': features.get('atr_pct_1h'), 'volume_ratio': score.relative_volume,

@@ -319,6 +319,7 @@ class LearningStore:
         actionable: bool = False,
         sample_source: str = "live_scanner",
         research_only: bool = False,
+        plan_decided_at_ms: Optional[int] = None,
     ) -> int:
         return signals.upsert_signal_sample(
             self,
@@ -338,6 +339,7 @@ class LearningStore:
             actionable=actionable,
             sample_source=sample_source,
             research_only=research_only,
+            plan_decided_at_ms=plan_decided_at_ms,
         )
 
     def record_scores(

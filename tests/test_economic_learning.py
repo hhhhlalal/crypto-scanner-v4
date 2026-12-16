@@ -212,6 +212,7 @@ class EconomicLearningTests(unittest.TestCase):
         no_fill = frame.loc[frame["symbol"] == "ETH/USDT"].iloc[0]
         self.assertEqual(filled["fill_label"], 1)
         self.assertEqual(filled["profit_label"], 1.0)
+        self.assertEqual(filled["profit_weight"], 1.0)
         self.assertEqual(no_fill["fill_label"], 0)
         self.assertTrue(pd.isna(no_fill["profit_label"]))
         self.assertEqual(no_fill["realized_utility_r"], 0.0)

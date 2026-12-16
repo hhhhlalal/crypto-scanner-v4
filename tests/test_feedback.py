@@ -238,7 +238,10 @@ class FeedbackTests(unittest.TestCase):
         self.capture(source="rejected_shadow")
         self.bars()
         self.engine.resolve(now_ms=START+INTERVAL)
+        self.assertEqual(self.labels(), [])  # first bar opened before capture
+        self.engine.resolve(now_ms=START+2*INTERVAL)
         self.assertEqual([l["target"] for l in self.labels()], ["fill"])
+        self.assertEqual(self.labels()[0]["available_at_ms"], START+2*INTERVAL)
         self.engine.resolve(now_ms=START+3*INTERVAL)
         self.assertEqual(len(self.labels()), 3)
         utility = [l for l in self.labels() if l["target"] == "utility"][0]

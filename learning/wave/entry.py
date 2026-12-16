@@ -110,6 +110,17 @@ def assessment(trade, entry, at, costs, policy, ctx, limits=Limits()):
     }
 
 
+def cohort_choices(grade, regime):
+    """Predeclare the two alternatives at registration, before any outcome."""
+    known_grade = grade in ("A", "B")
+    known_regime = regime in ("TREND_DOWN", "TREND_UP", "TRANSITION", "HIGH_VOL")
+    return {
+        "skip_b": grade == "A" if known_grade else None,
+        "skip_b_transition": (True if grade == "A" else
+                              regime != "TRANSITION" if grade == "B" and known_regime else None),
+    }
+
+
 # None is unknown, False is a measured rejection. Skip unknown pairs in both arms.
 def gates(metrics, trade, ctx, limits):
     tests = {
@@ -123,7 +134,7 @@ def gates(metrics, trade, ctx, limits):
     high = trade.get("volatility_regime")
     grade = trade.get("setup_grade")
     tests["skip_high_vol"] = high != "HIGH_VOL" if high and high != "UNKNOWN" else None
-    tests["skip_b"] = grade == "A" if grade in ("A", "B") else None
+    tests.update(cohort_choices(grade, trade.get("market_regime")))
     tests["market"] = None
     sign = 1 if trade["side"] == "LONG" else -1
     if (

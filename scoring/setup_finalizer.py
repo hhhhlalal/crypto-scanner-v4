@@ -300,20 +300,23 @@ def apply_rr_guard(
 ) -> bool:
     """rr-guard-v1: giữ lại phần vùng có R:R ròng đạt tối thiểu; trả về plan có đạt không.
 
-    Lệnh có thể khớp ở bất kỳ đâu trong vùng, và nến xác nhận đóng ở nửa bất
-    lợi, nên R:R đo tại mép xấu nhất chứ không tại tâm. Phí gồm hai chiều giao
-    dịch, trượt giá theo spread và funding phải trả trong horizon dự kiến.
+    Đo cả hai mép theo tỷ lệ chốt đã cấu hình. Khi làm tròn xuống hoặc bỏ
+    phần chốt quá nhỏ, tỷ lệ thực nhận tại TP chỉ có thể tốt hơn dự toán.
+    Phí gồm hai chiều giao dịch, trượt giá theo spread và funding phải trả.
     """
     minimum = TRADE_LIFECYCLE.min_net_risk_reward if min_rr is None else float(min_rr)
+    policy = dict(partial_r=TRADE_LIFECYCLE.partial_tp_r,
+                  partial_fraction=TRADE_LIFECYCLE.partial_tp_fraction)
     cost = rr_guard.cost_fraction(
         fee_bps_per_side=float(getattr(learning, "fee_bps_per_side", 5.0)),
         slippage_bps_per_side=float(getattr(learning, "slippage_bps_per_side", 2.0)),
         spread_bps=spread_bps,
         adverse_funding_pct=max(0.0, float(plan.funding_cost_pct or 0.0)),
     )
+    zone = None
     if minimum > 0:
         zone = rr_guard.clip_zone(plan.side, plan.entry_low, plan.entry_high,
-                                  plan.stop_loss, plan.take_profit_1, cost, minimum)
+                                   plan.stop_loss, plan.take_profit_1, cost, minimum, **policy)
         if zone is not None:
             low, high = zone
             tolerance = max(abs(plan.entry_high), abs(plan.entry_low)) * 1e-12
@@ -326,13 +329,15 @@ def apply_rr_guard(
                 )
                 plan.entry_reason += f"; vùng thu hẹp để R:R ròng ≥ {minimum:g}"
                 _refresh_rr(plan)
-    worst = rr_guard.worst_fill(plan.side, plan.entry_low, plan.entry_high)
-    plan.net_rr1_worst_fill = rr_guard.net_rr(
-        plan.side, worst, plan.stop_loss, plan.take_profit_1, cost)
+    edges = [(rr_guard.net_rr(plan.side, price, plan.stop_loss, plan.take_profit_1,
+                               cost, **policy), price) for price in (plan.entry_low, plan.entry_high)]
+    plan.net_rr1_worst_fill, worst = min(
+        edges, key=lambda pair: pair[0] if pair[0] is not None else float("-inf"))
     plan.cost_r_worst_fill = rr_guard.cost_r(plan.side, worst, plan.stop_loss, cost)
     if minimum <= 0:
         return True
-    return plan.net_rr1_worst_fill is not None and plan.net_rr1_worst_fill >= minimum - 1e-9
+    return (zone is not None and plan.net_rr1_worst_fill is not None
+            and plan.net_rr1_worst_fill >= minimum - 1e-9)
 
 
 def finalize_setup_score(

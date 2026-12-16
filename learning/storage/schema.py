@@ -458,6 +458,8 @@ def initialize_schema(store: Any) -> None:
             "sample_source": "TEXT NOT NULL DEFAULT 'live_scanner'",
             "research_only": "INTEGER NOT NULL DEFAULT 0",
             "plan_policy_version": "TEXT NOT NULL DEFAULT 'legacy-touch-v1'",
+            "plan_policy_json": "TEXT",
+            "plan_decided_at_ms": "INTEGER",
             "regime_version": "TEXT",
             "market_regime": "TEXT",
             "trend_regime": "TEXT",

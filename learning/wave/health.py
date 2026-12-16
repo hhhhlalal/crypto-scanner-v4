@@ -95,7 +95,10 @@ def record_interval(store, exchange, strategy, policy, stamp, clock, universe, t
     reports = [
         (getattr(bundle, "quality_reports", None) or {}).get(timeframe) for bundle in universe.values()
     ]
-    if not any(getattr(r, "valid", False) and not getattr(r, "missing_intervals", 0) for r in reports):
+    # A single healthy symbol cannot certify the entire quarter-hour for
+    # paired daily returns. Incomplete coverage does not stop the tracker.
+    if not reports or not all(getattr(r, "valid", False) and not getattr(r, "missing_intervals", 0)
+                              for r in reports):
         return
     with store._connect() as conn:
         conn.execute(

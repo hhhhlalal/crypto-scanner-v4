@@ -182,6 +182,10 @@ class FeedbackEngine:
                 if not 0 <= now-signal < interval:
                     counts["stale_or_future_signal"] += 1
                     continue
+                if source == "rejected_shadow":
+                    # Match WAVE: a candle already open at the decision cannot
+                    # establish a post-decision touch. Still count it for expiry.
+                    plan.update(strategy_type="WAVE", fill_eligible_at_ms=now)
                 forecast, forecast_status = forecast_snapshot(score, now, signal)
                 regime = classify_regime(getattr(score, "ml_features", {}), side=plan["side"])
                 snapshot = {**forecast, "plan": plan, "policy": policy,
@@ -229,6 +233,9 @@ class FeedbackEngine:
             return {"plan_status": raw["status"], "fill_time_ms": raw["fill_time_ms"],
                     "available_at_ms": raw["exit_time_ms"]+interval if raw["exit_time_ms"] is not None else None,
                     "net_r": finite(raw["net_r"])}, "paper_tracker_observation"
+        if (plan.get("strategy_type") != "WAVE"
+                or plan.get("fill_eligible_at_ms") != prediction["recorded_at_ms"]):
+            raise ValueError("Missing or incompatible rejected-plan decision clock")
         bars = load_paths(self.store, [plan], now)[plan["paper_trade_id"]]
         future, expected = closed_bar_prefix(bars, plan["signal_time_ms"], interval, plan["tracking_horizon_bars"], now)
         result = simulate_retest_plan({**plan, "entry_price": plan["planned_entry"]}, future,

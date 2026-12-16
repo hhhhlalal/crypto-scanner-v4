@@ -406,7 +406,9 @@ def build_economic_learning_frame(
                 "realized_utility_r": net_r,
                 "utility_provenance": "paper_tracker_observation" if paper_observed else "recomputed_cost_proxy",
                 "fill_weight": 1.0,
-                "profit_weight": float(np.clip(abs(net_r), 0.5, 2.0)),
+                # The probability head estimates relative frequency. Payoff
+                # magnitude is learned separately by the conditional R model.
+                "profit_weight": 1.0,
                 "shadow_fill_probability": _optional_number(
                     row.get("economic_fill_probability")
                 ),
@@ -888,6 +890,30 @@ class EconomicSetupTrainer:
                 "metrics": self._evaluate_pair(fill_booster, profit_booster, metadata, cohort) if classes else None}
         return reports
 
+    @staticmethod
+    def _load_heads(fill_path, profit_path, metadata):
+        """Load the identical calibrated pair for replay, comparison and inference."""
+        from learning.trainer import AdaptiveTrainer
+
+        lgb, xgb, *_ = AdaptiveTrainer._imports()
+        heads = []
+        for name, path in (("fill", fill_path), ("profit", profit_path)):
+            model = lgb.Booster(model_file=str(path))
+            other = Path(str(path) + ".xgb")
+            coef = (metadata.get("calibration") or {}).get(name, {}).get("coef", 1.)
+            if np.atleast_1d(coef).shape != (2 if other.exists() else 1,):
+                raise ValueError(f"{name}: calibration does not match model heads")
+            if model.num_feature() != len(metadata["feature_order"]):
+                raise ValueError(f"{name}: incompatible LightGBM feature count")
+            if other.exists():
+                companion = xgb.Booster()
+                companion.load_model(bytearray(other.read_bytes()))
+                if companion.num_features() != model.num_feature():
+                    raise ValueError(f"{name}: incompatible XGBoost feature count")
+                model = AdaptiveTrainer.EnsembleBooster(model, companion)
+            heads.append(model)
+        return tuple(heads)
+
     def _evaluate_incumbent(self, test: pd.DataFrame) -> Optional[Dict[str, Any]]:
         fill_path, profit_path = active_paths(self.config)
         metadata = EconomicSetupPredictor.load_pair_metadata(fill_path, profit_path)
@@ -902,23 +928,7 @@ class EconomicSetupTrainer:
                 or metadata["evaluation_window"]["test_start_ms"] > int(test["event_time_ms"].min())):
             return {"status": "unavailable_comparable_incumbent"}
         try:
-            from learning.trainer import AdaptiveTrainer
-            import xgboost as xgb
-
-            lgb, *_ = AdaptiveTrainer._imports()
-            fill_model = lgb.Booster(model_file=fill_path)
-            profit_model = lgb.Booster(model_file=profit_path)
-            
-            fill_xgb_path = fill_path + ".xgb"
-            profit_xgb_path = profit_path + ".xgb"
-            if os.path.exists(fill_xgb_path) and os.path.exists(profit_xgb_path):
-                fill_xgb = xgb.Booster()
-                fill_xgb.load_model(bytearray(Path(fill_xgb_path).read_bytes()))
-                profit_xgb = xgb.Booster()
-                profit_xgb.load_model(bytearray(Path(profit_xgb_path).read_bytes()))
-                fill_model = AdaptiveTrainer.EnsembleBooster(fill_model, fill_xgb)
-                profit_model = AdaptiveTrainer.EnsembleBooster(profit_model, profit_xgb)
-                
+            fill_model, profit_model = self._load_heads(fill_path, profit_path, metadata)
             return {"by_source": self._evaluate_sources(fill_model, profit_model, metadata, test),
                     "model_run_id":metadata['run_id'],
                     "model_hashes":{h:hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -1136,6 +1146,7 @@ class EconomicSetupTrainer:
             "adaptation": adaptation_context,
             "active_learning": active_learning,
             "model_role": "economic_setup_shadow_two_stage",
+            "probability_weighting": "outcome-independent-v1",
             "safety": "shadow_only_no_filter_no_rerank_no_capital_effect",
             "target_version": self.config.target_version,
             "feature_order": self.feature_order,
@@ -1419,10 +1430,7 @@ class EconomicSetupTrainer:
                 "shadow_only": True,
             }
         try:
-            from learning.trainer import AdaptiveTrainer
-
-            lgb, *_ = AdaptiveTrainer._imports()
-            fill_model, profit_model = lgb.Booster(model_file=fill_path), lgb.Booster(model_file=profit_path)
+            fill_model, profit_model = self._load_heads(fill_path, profit_path, metadata)
             report = self._evaluate_pair(fill_model, profit_model, metadata, frame)
             report["evaluation_kind"] = "mixed_source_replay_diagnostics_only"
             report["by_source"] = self._evaluate_sources(fill_model, profit_model, metadata, frame)
@@ -1548,37 +1556,7 @@ class EconomicSetupPredictor:
                 raise ValueError("feature schema economic không khớp")
             if metadata.get("missing_policy") != ECONOMIC_MISSING_POLICY:
                 raise ValueError("model economic train theo chính sách giá trị thiếu cũ")
-            from learning.trainer import AdaptiveTrainer
-            import xgboost as xgb
-
-            class EnsemblePredictor:
-                def __init__(self, lgb_model, xgb_model):
-                    self.lgb = lgb_model
-                    self.xgb = xgb_model
-                def predict(self, x, **kwargs):
-                    p1 = self.lgb.predict(x, **kwargs)
-                    p2 = self.xgb.predict(xgb.DMatrix(x))
-                    return np.column_stack((p1, p2))
-                def num_feature(self):
-                    return self.lgb.num_feature()
-
-            lgb, *_ = AdaptiveTrainer._imports()
-            
-            def load_ensemble(path):
-                l_model = lgb.Booster(model_file=path)
-                x_path = path + ".xgb"
-                if os.path.exists(x_path):
-                    x_model = xgb.Booster()
-                    x_model.load_model(bytearray(Path(x_path).read_bytes()))
-                    return EnsemblePredictor(l_model, x_model)
-                return l_model
-                
-            fill_model = load_ensemble(fill_path)
-            profit_model = load_ensemble(profit_path)
-            if fill_model.num_feature() != len(feature_order):
-                raise ValueError("fill head sai số lượng feature")
-            if profit_model.num_feature() != len(feature_order):
-                raise ValueError("profit head sai số lượng feature")
+            fill_model, profit_model = EconomicSetupTrainer._load_heads(fill_path, profit_path, metadata)
             # Check for graduation to advisory
             metrics = metadata.get("metrics") or {}
             paper = (metrics.get("by_source") or {}).get("paper_tracker") or {}
@@ -1612,9 +1590,9 @@ class EconomicSetupPredictor:
         if not isinstance(coef_val, list):
             coef_val = float(coef_val)
             
-        is_2d = hasattr(model, "xgb")
+        is_2d = hasattr(model, "xgb_model")
         value = AdaptiveTrainer._apply_calibration(
-            model.predict(vector, num_threads=1) if not is_2d else model.predict(vector),
+            model.predict(vector, num_threads=1) if not is_2d else model.predict(vector, as_2d=True),
             coef_val,
             float(calibration.get("intercept", 0.0)),
         )

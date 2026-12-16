@@ -18,6 +18,7 @@ Mỗi bước đều fail-isolated: một symbol lỗi không làm crash toàn b
 """
 import asyncio
 import copy
+import hashlib
 import os
 import time
 from collections import Counter
@@ -56,6 +57,20 @@ from config.execution import EXECUTION
 from config.performance import PERFORMANCE
 
 log = get_logger("scanner_core")
+
+
+def ta_signature(bundle):
+    """Include closed-bar corrections, including repairs inside the window."""
+    import numpy as np
+    rows = []
+    for timeframe, frame in sorted(bundle.ohlcv.items()):
+        if frame is None or frame.empty:
+            continue
+        digest = hashlib.blake2b(digest_size=16)
+        digest.update(np.ascontiguousarray(frame.index.asi8))
+        digest.update(np.ascontiguousarray(frame.to_numpy(dtype="float64")))
+        rows.append((timeframe, tuple(frame.columns), len(frame), digest.digest()))
+    return tuple(rows)
 
 
 @dataclass
@@ -257,20 +272,15 @@ class ScannerCore:
         def _job(symbol: str, bundle: SymbolMarketData) -> TAResult:
             return analyze_symbol(symbol, bundle.ohlcv)
 
-        def _signature(bundle: SymbolMarketData) -> tuple:
-            rows = []
-            for timeframe, frame in sorted(bundle.ohlcv.items()):
-                if frame is not None and not frame.empty:
-                    rows.append((timeframe, len(frame), int(frame.index[-1].value)))
-            return tuple(rows)
-
         ready: Dict[str, TAResult] = {}
+        signatures = await asyncio.to_thread(
+            lambda: {s: ta_signature(b) for s, b in universe.items() if b.is_valid})
         jobs = []
         job_symbols: List[str] = []
         for symbol, bundle in universe.items():
             if not bundle.is_valid:
                 continue
-            signature = _signature(bundle)
+            signature = signatures[symbol]
             cached = self._ta_cache.get(symbol)
             if cached and cached[0] == signature:
                 ready[symbol] = cached[1]
@@ -281,7 +291,7 @@ class ScannerCore:
         if jobs:
             computed = await asyncio.gather(*jobs)
             for symbol, ta_result in zip(job_symbols, computed):
-                signature = _signature(universe[symbol])
+                signature = signatures[symbol]
                 self._ta_cache[symbol] = (signature, ta_result)
                 ready[symbol] = ta_result
 
@@ -561,17 +571,23 @@ class ScannerCore:
         
         # Shadow review records observations; opt-in veto can only remove setups.
         if getattr(self, "ai_brain", None) is not None and selected:
-            from ai.scanner_review import review_setup
+            from ai.scanner_review import candidate_board, review_setup
+            candidates = tuple((s.symbol, s.trade_plan.side) for s in selected)
+            portfolio = getattr(getattr(self.learning, "paper_tracker", None), "portfolio", None)
+
+            def review_board():
+                return candidate_board(self.paper_board(), portfolio, candidates,
+                                       EXCHANGE.exchange_id, int(time.time() * 1000))
             mode = os.getenv("AI_REVIEW_MODE", "shadow").lower()
             if mode == 'shadow':
                 from ai.shadow_review import ShadowReviewWorker
                 if getattr(self, '_shadow_review', None) is None:
                     self._shadow_review = ShadowReviewWorker()
-                self._shadow_review.submit(self.ai_brain, selected, self.paper_board,
+                self._shadow_review.submit(self.ai_brain, selected, review_board,
                     self.learning.store if self.learning is not None and record_learning else None)
             else:
                 # Veto is a synchronous safety decision; invalid modes fail closed too.
-                board = await asyncio.to_thread(self.paper_board)
+                board = await asyncio.to_thread(review_board)
                 audits = await asyncio.gather(*(review_setup(self.ai_brain, score, board, mode=mode)
                                                for score in selected))
                 if self.learning is not None and record_learning:
@@ -1006,6 +1022,15 @@ class ScannerCore:
         shadow = getattr(self, '_shadow_review', None)
         if shadow is not None:
             result.learning_summary['ai_shadow'] = shadow.status()
+        if record_learning:
+            try:
+                from scoring.direction_shadow import summarize_direction_shadow
+                summary = await asyncio.to_thread(summarize_direction_shadow, result.scores,
+                                                  ta_by_symbol, result.trade_setups)
+                log.info("WAVE_DIRECTION_SHADOW {}", summary)
+            except Exception as exc:
+                log.warning("Direction shadow unavailable: {}", type(exc).__name__)
+            phase("direction_shadow")
         self._schedule_router_shadow(ta_by_symbol, universe, record_learning=record_learning)
         result.learning_summary['market_router_shadow'] = getattr(self, '_router_shadow_status', {'status': 'not_started'})
         finish()
