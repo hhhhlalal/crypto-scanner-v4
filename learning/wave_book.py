@@ -127,6 +127,12 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
             path = paths[key]
             trade = _opening(case, path)
             side = trade["side"]
+            if variant == "optimizer" and any(
+                other["exchange"] == trade["exchange"] and other["symbol"] == trade["symbol"]
+                for other, _, _ in pending.values()
+            ):
+                diagnostics["symbol_already_open"] += 1
+                continue
             state = book._equity_state(conn, at)
             equity = state["risk_equity_usdt"]
             if state["missing_marks"] or equity <= 0:
@@ -147,12 +153,12 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                     diagnostics[str(reason)] += 1
                 continue
             conn.execute(
-                """UPDATE paper_trades SET status='OPEN', partial_time_ms=NULL,
+                """UPDATE paper_trades SET status='OPEN', timeframe=?, partial_time_ms=NULL,
                 partial_tp_r=?, partial_tp_fraction=?, partial_fraction_applied=NULL,
                 partial_realized_r=NULL, partial_exit_price=NULL, entry_fill_model=NULL,
                 live_mark_price=NULL, live_mark_time_ms=NULL, last_mark_price=NULL,
                 last_evaluated_ms=NULL, cost_r=NULL WHERE paper_trade_id=?""",
-                (trade["partial_tp_r"], trade["partial_tp_fraction"], key),
+                (trade["timeframe"], trade["partial_tp_r"], trade["partial_tp_fraction"], key),
             )
             position = book._position(conn, key)
             risk = position["total_risk_at_stop_usdt"]
