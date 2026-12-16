@@ -1,5 +1,7 @@
 # Crypto Scanner v4 — Training App Alpha
 
+[Kiểm định WAVE trên giao dịch giấy](docs/WAVE_PAIRED_VALIDATION.md) dùng lệnh `python -m learning.wave_lab data/learning.db --walk` để so các phương án trên cùng tín hiệu và sổ mô phỏng 100 USDT.
+
 [Kiểm định paper P0–P7](docs/PAPER_RESEARCH_P0_P7.md) hướng dẫn thu tín hiệu RSI, phát lại hai sổ, huấn luyện ngoại tuyến và đánh giá PnL sau chi phí vận hành.
 
 Bản cập nhật single-entry: đã bỏ DCA, thêm chế độ `SCALP_ONLY`, khớp paper bằng

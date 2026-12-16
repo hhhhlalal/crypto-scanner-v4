@@ -121,6 +121,11 @@ def _metrics(frame: pd.DataFrame, cost: CostModel) -> Dict[str, Any]:
         }
 
     enriched = enrich_plan_outcomes(valid, cost)
+    # Recorded PnL already includes actual partial sizing and settled costs.
+    # Replay frames also carry observed_* columns and must never inherit them.
+    if "recorded_net_r" in enriched:
+        observed = pd.to_numeric(enriched["recorded_net_r"], errors="coerce")
+        enriched["net_r"] = observed.where(np.isfinite(observed), enriched["net_r"])
     filled = enriched.loc[enriched["filled"]].copy()
     utility = pd.Series(0.0, index=enriched.index, dtype=float)
     if not filled.empty:
@@ -201,6 +206,7 @@ def _observed_outcomes(plans: pd.DataFrame) -> pd.DataFrame:
         return plans.copy()
     mapping = {
         "observed_plan_status": "plan_status",
+        "observed_net_r": "recorded_net_r",
         "observed_partial_fraction": "partial_fraction_used",
         "observed_plan_r_multiple": "plan_r_multiple",
         "observed_fill_time_ms": "fill_time_ms",

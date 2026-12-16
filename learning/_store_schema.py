@@ -9,6 +9,14 @@ from learning._store_helpers import _now_ms
 
 def initialize_schema(store: Any) -> None:
     schema = """
+    CREATE TABLE IF NOT EXISTS wave_scan_intervals (
+        exchange TEXT NOT NULL,
+        strategy TEXT NOT NULL,
+        policy TEXT NOT NULL,
+        bucket_ms INTEGER NOT NULL,
+        PRIMARY KEY(exchange, strategy, policy, bucket_ms)
+    );
+
     CREATE TABLE IF NOT EXISTS bars (
         exchange TEXT NOT NULL,
         symbol TEXT NOT NULL,

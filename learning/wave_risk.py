@@ -1,4 +1,5 @@
 """Sequential, direction-specific PAPER experiments. Each book owns one window."""
+
 from __future__ import annotations
 
 from collections import deque
@@ -11,13 +12,18 @@ STOPS = frozenset({"SL", "SL_CONSERVATIVE", "SL_AFTER_PARTIAL", "SL_GAP", "SL_GA
 
 @dataclass(frozen=True)
 class WindowConfig:
-    cap_pct: float = 3.
+    cap_pct: float = 3.0
     stop_count: int = 3
-    cooldown_hours: float = 2.
+    cooldown_hours: float = 2.0
 
     def __post_init__(self):
-        if (not 0 < self.cap_pct <= 100 or type(self.stop_count) is not int or self.stop_count < 1
-                or not isfinite(self.cooldown_hours) or not 0 < self.cooldown_hours <= 24):
+        if (
+            not 0 < self.cap_pct <= 100
+            or type(self.stop_count) is not int
+            or self.stop_count < 1
+            or not isfinite(self.cooldown_hours)
+            or not 0 < self.cooldown_hours <= 24
+        ):
             raise ValueError("Invalid same-side window")
 
 
@@ -28,6 +34,7 @@ class DirectionWindow:
     No profitable exit replenishes the rolling loss budget. An exit with no
     corresponding funded entry is ignored (also makes duplicate exits harmless).
     """
+
     def __init__(self, config=WindowConfig()):
         self.config = config
         self.clock = 0
@@ -74,14 +81,25 @@ class DirectionWindow:
 
     def inspect(self, side, at, risk_equity, requested):
         self._advance(at)
-        if (side not in self.losses or not isfinite(risk_equity) or risk_equity <= 0
-                or not isfinite(requested) or requested <= 0):
+        if (
+            side not in self.losses
+            or not isfinite(risk_equity)
+            or risk_equity <= 0
+            or not isfinite(requested)
+            or requested <= 0
+        ):
             raise ValueError("Missing risk inputs")
         losses = self.losses[side]
         opened = sum(r for s, r in self.open.values() if s == side)
         lost = sum(amount for _, amount, _ in losses)
         limit = risk_equity * self.config.cap_pct / 100
-        return dict(open_usdt=opened, lost_usdt=lost, requested_usdt=requested, limit_usdt=limit,
-                    stops=sum(item[2] for item in losses), until_ms=self.until[side],
-                    rolling_block=opened+lost+requested > limit+1e-9,
-                    cooldown_block=at < self.until[side])
+        return {
+            "open_usdt": opened,
+            "lost_usdt": lost,
+            "requested_usdt": requested,
+            "limit_usdt": limit,
+            "stops": sum(item[2] for item in losses),
+            "until_ms": self.until[side],
+            "rolling_block": opened + lost + requested > limit + 1e-9,
+            "cooldown_block": at < self.until[side],
+        }

@@ -98,7 +98,7 @@ def _fold(train, sample, cfg):
                 delta_r_per_setup=selected-baseline)
 
 
-def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING):
+def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING, decision_times=None):
     """Three expanding development folds. The last 15% is a separate, explicit run."""
     mask = ((frame.outcome_source == "paper_tracker") &
             (frame.utility_provenance == "paper_tracker_observation") &
@@ -114,7 +114,8 @@ def walk_forward(frame, *, holdout=False, config=ECONOMIC_LEARNING):
                                   net_r=config.min_expected_net_r),
                   eligible_rows=len(data), excluded_rows=len(frame)-len(data), folds=[],
                   status="insufficient_data")
-    times = data.clock.unique()
+    # Paired lab can supply the shared split before dropping unlabeled rows.
+    times = data.clock.unique() if decision_times is None else sorted(set(decision_times))
     if len(times) < 20:
         return dict(report, blockers=["insufficient_distinct_decision_times"])
     report["holdout_start_ms"] = int(times[len(times)*85//100])

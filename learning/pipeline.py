@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
 from typing import Any, Dict, Optional
 
@@ -110,6 +111,7 @@ class AdaptiveLearningCoordinator:
         ta_by_symbol: Dict[str, Any],
         trade_setups: Optional[list] = None,
         collection_cutoff_ms: Optional[int] = None,
+        server_clock: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         bars = self.store.record_universe(
             EXCHANGE.exchange_id, universe, tail=self.config.live_bar_tail
@@ -133,6 +135,7 @@ class AdaptiveLearningCoordinator:
             strategy_version=self.config.strategy_version,
             timeframe=PAPER_TRACKER.timeframe,
             universe=universe,
+            server_clock=server_clock,
         )
         feedback_result = {}
         try:
@@ -179,6 +182,16 @@ class AdaptiveLearningCoordinator:
             sample_source="live_scanner",
             max_samples=int(getattr(self.config, "live_resolve_batch_size", 250)),
         )
+        # A day without fills can only enter the daily cost report with
+        # positive evidence that the scanner actually ran throughout it.
+        if collection_cutoff_ms and server_clock and universe:
+            from learning.wave_health import record_interval
+            try:
+                record_interval(self.store, EXCHANGE.exchange_id, self.config.strategy_version,
+                                self.paper_tracker.policy.policy_version, collection_cutoff_ms,
+                                server_clock, universe, PAPER_TRACKER.timeframe, paper_update)
+            except (AttributeError, ValueError, TypeError, sqlite3.Error) as exc:
+                log.warning("WAVE interval unavailable: {}", type(exc).__name__)
         return {
             "new_bars": bars,
             "new_or_updated_samples": samples,

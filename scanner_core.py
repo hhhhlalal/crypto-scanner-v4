@@ -673,6 +673,9 @@ class ScannerCore:
             paper = result.learning_summary.get("paper_tracker") or {}
             update = paper.get("update") or {}
             recovery = paper.get("recovery") or {}
+            warnings = (paper.get("registration") or {}).get("shadow_health_blocks")
+            if warnings:
+                log.warning("WAVE shadow health blocks={}", warnings)
             if wave_after:
                 from scoring.wave_direction import first_empty
                 log.info("WAVE first_empty={} mirror_before={} mirror_after={}",
@@ -959,6 +962,7 @@ class ScannerCore:
                     ta_by_symbol=ta_by_symbol,
                     trade_setups=result.trade_setups,
                     collection_cutoff_ms=result.as_of_ms,
+                    server_clock=clock_sample,
                 )
                 phase("learning")
                 paper_summary = dict(

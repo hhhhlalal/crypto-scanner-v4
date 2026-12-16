@@ -18,7 +18,7 @@ from learning._tracker_helpers import (
 )
 from learning.regime import classify_regime
 from learning.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
-from learning import signal_clock, wave_entry
+from learning import signal_clock, wave_entry, wave_health
 
 
 def register_setups(
@@ -30,6 +30,7 @@ def register_setups(
     strategy_version: str,
     timeframe: Optional[str] = None,
     universe: Optional[Dict[str, Any]] = None,
+    server_clock: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Đăng ký setup mới; lặp scan/restart không tạo bản ghi trùng."""
     counters = Counter()
@@ -45,6 +46,8 @@ def register_setups(
     trading_mode = str(getattr(EXECUTION, "trading_mode", "UNKNOWN"))
     policy_version = str(tracker.policy.policy_version)
     decisions: List[Dict[str, Any]] = []
+    health = None
+    warnings = Counter()
 
     def decide(index: int, symbol: str, side: Optional[str], feature_ms: Any, outcome: str,
                reason: Optional[str], trade_id: Optional[str] = None) -> None:
@@ -141,6 +144,18 @@ def register_setups(
                        "max_active_per_symbol", trade_id)
                 continue
 
+            context_json = None
+            if decided_ms is not None:
+                if health is None:
+                    health = wave_health.account_state(conn, tracker)
+                checks = wave_health.evidence(
+                    health, server_clock, bundle, selected_timeframe, int(signal_time_ms), decided_ms
+                )
+                warnings.update(checks["shadow_blocks"])
+                context_json = json.dumps({
+                    **wave_entry.context(ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)),
+                    **checks,
+                }, sort_keys=True)
             conn.execute(
                 """
                 INSERT INTO paper_trades(
@@ -322,9 +337,7 @@ def register_setups(
                     ) or None,
                     "active_stop": stop,
                     "decided_ms": decided_ms,
-                    "wave_context_json": json.dumps(wave_entry.context(
-                        ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)
-                    ), sort_keys=True) if decided_ms is not None else None,
+                    "wave_context_json": context_json,
                     "created_at_ms": now_ms,
                     "updated_at_ms": now_ms,
                 },
@@ -397,6 +410,7 @@ def register_setups(
 
     return {
         "registered": int(counters["registered"]),
+        "shadow_health_blocks": dict(warnings),
         "registered_bar_status": dict(Counter(
             row["swing_bar_status"] for row in decisions if row["outcome"] == "registered"
         )),
