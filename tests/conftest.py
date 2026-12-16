@@ -10,9 +10,21 @@ bằng chứng rằng rollback giữ nguyên hành vi cũ. Cổng mới được
 sách này.
 """
 
+import atexit
+import os
+import shutil
+import tempfile
 from types import SimpleNamespace
 
 import pytest
+
+# Pytest nạp tệp này trước mọi mô-đun dự án. Đặt cơ sở dữ liệu và log mặc định
+# vào thư mục tạm để test, kể cả tiến trình con, không ghi vào data/learning.db
+# hoặc logs/ thật, kể cả khi shell đã đặt LEARNING_DB_PATH.
+_TEST_STORAGE = tempfile.mkdtemp(prefix="crypto-scanner-tests-")
+os.environ["LEARNING_DB_PATH"] = os.path.join(_TEST_STORAGE, "learning.db")
+os.environ["LOG_DIR"] = os.path.join(_TEST_STORAGE, "logs")
+atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)
 
 LEGACY_CAPITAL_INPUT_TESTS = frozenset({
     "tests/test_book_walk_entry.py::LiveMatchingBookWalkTests::test_large_position_walks_book_and_stays_within_risk",
