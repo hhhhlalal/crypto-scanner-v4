@@ -1,5 +1,12 @@
-"""Kiểm tra nhanh việc discover Top-N USDT contracts trên sàn đã cấu hình."""
+"""Kiểm tra nhanh việc discover Top-N USDT contracts trên sàn đã cấu hình.
+
+Chạy: python scripts/check_exchange_pairs.py
+"""
 import asyncio
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import EXCHANGE, SCANNER
 from data_collector import DataCollector

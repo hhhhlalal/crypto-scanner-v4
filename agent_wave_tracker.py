@@ -26,12 +26,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import math
 import re
 from dataclasses import replace
 from pathlib import Path
-import sqlite3
 import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -46,7 +44,6 @@ from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER
 from learning.training.feedback import FeedbackEngine
 from learning.tracking.dashboard import format_paper_account_lines, format_paper_board_lines
-from learning.paper_portfolio import PaperPortfolio
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from scanner.core import ScannerCore

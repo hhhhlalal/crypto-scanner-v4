@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from learning.backtest import CostModel, _cost_for_row
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.simulator import effective_slippage_bps
 from learning.execution.partial_exit import remainder_costs_enabled
 

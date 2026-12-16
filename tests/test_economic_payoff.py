@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -13,7 +12,7 @@ import pandas as pd
 import test_economic_learning as fixtures
 import test_feedback as feedback_fixtures
 
-from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
+from config import ECONOMIC_LEARNING, LEARNING
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
 from learning.economics.payoff import (
     PAYOFF_FEATURES, calibrate_interval, evaluate_payoff, fit_payoff, predictions, seal, validate,

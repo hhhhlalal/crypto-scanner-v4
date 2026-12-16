@@ -43,8 +43,8 @@ tạm. Chưa kiểm tra khả năng dựng lại sổ của Agent 1 trong bộ m
 Từ thư mục gốc, chạy hai lệnh độc lập trên các mẫu của đợt C.
 
 ```bash
-python -m learning.replay_inputs examples/replay_c/complete.jsonl
-python -m learning.replay_inputs examples/replay_c/missing.jsonl
+python -m learning.capture.replay_inputs examples/replay_c/complete.jsonl
+python -m learning.capture.replay_inputs examples/replay_c/missing.jsonl
 ```
 
 Lệnh đầu trả mã 0. Lệnh sau trả mã 1 kèm bốn lý do gồm `depth_gap`
@@ -65,7 +65,7 @@ làm mốc kiểm tra quy tắc vì không có dấu giờ quyết định riên
 từng thời điểm quyết định thật trong dữ liệu phát lại.
 
 ```python
-from learning.replay_inputs import rule_at
+from learning.capture.replay_inputs import rule_at
 
 result = rule_at(history, exchange=venue, symbol=contract, as_of_ms=decision_ms)
 if result["rule"] is None:

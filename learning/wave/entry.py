@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from math import isfinite
 
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.simulator import effective_slippage_bps
 
 

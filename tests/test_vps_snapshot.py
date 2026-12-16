@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.paper_vps_audit import audit_snapshot
+from learning.evaluation.paper_vps_audit import audit_snapshot
 from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import RULES, _quote, _register, _trade
 from tests.test_paper_swing_clock import (
@@ -127,7 +127,7 @@ def test_sizing_floor_uses_exact_adapter_and_never_force_fills():
     import dataclasses
 
     from config import LEARNING, PAPER_PORTFOLIO
-    from learning.paper_vps_audit import isolated_floor
+    from learning.evaluation.paper_vps_audit import isolated_floor
 
     config = dataclasses.replace(
         PAPER_PORTFOLIO,
@@ -201,7 +201,7 @@ def test_snapshot_keeps_virtual_and_account_money_separate(tmp_path):
 
 
 def test_rolling_hour_does_not_merge_opposite_side_or_unfunded():
-    from learning.paper_vps_audit import loss_clusters
+    from learning.evaluation.paper_vps_audit import loss_clusters
 
     # Six sequential exits, including both endpoints of the diagnostic hour.
     rows = [
@@ -235,7 +235,7 @@ def test_rolling_hour_does_not_merge_opposite_side_or_unfunded():
 
 
 def test_weighted_fill_includes_zero_for_rejection_and_excludes_risk_blocks():
-    from learning.paper_vps_audit import size_metrics
+    from learning.evaluation.paper_vps_audit import size_metrics
 
     pos = [
         dict(

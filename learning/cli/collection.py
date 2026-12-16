@@ -9,7 +9,7 @@ from config import (
     LEARNING,
 )
 from learning.cli.output import print_json as _print
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.store import LearningStore
 
 
@@ -93,7 +93,7 @@ def _fully_covered_symbols(
 
 
 async def _collect(args, store: LearningStore) -> None:
-    from learning.historical import HistoricalCollector, parse_datetime_ms
+    from learning.sources.historical import HistoricalCollector, parse_datetime_ms
 
     since_ms = parse_datetime_ms(args.since)
     timeframes = _timeframe_csv(args.timeframes)
@@ -151,7 +151,7 @@ async def _collect(args, store: LearningStore) -> None:
 
 async def _collect_funding(args, store: LearningStore) -> None:
     """Backfill funding riêng, hữu ích khi OHLCV đã có sẵn trong DB."""
-    from learning.historical import HistoricalCollector, parse_datetime_ms
+    from learning.sources.historical import HistoricalCollector, parse_datetime_ms
 
     since_ms = parse_datetime_ms(args.since)
     explicit = _csv(args.symbols or "")
@@ -188,7 +188,7 @@ def _available_symbols(store: LearningStore, exchange: str, label_timeframe: str
 
 
 def _bootstrap(args, store: LearningStore) -> None:
-    from learning.historical import HistoricalFeatureBootstrapper
+    from learning.sources.historical import HistoricalFeatureBootstrapper
 
     exchange = args.exchange or EXCHANGE.exchange_id
     symbols = (

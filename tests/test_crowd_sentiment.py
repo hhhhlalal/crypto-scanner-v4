@@ -1,5 +1,5 @@
 import unittest
-from learning.features.crowd_sentiment import CrowdSentimentAnalyzer, CrowdSentimentHypothesis
+from learning.features.crowd_sentiment import CrowdSentimentAnalyzer
 
 class CrowdSentimentTest(unittest.TestCase):
     def test_trend_supported_bullish_hypothesis(self):

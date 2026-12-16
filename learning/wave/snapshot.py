@@ -13,8 +13,8 @@ from learning.tracking.helpers import (
     RESOLVED_EXIT_STATUSES,
     _json_dict,
 )
-from learning.data_quality import timeframe_to_milliseconds
-from learning.paper_vps_audit import _decisions, _evidence
+from learning.storage.data_quality import timeframe_to_milliseconds
+from learning.evaluation.paper_vps_audit import _decisions, _evidence
 from learning.store import LearningStore
 from learning.wave.entry import number
 from learning.wave.replay import Case

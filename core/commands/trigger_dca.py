@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from core.event_bus import Event, EventBus, get_event_bus
+from core.event_bus import EventBus, get_event_bus
 from utils.logger import get_logger
 
 log = get_logger("cmd.trigger_dca")

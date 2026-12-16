@@ -19,11 +19,6 @@ from config import TRADE_LIFECYCLE
 from learning.storage import cursors, datasets, jobs, market_data, schema, signals
 
 # Re-export helpers for backward compatibility
-from learning.storage.helpers import (
-    _canonical_contract_symbol,
-    _finite,
-    _now_ms,
-)
 
 
 class LearningStore:

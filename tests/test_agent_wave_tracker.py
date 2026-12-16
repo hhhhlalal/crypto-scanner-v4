@@ -6,11 +6,9 @@ Unit & integration tests for agent_wave_tracker.py
 
 from __future__ import annotations
 
-import os
 import asyncio
-import sqlite3
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from agent_wave_tracker import (
     WaveTrackerAgent,

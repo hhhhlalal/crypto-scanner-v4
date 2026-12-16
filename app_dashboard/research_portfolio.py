@@ -1,5 +1,4 @@
 """Compact stored P9/P10 projections. GET never replays or evaluates evidence."""
-import os
 from pathlib import Path
 import time
 
@@ -15,7 +14,8 @@ def matches_scope(row, key, value):
 
 def read_portfolio_summary(root=None, *, filters=None, limit=100):
     from learning.research.experiment_matrix import ExperimentRegistry, build_matrix
-    path = Path(root or os.getenv('PORTFOLIO_RESEARCH_ROOT', 'data/portfolio-research')).resolve()
+    from utils.paths import portfolio_research_root
+    path = Path(root or portfolio_research_root()).resolve()
     result = {'read_only': True, 'generated_at_ms': int(time.time()*1000),
               'status': 'not_started', 'experiments': [], 'matrix': {'rows': []},
               'economic_evidence_passed': False, 'pilot_enabled': False}

@@ -1,5 +1,4 @@
 import json
-import math
 import tempfile
 import unittest
 from dataclasses import replace
@@ -13,7 +12,7 @@ from config import LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY, SESSION_BREAKOUT_
 from learning.backtest import CostModel
 from learning.labs.session_breakout import SessionBreakoutLab, fibonacci_filter, orb_filter, paired_evidence, DAY
 from learning.store import LearningStore
-from learning.us_sessions import NY, session_bounds
+from learning.labs.us_sessions import NY, session_bounds
 from test_entry_policy_lab import _plan, _future
 
 HOUR = 3600000

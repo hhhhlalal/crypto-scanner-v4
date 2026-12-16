@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from learning.store import LearningStore
-from learning.tp1_odds import Tp1OddsConfig, Tp1OddsWatch, bar_moves, bootstrap_tp1_first
+from learning.evaluation.tp1_odds import Tp1OddsConfig, Tp1OddsWatch, bar_moves, bootstrap_tp1_first
 from learning_cli import build_parser
 from test_execution_replay import insert_plan, plan_fixture
 from test_market_observatory import add_bar
@@ -122,7 +122,7 @@ class WatchTests(unittest.TestCase):
 
     def test_nothing_outside_cli_reads_the_odds(self):
         root = pathlib.Path(__file__).resolve().parents[1]
-        allowed = {"learning/tp1_odds.py", "learning/cli/status.py"}
+        allowed = {"learning/evaluation/tp1_odds.py", "learning/cli/status.py"}
         for path in root.rglob("*.py"):
             if "tests" in path.parts or path.relative_to(root).as_posix() in allowed or ".venv" in path.parts:
                 continue

@@ -1,6 +1,5 @@
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
-import numpy as np
+from typing import Dict, List, Optional
 from config import RISK, LIQUIDITY
 from market.technical import TimeframeSignal
 from market.volume_profile import nearest_level, next_level_beyond

@@ -245,3 +245,37 @@ Các tên `data_collector`, `notifier`, `predictor_model` và `market_correlatio
 | `learning.wave_risk` | [`learning.wave.risk`](../learning/wave/risk.py) |
 | `learning.wave_snapshot` | [`learning.wave.snapshot`](../learning/wave/snapshot.py) |
 | `learning.wave_training` | [`learning.wave.training`](../learning/wave/training.py) |
+
+## Mô-đun rời trong learning
+
+Trừ `learning.tp1_odds`, tên cũ trong bảng này vẫn trỏ tới đúng mô-đun mới, nên `import`, `patch()` và `python -m learning.<tên cũ>` tiếp tục chạy. Mã mới nên dùng tên hiện tại.
+
+| Import cũ | Import hiện tại |
+| --- | --- |
+| `learning.contract_settlement` | [`learning.portfolio.contract_settlement`](../learning/portfolio/contract_settlement.py) |
+| `learning.cost_attribution` | [`learning.evaluation.cost_attribution`](../learning/evaluation/cost_attribution.py) |
+| `learning.data_quality` | [`learning.storage.data_quality`](../learning/storage/data_quality.py) |
+| `learning.execution_tape` | [`learning.execution.execution_tape`](../learning/execution/execution_tape.py) |
+| `learning.historical` | [`learning.sources.historical`](../learning/sources/historical.py) |
+| `learning.overview` | [`learning.cli.overview`](../learning/cli/overview.py) |
+| `learning.paper_backtest_reconcile` | [`learning.research.paper_backtest_reconcile`](../learning/research/paper_backtest_reconcile.py) |
+| `learning.paper_vps_audit` | [`learning.evaluation.paper_vps_audit`](../learning/evaluation/paper_vps_audit.py) |
+| `learning.replay_inputs` | [`learning.capture.replay_inputs`](../learning/capture/replay_inputs.py) |
+| `learning.stop_cost_audit` | [`learning.evaluation.stop_cost_audit`](../learning/evaluation/stop_cost_audit.py) |
+| `learning.tp1_odds` | [`learning.evaluation.tp1_odds`](../learning/evaluation/tp1_odds.py), tên cũ đã bỏ vì chỉ CLI được đọc |
+| `learning.trade_lifecycle` | [`learning.tracking.trade_lifecycle`](../learning/tracking/trade_lifecycle.py) |
+| `learning.us_sessions` | [`learning.labs.us_sessions`](../learning/labs/us_sessions.py) |
+
+## Script công cụ
+
+Các công cụ chạy tay đã chuyển vào [scripts](../scripts/). Chúng tự tìm thư mục dự án, nên chạy được từ bất kỳ thư mục nào.
+
+| Lệnh cũ | Lệnh hiện tại |
+| --- | --- |
+| `python check_exchange_pairs.py` | `python scripts/check_exchange_pairs.py` |
+| `python kiem_tra_wave.py` | `python scripts/kiem_tra_wave.py` |
+| `python test_ntfy.py` | `python scripts/test_ntfy.py` |
+| `.\upgrade_realtime_v3.ps1` | `.\scripts\upgrade_realtime_v3.ps1` |
+| `python ops/_diag_paper.py` | `python scripts/diag_paper.py`, chỉ đọc và dùng `LEARNING_DB_PATH` |
+| `python ops/_diag_log.py <log>` | `python scripts/diag_log.py <log>` |
+| (mới) | `python scripts/schema_map.py`, sinh [bảng SQLite](SQLITE_TABLES.md) |

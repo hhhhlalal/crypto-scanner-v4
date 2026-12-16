@@ -19,17 +19,26 @@ from learning.store import LearningStore
 
 FEATURES = [*ECONOMIC_FEATURE_ORDER, *CANDLE_FEATURES]
 DAY = 86_400_000
+# Inverse L2 strength. scikit-learn >= 1.10 takes alpha = 1 / C and removes C in 1.14.
+REGULARIZATION_C = .1
+
+
+def _logistic():
+    from sklearn.linear_model import LogisticRegression
+
+    if "alpha" in LogisticRegression().get_params():
+        return LogisticRegression(alpha=1 / REGULARIZATION_C, max_iter=1000, random_state=0)
+    return LogisticRegression(C=REGULARIZATION_C, max_iter=1000, random_state=0)
 
 
 def _predict(train, sample, label):
     from sklearn.impute import SimpleImputer
-    from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
     # No fitting, scaling, missing-value policy or class statistics from the test window.
     model = make_pipeline(SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
-                          StandardScaler(), LogisticRegression(C=.1, max_iter=1000, random_state=0))
+                          StandardScaler(), _logistic())
     model.fit(train[FEATURES], train[label].astype(int))
     return model.predict_proba(sample[FEATURES])[:, 1]
 

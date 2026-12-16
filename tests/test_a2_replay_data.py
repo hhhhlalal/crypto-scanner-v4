@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from learning import contract_settlement
+from learning.portfolio import contract_settlement
 from learning.store import LearningStore
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -7,7 +7,7 @@ import unittest
 from dataclasses import replace
 
 from config import DERIBIT_DVOL
-from market.deribit_dvol import DeribitDvol, parse_dvol_payload, realized_vol_pct, HOUR_MS, DAY_MS
+from market.deribit_dvol import DeribitDvol, parse_dvol_payload, realized_vol_pct, HOUR_MS
 from learning.store import LearningStore
 from learning_cli import build_parser
 from test_market_observatory import add_bar

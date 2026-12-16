@@ -1,11 +1,8 @@
-import asyncio
-from dataclasses import replace
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from config import LIVE_PRICES, EXCHANGE
 from config.execution import ExecutionConfig
 from learning.store import LearningStore
 from learning.paper_trade_tracker import PaperTradeTracker

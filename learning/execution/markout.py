@@ -239,7 +239,7 @@ def markouts_for(fills: List[Dict[str, Any]], quotes: Iterable[Tuple[str, Dict[s
 
 def quotes_from_tape(session: Any) -> Iterable[Tuple[str, Dict[str, Any]]]:
     """Báo giá đã ghi trong một execution tape, theo thứ tự nhận."""
-    from learning.execution_tape import read_tape
+    from learning.execution.execution_tape import read_tape
     for event in read_tape(session):
         if event.get("kind") != "input":
             continue

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from config import (EXECUTION_LAB, LEARNING, POLICY_GOVERNANCE,
                     REGIME_EVALUATION, TRADE_LIFECYCLE)
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.replay import (
     ExecutionScenario, finite, fingerprint, funding_lookup_for, load_paths, replay_execution,
 )

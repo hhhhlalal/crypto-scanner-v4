@@ -1,7 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$envPath = Join-Path $PSScriptRoot ".env"
-$examplePath = Join-Path $PSScriptRoot ".env.example"
+# File nay nam trong scripts\, con .env nam o thu muc goc du an.
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$envPath = Join-Path $projectRoot ".env"
+$examplePath = Join-Path $projectRoot ".env.example"
 
 if (-not (Test-Path $envPath)) {
     Copy-Item $examplePath $envPath

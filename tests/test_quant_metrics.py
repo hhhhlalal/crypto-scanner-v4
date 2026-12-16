@@ -6,7 +6,6 @@ Unit tests for institutional quantitative performance and risk metrics in utils/
 
 import unittest
 from utils.quant_metrics import (
-    calculate_calmar_ratio,
     calculate_expectancy,
     calculate_max_drawdown,
     calculate_profit_factor,

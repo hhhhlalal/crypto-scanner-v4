@@ -1,12 +1,9 @@
 import tempfile
 import types
 import unittest
-import math
-import pandas as pd
 
 from learning.store import LearningStore
 from learning.paper_portfolio import PaperPortfolio
-from config import PAPER_PORTFOLIO
 
 class AuditReproductionsTest(unittest.TestCase):
     def setUp(self):

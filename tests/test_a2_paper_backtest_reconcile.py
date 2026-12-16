@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.paper_backtest_reconcile import (
+from learning.research.paper_backtest_reconcile import (
     RECONCILE_VERSION, _annualized, main, reconcile, trial_from_store,
 )
 from learning.research.rule_paper import RulePaperTrial, TrialSpec
@@ -155,7 +155,7 @@ def test_command_line_reads_the_recorded_trial(tmp_path, capsys):
 
 
 def test_backtest_period_with_pending_funding_is_unknown_not_zero():
-    from learning.paper_backtest_reconcile import _backtest_period
+    from learning.research.paper_backtest_reconcile import _backtest_period
     from learning.research.rule_portfolio import simulate
 
     index = [T0 + i * DAY for i in range(4)]

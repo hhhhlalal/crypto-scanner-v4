@@ -1,7 +1,14 @@
+"""In nhanh trạng thái lệnh paper trong cơ sở dữ liệu học, chỉ đọc.
+
+Chạy: python scripts/diag_paper.py
+Dùng LEARNING_DB_PATH nếu có, không thì data/learning.db.
+"""
+import os
 import sqlite3, time
 from datetime import datetime, timezone
+from pathlib import Path
 
-DB = "data/learning.db"
+DB = os.getenv("LEARNING_DB_PATH", "data/learning.db")
 TF_MS = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "1d": 86400000}
 
 def iso(ms):
@@ -11,7 +18,10 @@ def iso(ms):
 
 now = int(time.time()*1000)
 print("NOW:", iso(now))
-conn = sqlite3.connect(DB, timeout=30)
+if not Path(DB).is_file():
+    raise SystemExit(f"Không thấy cơ sở dữ liệu: {DB}")
+# Chỉ đọc: không tạo tệp rỗng và không ghi vào cơ sở dữ liệu đang chạy.
+conn = sqlite3.connect(Path(DB).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
 conn.row_factory = sqlite3.Row
 
 print("\n== status counts ==")

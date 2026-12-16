@@ -18,7 +18,7 @@ from learning.wave.optimizer.stops import (
     instrument_tick,
     stop_level,
 )
-from learning.trade_lifecycle import simulate_position
+from learning.tracking.trade_lifecycle import simulate_position
 from learning.wave.entry import Limits, assessment, number
 
 TARGETS = ("near", "fixed", "structure", "runner")

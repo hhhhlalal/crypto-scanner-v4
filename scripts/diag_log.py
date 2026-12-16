@@ -1,3 +1,7 @@
+"""Lọc các dòng lỗi và paper trong phần cuối một tệp log.
+
+Chạy: python scripts/diag_log.py logs/scanner_YYYY-MM-DD.log [số_dòng]
+"""
 import sys, io
 
 KW = ["Không ghi được learning", "Traceback", "Error", "error", "Exception",

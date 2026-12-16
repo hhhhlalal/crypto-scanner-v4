@@ -14,7 +14,9 @@ import sys
 
 from loguru import logger
 
-LOG_DIR = os.getenv("LOG_DIR", "logs")
+from utils.paths import log_dir
+
+LOG_DIR = log_dir()
 LOG_FILE_ENABLED = os.getenv("LOG_FILE_ENABLED", "true").lower() == "true"
 if LOG_FILE_ENABLED:
     os.makedirs(LOG_DIR, exist_ok=True)

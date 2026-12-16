@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from market.live_prices import LivePriceService, price_snapshot
 from scanner.scalp_execution import ScalpExecutionService
 from tests.test_p05_partial_quantity import NOW, _quote, _register, _tracker, _trade

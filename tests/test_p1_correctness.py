@@ -178,7 +178,6 @@ def test_calibration_accepts_scalar_legacy_and_ensemble_vector():
 
 
 def test_real_model_bundle_roundtrip_and_backtest(tmp_path):
-    import lightgbm as lgb
     import xgboost as xgb
     from scoring.ml_predictor import MLTrendPredictor
     from learning.feature_schema import MODEL_FEATURE_ORDER

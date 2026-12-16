@@ -1,7 +1,6 @@
 from typing import Optional
-import math
 import time
-from config import CONSENSUS, FUNDING, LIQUIDITY, RISK, VOLUME_FLOW
+from config import FUNDING, LIQUIDITY, VOLUME_FLOW
 from market.liquidity import OrderBookLiquidity, best_target_cluster, strongest_cluster_near
 from utils.logger import get_logger
 from scoring.models import TradePlan, ScoreResult

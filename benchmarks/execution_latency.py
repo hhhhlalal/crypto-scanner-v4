@@ -57,7 +57,7 @@ async def benchmark(args):
         instance = ScalpExecutionService(store, SimpleNamespace(), tracker=tracker)
         tape = None
         if args.recording:
-            from learning.execution_tape import ExecutionTape
+            from learning.execution.execution_tape import ExecutionTape
             tape = ExecutionTape(tracker, str(Path(directory) / 'tapes'),
                                  execution=ExecutionConfig(trading_mode='SCALP_ONLY'))
             tracker.execution_audit = tape

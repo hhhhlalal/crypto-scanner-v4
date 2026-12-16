@@ -4,7 +4,6 @@ Builds structured prompts for LLM trade decision-making conforming to TradeDecis
 """
 
 import json
-from typing import Any, Dict
 
 from ai.models import TradeContext
 

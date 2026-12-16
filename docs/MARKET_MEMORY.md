@@ -45,7 +45,7 @@ chống người có quyền viết lại toàn bộ phiên.
 Tắt ứng dụng đúng quy trình để có footer kết thúc. Chạy:
 
 ```bash
-python -m learning.execution_tape --session data/execution_tapes/<ten-phien> --database data/replay-alpha23.db
+python -m learning.execution.execution_tape --session data/execution_tapes/<ten-phien> --database data/replay-alpha23.db
 ```
 
 Thay đường dẫn bằng thư mục thực tế; output database phải chưa tồn tại.

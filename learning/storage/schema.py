@@ -6,6 +6,33 @@ import json
 from typing import Any
 from learning.storage.helpers import _now_ms
 
+# Bảng audit của EventBus. LearningStore và core.event_bus dùng chung định nghĩa
+# này. Bản cũ của EventBus tạo thêm idx_events_type_ts trùng cột với index chính,
+# nên mỗi lần ghi phải cập nhật hai index; xóa index thừa không làm mất dữ liệu.
+SYSTEM_EVENTS_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS system_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL,
+        source TEXT NOT NULL,
+        correlation_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        timestamp_ms INTEGER NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_system_events_type_ts
+    ON system_events(event_type, timestamp_ms)
+    """,
+    "DROP INDEX IF EXISTS idx_events_type_ts",
+)
+
+
+def ensure_system_events(conn: Any) -> None:
+    for statement in SYSTEM_EVENTS_SCHEMA:
+        conn.execute(statement)
+
 
 def initialize_schema(store: Any) -> None:
     schema = """
@@ -286,16 +313,6 @@ def initialize_schema(store: Any) -> None:
         FOREIGN KEY (paper_trade_id) REFERENCES paper_trades(paper_trade_id)
     );
 
-    CREATE TABLE IF NOT EXISTS system_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_type TEXT NOT NULL,
-        source TEXT NOT NULL,
-        correlation_id TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        timestamp_ms INTEGER NOT NULL,
-        created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    );
-
     CREATE TABLE IF NOT EXISTS paper_intrabar_alerts (
         alert_id INTEGER PRIMARY KEY AUTOINCREMENT,
         paper_trade_id TEXT NOT NULL,
@@ -424,6 +441,7 @@ def initialize_schema(store: Any) -> None:
     """
     with store._connect() as conn:
         conn.executescript(schema)
+        ensure_system_events(conn)
         # Migration idempotent cho DB được tạo bởi bản adaptive-learning
         # đầu tiên: outcome_time_ms giữ nghĩa label outcome; plan có cột
         # riêng để funding/holding time của hai bài toán không lẫn nhau.
@@ -596,12 +614,6 @@ def initialize_schema(store: Any) -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_paper_fill_audit_pending
             ON paper_trades(fill_audit_status, fill_time_ms)
-            """
-        )
-        conn.execute(
-            """
-            CREATE INDEX IF NOT EXISTS idx_system_events_type_ts
-            ON system_events(event_type, timestamp_ms)
             """
         )
         # Alpha.10: backfill nhỏ, tăng dần; index tạo sau migration để

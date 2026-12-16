@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from learning.trade_lifecycle import simulate_retest_plan
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 
 
 def _run(side, *, arm, stop_open, wick):

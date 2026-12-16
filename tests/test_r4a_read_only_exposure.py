@@ -5,7 +5,6 @@ là mốc của cầu dao drawdown. Nó chỉ được ghi trên đường xử 
 khoản mô phỏng, không phụ thuộc ai đó có mở báo cáo hay không.
 """
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 

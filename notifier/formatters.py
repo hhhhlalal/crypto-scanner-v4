@@ -10,7 +10,7 @@ import time
 from typing import TYPE_CHECKING, List, Optional
 
 from config import FUNDING, LEARNING, TRADE_LIFECYCLE
-from learning.tracking.dashboard import format_paper_event_line, paper_event_label
+from learning.tracking.dashboard import format_paper_event_line
 from predictor_model import ScoreResult
 from scanner.scalp_engine import ScalpSignal
 

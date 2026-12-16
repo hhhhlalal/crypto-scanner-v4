@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-from learning.data_quality import _index_to_epoch_ms, timeframe_to_milliseconds
+from learning.storage.data_quality import _index_to_epoch_ms, timeframe_to_milliseconds
 
 VERSION = "tp1-odds-bootstrap-v1"
 SL_FIRST_STATUSES = ("SL", "SL_CONSERVATIVE", "SL_GAP")

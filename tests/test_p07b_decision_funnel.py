@@ -5,7 +5,6 @@ import sqlite3
 from dataclasses import replace
 from types import SimpleNamespace as Obj
 
-import pytest
 
 from learning.tracking import signal_clock
 from tests.test_p05_partial_quantity import NOW, RULES, _tracker

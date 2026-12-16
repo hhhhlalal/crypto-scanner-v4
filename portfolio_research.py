@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 
+from utils.paths import portfolio_research_root
 from learning.research.cohort import audit_database, encode, freeze_cohort, load_cohort
 
 
@@ -25,7 +25,7 @@ def write_report(report, output=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--root', default=os.getenv('PORTFOLIO_RESEARCH_ROOT', 'data/portfolio-research'))
+    parser.add_argument('--root', default=portfolio_research_root())
     sub = parser.add_subparsers(dest='command', required=True)
     audit = sub.add_parser('audit', help='Read-only database coverage inventory')
     audit.add_argument('--database', required=True)

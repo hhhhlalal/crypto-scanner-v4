@@ -331,7 +331,7 @@ class HistoricalBackfillTests(unittest.TestCase):
         return [json.loads(row[0]) for row in rows]
 
     def _build(self):
-        from learning.historical import HistoricalFeatureBootstrapper
+        from learning.sources.historical import HistoricalFeatureBootstrapper
 
         builder = HistoricalFeatureBootstrapper(self.store, "binanceusdm", "test-v1")
         return builder.build_symbol("BTC/USDT", timeframes=["1h"], label_timeframe="1h",
@@ -346,7 +346,7 @@ class HistoricalBackfillTests(unittest.TestCase):
         cfg = _cfg()
         fake = FakePredictor()
         engine = kf.KronosForecaster(cfg, predictor=fake)
-        with patch("learning.historical.KRONOS_FEATURES", cfg), \
+        with patch("learning.sources.historical.KRONOS_FEATURES", cfg), \
                 patch.object(kf, "_config", lambda config=None: config or cfg), \
                 patch.object(kf, "shared_forecaster", lambda config=None: engine):
             self.assertGreater(self._build(), 0)

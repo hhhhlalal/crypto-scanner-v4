@@ -9,7 +9,7 @@ import pandas as pd
 
 from config import TRADE_LIFECYCLE
 from learning.feature_schema import finite_feature, LEGACY_SCHEMA_VERSION, FEATURE_SCHEMA_VERSION
-from learning.data_quality import timeframe_to_milliseconds
+from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.regime import classify_regime, effective_regime_version
 from learning.storage.helpers import _finite, _canonical_contract_symbol
 from learning.sources import funding_schedule

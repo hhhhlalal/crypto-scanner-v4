@@ -12,7 +12,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ai.decision_engine import AIDecisionEngine
 from ai.memory.trade_memory import TradeMemory
-from ai.prompts.post_mortem import build_post_mortem_prompt
 from core.event_bus import Event, EventBus, get_event_bus
 
 logger = logging.getLogger(__name__)

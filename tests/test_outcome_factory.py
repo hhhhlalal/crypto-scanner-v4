@@ -18,7 +18,7 @@ except ImportError:
 
     sys.modules["loguru"] = types.SimpleNamespace(logger=_Logger())
 
-from learning.historical import BootstrapBatchResult
+from learning.sources.historical import BootstrapBatchResult
 from learning.training.outcome_factory import OutcomeFactory
 from learning.store import LearningStore
 from learning.training.jobs import DailyTrainingScheduler

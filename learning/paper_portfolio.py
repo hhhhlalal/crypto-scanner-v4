@@ -17,14 +17,9 @@ from learning.portfolio import execution as allocation
 
 # Re-export helpers & constants for backward compatibility
 from learning.portfolio.helpers import (
-    TRACKER_OPEN_STATUSES,
-    TRACKER_REPAIR_STATUS,
-    TRUSTED_EXIT_STATUSES,
     _canonical_symbol,
     _now_ms,
-    _number,
-    _round,
-)
+    )
 from learning.store import LearningStore
 
 

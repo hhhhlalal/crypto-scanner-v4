@@ -8,7 +8,7 @@ import pytest
 
 from learning.sources.contract_identity import (contract_identity, contract_key, identity_mismatch,
                                         same_contract)
-from learning.replay_inputs import rule_at
+from learning.capture.replay_inputs import rule_at
 
 SWAP = {"type": "swap", "spot": False, "linear": True, "inverse": False, "settle": "USDT",
         "contract": True}

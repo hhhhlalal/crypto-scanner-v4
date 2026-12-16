@@ -72,13 +72,13 @@ def show_macro(args, store) -> None:
 
 
 def run_odds(args, store) -> None:
-    from learning.tp1_odds import Tp1OddsWatch
+    from learning.evaluation.tp1_odds import Tp1OddsWatch
 
     _print(Tp1OddsWatch(store).run(as_of_ms=args.as_of_ms, limit=args.limit))
 
 
 def show_odds(store) -> None:
-    from learning.tp1_odds import Tp1OddsWatch
+    from learning.evaluation.tp1_odds import Tp1OddsWatch
 
     _print(Tp1OddsWatch(store).status())
 
@@ -183,7 +183,7 @@ def show_status(store: LearningStore) -> None:
 
     _safe("meta_label", lambda: MetaLabelTrainer(store).status())
 
-    from learning.tp1_odds import Tp1OddsWatch
+    from learning.evaluation.tp1_odds import Tp1OddsWatch
 
     _safe("tp1_odds", lambda: Tp1OddsWatch(store).status())
 
