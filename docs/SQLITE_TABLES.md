@@ -69,7 +69,7 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 | [`shadow_policy_state`](#shadow_policy_state) | [learning/governance/policy_registry.py](../learning/governance/policy_registry.py) | lần chạy đầu | learning.db | 11 |
 | [`shadow_registry`](#shadow_registry) | [learning/training/model_bundles.py](../learning/training/model_bundles.py) | lần chạy đầu | `<ECONOMIC_ACTIVE_FILL_MODEL_PATH>.registry.sqlite3` | 2 |
 | [`shadow_registry_events`](#shadow_registry_events) | [learning/training/model_bundles.py](../learning/training/model_bundles.py) | lần chạy đầu | `<ECONOMIC_ACTIVE_FILL_MODEL_PATH>.registry.sqlite3` | 4 |
-| [`signal_samples`](#signal_samples) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 59 |
+| [`signal_samples`](#signal_samples) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 61 |
 | [`system_events`](#system_events) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 7 |
 | [`tp1_odds_watch`](#tp1_odds_watch) | [learning/evaluation/tp1_odds.py](../learning/evaluation/tp1_odds.py) | lần chạy đầu | learning.db | 9 |
 | [`trade_memory`](#trade_memory) | [ai/memory/trade_memory.py](../ai/memory/trade_memory.py) | lần chạy đầu | chỉ trong bộ nhớ, trừ khi truyền `db_path` | 11 |
@@ -320,7 +320,7 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 
 ### signal_samples
 
-**`sample_id`**, `exchange`, `symbol`, `timeframe`, `event_time_ms`, `strategy_version`, `sample_source`, `research_only`, `plan_policy_version`, `feature_json`, `regime_version`, `market_regime`, `trend_regime`, `volatility_regime`, `regime_quality`, `total_score`, `verdict`, `current_price`, `atr`, `side`, `entry_low`, `entry_high`, `entry_price`, `stop_loss`, `take_profit_1`, `setup_score`, `actionable`, `funding_rate`, `funding_rate_mean`, `funding_interval_hours`, `next_funding_time_ms`, `mark_index_basis_pct`, `funding_cost_pct`, `funding_adjusted_rr1`, `label`, `label_quality`, `label_status`, `label_resolved_at_ms`, `sample_weight`, `future_return_pct`, `realized_return_pct`, `mfe_pct`, `mae_pct`, `plan_status`, `plan_r_multiple`, `fill_time_ms`, `actual_entry_price`, `entry_touch_time_ms`, `confirmation_time_ms`, `partial_time_ms`, `wait_bars`, `holding_bars`, `mfe_r`, `mae_r`, `outcome_time_ms`, `plan_outcome_time_ms`, `created_at_ms`, `feature_schema_version`, `feature_missing_json`
+**`sample_id`**, `exchange`, `symbol`, `timeframe`, `event_time_ms`, `strategy_version`, `sample_source`, `research_only`, `plan_policy_version`, `feature_json`, `regime_version`, `market_regime`, `trend_regime`, `volatility_regime`, `regime_quality`, `total_score`, `verdict`, `current_price`, `atr`, `side`, `entry_low`, `entry_high`, `entry_price`, `stop_loss`, `take_profit_1`, `setup_score`, `actionable`, `funding_rate`, `funding_rate_mean`, `funding_interval_hours`, `next_funding_time_ms`, `mark_index_basis_pct`, `funding_cost_pct`, `funding_adjusted_rr1`, `label`, `label_quality`, `label_status`, `label_resolved_at_ms`, `sample_weight`, `future_return_pct`, `realized_return_pct`, `mfe_pct`, `mae_pct`, `plan_status`, `plan_r_multiple`, `fill_time_ms`, `actual_entry_price`, `entry_touch_time_ms`, `confirmation_time_ms`, `partial_time_ms`, `wait_bars`, `holding_bars`, `mfe_r`, `mae_r`, `outcome_time_ms`, `plan_outcome_time_ms`, `created_at_ms`, `feature_schema_version`, `feature_missing_json`, `plan_policy_json`, `plan_decided_at_ms`
 
 ### system_events
 

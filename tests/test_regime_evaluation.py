@@ -387,20 +387,23 @@ class RegimeStoreTests(unittest.TestCase):
                 "SELECT sample_id, event_time_ms FROM signal_samples ORDER BY event_time_ms"
             ).fetchall()
             for row in rows:
+                # Confirm on the first candle's close, then observe TP on the next candle.
+                confirmed = row["event_time_ms"] + 3_600_000
                 conn.execute(
                     """
                     INSERT INTO plan_evaluations(
                         sample_id, policy_version, plan_status,
-                        plan_r_multiple, fill_time_ms, actual_entry_price,
+                        plan_r_multiple, confirmation_time_ms, fill_time_ms, actual_entry_price,
                         outcome_time_ms, evaluated_at_ms
-                    ) VALUES (?, ?, 'TP1', 1.0, ?, 100.0, ?, ?)
+                    ) VALUES (?, ?, 'TP1', 1.0, ?, ?, 100.0, ?, ?)
                     """,
                     (
                         row["sample_id"],
                         TRADE_LIFECYCLE.policy_version,
-                        row["event_time_ms"],
-                        row["event_time_ms"] + 3_600_000,
-                        row["event_time_ms"] + 3_600_000,
+                        confirmed,
+                        confirmed,
+                        confirmed,
+                        confirmed + 3_600_000,
                     ),
                 )
         evaluator = RegimeAwareEvaluator(
