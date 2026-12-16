@@ -11,7 +11,7 @@ import pandas as pd
 
 from config import LEARNING, TRADE_LIFECYCLE, OUTCOME_FACTORY, SESSION_BREAKOUT_LAB
 from learning.backtest import CostModel
-from learning.session_breakout_lab import SessionBreakoutLab, fibonacci_filter, orb_filter, paired_evidence, DAY
+from learning.labs.session_breakout import SessionBreakoutLab, fibonacci_filter, orb_filter, paired_evidence, DAY
 from learning.store import LearningStore
 from learning.us_sessions import NY, session_bounds
 from test_entry_policy_lab import _plan, _future

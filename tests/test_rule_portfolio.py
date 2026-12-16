@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import Costs, evaluate_rules, load_panel, rule_weights, simulate
+from learning.research.rule_portfolio import Costs, evaluate_rules, load_panel, rule_weights, simulate
 from learning.store import LearningStore
 
 DAY = 86_400_000

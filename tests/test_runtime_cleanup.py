@@ -95,7 +95,7 @@ def scanner_runtime(*, worker_error=None, news_error=None, scanner_error=None,
             patch("market.live_prices.LivePriceService", return_value=SimpleNamespace(run=worker("price"))),
             patch("scanner.scalp_execution.ScalpExecutionService",
                   return_value=SimpleNamespace(run=worker("execution"))),
-            patch("learning.market_observatory.run_market_observatory", side_effect=worker("chart")),
+            patch("learning.capture.market_observatory.run_market_observatory", side_effect=worker("chart")),
             patch.object(asyncio.get_running_loop(), "add_signal_handler"),
             patch("main.log"),
         )

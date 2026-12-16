@@ -10,7 +10,7 @@ import pytest
 
 from config import LEARNING, TRADE_LIFECYCLE
 from learning.cost_attribution import attribute
-from learning.execution_replay import POLICY_DEFAULTS, ExecutionScenario, replay_execution
+from learning.execution.replay import POLICY_DEFAULTS, ExecutionScenario, replay_execution
 from learning.execution_tape import POSITION_FIELDS, TRADE_FIELDS
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore

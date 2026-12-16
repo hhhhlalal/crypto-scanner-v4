@@ -11,7 +11,7 @@ from dataclasses import asdict
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
 
-from learning.scalp_research import (CAPTURE_POLICY, DAY, VERSION, ResearchConfig, ScalpResearch,
+from learning.research.scalp_research import (CAPTURE_POLICY, DAY, VERSION, ResearchConfig, ScalpResearch,
                                      encode, engine_fingerprint)
 from tests.test_p05_partial_quantity import NOW, RULES, _tracker
 from tests.test_p07b_decision_funnel import SYMBOL, _rows, _scalp
@@ -77,7 +77,7 @@ def test_stale_plan_no_longer_makes_the_forward_run_incomplete(tmp_path):
     _register(tracker, SYMBOL, "LONG", STALE_AGE)
     _register(tracker, OTHER, "SHORT", 0)
     outcome = {"utility": 1.0, "stress": 0.9, "filled": True}
-    with patch("learning.scalp_research.observation", return_value=outcome):
+    with patch("learning.research.scalp_research.observation", return_value=outcome):
         report = lab.forward_report(now_ms=NOW + 2 * DAY)
     assert report["status"] != "incomplete_capture" and report["missing_capture"] == 0
     assert report["comparison"]["setups"] == 2

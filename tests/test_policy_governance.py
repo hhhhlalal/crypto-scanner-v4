@@ -8,9 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from config import ExecutionLabConfig, PolicyGovernanceConfig, RegimeEvaluationConfig
-from learning.execution_replay import POLICY_DEFAULTS
-from learning.policy_governance import DAY_MS, PolicyGovernance
-from learning.policy_registry import encode
+from learning.execution.replay import POLICY_DEFAULTS
+from learning.governance.policy_governance import DAY_MS, PolicyGovernance
+from learning.governance.policy_registry import encode
 from learning.store import LearningStore
 from test_execution_replay import START, INTERVAL, bars_fixture, insert_plan, plan_fixture
 
@@ -213,7 +213,7 @@ class PolicyGovernanceTests(unittest.TestCase):
         def rollback_during_read(store, plans, now):
             self.g.rollback("operator won", now_ms=now)
             return {"race": bars_fixture(START+INTERVAL)}
-        with patch("learning.policy_governance.load_paths", side_effect=rollback_during_read):
+        with patch("learning.governance.policy_governance.load_paths", side_effect=rollback_during_read):
             result = self.g.run(now_ms=START+6*INTERVAL)
         self.assertEqual(result["status"], "idle")
         with self.store._connect() as conn:

@@ -207,7 +207,7 @@ class PortfolioGuardIntrabarTests(unittest.TestCase):
         snapshot = self.tracker.portfolio.snapshot()
         # P0.6: the second position sizes from equity that already carries the
         # first position's entry cost, so the 1.2% cap is on slightly less.
-        from learning.account_ledger import incurred_entry_cost_usdt
+        from learning.portfolio.account_ledger import incurred_entry_cost_usdt
         with self.store._connect() as conn:
             first = conn.execute(
                 """SELECT p.notional_usdt, t.entry_fill_model FROM paper_portfolio_positions p

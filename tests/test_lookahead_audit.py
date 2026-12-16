@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import market.technical as ta_engine
-from learning.lookahead_audit import audit_lookahead, default_cut_points
+from learning.evaluation.lookahead_audit import audit_lookahead, default_cut_points
 
 
 def _ohlcv(rows=360, seed=11):

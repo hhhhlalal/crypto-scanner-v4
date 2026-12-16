@@ -4,7 +4,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock
 
 from config import DATA_QUALITY
-from learning.paper_recovery import PaperRecovery
+from learning.tracking.recovery import PaperRecovery
 from tests.test_a2_hybrid_scalp_registration import _scanner, _run
 from tests.test_p05_partial_quantity import NOW, _tracker, _trade
 from tests.test_p07b_decision_funnel import SYMBOL, _scalp, _swing

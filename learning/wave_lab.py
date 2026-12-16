@@ -10,11 +10,11 @@ from dataclasses import asdict
 from types import SimpleNamespace
 
 from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
-from learning._tracker_helpers import _number
+from learning.tracking.helpers import _number
 from learning.backtest import CostModel
-from learning.wave_book import new_book, simulate
-from learning.wave_entry import Limits
-from learning.wave_metrics import (
+from learning.wave.book import new_book, simulate
+from learning.wave.entry import Limits
+from learning.wave.metrics import (
     DAY,
     compare,
     covered_days,
@@ -22,10 +22,10 @@ from learning.wave_metrics import (
     grouped,
     summarize,
 )
-from learning.wave_replay import BOOKS, VARIANTS, replay
-from learning.wave_risk import WindowConfig
-from learning.wave_snapshot import snapshot, split, verified
-from learning.wave_training import diagnostics, verified_walk
+from learning.wave.replay import BOOKS, VARIANTS, replay
+from learning.wave.risk import WindowConfig
+from learning.wave.snapshot import snapshot, split, verified
+from learning.wave.training import diagnostics, verified_walk
 
 DEFAULT_LIMITS = Limits()
 DEFAULT_WINDOW = WindowConfig()

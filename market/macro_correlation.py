@@ -6,7 +6,7 @@ one download are a *current vintage description*, never historical tradable evid
 """
 from __future__ import annotations
 
-from learning.lab_lifecycle import annotate_report
+from learning.labs.lifecycle import annotate_report
 
 import asyncio
 import csv

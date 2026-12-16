@@ -94,7 +94,7 @@ def test_reconnect_during_sqlite_lock_wait_cannot_fill_exit_or_mark(tmp_path, op
 
     with (
         ThreadPoolExecutor(max_workers=1) as pool,
-        patch("learning._live_matching._now_ms", return_value=stamp + 1),
+        patch("learning.tracking.live_matching._now_ms", return_value=stamp + 1),
         patch.object(tracker.store, "_connect", observe),
         patch.object(service.markouts, "observe", return_value=[]) as seen,
     ):

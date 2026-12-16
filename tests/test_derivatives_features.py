@@ -5,8 +5,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from learning.binance_vision import BinanceVisionCollector, metric_days, parse_metrics
-from learning.derivatives_features import (
+from learning.sources.binance_vision import BinanceVisionCollector, metric_days, parse_metrics
+from learning.features.derivatives import (
     DERIVATIVES_FEATURE_NAMES,
     attach_derivatives_features,
     derivatives_feature_order,

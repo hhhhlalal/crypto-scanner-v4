@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from learning import _candle_evaluation
+from learning.tracking import candle_evaluation as _candle_evaluation
 from learning.backtest import CostModel
 from learning.risk_engine import RiskEngine
 

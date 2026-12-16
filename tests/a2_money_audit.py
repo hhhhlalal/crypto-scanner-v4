@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from learning import economic_portfolio as ep
-from learning import opportunity_accounting as oa
+from learning.research import economic_portfolio as ep
+from learning.research import opportunity_accounting as oa
 from tests import test_p9_portfolio_replay as p
 from tests import test_r2a_decision_time_ledger as r
 from tests import test_r2b_partial_fee as f
@@ -48,7 +48,7 @@ def run_feed(path, tail, machine_hour=10):
     locked = p.contract(events)
     locked["as_of_ms"] = p.STAMP + 12 * H
     # Replaying the identical file later must not change its settlement time.
-    with patch("learning._store_market_data._now_ms", return_value=p.STAMP + machine_hour * H):
+    with patch("learning.storage.market_data._now_ms", return_value=p.STAMP + machine_hour * H):
         return p.replay(path, events, name=f"{tail}-{machine_hour}", locked=locked)
 
 

@@ -8,7 +8,7 @@ from types import SimpleNamespace as Obj
 import pytest
 
 from config import LEARNING, TRADE_LIFECYCLE
-from learning.partial_exit import (
+from learning.execution.partial_exit import (
     FULL_AT_TP1,
     FULL_AT_TP2,
     PARTIAL,

@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from learning import account_ledger as L
+from learning.portfolio import account_ledger as L
 from tests.test_p05_partial_quantity import RULES, _quote, _register, _trade, _tracker
 
 

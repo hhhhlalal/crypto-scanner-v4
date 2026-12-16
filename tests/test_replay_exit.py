@@ -1,6 +1,6 @@
 import pytest
 
-from learning.replay_policy import structure_plan
+from learning.research.replay_policy import structure_plan
 from tests.test_candle_context import bars
 from tests.test_p9_portfolio_replay import quote, replay
 from tests.test_replay_policy import narrow

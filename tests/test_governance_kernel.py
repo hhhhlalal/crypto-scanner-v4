@@ -2,7 +2,7 @@
 import pytest
 from unittest.mock import patch
 
-from learning.governance_kernel import gated_transition, restore_target
+from learning.governance.kernel import gated_transition, restore_target
 import test_policy_governance as policy_tests
 
 

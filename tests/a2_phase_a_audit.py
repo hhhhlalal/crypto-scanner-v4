@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from learning.capital_levels import basket_leg_check
+from learning.research.capital_levels import basket_leg_check
 from tests import test_p9_portfolio_replay as p
 from tests.test_r9_capital_rules import FULL
 

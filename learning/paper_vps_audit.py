@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
-from learning.signal_clock import capital_clock
+from learning.tracking.signal_clock import capital_clock
 
 FUNDED = {"OPEN", "CLOSED"}
 
@@ -206,7 +206,7 @@ def _cluster_receipts(positions):
 
 
 def size_metrics(positions):
-    from learning.capital_efficiency import _liquidity
+    from learning.research.capital_efficiency import _liquidity
 
     rows = [p for p in positions if _sized(p)]
     funded = [p for p in rows if p["allocation_status"] in FUNDED]
@@ -248,8 +248,8 @@ def _by_allocation(trades, positions):
 
 def isolated_floor(trade, config, costs):
     """Smallest cent passing the original sizing adapter on one isolated order."""
-    from learning._portfolio_sizing import calculate_sizing
-    from learning.capital_levels import check_contract_rule, leg_minimum_notional
+    from learning.portfolio.sizing import calculate_sizing
+    from learning.research.capital_levels import check_contract_rule, leg_minimum_notional
 
     unknown = {"status": "unknown", "minimum_usdt": None}
     try:
@@ -416,7 +416,7 @@ def audit_snapshot(path, *, account=None, sizing=False):
             )
         }
         groups, issues = _clocks(trades, positions, registered)
-        from learning.account_ledger import reconcile
+        from learning.portfolio.account_ledger import reconcile
 
         portfolio = size_metrics(list(positions.values()))
         portfolio["reconciliation"] = reconcile(conn, account)

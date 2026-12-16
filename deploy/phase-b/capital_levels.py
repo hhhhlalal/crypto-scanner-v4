@@ -59,8 +59,8 @@ def _registered_batches(run, expected):
 
 
 def replay_batch(cohort: Path, output: Path, levels=LEVELS) -> dict:
-    from learning.capital_efficiency import capital_efficiency_report
-    from learning.research_cohort import load_cohort
+    from learning.research.capital_efficiency import capital_efficiency_report
+    from learning.research.cohort import load_cohort
 
     manifest, events = load_cohort(cohort)
     report = capital_efficiency_report(events, manifest["contract"], levels, output_directory=output)

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from learning import probability_evaluation as pe
+from learning.evaluation import probability as pe
 from tests.test_p9_portfolio_replay import quote, replay, setup
 
 

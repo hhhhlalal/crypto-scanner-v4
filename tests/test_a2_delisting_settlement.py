@@ -6,10 +6,10 @@ import pandas as pd
 import pytest
 
 from learning import contract_settlement as cs
-from learning.rule_paper import RulePaperTrial, TrialSpec
-from learning.rule_portfolio import Costs, apply_settlements, evaluate_rules, load_panel, simulate
+from learning.research.rule_paper import RulePaperTrial, TrialSpec
+from learning.research.rule_portfolio import Costs, apply_settlements, evaluate_rules, load_panel, simulate
 from learning.store import LearningStore
-from learning.trend_research import evaluate_trend_rules, tradable_panel
+from learning.research.trend_research import evaluate_trend_rules, tradable_panel
 
 DAY, HOUR, MIN = 86_400_000, 3_600_000, 60_000
 T0 = 1735689600000  # 2025-01-01 00:00 UTC

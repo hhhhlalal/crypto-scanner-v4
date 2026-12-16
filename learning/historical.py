@@ -564,7 +564,7 @@ class HistoricalFeatureBootstrapper:
                 )
                 verdict = "HISTORICAL_BOOTSTRAP"
             if KRONOS_FEATURES.enabled:
-                from learning.kronos_features import kronos_features_for
+                from learning.features.kronos import kronos_features_for
 
                 if kronos_frame is None:
                     kronos_frame = frames.get(KRONOS_FEATURES.timeframe)

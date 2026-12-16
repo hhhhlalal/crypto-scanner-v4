@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from learning.capital_efficiency import capital_efficiency_report
-from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
-from learning.capital_levels import basket_leg_check, basket_leg_check_at, compare_capital_levels
+from learning.research.capital_efficiency import capital_efficiency_report
+from learning.portfolio.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
+from learning.research.capital_levels import basket_leg_check, basket_leg_check_at, compare_capital_levels
 from tests import test_p9_portfolio_replay as p
 from tests.test_r9_capital_rules import FULL
 

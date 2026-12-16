@@ -16,8 +16,8 @@ import aiohttp
 
 from config.execution import EXECUTION
 from config.observability import TAPE
-from learning.execution_quotes import executable_quote
-from learning.markout import MarkoutTracker, fill_from_transition
+from learning.execution.quotes import executable_quote
+from learning.execution.markout import MarkoutTracker, fill_from_transition
 from market.live_prices import LivePriceService, now_ms
 from utils.logger import get_logger
 
@@ -143,7 +143,7 @@ class ScalpExecutionService(LivePriceService):
                 samples.append((quote["received_ms"] - quote["event_ms"], (start-enqueued)*1000,
                                 0., now_ms()-quote["event_ms"], 1, 0, None, 0., False))
                 continue
-            from learning._live_matching import update_with_live_prices
+            from learning.tracking.live_matching import update_with_live_prices
             result = update_with_live_prices(
                 self.tracker, {quote["contract"]: quote}, allow_entries=self.tape_error is None,
                 stream_current=lambda expected=epoch: self.stream_epoch == expected)
@@ -168,7 +168,7 @@ class ScalpExecutionService(LivePriceService):
         """Ghi markout trong luồng khớp; lỗi ghi không chặn khớp lệnh, thử lại lần sau."""
         if not self.markout_backlog:
             return
-        from learning.markout import store
+        from learning.execution.markout import store
         try:
             with self.tracker.store._connect() as conn:
                 self.markouts_written += store(conn, self.markout_backlog)

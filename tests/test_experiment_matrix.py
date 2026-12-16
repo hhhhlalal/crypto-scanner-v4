@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from test_economic_evidence import fixture_registration, fixture_report, seal
 
-from learning.economic_evidence import DAY_MS
-from learning.experiment_matrix import (
+from learning.economics.evidence import DAY_MS
+from learning.research.experiment_matrix import (
     ExperimentRegistry,
     build_matrix,
     covariance_diagnostics,
@@ -94,7 +94,7 @@ def test_holdout_selection_and_future_stage_are_immutable_and_cannot_be_retrospe
     spec = fixture_registration(report)
     registry = ExperimentRegistry(tmp_path)
     now = spec['window_start_ms'] - DAY_MS
-    monkeypatch.setattr('learning.experiment_matrix.time.time', lambda: now / 1000)
+    monkeypatch.setattr('learning.research.experiment_matrix.time.time', lambda: now / 1000)
     registry.register(spec)
     with pytest.raises(FileNotFoundError):
         registry.register_forward('trial', {'window_start_ms': now + 1, 'window_end_ms': now + DAY_MS})
@@ -119,7 +119,7 @@ def test_future_dataset_unknown_at_preregistration_but_untrusted_capture_blocked
     report = fixture_report()
     spec = fixture_registration(report)
     now = spec['window_start_ms'] - DAY_MS
-    monkeypatch.setattr('learning.experiment_matrix.time.time', lambda: now / 1000)
+    monkeypatch.setattr('learning.research.experiment_matrix.time.time', lambda: now / 1000)
     registry = ExperimentRegistry(tmp_path)
     registry.register(spec)
     registry.select_holdout('trial', 'candidate')

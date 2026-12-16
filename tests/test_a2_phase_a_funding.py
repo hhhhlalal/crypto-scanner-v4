@@ -3,8 +3,8 @@ from itertools import permutations
 
 import pytest
 
-from learning import account_ledger as ledger
-from learning import funding_settlement
+from learning.portfolio import account_ledger as ledger
+from learning.portfolio import funding_settlement
 from tests import a2_money_audit as audit
 from tests import test_p9_portfolio_replay as p
 from tests import test_r2a_decision_time_ledger as r

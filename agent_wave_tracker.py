@@ -44,8 +44,8 @@ if sys.platform == "win32":
 
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER
-from learning.feedback import FeedbackEngine
-from learning.paper_dashboard import format_paper_account_lines, format_paper_board_lines
+from learning.training.feedback import FeedbackEngine
+from learning.tracking.dashboard import format_paper_account_lines, format_paper_board_lines
 from learning.paper_portfolio import PaperPortfolio
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
@@ -146,7 +146,7 @@ class WaveTrackerAgent:
         trade: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Preview uses the allocator's sizing adapter with available signal metadata."""
-        from learning._portfolio_sizing import calculate_sizing
+        from learning.portfolio.sizing import calculate_sizing
         try:
             if (any(isinstance(v, bool) or not math.isfinite(float(v)) for v in (entry, stop_loss, risk_pct))
                     or not 0 < risk_pct <= 0.01):
@@ -227,7 +227,7 @@ class WaveTrackerAgent:
                 entry_data["risk_reward_1"] = plan.risk_reward_1
                 entry_data["risk_reward_2"] = plan.risk_reward_2
                 entry_data["funding_adjusted_rr1"] = plan.funding_adjusted_rr1
-                from learning._portfolio_sizing import signal_context
+                from learning.portfolio.sizing import signal_context
                 context = {**signal_context(self.scanner.last_universe.get(symbol), score),
                     "symbol": symbol, "side": plan.side, "timeframe": self.tracker.config.timeframe,
                     "tracking_horizon_bars": self.tracker.config.horizon_bars,
@@ -254,7 +254,7 @@ class WaveTrackerAgent:
         ta_by_symbol = await self.scanner._compute_ta_pool(universe)
         self.scanner.last_universe = universe
         self.scanner.last_ta_by_symbol = ta_by_symbol
-        from learning.market_observations import capture_observations_safely
+        from learning.capture.market_observations import capture_observations_safely
         await asyncio.to_thread(capture_observations_safely, self.store, ta_by_symbol)
         signals = await self.scanner._run_scalp_pass(ta_by_symbol, universe)
 
@@ -312,7 +312,7 @@ class WaveTrackerAgent:
                     "risk_reward": plan.risk_reward,
                     "basis": plan.basis,
                 }
-                from learning._portfolio_sizing import signal_context
+                from learning.portfolio.sizing import signal_context
                 context = {**signal_context(universe.get(sym)), "symbol": sym, "side": plan.side,
                     "timeframe": "5m", "tracking_horizon_bars": 48,
                     "execution_model": "bid-ask-single-entry-v1"}

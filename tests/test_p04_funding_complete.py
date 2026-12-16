@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning._store_datasets import (
+from learning.storage.datasets import (
     FUNDING_COMPLETE, FUNDING_INCOMPLETE, FUNDING_NO_HISTORY, attach_realized_funding, funding_coverage,
     realized_funding_between,
 )
@@ -93,8 +93,8 @@ def test_four_hour_schedule_is_checked_against_its_own_interval(store):
 
 
 def test_rule_paper_period_waits_on_a_funding_gap(tmp_path):
-    from learning.rule_paper import RulePaperTrial, TrialSpec
-    from learning.rule_portfolio import Costs
+    from learning.research.rule_paper import RulePaperTrial, TrialSpec
+    from learning.research.rule_portfolio import Costs
 
     store = LearningStore(str(tmp_path / "db.sqlite"))
     day = 24 * H
@@ -128,7 +128,7 @@ def test_panel_marks_funding_gaps_as_missing(store):
         {"open": closes, "high": closes, "low": closes, "close": closes, "volume": 1.0}, index=index, dtype=float))
     hours = [h for h in range(8, 6 * 24, 8) if not (2 * 24 < h < 3 * 24)]  # day 2 has no settlements
     _seed(store, hours)
-    from learning.rule_portfolio import load_panel
+    from learning.research.rule_portfolio import load_panel
 
     _, funding = load_panel(store, "binance", [SYMBOL], "1d")
     column = funding[SYMBOL]

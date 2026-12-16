@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from config.router import RouterConfig
-from learning.market_producers import (
+from learning.capture.market_producers import (
     BAR_MS,
     METHODS,
     observe_market,
@@ -18,12 +18,12 @@ from learning.market_producers import (
     telemetry_quality,
 )
 from learning.regime import classify_regime
-from learning.market_router import (
+from learning.capture.market_router import (
     EvidenceCells, ShadowRecorder, prepare_evidence_cells, route, transition_diagnostics,
     validate_pilot_entry, verify_capture_receipt,
 )
-from learning.market_producers import encode
-from learning.economic_portfolio import current_financial_binding
+from learning.capture.market_producers import encode
+from learning.research.economic_portfolio import current_financial_binding
 
 SIGNAL_MS = 1_800_000_000_000
 
@@ -127,7 +127,7 @@ def routing_fixture(*, mode='paper'):
 
 def prepared_claim(claim):
     # This stub stands for a recomputed sealed historical + persisted forward cell.
-    with patch('learning.economic_evidence.verify_evidence_cell', return_value=copy.deepcopy(claim)):
+    with patch('learning.economics.evidence.verify_evidence_cell', return_value=copy.deepcopy(claim)):
         return prepare_evidence_cells([{'sealed': 'fixture'}], now_ms=SIGNAL_MS)
 
 
@@ -197,7 +197,7 @@ def test_historically_verified_obsolete_financial_binding_abstains(field):
     ('LIVE_PRICES', {'stale_seconds': 30}, ['config']),
 ])
 def test_financial_configuration_changes_block_old_evidence_after_refresh(monkeypatch, attribute, changes, expected):
-    import learning.economic_portfolio as portfolio
+    import learning.research.economic_portfolio as portfolio
     config, _, selected, claim, _ = routing_fixture()
     monkeypatch.setattr(portfolio, attribute, replace(getattr(portfolio, attribute), **changes))
     prepared = prepared_claim(claim)
@@ -208,7 +208,7 @@ def test_financial_configuration_changes_block_old_evidence_after_refresh(monkey
 
 
 def test_current_full_engine_change_blocks_with_unchanged_routing_engine(monkeypatch):
-    import learning.economic_portfolio as portfolio
+    import learning.research.economic_portfolio as portfolio
     config, _, selected, claim, _ = routing_fixture()
     monkeypatch.setattr(portfolio, 'engine_fingerprint', lambda: 'new-full-financial-engine')
     prepared = prepared_claim(claim)
@@ -228,7 +228,7 @@ def test_direct_flags_or_missing_binding_cannot_forge_prepared_snapshot():
 
 
 def test_ledger_location_does_not_change_financial_binding(monkeypatch):
-    import learning.economic_portfolio as portfolio
+    import learning.research.economic_portfolio as portfolio
     before = current_financial_binding()
     monkeypatch.setattr(portfolio, 'LEARNING', replace(portfolio.LEARNING, database_path='temporary-research-only.db'))
     assert current_financial_binding() == before
@@ -236,7 +236,7 @@ def test_ledger_location_does_not_change_financial_binding(monkeypatch):
 
 def test_verification_is_prepared_once_outside_matching(monkeypatch, capture_store):
     config, opportunities, _, claim, _ = routing_fixture()
-    import learning.economic_evidence as gates
+    import learning.economics.evidence as gates
     calls = []
     monkeypatch.setattr(gates, 'verify_evidence_cell', lambda cell, **kwargs: calls.append(cell) or claim)
     prepared = prepare_evidence_cells([{'sealed': 'fixture'}], now_ms=SIGNAL_MS)
@@ -247,8 +247,8 @@ def test_verification_is_prepared_once_outside_matching(monkeypatch, capture_sto
     def forbidden(*args, **kwargs):
         raise AssertionError('Heavy evidence work entered the matching path')
     from pathlib import Path
-    import learning.economic_portfolio as portfolio
-    import learning.market_router as router
+    import learning.research.economic_portfolio as portfolio
+    import learning.capture.market_router as router
     monkeypatch.setattr(gates, 'verify_evidence_cell', forbidden)
     monkeypatch.setattr(gates, 'evaluate_economic_evidence', forbidden)
     monkeypatch.setattr(portfolio, 'current_financial_binding', forbidden)

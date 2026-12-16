@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def boom(*a, **k):
         raise sqlite3.OperationalError("database is locked")
     err = None
-    with patch("learning._portfolio_equity.record_equity_peak", boom):
+    with patch("learning.portfolio.equity.record_equity_peak", boom):
         try:
             _quote(tr, sym, plan.take_profit, 2, d)
         except sqlite3.OperationalError as exc:

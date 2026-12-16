@@ -192,7 +192,7 @@ def compute_indicator_frame(df: pd.DataFrame) -> pd.DataFrame:
     """Tính mọi cột chỉ báo cho một khung, mỗi hàng chỉ dùng nến tới hàng đó.
 
     Tách khỏi ``compute_timeframe_signal`` để kiểm tra look-ahead theo từng
-    hàng (xem ``learning/lookahead_audit.py``). Không bắt lỗi ở đây.
+    hàng (xem ``learning/evaluation/lookahead_audit.py``). Không bắt lỗi ở đây.
     """
     df = df.copy()
     # ---- 1. EMA Ribbon ----

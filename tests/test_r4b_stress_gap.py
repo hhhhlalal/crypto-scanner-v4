@@ -7,8 +7,8 @@ from dataclasses import replace
 
 import pytest
 
-from learning import stress_loss
-from learning._portfolio_equity import equity_state
+from learning.portfolio import stress_loss
+from learning.portfolio.equity import equity_state
 from tests.test_p05_partial_quantity import NOW, _quote, _register, _tracker
 
 BEFORE_PARTIAL_MS = NOW + 1500
@@ -146,7 +146,7 @@ def test_an_unreliable_mark_blocks_new_entries_in_the_stress_gate(tmp_path, side
 
 @pytest.mark.parametrize("side", ["LONG", "SHORT"])
 def test_the_risk_report_tail_uses_the_same_stress_figures(tmp_path, side):
-    from learning.risk_exposure import exposure
+    from learning.portfolio.risk_exposure import exposure
     tr = book(tmp_path, side)
     eq, state = real_state(tr, PARTIAL_MS)
     with tr.store._connect() as conn:

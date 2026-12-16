@@ -15,7 +15,7 @@ import pandas as pd
 
 from config import MACRO_CORRELATION, SESSION_BREAKOUT_LAB, REGIME_EVALUATION
 from learning.backtest import CostModel
-from learning.session_breakout_lab import SessionBreakoutLab, fibonacci_filter, paired_evidence, DAY
+from learning.labs.session_breakout import SessionBreakoutLab, fibonacci_filter, paired_evidence, DAY
 from learning.store import LearningStore
 from market.macro_correlation import MacroCorrelation, day_end_ms
 from test_entry_policy_lab import _plan

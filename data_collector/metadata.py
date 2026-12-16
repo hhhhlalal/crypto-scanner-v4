@@ -39,7 +39,7 @@ def market_max_leverage(exchange: Any, symbol: str) -> Optional[float]:
 
 def market_lifecycle(exchange: Any, symbol: str) -> Dict[str, Any]:
     """Listing/delisting time from loaded metadata (funding-schedule-v1); {} if unknown."""
-    from learning.funding_schedule import lifecycle_from_market
+    from learning.sources.funding_schedule import lifecycle_from_market
 
     try:
         market = exchange.market(symbol) or {}

@@ -14,7 +14,7 @@ def matches_scope(row, key, value):
 
 
 def read_portfolio_summary(root=None, *, filters=None, limit=100):
-    from learning.experiment_matrix import ExperimentRegistry, build_matrix
+    from learning.research.experiment_matrix import ExperimentRegistry, build_matrix
     path = Path(root or os.getenv('PORTFOLIO_RESEARCH_ROOT', 'data/portfolio-research')).resolve()
     result = {'read_only': True, 'generated_at_ms': int(time.time()*1000),
               'status': 'not_started', 'experiments': [], 'matrix': {'rows': []},

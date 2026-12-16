@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from learning.contract_identity import contract_identity, identity_mismatch
+from learning.sources.contract_identity import contract_identity, identity_mismatch
 
 VERSION = "replay-inputs-v1"
 NUMERIC_RULES = ("quantity_step", "price_tick", "min_quantity", "min_notional", "contract_size")

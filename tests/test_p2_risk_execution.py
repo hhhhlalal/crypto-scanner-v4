@@ -5,11 +5,11 @@ from unittest.mock import patch
 import pytest
 
 from config.execution import ExecutionConfig
-from learning.execution_quotes import executable_quote
-from learning._portfolio_equity import equity_state, observe_equity
-from learning._portfolio_risk_gates import circuit_breaker_gate
-from learning._portfolio_execution import allocate
-from learning._live_matching import update_with_live_prices, universe_mark_map
+from learning.execution.quotes import executable_quote
+from learning.portfolio.equity import equity_state, observe_equity
+from learning.portfolio.risk_gates import circuit_breaker_gate
+from learning.portfolio.execution import allocate
+from learning.tracking.live_matching import update_with_live_prices, universe_mark_map
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.scalp_replay import replay_events
 import test_single_entry_execution as fixtures
@@ -146,7 +146,7 @@ def test_retention_protects_active_and_repair_contract_history(fx, status):
         conn.execute('UPDATE paper_trades SET status=?', (status,))
         insert_market(conn, 'BTC/USDT:USDT', fx.stamp-86400000)
         insert_market(conn, 'ETH/USDT', fx.stamp-86400000)
-    with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
         result = fx.store.vacuum_old_data(30)
     assert result == dict(paper_trades=0, signal_samples=0, bars=1, funding_rates=1, liquidity_snapshots=1)
     with fx.store._connect() as conn:
@@ -158,7 +158,7 @@ def test_retention_protects_active_and_repair_contract_history(fx, status):
 def test_retention_does_not_delete_settled_ledger_or_outcomes(fx):
     fx.tick(100); fx.tick(98, offset=2)
     before = fx.row('paper_portfolio_positions')
-    with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
         assert fx.store.vacuum_old_data(30)['paper_trades'] == 0
     assert fx.row('paper_portfolio_positions') == before
     assert fx.row()['status'] == 'SL'
@@ -228,7 +228,7 @@ def test_pending_label_pins_market_history(fx):
         insert_market(conn, 'ETH/USDT', fx.stamp)
         conn.execute("""INSERT INTO signal_samples(exchange,symbol,timeframe,event_time_ms,strategy_version,
             feature_json,current_price,atr,created_at_ms) VALUES ('binance','ETH/USDT','5m',?,'p2','{}',100,1,?)""", (fx.stamp,fx.stamp))
-    with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
         result = fx.store.vacuum_old_data(30)
     assert result['bars'] == 0 and result['funding_rates'] == 0 and result['liquidity_snapshots'] == 0
 
@@ -238,7 +238,7 @@ def test_retention_rolls_back_atomically_on_failure(fx):
         insert_market(conn, 'ETH/USDT', fx.stamp)
         conn.execute("CREATE TRIGGER deny_cleanup BEFORE DELETE ON funding_rates BEGIN SELECT RAISE(ABORT,'fixture'); END")
     import sqlite3
-    with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
         with pytest.raises(sqlite3.IntegrityError): fx.store.vacuum_old_data(30)
     with fx.store._connect() as conn:
         assert conn.execute('SELECT COUNT(*) FROM bars').fetchone()[0] == 1
@@ -252,5 +252,5 @@ def test_orphan_position_is_not_silently_ignored_by_equity(fx):
         eq = equity_state(fx.tracker.portfolio, conn, fx.stamp+2)
     assert eq['missing_marks'] == 1 and eq['orphan_positions'] == 1
     assert eq['risk_equity_usdt'] == 0
-    with patch('learning._portfolio_reporting._now_ms', return_value=fx.stamp+2):
+    with patch('learning.portfolio.reporting._now_ms', return_value=fx.stamp+2):
         assert fx.tracker.portfolio.snapshot()['equity_data_quality'] == 'degraded'

@@ -17,8 +17,8 @@ def test_empty_store_uses_status_readers_without_running_workers():
     with tempfile.TemporaryDirectory() as directory:
         store = LearningStore(str(Path(directory) / 'test.db'))
         from market.macro_correlation import MacroCorrelation
-        from learning.feedback_evaluation import FeedbackEvaluator
-        from learning.policy_governance import PolicyGovernance
+        from learning.evaluation.feedback import FeedbackEvaluator
+        from learning.governance.policy_governance import PolicyGovernance
         with patch.object(MacroCorrelation, 'run', side_effect=AssertionError('research run')) as macro, \
              patch.object(FeedbackEvaluator, 'run', side_effect=AssertionError('feedback run')) as feedback, \
              patch.object(PolicyGovernance, '_publish', side_effect=AssertionError('publish')) as publish:
@@ -40,7 +40,7 @@ def test_cached_feedback_is_shared_and_preserves_status_and_timestamp():
         store = LearningStore(str(Path(directory) / 'test.db'))
         payload = {'status': 'stale', 'generated_at_ms': 1000,
                    'active_learning': {'status': 'insufficient_data', 'generated_at_ms': 2000}}
-        with patch('learning.feedback_evaluation.load_latest_feedback', return_value=payload) as read:
+        with patch('learning.evaluation.feedback.load_latest_feedback', return_value=payload) as read:
             rows = {r['name']: r for r in collect_overview(store)}
         read.assert_called_once()
         assert rows['feedback-status']['status'] == 'stale'

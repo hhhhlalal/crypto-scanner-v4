@@ -25,20 +25,20 @@ from config import (
     PAPER_TRACKER,
     TRADE_LIFECYCLE,
 )
-from learning.entry_policy_lab import load_latest_entry_policy_lab
+from learning.labs.entry_policy import load_latest_entry_policy_lab
 from learning.economic_learning import EconomicSetupTrainer
-from learning.exit_policy_lab import load_latest_exit_policy_lab
-from learning.outcome_factory import OutcomeFactory
+from learning.labs.exit_policy import load_latest_exit_policy_lab
+from learning.training.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
-from learning.regime_evaluation import load_latest_regime_evaluation
-from learning.execution_lab import load_latest_execution_lab
-from learning.feedback_evaluation import load_latest_feedback
+from learning.evaluation.regime import load_latest_regime_evaluation
+from learning.labs.execution import load_latest_execution_lab
+from learning.evaluation.feedback import load_latest_feedback
 from learning.forward_trial import trial_status
-from learning.model_governance import governance_status
-from learning.paper_recovery import recovery_status
-from learning.policy_governance import load_latest_policy_governance
+from learning.governance.model_governance import governance_status
+from learning.tracking.recovery import recovery_status
+from learning.governance.policy_governance import load_latest_policy_governance
 from learning.store import LearningStore
-from learning.training_jobs import training_schedule_snapshot
+from learning.training.jobs import training_schedule_snapshot
 
 
 API_SCHEMA_VERSION = "4.0-alpha.10"
@@ -101,7 +101,7 @@ class DashboardService:
         self._cache: Dict[Tuple[Any, ...], Tuple[float, Any]] = {}
         self._price_lock = threading.Lock()
         self._price_cache = None
-        from learning.market_observatory import MarketObservatory
+        from learning.capture.market_observatory import MarketObservatory
         self.observatory = MarketObservatory(self.store)
         self._chart_lock = threading.Lock()
         self._benchmark_cache = None

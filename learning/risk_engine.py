@@ -26,12 +26,12 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
-from learning.perpetual_risk import (
+from learning.portfolio.perpetual_risk import (
     isolated_liquidation_price,
     min_margin_fraction_for_stop,
     stop_before_liquidation,
 )
-from learning.execution_simulator import (
+from learning.execution.simulator import (
     ExecutionDecision,
     normalize_execution_rules,
     simulate_order_size,

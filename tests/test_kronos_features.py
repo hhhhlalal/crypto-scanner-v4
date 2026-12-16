@@ -16,7 +16,7 @@ import pandas as pd
 
 from config import KRONOS_FEATURES
 from config.kronos import KRONOS_SOURCE_COMMIT, KronosFeatureConfig
-from learning import kronos_features as kf
+from learning.features import kronos as kf
 from learning.feature_schema import MODEL_FEATURE_ORDER
 
 HOUR = 3_600_000

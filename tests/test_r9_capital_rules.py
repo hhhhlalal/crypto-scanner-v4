@@ -1,7 +1,7 @@
 """R9: a capital level is never confirmed on a partial or not-yet-known contract rule."""
 import pytest
 
-from learning.capital_levels import basket_leg_check, basket_leg_check_at
+from learning.research.capital_levels import basket_leg_check, basket_leg_check_at
 
 T = 1_700_000_000_000
 FULL = {"exchange": "fixture", "quantity_step": 0.001, "price_tick": 0.01, "min_quantity": 0.001,

@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from learning._execution_guard import entry_data_gate
-from learning._portfolio_equity import equity_state
-from learning._portfolio_reporting import snapshot
-from learning._portfolio_risk_gates import circuit_breaker_gate
-from learning.risk_exposure import exposure
+from learning.tracking.execution_guard import entry_data_gate
+from learning.portfolio.equity import equity_state
+from learning.portfolio.reporting import snapshot
+from learning.portfolio.risk_gates import circuit_breaker_gate
+from learning.portfolio.risk_exposure import exposure
 from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import NOW, RULES, _quote, _register as _register_one, _tracker as _tracker_one
 from tests.test_p11c_replay_acceptance import STEPS, Obj, _register, _state, _step, _tracker

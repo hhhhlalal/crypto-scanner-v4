@@ -118,7 +118,7 @@ class ExecutionTapeTests(unittest.TestCase):
                 conn.close()
 
     def test_replay_uses_recorded_quote_ttl_instead_of_process_default(self):
-        from learning._live_matching import update_with_live_prices
+        from learning.tracking.live_matching import update_with_live_prices
         self.tape.close()
         execution = ExecutionConfig(trading_mode='SCALP_ONLY', quote_max_age_ms=5000)
         self.tape = ExecutionTape(self.tracker, self.root/'tapes', execution=execution)

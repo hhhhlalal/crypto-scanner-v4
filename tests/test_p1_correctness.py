@@ -12,9 +12,9 @@ import pytest
 
 from ai.scanner_review import review_setup, portfolio_context
 from config import LEARNING
-from learning._portfolio_equity import position_mark_at
-from learning._portfolio_helpers import realized_partial_r
-from learning._portfolio_reporting import live_metrics
+from learning.portfolio.equity import position_mark_at
+from learning.portfolio.helpers import realized_partial_r
+from learning.portfolio.reporting import live_metrics
 from learning.trainer import AdaptiveTrainer
 from scoring.models import ScoreResult, TradePlan
 from scoring.setup_finalizer import finalize_setup_score
@@ -216,7 +216,7 @@ def test_real_model_bundle_roundtrip_and_backtest(tmp_path):
 
 def test_partial_equity_and_dashboard_use_same_executed_r():
     import test_portfolio_guard_intrabar as fixtures
-    from learning._portfolio_equity import equity_state, observe_equity
+    from learning.portfolio.equity import equity_state, observe_equity
     fx = fixtures.PortfolioGuardIntrabarTests(); fx.setUp()
     try:
         trade_id = fx._register_open('BTC/USDT:USDT')
@@ -228,7 +228,7 @@ def test_partial_equity_and_dashboard_use_same_executed_r():
                 partial_tp_r=.8, cost_r=.1 WHERE paper_trade_id=?""", (now, trade_id))
             # An account event at `now` records the peak (R4a: reads alone never do).
             eq = observe_equity(fx.tracker.portfolio, conn, now, prefer_live=True)
-        with patch('learning._portfolio_reporting._now_ms', return_value=now):
+        with patch('learning.portfolio.reporting._now_ms', return_value=now):
             snap = fx.tracker.portfolio.snapshot()
         position = snap['positions'][0]
         assert eq['equity_usdt'] == pytest.approx(snap['equity_usdt'])

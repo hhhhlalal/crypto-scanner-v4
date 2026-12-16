@@ -174,7 +174,7 @@ def read_tape(path):
 def replay_tape(session, database):
     from learning.paper_trade_tracker import PaperTradeTracker
     from learning.store import LearningStore
-    from learning._live_matching import update_with_live_prices
+    from learning.tracking.live_matching import update_with_live_prices
     session, target = Path(session), Path(database)
     if target.exists():
         raise ValueError('Replay output database must not exist')

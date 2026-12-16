@@ -11,15 +11,15 @@ import pandas as pd
 import pytest
 
 from learning.backtest import CostModel, evaluate_probability_signals, event_portfolio_metrics
-from learning.decision_gate import (
+from learning.governance.decision_gate import (
     GATE_VERSION,
     GateCriteria,
     evaluate_gate,
     evidence_lock,
     promotion_criteria,
 )
-from learning.research_report import REPORT_VERSION, evaluate_go_no_go
-from learning.robustness import walk_forward_stability
+from learning.research.report import REPORT_VERSION, evaluate_go_no_go
+from learning.evaluation.robustness import walk_forward_stability
 
 D = 86_400_000
 

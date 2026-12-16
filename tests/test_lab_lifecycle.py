@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from config import LEARNING
 from learning.store import LearningStore
-from learning.lab_lifecycle import annotate_report, lifecycle_status, record_decision
+from learning.labs.lifecycle import annotate_report, lifecycle_status, record_decision
 
 
 @pytest.fixture
@@ -73,11 +73,11 @@ def test_receipt_failure_rolls_back_state(store):
 
 
 def test_all_six_real_report_paths_receive_lifecycle(store):
-    from learning.entry_policy_lab import EntryPolicyLab,load_latest_entry_policy_lab
-    from learning.exit_policy_lab import ExitPolicyLab
-    from learning.execution_lab import ExecutionLab
-    from learning.regime_evaluation import RegimeAwareEvaluator
-    from learning.session_breakout_lab import SessionBreakoutLab
+    from learning.labs.entry_policy import EntryPolicyLab,load_latest_entry_policy_lab
+    from learning.labs.exit_policy import ExitPolicyLab
+    from learning.labs.execution import ExecutionLab
+    from learning.evaluation.regime import RegimeAwareEvaluator
+    from learning.labs.session_breakout import SessionBreakoutLab
     from market.macro_correlation import MacroCorrelation
     reports=[EntryPolicyLab(store).run(),ExitPolicyLab(store).run(),ExecutionLab(store).run(),
              RegimeAwareEvaluator(store).run(backfill=False),SessionBreakoutLab(store).run(),MacroCorrelation(store).run()]
@@ -118,7 +118,7 @@ def test_state_failure_rolls_back_the_preceding_receipt(store):
 
 
 def test_corrupt_record_never_silently_reactivates(store):
-    from learning.lab_lifecycle import _key
+    from learning.labs.lifecycle import _key
     store.set_metadata(_key('execution','study'),'{"status":"retired","revision":-1}')
     with pytest.raises(ValueError,match='Invalid lab lifecycle'):
         lifecycle_status(store,'execution','study')

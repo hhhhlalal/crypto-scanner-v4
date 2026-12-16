@@ -66,7 +66,7 @@ import numpy as np
 import pandas as pd
 
 from learning.data_quality import timeframe_to_milliseconds
-from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate, with_settlements
+from learning.research.rule_portfolio import Costs, load_panel, rule_weights, simulate, with_settlements
 
 # v2 (R1b-3, 13/12/2026): per-period breakdown by side and by cause.
 RECONCILE_VERSION = "paper-backtest-reconcile-v2"
@@ -91,7 +91,7 @@ EXPLANATIONS = {
 
 def trial_from_store(store: Any, trial_id: str) -> Any:
     """Open a recorded rule-paper trial with its locked settings."""
-    from learning.rule_paper import RulePaperTrial, TrialSpec
+    from learning.research.rule_paper import RulePaperTrial, TrialSpec
 
     with store._connect() as conn:
         row = conn.execute("SELECT config_json FROM rule_paper_v2_trials WHERE trial_id=?",

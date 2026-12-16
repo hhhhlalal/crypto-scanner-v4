@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import Costs, simulate
-from learning.trend_research import (
+from learning.research.rule_portfolio import Costs, simulate
+from learning.research.trend_research import (
     apply_band,
     deflated_sharpe,
     donchian_state,
@@ -132,7 +132,7 @@ def test_random_walk_gives_no_go():
 
 
 def test_point_in_time_universe_uses_only_past_volume_and_keeps_delisted_coins():
-    from learning.trend_research import point_in_time_universe
+    from learning.research.trend_research import point_in_time_universe
 
     days = 200
     index = [1_704_067_200_000 + i * DAY for i in range(days)]  # from 2024-01-01
@@ -153,7 +153,7 @@ def test_point_in_time_universe_uses_only_past_volume_and_keeps_delisted_coins()
 
 
 def test_universe_limits_holdings():
-    from learning.trend_research import point_in_time_universe
+    from learning.research.trend_research import point_in_time_universe
 
     close, funding = _panel(500, seed=5)
     volume = pd.DataFrame(1.0, index=close.index, columns=close.columns)
@@ -170,7 +170,7 @@ def test_universe_limits_holdings():
 
 
 def test_tradable_panel_blanks_dead_and_unfunded_bars():
-    from learning.trend_research import tradable_panel
+    from learning.research.trend_research import tradable_panel
 
     close = pd.DataFrame({"A": [1.0, 1.0, 1.0, 1.0], "B": [2.0, 2.0, 2.0, 2.0]})
     funding = pd.DataFrame({"A": [0.0, 0.0, np.nan, np.nan], "B": [0.0, 0.0, 0.0, 0.0]})

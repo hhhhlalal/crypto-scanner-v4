@@ -5,7 +5,7 @@ import json
 import pytest
 
 from config import PAPER_PORTFOLIO
-from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
+from learning.portfolio.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from tests.test_p05_partial_quantity import NOW, LEARNING, TRADE_LIFECYCLE, _quote, _register, _trade
@@ -211,7 +211,7 @@ def test_replay_control_at_100_usdt_funds_exactly_one_order_in_both_branches(tmp
 
 @pytest.mark.parametrize("side", ["LONG", "SHORT"])
 def test_partial_exit_on_a_complete_rule_reconciles(tmp_path, side):
-    from learning._portfolio_reporting import snapshot
+    from learning.portfolio.reporting import snapshot
     tracker = _tracker(tmp_path, 100)
     symbol, d, plan = _register(tracker, side, rules=FULL)
     _quote(tracker, symbol, 100., 1, d)

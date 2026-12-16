@@ -173,14 +173,14 @@ class ScannerCore:
         writer = getattr(self, '_router_capture_task', None)
         if any(task is not None and not task.done() for task in (previous, writer)):
             return
-        from learning.market_producers import select_observation_symbols
+        from learning.capture.market_producers import select_observation_symbols
         symbols = select_observation_symbols(ta_by_symbol, universe, limit=ROUTER.max_symbols)
         bundles = {symbol: copy.deepcopy(universe[symbol]) for symbol in symbols}
         features = {symbol: copy.deepcopy(ta_by_symbol[symbol]) for symbol in symbols}
 
         async def observe():
             try:
-                from learning.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
+                from learning.capture.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
                 cutoff = await self.collector.get_server_time_ms()
                 fine, flows = await asyncio.gather(
                     asyncio.gather(*(self.collector.fetch_fine_timeframes(symbol, ['5m'], as_of_ms=cutoff)
@@ -705,7 +705,7 @@ class ScannerCore:
             phase("scalp")
             result.symbols_scanned = len(ta)
             if record_learning and self.learning is not None:
-                from learning.market_observations import capture_observations_safely
+                from learning.capture.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
                     exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta,
@@ -749,7 +749,7 @@ class ScannerCore:
         phase("ta")
         kronos = None
         if KRONOS_FEATURES.enabled:
-            from learning.kronos_features import kronos_features_for, shared_forecaster
+            from learning.features.kronos import kronos_features_for, shared_forecaster
 
             kronos = shared_forecaster()
             kronos.begin_cycle(KRONOS_FEATURES.live_max_new_per_cycle)
@@ -943,7 +943,7 @@ class ScannerCore:
         swing_failed = False
         if record_learning and self.learning is not None:
             try:
-                from learning.market_observations import capture_observations_safely
+                from learning.capture.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta_by_symbol)
                 phase("capture")
                 recovery = getattr(self.learning, "paper_recovery", None)

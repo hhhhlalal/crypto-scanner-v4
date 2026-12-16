@@ -4,8 +4,8 @@ from types import SimpleNamespace as NS
 import pytest
 
 from learning.store import LearningStore
-from learning.wave_entry import Limits
-from learning.wave_replay import Case, replay
+from learning.wave.entry import Limits
+from learning.wave.replay import Case, replay
 from tests.test_wave_parity import IV, T, fixture
 
 

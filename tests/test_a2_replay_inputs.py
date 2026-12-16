@@ -91,7 +91,7 @@ def test_incomplete_file_and_bad_json_are_not_valid_samples(tmp_path):
 
 
 def test_basket_with_twenty_time_stamped_rules_and_one_late_observation():
-    from learning.capital_levels import basket_leg_check
+    from learning.research.capital_levels import basket_leg_check
 
     prices = {f"S{i}/USDT:USDT": 100. for i in range(20)}
     observations = [dict(RULE, symbol=s) for s in prices]

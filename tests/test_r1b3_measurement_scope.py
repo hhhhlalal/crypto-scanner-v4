@@ -18,9 +18,9 @@ import pandas as pd
 import pytest
 
 import learning_cli
-from learning.rule_portfolio import evaluate_rules, load_panel
+from learning.research.rule_portfolio import evaluate_rules, load_panel
 from learning.store import LearningStore
-from learning.trend_research import evaluate_trend_rules, tradable_panel
+from learning.research.trend_research import evaluate_trend_rules, tradable_panel
 
 DAY = 86_400_000
 HOUR = 3_600_000

@@ -54,7 +54,7 @@ class EventDrawdownRTests(unittest.TestCase):
 class LabMetricsUseEventDrawdownTests(unittest.TestCase):
     def test_exit_and_entry_lab_report_version(self):
         from learning.backtest import R_DRAWDOWN_VERSION
-        from learning import entry_policy_lab, exit_policy_lab
+        from learning.labs import entry_policy as entry_policy_lab, exit_policy as exit_policy_lab
 
         self.assertIs(entry_policy_lab.event_drawdown_r, event_drawdown_r)
         self.assertIs(exit_policy_lab.event_drawdown_r, event_drawdown_r)

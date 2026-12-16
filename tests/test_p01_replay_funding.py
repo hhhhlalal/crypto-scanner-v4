@@ -13,7 +13,7 @@ import math
 
 import pytest
 
-from learning import opportunity_accounting as oa
+from learning.research import opportunity_accounting as oa
 from learning.store import LearningStore
 from tests import a2_money_audit as audit
 from tests import test_p9_portfolio_replay as p

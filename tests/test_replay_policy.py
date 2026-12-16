@@ -2,7 +2,7 @@
 import pytest
 
 from learning.backtest import CostModel
-from learning.replay_policy import exit_scenarios
+from learning.research.replay_policy import exit_scenarios
 from tests.test_p9_portfolio_replay import STAMP, contract, quote, replay, setup
 
 

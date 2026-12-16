@@ -3,8 +3,8 @@ BTC settlement; paper, labels and rule research must all treat it as unknown."""
 import numpy as np
 import pandas as pd
 
-from learning._store_datasets import attach_realized_funding, realized_funding_between
-from learning.rule_portfolio import evaluate_rules, load_panel, rule_weights
+from learning.storage.datasets import attach_realized_funding, realized_funding_between
+from learning.research.rule_portfolio import evaluate_rules, load_panel, rule_weights
 from learning.store import LearningStore
 
 

@@ -18,8 +18,8 @@ from config import LEARNING, PAPER_PORTFOLIO
 from config.performance import PERFORMANCE
 from learning.backtest import CostModel, evaluate_probability_signals
 from learning.data_quality import timeframe_to_milliseconds
-from learning.robustness import DEFAULT_DRAWS as ROBUSTNESS_DRAWS, walk_forward_stability
-from learning.decision_gate import (
+from learning.evaluation.robustness import DEFAULT_DRAWS as ROBUSTNESS_DRAWS, walk_forward_stability
+from learning.governance.decision_gate import (
     evaluate_gate,
     evidence_lock,
     failed_reason,
@@ -29,12 +29,12 @@ from learning.decision_gate import (
     stable_hash,
 )
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix
-from learning.derivatives_features import (
+from learning.features.derivatives import (
     attach_derivatives_features,
     derivatives_feature_order,
     uses_derivatives_features,
 )
-from learning.kronos_features import (
+from learning.features.kronos import (
     KRONOS_FEATURE_NAMES,
     apply_knowledge_cutoff,
     knowledge_cutoff_ms,

@@ -8,8 +8,8 @@ appendix series: A is deleted from row 150, funding is zero and known.
 import numpy as np
 import pandas as pd
 
-from learning.rule_portfolio import evaluate_rules, verdict_note
-from learning.trend_research import TrendGoCriteria, evaluate_trend_rules
+from learning.research.rule_portfolio import evaluate_rules, verdict_note
+from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules
 
 DAY = 86_400_000
 IDX = 1_735_689_600_000 + np.arange(400) * DAY

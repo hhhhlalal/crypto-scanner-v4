@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 
-from learning._book_walk_entry import BOOK_WALK_MODEL, ladder_levels, plan_book_walk_entry
+from learning.tracking.book_walk_entry import BOOK_WALK_MODEL, ladder_levels, plan_book_walk_entry
 
 LADDER = {
     "best_bid": 99.99,

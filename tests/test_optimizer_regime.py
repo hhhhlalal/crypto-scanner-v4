@@ -1,6 +1,6 @@
 import pytest
 
-from learning.optimizer_regime import (
+from learning.wave.optimizer.regime import (
     Evidence,
     History,
     Minimum,
@@ -8,7 +8,7 @@ from learning.optimizer_regime import (
     eligible,
     regime,
 )
-from learning.wave_metrics import DAY
+from learning.wave.metrics import DAY
 from tests.test_optimizer_entry import T, tape
 
 

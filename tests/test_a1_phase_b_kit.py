@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from learning.research_cohort import freeze_cohort
+from learning.research.cohort import freeze_cohort
 from tests import test_a1_capital_efficiency as eff
 from tests import test_p9_portfolio_replay as p
 

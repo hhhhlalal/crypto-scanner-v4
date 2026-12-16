@@ -8,8 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import Costs, evaluate_rules, rule_weights, simulate
-from learning.trend_research import TrendGoCriteria, evaluate_trend_rules
+from learning.research.rule_portfolio import Costs, evaluate_rules, rule_weights, simulate
+from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules
 
 DAY = 86_400_000
 IDX = 1_735_689_600_000 + np.arange(400) * DAY

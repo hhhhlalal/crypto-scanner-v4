@@ -5,7 +5,7 @@ import unittest
 
 import pandas as pd
 
-from learning.entry_policy_lab import EntryPolicyLab, _diagnostics
+from learning.labs.entry_policy import EntryPolicyLab, _diagnostics
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 

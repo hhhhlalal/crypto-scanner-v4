@@ -23,7 +23,7 @@ def main(argv=None):
     replay.add_argument("--resume", action="store_true")
     args = parser.parse_args(argv)
 
-    from learning.research_cohort import encode
+    from learning.research.cohort import encode
     from ops.capture_quality import audit_capture
 
     try:
@@ -35,7 +35,7 @@ def main(argv=None):
             quality = audit_capture(args.directory)
             print(encode(quality))
             return int(quality["status"] != "replay_input_only")
-        from learning.session_replay import replay_session
+        from learning.capture.session_replay import replay_session
         report = replay_session(args.directory, args.output, resume=args.resume)
         print(encode(dict(source=report["quality"]["status"], report_hash=report["report_hash"],
                           ledgers=len(report["ledgers"]), reconciled=report["reconciled"],

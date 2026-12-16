@@ -32,7 +32,7 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     raise SystemExit(0)
 
 from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, SCANNER_HEALTH, TRAINING_APP
-from learning.paper_dashboard import (
+from learning.tracking.dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
 )
@@ -253,7 +253,7 @@ async def run_forever(
             from scanner.scalp_execution import ScalpExecutionService
             execution_task = asyncio.create_task(ScalpExecutionService(
                 scanner.learning.store, scanner.collector, tracker=scanner.learning.paper_tracker).run(stop_event))
-            from learning.market_observatory import run_market_observatory
+            from learning.capture.market_observatory import run_market_observatory
             if EXECUTION.trading_mode != "SCALP_ONLY":
                 chart_task = asyncio.create_task(run_market_observatory(
                     scanner.learning.store, scanner.collector, scanner.learning.paper_tracker, stop_event))

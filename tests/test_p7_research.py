@@ -9,7 +9,7 @@ from app_dashboard.research import read_summary
 from app_dashboard.service import DashboardService
 from app_dashboard.web import create_web_app, register_dashboard_routes
 from config import LEARNING, ECONOMIC_LEARNING, TRADE_LIFECYCLE
-from learning.scalp_research import VERSION, init_schema
+from learning.research.scalp_research import VERSION, init_schema
 
 
 def read(path, now=100000):
@@ -114,7 +114,7 @@ class TestRoutes:
 
 
 def test_registry_scope_and_calibration_projection(tmp_path):
-    from learning.model_bundles import ModelRegistry
+    from learning.training.model_bundles import ModelRegistry
     path = tmp_path / 'scoped.db'
     key = 'model_governance:' + str(ModelRegistry(ECONOMIC_LEARNING).path)
     guard = {'status': 'passed', 'passed': True, 'known_coverage': 1,

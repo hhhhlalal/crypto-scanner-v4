@@ -292,7 +292,7 @@ async def handle_scan_scalp(request):
 
 
 async def handle_market_observations(request):
-    from learning.market_observations import read_observations
+    from learning.capture.market_observations import read_observations
     result = await asyncio.to_thread(read_observations, request.app[AGENT_KEY].store)
     return response({'status': 'success', **result})
 

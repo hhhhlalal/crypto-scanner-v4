@@ -42,7 +42,7 @@ def test_fee_controls_and_reenable(tmp_path, initial, final):
 
 def test_partial_observation_uses_replay_clock(tmp_path, monkeypatch):
     tr, symbol, plan = f._book(tmp_path)
-    monkeypatch.setattr("learning._portfolio_reporting._now_ms", lambda: f.NOW + 15 * f.H)
+    monkeypatch.setattr("learning.portfolio.reporting._now_ms", lambda: f.NOW + 15 * f.H)
     f._partial(tr, symbol, plan)
     assert [row["known_at_ms"] for row in f._fees(tr)] == [f.NOW + 4 * f.H]
     assert f._state(tr, f.NOW + 5*f.H)[0]["open_exit_cost_reserve_usdt"] == pytest.approx(.018)

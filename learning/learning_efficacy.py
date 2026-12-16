@@ -6,21 +6,21 @@ validation, not a prospective randomized trading experiment.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
-import copy
+import platform
 import time
 from dataclasses import asdict
-from pathlib import Path
 from importlib.metadata import version
-import platform
 
 import numpy as np
 import pandas as pd
 
 from config import LEARNING_EFFICACY
-from learning.policy_registry import encode
+from learning.governance.policy_registry import encode
+from learning.sources.code import EFFICACY_FILES, code_hash
 
 EFFICACY_VERSION = "learning-efficacy-v1"
 
@@ -95,7 +95,7 @@ from a favorable subset. Other sources cannot contribute evidence.
              & paper["side"].isin(["LONG", "SHORT"])
              & ((filled & profit.isin([0, 1]) & (profit == (numbers["realized_utility_r"] > 0).astype(float)))
                 | (~filled & profit.isna() & (numbers["realized_utility_r"] == 0))))
-    from learning.dataset_identity import setup_identity
+    from learning.sources.dataset_identity import setup_identity
     identity = pd.Series([setup_identity(row) for row in paper.to_dict('records')], index=paper.index)
     required += [name for name in ('exchange', 'timeframe') if name in paper.columns]
     valid &= ~identity.duplicated(keep=False)
@@ -202,7 +202,11 @@ def initial_report(run_id, strategy, policy, target, active_learning, *, now_ms,
 def run_comparison(trainer, fill_booster, profit_booster, metadata, train,
                    calibration, interval_calibration, test, *, candidate_fit_seconds):
     """At most one extra pair of heads per eligible training run; no search."""
-    from learning.economic_payoff import PAYOFF_FEATURES, calibrate_interval, predictions
+    from learning.economics.payoff import (
+        PAYOFF_FEATURES,
+        calibrate_interval,
+        predictions,
+    )
 
     config = trainer.efficacy_config
     report = initial_report(metadata["run_id"], trainer.learning.strategy_version,
@@ -237,9 +241,7 @@ def run_comparison(trainer, fill_booster, profit_booster, metadata, train,
             "interval_calibration_fingerprint": frame_fingerprint(interval_calibration, fit_columns),
             "feature_schema_hash": metadata["feature_schema_hash"],
             "payoff_heads_fingerprint": hashlib.sha256(encode(metadata["payoff"].get("heads", {})).encode()).hexdigest()}
-        files = (Path(__file__), Path(__file__).with_name("economic_learning.py"),
-                 Path(__file__).with_name("economic_payoff.py"), Path(__file__).with_name("trainer.py"))
-        report["engine_fingerprint"] = hashlib.sha256(b"".join(p.read_bytes() for p in files)).hexdigest()
+        report["engine_fingerprint"] = code_hash(EFFICACY_FILES)
         report["runtime"] = {"python": platform.python_version(),
             **{package: version(package) for package in ("numpy", "pandas", "lightgbm", "scikit-learn")}}
         started = time.perf_counter()

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 import aiohttp
 
-from learning.paper_dashboard import paper_event_label
+from learning.tracking.dashboard import paper_event_label
 from predictor_model import ScoreResult
 from utils.logger import get_logger
 

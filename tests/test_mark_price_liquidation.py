@@ -4,12 +4,12 @@ import tempfile
 from types import SimpleNamespace
 
 
-from learning.execution_lab import ExecutionLab
-from learning.execution_replay import (
+from learning.labs.execution import ExecutionLab
+from learning.execution.replay import (
     ExecutionScenario, POLICY_DEFAULTS, load_mark_paths, replay_execution,
 )
 from learning.historical import HistoricalCollector
-from learning.perpetual_risk import mark_liquidation_check
+from learning.portfolio.perpetual_risk import mark_liquidation_check
 from learning.store import LearningStore
 from test_execution_replay import INTERVAL, START, bars_fixture, insert_plan, plan_fixture
 

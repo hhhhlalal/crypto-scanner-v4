@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.research_cohort import load_cohort
+from learning.research.cohort import load_cohort
 from ops.research_capture import capture_public_market
 from tests.test_research_capture import CaptureHarness, SYMBOLS
 

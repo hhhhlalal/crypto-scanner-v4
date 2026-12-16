@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import pandas as pd
 import pytest
 
-from learning.optimizer_entry import (
+from learning.wave.optimizer.entry import (
     BAR,
     MINUTE,
     Case,

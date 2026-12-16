@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
-import learning._live_matching as live_matching
+import learning.tracking.live_matching as live_matching
 from config.execution import ExecutionConfig
-from learning import markout as mk
+from learning.execution import markout as mk
 from learning.execution_tape import ExecutionTape
 from scanner.scalp_execution import ScalpExecutionService
 from tests.test_p05_partial_quantity import NOW, _register, _trade, _tracker
@@ -173,7 +173,7 @@ def test_write_failure_keeps_rows_and_matching_goes_on(tmp_path):
     tracker = _tracker(tmp_path, 0.5)
     service = ScalpExecutionService(tracker.store, SimpleNamespace(), tracker=tracker)
     service.markout_backlog = [{"x": 1}]
-    with patch("learning.markout.store", side_effect=sqlite3.OperationalError("database is locked")):
+    with patch("learning.execution.markout.store", side_effect=sqlite3.OperationalError("database is locked")):
         service._store_markouts()
     assert service.markout_write_errors == 1 and service.markout_backlog == [{"x": 1}]
 

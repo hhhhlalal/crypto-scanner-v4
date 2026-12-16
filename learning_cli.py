@@ -48,9 +48,9 @@ from config import (
 )
 from learning.backtest import CostModel, evaluate_retest_plans
 from learning.data_quality import timeframe_to_milliseconds
-from learning.entry_policy_lab import EntryPolicyLab, load_latest_entry_policy_lab
-from learning.exit_policy_lab import ExitPolicyLab, load_latest_exit_policy_lab
-from learning.outcome_analyzer import analyze_plan_outcomes
+from learning.labs.entry_policy import EntryPolicyLab, load_latest_entry_policy_lab
+from learning.labs.exit_policy import ExitPolicyLab, load_latest_exit_policy_lab
+from learning.evaluation.outcome_analyzer import analyze_plan_outcomes
 from learning.store import LearningStore
 
 
@@ -663,7 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
     overview = sub.add_parser("overview", help="Bảng tổng quan 10 status; không chạy research/worker")
     overview.add_argument("--json", action="store_true", help="Xuất các dòng tổng quan dạng JSON")
     lifecycle = sub.add_parser("lab-lifecycle", help="Đọc/ghi quyết định review vòng đời lab; không chạy nghiên cứu")
-    from learning.lab_lifecycle import LABS, STATUSES
+    from learning.labs.lifecycle import LABS, STATUSES
     lifecycle.add_argument("--lab", choices=LABS, required=True)
     lifecycle.add_argument("--scope", required=True, help="Dùng lifecycle.scope từ report tương ứng")
     lifecycle.add_argument("--set-status", choices=STATUSES)
@@ -679,7 +679,7 @@ def main() -> None:
     if args.command in {'archive-data', 'verify-archive', 'archive-prune'}:
         import sqlite3
         from pathlib import Path
-        from learning.data_archive import create_archive, verify_archive
+        from learning.sources.archive import create_archive, verify_archive
         try:
             if args.command == 'verify-archive':
                 report = verify_archive(args.directory)
@@ -702,7 +702,7 @@ def main() -> None:
     if args.command == 'confluence-audit':
         import sqlite3
         from pathlib import Path
-        from learning.confluence_audit import audit_confluence
+        from learning.evaluation.confluence_audit import audit_confluence
 
         try:
             if args.output:
@@ -727,7 +727,7 @@ def main() -> None:
         parser.error("--top-liquid phải >= 0")
     store = LearningStore(LEARNING.database_path)
     if args.command == 'lab-lifecycle':
-        from learning.lab_lifecycle import lifecycle_status, record_decision
+        from learning.labs.lifecycle import lifecycle_status, record_decision
         try:
             if args.set_status:
                 report = record_decision(store, args.lab, args.scope, args.set_status,
@@ -776,7 +776,7 @@ def main() -> None:
         from learning.tp1_odds import Tp1OddsWatch
         _print(Tp1OddsWatch(store).status())
     elif args.command in {'scalp-research','scalp-research-status','scalp-forward-start','scalp-forward-report'}:
-        from learning.scalp_research import ScalpResearch
+        from learning.research.scalp_research import ScalpResearch
         lab = ScalpResearch(store)
         try:
             result = (lab.run(new_window=args.new_window) if args.command == 'scalp-research' else
@@ -786,7 +786,7 @@ def main() -> None:
             parser.error(str(exc))
         _print(result)
     elif args.command == 'session-breakout-lab':
-        from learning.session_breakout_lab import SessionBreakoutLab
+        from learning.labs.session_breakout import SessionBreakoutLab
         lab = SessionBreakoutLab(store,source=args.source)
         _print(lab.latest() if args.latest else lab.run())
     elif args.command == "collect":
@@ -794,7 +794,7 @@ def main() -> None:
     elif args.command == "collect-vision":
         from datetime import date
 
-        from learning.binance_vision import BinanceVisionCollector
+        from learning.sources.binance_vision import BinanceVisionCollector
 
         try:
             since = date.fromisoformat(args.since)
@@ -837,7 +837,7 @@ def main() -> None:
             )
         )
     elif args.command in {"outcome-factory", "outcome-factory-status"}:
-        from learning.outcome_factory import OutcomeFactory
+        from learning.training.outcome_factory import OutcomeFactory
 
         factory = OutcomeFactory(store)
         if args.command == "outcome-factory-status":
@@ -857,7 +857,7 @@ def main() -> None:
                 )
             )
     elif args.command == "regime-evaluation":
-        from learning.regime_evaluation import (
+        from learning.evaluation.regime import (
             RegimeAwareEvaluator,
             load_latest_regime_evaluation,
         )
@@ -902,12 +902,12 @@ def main() -> None:
                 )
             )
     elif args.command in {"drift-report", "drift-status"}:
-        from learning.economic_drift import EconomicDriftMonitor, load_latest_drift
+        from learning.economics.drift import EconomicDriftMonitor, load_latest_drift
 
         _print((load_latest_drift(store, LEARNING.strategy_version) or {"status": "not_run"})
                if args.command == "drift-status" else EconomicDriftMonitor(store).run())
     elif args.command in {"paper-repair", "paper-repair-status"}:
-        from learning.paper_recovery import PaperRecovery, recovery_status
+        from learning.tracking.recovery import PaperRecovery, recovery_status
         from learning.paper_trade_tracker import PaperTradeTracker
 
         if args.command == "paper-repair-status":
@@ -925,11 +925,11 @@ def main() -> None:
                     await collector.close()
             _print(asyncio.run(repair()))
     elif args.command in {'adaptive-cycle','adaptive-status'}:
-        from learning.adaptive_cycle import AdaptiveCycle
+        from learning.training.adaptive_cycle import AdaptiveCycle
         cycle = AdaptiveCycle(store)
         _print(cycle.run() if args.command == 'adaptive-cycle' else cycle.latest())
     elif args.command.startswith("model-governance-"):
-        from learning.model_governance import ModelGovernance, governance_status
+        from learning.governance.model_governance import ModelGovernance, governance_status
         if args.command == "model-governance-status":
             _print(governance_status(store))
         else:
@@ -966,24 +966,24 @@ def main() -> None:
             ECONOMIC_LEARNING.target_version, history=args.command == "learning-efficacy-report")
             or {"status": "not_run", "reason": "wait_for_next_economic_training"})
     elif args.command in {"active-learning-report", "active-learning-status"}:
-        from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
+        from learning.evaluation.feedback import FeedbackEvaluator, load_latest_feedback
 
         report = ((load_latest_feedback(store, LEARNING.strategy_version) or {})
                   if args.command == "active-learning-status" else FeedbackEvaluator(store).run())
         _print(report.get("active_learning") or {"status": "not_run"})
     elif args.command in {"feedback-update", "feedback-status", "economic-forward-report"}:
-        from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
+        from learning.evaluation.feedback import FeedbackEvaluator, load_latest_feedback
 
         if args.command == "feedback-status":
             _print(load_latest_feedback(store, LEARNING.strategy_version) or {"status": "not_run"})
         else:
             if args.command == "feedback-update":
-                from learning.feedback import FeedbackEngine
+                from learning.training.feedback import FeedbackEngine
 
                 FeedbackEngine(store).resolve()
             _print(FeedbackEvaluator(store).run())
     elif args.command == "execution-lab":
-        from learning.execution_lab import ExecutionLab, load_latest_execution_lab
+        from learning.labs.execution import ExecutionLab, load_latest_execution_lab
 
         if args.limit < 1:
             parser.error("--limit phải >= 1")
@@ -991,7 +991,7 @@ def main() -> None:
                if args.latest else ExecutionLab(store).run(limit=args.limit))
     elif args.command in {"policy-status", "policy-evaluate", "policy-register", "policy-promote", "policy-rollback"}:
         from dataclasses import asdict
-        from learning.policy_governance import PolicyGovernance
+        from learning.governance.policy_governance import PolicyGovernance
 
         governance = PolicyGovernance(store)
         try:
@@ -1020,9 +1020,9 @@ def main() -> None:
         from datetime import date, datetime, timezone
         from pathlib import Path
 
-        from learning.binance_vision import contract_symbol
-        from learning.rule_portfolio import Costs, load_panel
-        from learning.trend_research import evaluate_trend_rules, render_markdown as render_trend
+        from learning.sources.binance_vision import contract_symbol
+        from learning.research.rule_portfolio import Costs, load_panel
+        from learning.research.trend_research import evaluate_trend_rules, render_markdown as render_trend
 
         def _day_ms(text: str) -> int:
             try:
@@ -1035,7 +1035,7 @@ def main() -> None:
         close, funding = load_panel(store, EXCHANGE.exchange_id, symbols, "1d")
         if close.empty:
             parser.error("Không có nến 1d cho các symbol này; chạy collect-vision --timeframes 1d trước")
-        from learning.trend_research import load_dollar_volume, point_in_time_universe, tradable_panel
+        from learning.research.trend_research import load_dollar_volume, point_in_time_universe, tradable_panel
 
         volume = load_dollar_volume(store, EXCHANGE.exchange_id, list(close.columns), "1d")
         close = tradable_panel(close, funding, volume)
@@ -1063,9 +1063,9 @@ def main() -> None:
         from datetime import date, datetime, timezone
         from pathlib import Path
 
-        from learning.binance_vision import contract_symbol
+        from learning.sources.binance_vision import contract_symbol
         from learning.data_quality import timeframe_to_milliseconds
-        from learning.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown
+        from learning.research.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown
 
         try:
             split_day = date.fromisoformat(args.split)
@@ -1097,13 +1097,13 @@ def main() -> None:
         from datetime import date, datetime, timezone
         from pathlib import Path
 
-        from learning.binance_vision import contract_symbol
+        from learning.sources.binance_vision import contract_symbol
         from learning.data_quality import timeframe_to_milliseconds
-        from learning.rule_paper import (
+        from learning.research.rule_paper import (
             RulePaperTrial, TrialSpec, backtest_reference, existing_start_ms, first_decision_ms,
             render_paper_markdown,
         )
-        from learning.rule_portfolio import Costs, load_panel, rule_weights, simulate
+        from learning.research.rule_portfolio import Costs, load_panel, rule_weights, simulate
 
         def day_ms(text):
             day = date.fromisoformat(text) if text else datetime.now(timezone.utc).date()
@@ -1145,7 +1145,7 @@ def main() -> None:
     elif args.command == "research-report":
         from pathlib import Path
 
-        from learning.research_report import GoNoGoCriteria, build_research_report, render_markdown
+        from learning.research.report import GoNoGoCriteria, build_research_report, render_markdown
 
         if args.min_holdout_trades < 1:
             parser.error("--min-holdout-positions phải >= 1")
@@ -1230,11 +1230,11 @@ def main() -> None:
         else:
             _print(EntryPolicyLab(store).run())
     elif args.command == "train-meta":
-        from learning.meta_label import MetaLabelTrainer
+        from learning.training.meta_label import MetaLabelTrainer
 
         _print(MetaLabelTrainer(store).train(force=args.force))
     elif args.command == "meta-status":
-        from learning.meta_label import MetaLabelTrainer
+        from learning.training.meta_label import MetaLabelTrainer
 
         _print(MetaLabelTrainer(store).status())
     elif args.command == "train-economic":
@@ -1292,7 +1292,7 @@ def main() -> None:
             history = tracker.portfolio.history(args.limit)
             _print({"count": len(history), "trades": history})
         else:
-            from learning.paper_dashboard import format_paper_board_lines
+            from learning.tracking.dashboard import format_paper_board_lines
 
             if args.waiting_limit < 1 or args.position_limit < 1:
                 parser.error("--waiting-limit và --position-limit phải >= 1")
@@ -1315,7 +1315,7 @@ def main() -> None:
             except KeyboardInterrupt:
                 print("\nĐã dừng Paper Position Board.")
     elif args.command == "training-jobs":
-        from learning.training_jobs import training_schedule_snapshot
+        from learning.training.jobs import training_schedule_snapshot
 
         if args.limit < 1:
             parser.error("--limit phải >= 1")
@@ -1337,10 +1337,10 @@ def main() -> None:
         payload["entry_policy_lab"] = load_latest_entry_policy_lab(
             store, LEARNING.strategy_version
         )
-        from learning.outcome_factory import OutcomeFactory
+        from learning.training.outcome_factory import OutcomeFactory
 
         payload["outcome_factory"] = OutcomeFactory(store).status()
-        from learning.regime_evaluation import load_latest_regime_evaluation
+        from learning.evaluation.regime import load_latest_regime_evaluation
 
         payload["regime_evaluation"] = load_latest_regime_evaluation(
             store, LEARNING.strategy_version
@@ -1359,7 +1359,7 @@ def main() -> None:
             except Exception as exc:  # noqa: BLE001
                 payload[section] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
-        from learning.feedback_evaluation import load_latest_feedback
+        from learning.evaluation.feedback import load_latest_feedback
 
         feedback_report = load_latest_feedback(store, LEARNING.strategy_version) or {
             "status": "not_run"
@@ -1369,7 +1369,7 @@ def main() -> None:
             "status": "not_run"
         }
 
-        from learning.economic_drift import load_latest_drift
+        from learning.economics.drift import load_latest_drift
 
         _safe(
             "drift",
@@ -1411,23 +1411,23 @@ def main() -> None:
 
         _safe("deribit_dvol", lambda: DeribitDvol(store, EXCHANGE.exchange_id).status())
 
-        from learning.model_governance import governance_status
+        from learning.governance.model_governance import governance_status
 
         _safe("model_governance", lambda: governance_status(store))
 
-        from learning.paper_recovery import recovery_status
+        from learning.tracking.recovery import recovery_status
 
         _safe("paper_repair", lambda: recovery_status(store))
 
-        from learning.policy_governance import PolicyGovernance
+        from learning.governance.policy_governance import PolicyGovernance
 
         _safe("policy_governance", lambda: PolicyGovernance(store).status())
 
-        from learning.session_breakout_lab import SessionBreakoutLab
+        from learning.labs.session_breakout import SessionBreakoutLab
 
         _safe("session_breakout_lab", lambda: SessionBreakoutLab(store).latest())
 
-        from learning.execution_lab import load_latest_execution_lab
+        from learning.labs.execution import load_latest_execution_lab
 
         _safe(
             "execution_lab",
@@ -1435,7 +1435,7 @@ def main() -> None:
             or {"status": "not_run"},
         )
 
-        from learning.meta_label import MetaLabelTrainer
+        from learning.training.meta_label import MetaLabelTrainer
 
         _safe("meta_label", lambda: MetaLabelTrainer(store).status())
 

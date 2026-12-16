@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from learning.research_cohort import audit_database, encode, freeze_cohort, load_cohort
+from learning.research.cohort import audit_database, encode, freeze_cohort, load_cohort
 
 
 def read_json(path):
@@ -95,13 +95,13 @@ def main(argv=None):
             write_report(receipt)
             return int(args.scalp_rsi and receipt['status'] != 'captured')
         elif args.command == 'stability':
-            from learning.paper_stability import analyze
+            from learning.tracking.stability import analyze
             report = analyze(read_json(args.report), args.daily_cost_usdt,
                              read_json(args.registration) if args.registration else None)
             write_report(report, args.output)
             return int(report['status'] == 'blocked')
         elif args.command == 'shadow-walk':
-            from learning.shadow_walk import from_database
+            from learning.research.shadow_walk import from_database
             report = from_database(args.database, strategy=args.strategy, policy=args.policy, holdout=args.holdout)
             write_report(report, args.output)
             return int(report['status'] != 'diagnostic_only')
@@ -111,7 +111,7 @@ def main(argv=None):
             write_report(report)
             return 0
         elif args.command == 'replay':
-            from learning.economic_portfolio import replay_portfolios
+            from learning.research.economic_portfolio import replay_portfolios
             manifest, events = load_cohort(args.cohort)
             report = replay_portfolios(events, output_directory=args.output,
                 baseline=read_json(args.baseline), candidate=read_json(args.candidate),
@@ -120,7 +120,7 @@ def main(argv=None):
                           'coverage': report['coverage'], 'report_hash': report['report_hash']})
             return 0
         else:
-            from learning.experiment_matrix import ExperimentRegistry, build_matrix, covariance_diagnostics
+            from learning.research.experiment_matrix import ExperimentRegistry, build_matrix, covariance_diagnostics
             registry = ExperimentRegistry(args.root)
             if args.command == 'register':
                 report = registry.register(read_json(args.spec))

@@ -5,9 +5,9 @@ import json
 import pytest
 
 from config.execution import ExecutionConfig
-from learning import fill_quality as fq
-from learning.execution_costs import cost_breakdown
-from learning.research_cohort import audit_database
+from learning.execution import fill_quality as fq
+from learning.execution.costs import cost_breakdown
+from learning.research.cohort import audit_database
 import unittest
 
 import tests.test_book_walk_entry as bw

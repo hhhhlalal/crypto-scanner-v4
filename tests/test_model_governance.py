@@ -12,12 +12,12 @@ from unittest import mock
 import test_active_learning as active_fixtures
 import test_forward_trial as trial_fixtures
 from learning.economic_learning import EconomicSetupPredictor, EconomicSetupTrainer
-from learning.feedback_store import FeedbackStore
+from learning.training.feedback_store import FeedbackStore
 from learning.forward_trial import TRIAL_VERSION
 from learning.learning_efficacy import seal_report
-from learning.model_bundles import ModelRegistry, active_paths, freeze_bundle, publish_training_pair
-from learning.model_governance import ModelGovernance, governance_status
-from learning.policy_registry import encode
+from learning.training.model_bundles import ModelRegistry, active_paths, freeze_bundle, publish_training_pair
+from learning.governance.model_governance import ModelGovernance, governance_status
+from learning.governance.policy_registry import encode
 from learning.store import LearningStore
 from market.live_prices import PriceStore
 
@@ -57,7 +57,7 @@ class GovernanceTests(unittest.TestCase):
         self.fixture = SimpleNamespace(store=self.store,learning=self.learning,fx=self.fx,ledger=FeedbackStore(self.store),
             clock=self.result['learning_efficacy']['generated_at_ms']+10000)
         self.fixture.label = lambda *a,**kw: trial_fixtures.ForwardTrialTests.label(self.fixture,*a,**kw)
-        timer = mock.patch('learning.model_governance.time.time',side_effect=lambda:self.fixture.clock/1000)
+        timer = mock.patch('learning.governance.model_governance.time.time',side_effect=lambda:self.fixture.clock/1000)
         timer.start()
         self.addCleanup(timer.stop)
 

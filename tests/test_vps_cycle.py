@@ -9,7 +9,7 @@ import pytest
 
 import data_collector.universe as module
 import scanner.core as scanner_core
-from learning.paper_recovery import PaperRecovery
+from learning.tracking.recovery import PaperRecovery
 from tests.test_a2_hybrid_scalp_registration import _run, _scanner
 from tests.test_p05_partial_quantity import _tracker, _trade
 from tests.test_paper_clock_sync import use

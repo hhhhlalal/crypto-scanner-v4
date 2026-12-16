@@ -58,10 +58,10 @@ except ImportError:
 from tests._gate_fixtures import gate_metrics
 from learning.backtest import CostModel, EventDrivenBacktester, evaluate_probability_signals
 from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds
-from learning.execution_simulator import simulate_order_size
-from learning.outcome_analyzer import analyze_plan_outcomes
-from learning.meta_label import META_FEATURE_ORDER, build_meta_label_frame
-from learning.paper_dashboard import format_paper_account_lines, format_paper_board_lines
+from learning.execution.simulator import simulate_order_size
+from learning.evaluation.outcome_analyzer import analyze_plan_outcomes
+from learning.training.meta_label import META_FEATURE_ORDER, build_meta_label_frame
+from learning.tracking.dashboard import format_paper_account_lines, format_paper_board_lines
 from learning.paper_portfolio import PaperPortfolio
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
@@ -1146,7 +1146,7 @@ class PaperPortfolioTests(unittest.TestCase):
     def setUp(self):
         # Snapshot and fixtures share an explicit clock; live prices require timestamps.
         from unittest.mock import patch
-        clock = patch('learning._portfolio_reporting._now_ms', return_value=self.start_ms + 1000)
+        clock = patch('learning.portfolio.reporting._now_ms', return_value=self.start_ms + 1000)
         clock.start()
         self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()
@@ -1438,7 +1438,7 @@ class PaperPortfolioTests(unittest.TestCase):
             first = conn.execute("SELECT p.quantity, p.notional_usdt, t.entry_fill_model FROM paper_portfolio_positions p JOIN paper_trades t USING(paper_trade_id) WHERE paper_trade_id=?", (first_id,)).fetchone()
         first_qty = first["quantity"]
         # P0.6: the open first position also carries its entry cost, booked at the fill.
-        from learning.account_ledger import incurred_entry_cost_usdt
+        from learning.portfolio.account_ledger import incurred_entry_cost_usdt
         expected_equity = 100 - first_qty - incurred_entry_cost_usdt(first, self.tracker.learning_config)
         self.assertAlmostEqual(position["equity_at_open_usdt"], expected_equity, places=6)
         self.assertAlmostEqual(position["risk_budget_usdt"], expected_equity * .01, places=6)

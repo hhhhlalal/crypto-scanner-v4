@@ -4,7 +4,7 @@ from types import SimpleNamespace as Obj
 
 import pytest
 
-from learning import signal_clock
+from learning.tracking import signal_clock
 from tests.test_p05_partial_quantity import NOW, RULES, _tracker
 
 

@@ -8,8 +8,8 @@ import sqlite3
 
 import pytest
 
-from learning import opportunity_accounting as oa
-from learning.economic_portfolio import verify_portfolio_report
+from learning.research import opportunity_accounting as oa
+from learning.research.economic_portfolio import verify_portfolio_report
 from tests.test_p9_portfolio_replay import contract, quote, replay, setup
 
 

@@ -268,7 +268,7 @@ def event_portfolio_metrics(
         "portfolio_metrics_version": PORTFOLIO_METRICS_VERSION,
     }
     if bootstrap_draws:
-        from learning.robustness import bootstrap_expectancy
+        from learning.evaluation.robustness import bootstrap_expectancy
 
         boot = bootstrap_expectancy(daily["returns_pct"], draws=int(bootstrap_draws))
         boot["days"] = boot.pop("trades", len(daily["returns_pct"]))
@@ -439,7 +439,7 @@ def evaluate_probability_signals(
         "short_trades": int((side[selected] < 0).sum()),
     }
     if robustness_draws:
-        from learning.robustness import robustness_report
+        from learning.evaluation.robustness import robustness_report
 
         order = (
             np.argsort(selected_frame["event_time_ms"].to_numpy(), kind="stable")

@@ -7,9 +7,9 @@ from types import SimpleNamespace as Obj
 
 import pytest
 
-from learning import _candle_evaluation
-from learning.execution_replay import ExecutionScenario, replay_execution
-from learning.partial_exit import (
+from learning.tracking import candle_evaluation as _candle_evaluation
+from learning.execution.replay import ExecutionScenario, replay_execution
+from learning.execution.partial_exit import (
     CANDLE_ROUNDING_POLICY,
     PARTIAL_EXIT_POLICY_VERSION,
     candle_partial_sizing,
@@ -55,7 +55,7 @@ def test_live_matcher_charges_funding_after_partial_on_remainder(tmp_path, monke
     symbol, d, plan = _register(on, side)
     trade_on = _close_after_partial(on, symbol, d, plan, 8)
 
-    monkeypatch.setattr("learning._live_matching.remainder_costs_enabled", lambda: False)
+    monkeypatch.setattr("learning.tracking.live_matching.remainder_costs_enabled", lambda: False)
     off = _tracker(tmp_path / "off", .5)
     _register(off, side)
     trade_off = _close_after_partial(off, symbol, d, plan, 8)
@@ -172,7 +172,7 @@ def test_replay_skips_a_partial_that_cannot_be_split(monkeypatch):
     assert on["partial_sizing"]["applied_fraction"] == 0.0
     assert on["partial_time_ms"] is None
     assert on["partial_remainder_version"] == "partial-remainder-v1"
-    monkeypatch.setattr("learning.execution_replay.remainder_costs_enabled", lambda: False)
+    monkeypatch.setattr("learning.execution.replay.remainder_costs_enabled", lambda: False)
     off = _replay(.5)
     assert off["partial_time_ms"] is not None
     assert "partial_sizing" not in off
@@ -185,7 +185,7 @@ def test_replay_with_a_fine_step_stays_close_to_the_ratio(monkeypatch):
     sized = on["partial_sizing"]
     assert sized["applied_fraction"] == pytest.approx(.5, abs=.002)
     assert sized["entry_quantity"] == pytest.approx(sized["exit_quantity"] + sized["remaining_quantity"])
-    monkeypatch.setattr("learning.execution_replay.remainder_costs_enabled", lambda: False)
+    monkeypatch.setattr("learning.execution.replay.remainder_costs_enabled", lambda: False)
     off = _replay(.001)
     assert on["utility_r"] == pytest.approx(off["utility_r"], rel=1e-2)
 

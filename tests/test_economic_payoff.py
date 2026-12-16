@@ -15,10 +15,10 @@ import test_feedback as feedback_fixtures
 
 from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
-from learning.economic_payoff import (
+from learning.economics.payoff import (
     PAYOFF_FEATURES, calibrate_interval, evaluate_payoff, fit_payoff, predictions, seal, validate,
 )
-from learning.feedback import forecast_snapshot
+from learning.training.feedback import forecast_snapshot
 from learning.store import LearningStore
 
 

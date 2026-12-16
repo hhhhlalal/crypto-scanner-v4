@@ -18,9 +18,9 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import test_learning_pipeline as fixtures  # noqa: E402
-from learning import _portfolio_equity  # noqa: E402
-from learning._portfolio_equity import equity_state, observe_equity  # noqa: E402
-from learning._portfolio_risk_gates import circuit_breaker_gate  # noqa: E402
+from learning.portfolio import equity as _portfolio_equity  # noqa: E402
+from learning.portfolio.equity import equity_state, observe_equity  # noqa: E402
+from learning.portfolio.risk_gates import circuit_breaker_gate  # noqa: E402
 from tests.test_p05_partial_quantity import _quote, _register, _tracker  # noqa: E402
 
 H = 3_600_000
@@ -63,7 +63,7 @@ def _candle_run(*, show_board=False, fail_cycle=None, rows=ROWS):
             now = fx.start_ms + (k + 1) * H
             tr.sync_active_bars(exchange="binance", universe={"BTC/USDT": types.SimpleNamespace(
                 ohlcv={"1h": fixtures._frame(fx.start_ms, rows[:k])})})
-            fail = patch("learning._portfolio_equity.record_equity_peak", _locked) \
+            fail = patch("learning.portfolio.equity.record_equity_peak", _locked) \
                 if k == fail_cycle else nullcontext()
             with fail:
                 steps.append(tr.update_active(now_ms=now))
@@ -136,7 +136,7 @@ def _live_run(tmp_path, *, fail_step=None):
     tr.execution_audit = audit = _Audit()
     sym, d, plan = _register(tr, "LONG")
     for step, price in ((1, 100.0), (2, plan.take_profit), (3, plan.take_profit)):
-        fail = patch("learning._portfolio_equity.record_equity_peak", _locked) \
+        fail = patch("learning.portfolio.equity.record_equity_peak", _locked) \
             if step == fail_step else nullcontext()
         with fail:
             _quote(tr, sym, price, step, d)
@@ -158,7 +158,7 @@ def test_pending_peak_is_written_before_the_next_entry_decision(tmp_path):
     tr = _tracker(tmp_path, .5)
     sym, d, plan = _register(tr, "LONG")
     _quote(tr, sym, 100.0, 1, d)
-    with patch("learning._portfolio_equity.record_equity_peak", _locked):
+    with patch("learning.portfolio.equity.record_equity_peak", _locked):
         _quote(tr, sym, plan.take_profit, 2, d)
     missed = _portfolio_equity.pending_equity_peaks(tr.portfolio)[0]["as_of_ms"]
     assert missed not in [t for t, _ in _peaks(tr)]
@@ -180,5 +180,5 @@ def test_non_database_errors_still_raise(tmp_path):
     def bug(*args, **kwargs):
         raise KeyError("equity_usdt")
 
-    with patch("learning._portfolio_equity.record_equity_peak", bug), pytest.raises(KeyError):
+    with patch("learning.portfolio.equity.record_equity_peak", bug), pytest.raises(KeyError):
         _quote(tr, sym, plan.take_profit, 2, d)

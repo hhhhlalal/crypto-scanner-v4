@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from learning.wave_risk import HOUR, DirectionWindow, WindowConfig
+from learning.wave.risk import HOUR, DirectionWindow, WindowConfig
 
 
 def test_six_short_losses_in_one_hour_replayed_separately():

@@ -12,7 +12,7 @@ def _rate(hour, mark=101.):
 
 def test_historical_receipt_controls_reconciliation_even_if_host_is_later(tmp_path, monkeypatch):
     tracker, symbol, _ = r._closed(tmp_path, mark=...)
-    monkeypatch.setattr("learning._store_market_data._now_ms", lambda: r.NOW + 40 * r.H)
+    monkeypatch.setattr("learning.storage.market_data._now_ms", lambda: r.NOW + 40 * r.H)
     batch = [_rate(h) for h in (2, 10, 18, 26)]
     for count, when in [(4, r.RECONCILED), (0, r.RECONCILED + r.H)]:
         assert tracker.store.append_funding_rates(
@@ -39,7 +39,7 @@ def test_supplement_and_conflict_keep_their_own_receipts(tmp_path):
 
 def test_default_ingestion_ignores_untrusted_row_time(tmp_path, monkeypatch):
     store = LearningStore(str(tmp_path / "default.sqlite"))
-    monkeypatch.setattr("learning._store_market_data._now_ms", lambda: r.RECONCILED)
+    monkeypatch.setattr("learning.storage.market_data._now_ms", lambda: r.RECONCILED)
     store.append_funding_rates("binance", "A/USDT", [dict(_rate(2), received_ms=1, replay_received_ms=2)])
     with store._connect() as conn:
         assert conn.execute("SELECT ingested_at_ms FROM funding_rates").fetchone()[0] == r.RECONCILED

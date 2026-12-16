@@ -111,8 +111,8 @@ class SingleEntryExecutionTests(unittest.TestCase):
         from config.execution import ExecutionConfig
         with self.store._connect() as conn:
             conn.execute("UPDATE paper_trades SET strategy_type='SWING', execution_model=NULL, require_retest_confirmation=1")
-        with patch('learning._candle_evaluation.EXECUTION', ExecutionConfig(trading_mode='SCALP_ONLY')):
-            with patch('learning._candle_evaluation.simulate_retest_plan') as simulate:
+        with patch('learning.tracking.candle_evaluation.EXECUTION', ExecutionConfig(trading_mode='SCALP_ONLY')):
+            with patch('learning.tracking.candle_evaluation.simulate_retest_plan') as simulate:
                 self.tracker.update_active(now_ms=self.stamp+600000)
                 simulate.assert_not_called()
         self.assertEqual(self.row()['status'], 'WAIT_ENTRY')
@@ -123,7 +123,7 @@ class SingleEntryExecutionTests(unittest.TestCase):
         self.assertEqual(self.row()['status'], 'NO_FILL_EXPIRED')
 
     def test_retry_budget_is_halved_before_allocation(self):
-        with patch('learning._portfolio_execution.circuit_breaker_gate', return_value={
+        with patch('learning.portfolio.execution.circuit_breaker_gate', return_value={
             'allowed': True, 'budget_multiplier': .5, 'status': 'LIMITED_RETRY'}):
             self.tick(100)
         position = self.row('paper_portfolio_positions')

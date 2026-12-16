@@ -13,16 +13,16 @@ from unittest.mock import patch
 
 import pytest
 
-from learning._portfolio_equity import (
+from learning.portfolio.equity import (
     UNRECONCILED_PEAK_REASON, equity_state, observe_equity, observe_step_equity,
     pending_equity_peaks,
 )
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio.risk_gates import circuit_breaker_gate
 from learning.paper_portfolio import PaperPortfolio
 from tests.test_p05_partial_quantity import _quote, _register, _tracker
 
-PEAK_WRITE = "learning._portfolio_equity.record_equity_peak"
-FOLD_WRITE = "learning._portfolio_equity._upsert_peak"
+PEAK_WRITE = "learning.portfolio.equity.record_equity_peak"
+FOLD_WRITE = "learning.portfolio.equity._upsert_peak"
 
 
 def _locked(*args, **kwargs):

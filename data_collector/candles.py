@@ -251,7 +251,7 @@ async def fetch_display_history(
     collector: Any, symbol: str, timeframe: str
 ) -> List[Dict[str, Any]]:
     """Same exchange/limiter as the scanner; unclosed bars stay display-only."""
-    from learning.market_observatory import TIMEFRAMES as OBS_TIMEFRAMES, valid_candle
+    from learning.capture.market_observatory import TIMEFRAMES as OBS_TIMEFRAMES, valid_candle
 
     if timeframe not in OBS_TIMEFRAMES:
         return []
@@ -289,7 +289,7 @@ async def fetch_display_history(
 def parse_display_candle(
     payload: Any, watched: Any, now_ms: int
 ) -> Optional[Dict[str, Any]]:
-    from learning.market_observatory import valid_candle
+    from learning.capture.market_observatory import valid_candle
     from market.live_prices import contract_id
 
     if not isinstance(payload, dict):

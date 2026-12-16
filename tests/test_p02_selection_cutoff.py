@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import (
+from learning.research.rule_portfolio import (
     RULE_PORTFOLIO_VERSION,
     Costs,
     evaluate_rules,
@@ -18,7 +18,7 @@ from learning.rule_portfolio import (
     simulate,
     summarize,
 )
-from learning.trend_research import TREND_RESEARCH_VERSION, evaluate_trend_rules
+from learning.research.trend_research import TREND_RESEARCH_VERSION, evaluate_trend_rules
 
 D, T = 86_400_000, 1_735_689_600_000
 

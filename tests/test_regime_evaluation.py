@@ -9,7 +9,7 @@ import pandas as pd
 from config import LEARNING, REGIME_EVALUATION, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.regime import classify_regime, effective_regime_version
-from learning.regime_evaluation import (
+from learning.evaluation.regime import (
     RegimeAwareEvaluator,
     attach_regime_tags,
     regime_breakdown,

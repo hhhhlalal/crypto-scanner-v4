@@ -12,7 +12,7 @@ import time
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_PORTFOLIO, SCALP
 from config.execution import EXECUTION
-from learning.research_cohort import audit_database, digest, engine_fingerprint
+from learning.research.cohort import audit_database, digest, engine_fingerprint
 
 
 def file_hash(path):
@@ -53,7 +53,7 @@ def operational_audit(database, *, checkpoint=None, runtime=None):
         item = metrics.get('timings', {}).get(name, {})
         result['timings'][name] = {key: item.get(key) for key in ('p50', 'p95', 'p99', 'count')}
     if checkpoint:
-        from learning.data_archive import verify_archive
+        from learning.sources.archive import verify_archive
         receipt = json.loads(Path(checkpoint).read_text(encoding='utf-8-sig'))
         verified = verify_archive(receipt['archive']['directory'])
         restored = Path(receipt['restored_database'])

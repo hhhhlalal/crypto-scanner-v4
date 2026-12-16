@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from learning import economic_portfolio
+from learning.research import economic_portfolio
 from learning.store import LearningStore
 
 ROOT = Path(__file__).resolve().parents[1]

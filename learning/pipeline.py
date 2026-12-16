@@ -17,23 +17,23 @@ from config import (
     TRADE_LIFECYCLE,
 )
 from learning.backtest import CostModel, evaluate_retest_plans
-from learning.entry_policy_lab import EntryPolicyLab
-from learning.exit_policy_lab import ExitPolicyLab
-from learning.execution_lab import ExecutionLab
-from learning.feedback import FeedbackEngine
-from learning.feedback_evaluation import FeedbackEvaluator
+from learning.labs.entry_policy import EntryPolicyLab
+from learning.labs.exit_policy import ExitPolicyLab
+from learning.labs.execution import ExecutionLab
+from learning.training.feedback import FeedbackEngine
+from learning.evaluation.feedback import FeedbackEvaluator
 from learning.forward_trial import ForwardTrial
-from learning.model_governance import ModelGovernance
-from learning.policy_governance import PolicyGovernance
+from learning.governance.model_governance import ModelGovernance
+from learning.governance.policy_governance import PolicyGovernance
 from learning.economic_learning import EconomicSetupTrainer
-from learning.meta_label import MetaLabelTrainer
-from learning.outcome_analyzer import analyze_plan_outcomes
-from learning.outcome_factory import OutcomeFactory
+from learning.training.meta_label import MetaLabelTrainer
+from learning.evaluation.outcome_analyzer import analyze_plan_outcomes
+from learning.training.outcome_factory import OutcomeFactory
 from learning.paper_trade_tracker import PaperTradeTracker
-from learning.paper_recovery import PaperRecovery
-from learning.regime_evaluation import RegimeAwareEvaluator
+from learning.tracking.recovery import PaperRecovery
+from learning.evaluation.regime import RegimeAwareEvaluator
 from learning.store import LearningStore
-from learning.training_jobs import DailyTrainingScheduler
+from learning.training.jobs import DailyTrainingScheduler
 from learning.trainer import AdaptiveTrainer
 from utils.logger import get_logger
 
@@ -185,7 +185,7 @@ class AdaptiveLearningCoordinator:
         # A day without fills can only enter the daily cost report with
         # positive evidence that the scanner actually ran throughout it.
         if collection_cutoff_ms and server_clock and universe:
-            from learning.wave_health import record_interval
+            from learning.wave.health import record_interval
             try:
                 record_interval(self.store, EXCHANGE.exchange_id, self.config.strategy_version,
                                 self.paper_tracker.policy.policy_version, collection_cutoff_ms,
@@ -249,7 +249,7 @@ class AdaptiveLearningCoordinator:
         result["meta_label_candidate"] = self.meta_trainer.maybe_train()
         # Hai head economic chỉ được promote vào vùng SHADOW để forward-test;
         # không lọc/rerank setup hay thay đổi cấp vốn paper.
-        from learning.adaptive_cycle import AdaptiveCycle, enabled as adaptive_enabled
+        from learning.training.adaptive_cycle import AdaptiveCycle, enabled as adaptive_enabled
         result["economic_setup_shadow"] = (AdaptiveCycle(self.store,self.config).run()
             if adaptive_enabled() else self.economic_trainer.maybe_train())
         if (

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from learning.feature_schema import MODEL_FEATURE_ORDER
-from learning.research_report import (
+from learning.research.report import (
     GoNoGoCriteria,
     build_research_report,
     evaluate_go_no_go,

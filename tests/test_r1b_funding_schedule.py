@@ -16,10 +16,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning import funding_schedule
-from learning.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown, rule_weights, simulate
+from learning.sources import funding_schedule
+from learning.research.rule_portfolio import Costs, evaluate_rules, load_panel, render_markdown, rule_weights, simulate
 from learning.store import LearningStore
-from learning.trend_research import TrendGoCriteria, evaluate_trend_rules
+from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules
 
 DAY = 86_400_000
 HOUR = 3_600_000
@@ -262,7 +262,7 @@ MONTH_EDGE = START + 304 * DAY            # 2025-11-01 00:00 UTC, a bar edge
 
 @pytest.mark.parametrize("dispute", ["rate", "interval", "off_schedule", "month_edge", "none"])
 def test_panel_bar_matches_the_paper_and_label_sum(tmp_path, dispute):
-    from learning._store_datasets import attach_realized_funding, realized_funding_between
+    from learning.storage.datasets import attach_realized_funding, realized_funding_between
     store = _store(tmp_path, "LONG", rate=0.0001, interval=8)
     at = MONTH_EDGE if dispute == "month_edge" else DISPUTED
     if dispute in ("rate", "month_edge"):

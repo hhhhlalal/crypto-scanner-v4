@@ -25,7 +25,7 @@ def scan(tracker, cutoff, decision, close=NOW, feature=NOW):
     score.liquidity = Obj(ask_notional=1e6, bid_notional=1e6, spread_bps=1.0)
     bundle = Obj(as_of_ms=cutoff, execution_rules=for_contract(RULES, SYMBOL), max_leverage=20)
     ta = Obj(as_of_ms=feature, per_tf={"15m": Obj(event_time_ms=close - IV)})
-    with patch("learning._setup_registration._now_ms", return_value=decision):
+    with patch("learning.tracking.setup_registration._now_ms", return_value=decision):
         return tracker.register_setups(
             exchange="binance",
             setups=[score],

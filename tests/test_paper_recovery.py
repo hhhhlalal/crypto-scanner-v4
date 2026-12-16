@@ -5,7 +5,7 @@ from unittest import mock
 
 import test_learning_pipeline as fixtures
 from data_collector import DataCollector
-from learning.paper_recovery import PaperRecovery, recovery_status
+from learning.tracking.recovery import PaperRecovery, recovery_status
 
 
 class RecoveryTests(unittest.TestCase):

@@ -6,8 +6,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from learning._store_datasets import attach_realized_funding
-from learning._store_helpers import _canonical_contract_symbol, _finite
+from learning.storage.datasets import attach_realized_funding
+from learning.storage.helpers import _canonical_contract_symbol, _finite
 
 HOUR = 3_600_000
 

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from config import DATA_QUALITY
-from learning import signal_clock
+from learning.tracking import signal_clock
 from tests.test_p05_partial_quantity import NOW, _tracker, _trade
 from tests.test_p07b_decision_funnel import SYMBOL, _rows, _swing
 
@@ -16,7 +16,7 @@ GRACE = DATA_QUALITY.candle_close_grace_ms
 
 def register(tmp_path, monkeypatch, cutoff, decision, close=NOW):
     tracker = _tracker(tmp_path, .5)
-    monkeypatch.setattr("learning._setup_registration._now_ms", lambda: decision)
+    monkeypatch.setattr("learning.tracking.setup_registration._now_ms", lambda: decision)
     ta = Obj(as_of_ms=NOW, per_tf={"15m": Obj(event_time_ms=close - IV)} if close else {})
     out = tracker.register_setups(exchange="binance", setups=[_swing()],
         ta_by_symbol={SYMBOL: ta}, universe={SYMBOL: Obj(as_of_ms=cutoff)},
