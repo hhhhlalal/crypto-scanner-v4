@@ -225,6 +225,42 @@ def simulate_retest_plan(
                 (Decimal(str(actual_entry)) / unit).to_integral_value(rounding=rounding) * unit
             )
 
+    return simulate_position(
+        future,
+        side=side,
+        stop=stop,
+        target=target,
+        actual_entry=actual_entry,
+        fill_index=fill_index,
+        fill_time_ms=fill_time_ms,
+        first_touch_time_ms=first_touch_time_ms,
+        confirmation_time_ms=confirmation_time_ms,
+        policy=policy,
+        observation_complete=observation_complete,
+        execution=execution,
+    )
+
+
+def simulate_position(
+    future,
+    *,
+    side,
+    stop,
+    target,
+    actual_entry,
+    fill_index,
+    fill_time_ms,
+    first_touch_time_ms,
+    confirmation_time_ms,
+    policy,
+    observation_complete=True,
+    execution=None,
+    open_fill=False,
+    management=None,
+):
+    """Shared single-entry exit engine. Only offline research supplies open_fill or management."""
+    direction = 1.0 if side == "LONG" else -1.0
+    final_time_ms = int(_value(future[-1], "event_time_ms"))
     risk = abs(actual_entry - stop)
     geometry_ok = (
         stop < actual_entry < target if side == "LONG" else target < actual_entry < stop
@@ -271,7 +307,7 @@ def simulate_retest_plan(
 
     # Confirmed entry nằm ở close nên chỉ kiểm tra path từ nến kế tiếp.
     start_index = fill_index + 1 if bool(policy.require_retest_confirmation) else fill_index
-    if execution is not None:
+    if execution is not None or open_fill:
         start_index = fill_index
     for index in range(start_index, len(future)):
         bar = future[index]
@@ -279,20 +315,24 @@ def simulate_retest_plan(
         low = float(_value(bar, "low"))
         close = float(_value(bar, "close"))
         bar_time_ms = int(_value(bar, "event_time_ms"))
-        holding_bars = max(1, index - fill_index)
+        holding_bars = max(1, index - fill_index + int(open_fill))
 
         # A touch fill happens somewhere inside its own bar, so that bar's
         # high/low may predate the fill. On the fill bar only the close is a
         # price known to come after the entry; favourable levels count only
         # when the close is beyond them. Adverse touches still count (worse
         # for us), so the stop stays conservative.
-        same_bar_fill = index == fill_index and execution is None
+        same_bar_fill = index == fill_index and execution is None and not open_fill
         favorable_price = close if same_bar_fill else (high if side == "LONG" else low)
         adverse_price = low if side == "LONG" else high
         hit_stop = low <= active_stop if side == "LONG" else high >= active_stop
+        # In the open-fill experiment a standing TP already executable at
+        # the open precedes any later adverse wick on that candle.
+        if open_fill and direction * (float(_value(bar, "open")) - target) >= 0:
+            hit_stop = False
         if hit_stop:
             stop_fill = active_stop
-            if execution is not None or index > fill_index:
+            if execution is not None or open_fill or index > fill_index:
                 # A bar that opens beyond the stop fills there, not at the stop.
                 # (The fill bar's open predates the entry, so it is skipped.)
                 open_price = float(_value(bar, "open"))
@@ -407,6 +447,55 @@ def simulate_retest_plan(
                 active_stop = actual_entry + direction * candidate
                 break_even_armed = candidate >= 0.
 
+        if management is not None:
+            active_stop, exit_early = management.step(
+                bar,
+                active_stop,
+                actual_entry,
+                direction,
+                partial_taken,
+                mfe_r,
+            )
+            break_even_armed = break_even_armed or direction * (active_stop - actual_entry) >= 0
+            # A closed-bar invalidation cannot execute retroactively at that close.
+            time_exit = holding_bars >= int(policy.time_stop_bars) and mfe_r < float(
+                policy.time_stop_min_mfe_r
+            )
+            if exit_early and not time_exit and index + 1 < len(future):
+                following = future[index + 1]
+                price = float(_value(following, "open"))
+                if direction * (price - target) >= 0:
+                    continue  # Standing TP fills at the following open.
+                gap = direction * (price - active_stop) <= 0
+                exit_status = "SL" if gap else "TIME_STOP"
+                if partial_taken:
+                    exit_status += "_AFTER_PARTIAL"
+                move = direction * (price - actual_entry) / risk
+                change_pct = move * risk / actual_entry * 100
+                mfe_pct, mae_pct = max(mfe_pct, change_pct), min(mae_pct, change_pct)
+                result = _result(
+                    exit_status,
+                    plan_r_multiple=realized_r + remaining * move,
+                    fill_time_ms=fill_time_ms,
+                    outcome_time_ms=int(_value(following, "event_time_ms")),
+                    touch_time_ms=first_touch_time_ms,
+                    confirmation_time_ms=confirmation_time_ms,
+                    partial_time_ms=partial_time_ms,
+                    actual_entry_price=actual_entry,
+                    wait_bars=fill_index + 1,
+                    holding_bars=holding_bars,
+                    mfe_pct=mfe_pct,
+                    mae_pct=mae_pct,
+                    mfe_r=max(mfe_r, move),
+                    mae_r=max(mae_r, -move),
+                    exit_price=price,
+                    current_price=price,
+                    active_stop=active_stop,
+                    break_even_armed=break_even_armed,
+                )
+                result["exit_reason"] = "gap_through_stop" if gap else "structure_failed"
+                return result
+
         if (
             holding_bars >= int(policy.time_stop_bars)
             and mfe_r < float(policy.time_stop_min_mfe_r)
@@ -466,7 +555,7 @@ def simulate_retest_plan(
         partial_time_ms=partial_time_ms,
         actual_entry_price=actual_entry,
         wait_bars=fill_index + 1,
-        holding_bars=max(1, len(future) - fill_index - 1),
+        holding_bars=max(1, len(future) - fill_index - 1 + int(open_fill)),
         mfe_pct=mfe_pct,
         mae_pct=mae_pct,
         mfe_r=(mfe_pct / 100.0 * actual_entry / risk) if risk > 0 else 0.0,

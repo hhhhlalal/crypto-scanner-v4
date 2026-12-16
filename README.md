@@ -1,5 +1,7 @@
 # Crypto Scanner v4 — Training App Alpha
 
+[Tối ưu điểm vào, SL và TP cho WAVE (P6–P11)](docs/WAVE_OPTIMIZER.md) chạy ngoại tuyến bằng `python -m learning.trade_optimizer data/learning.db --detail`. Kết quả thử nghiệm không tự thay đổi chiến lược đang chạy.
+
 [Kiểm định WAVE trên giao dịch giấy](docs/WAVE_PAIRED_VALIDATION.md) dùng lệnh `python -m learning.wave_lab data/learning.db --walk` để so các phương án trên cùng tín hiệu và sổ mô phỏng 100 USDT.
 
 [Kiểm định paper P0–P7](docs/PAPER_RESEARCH_P0_P7.md) hướng dẫn thu tín hiệu RSI, phát lại hai sổ, huấn luyện ngoại tuyến và đánh giá PnL sau chi phí vận hành.

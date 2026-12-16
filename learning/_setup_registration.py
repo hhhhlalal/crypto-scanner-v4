@@ -152,7 +152,9 @@ def register_setups(
                     health, server_clock, bundle, selected_timeframe, int(signal_time_ms), decided_ms
                 )
                 warnings.update(checks["shadow_blocks"])
+                from learning.optimizer_entry import freeze_levels
                 context_json = json.dumps({
+                    "optimizer": freeze_levels(ta_result, bundle, plan, int(signal_time_ms), selected_timeframe),
                     **wave_entry.context(ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)),
                     **checks,
                 }, sort_keys=True)
