@@ -4,8 +4,8 @@ from types import SimpleNamespace as Obj
 
 import pytest
 
-from learning._portfolio_reporting import snapshot
-from learning.capital_eligibility import (
+from learning.portfolio.reporting import snapshot
+from learning.portfolio.capital_eligibility import (
     ELIGIBILITY_VERSION,
     RESEARCH_ONLY_STATUS,
     capital_eligibility,

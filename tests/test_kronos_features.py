@@ -16,7 +16,7 @@ import pandas as pd
 
 from config import KRONOS_FEATURES
 from config.kronos import KRONOS_SOURCE_COMMIT, KronosFeatureConfig
-from learning import kronos_features as kf
+from learning.features import kronos as kf
 from learning.feature_schema import MODEL_FEATURE_ORDER
 
 HOUR = 3_600_000
@@ -290,7 +290,7 @@ class OrchestratorTests(unittest.TestCase):
     def test_extra_features_reach_ml_but_not_rule_score(self):
         from scoring.models import DerivativesSignal
         from scoring.orchestrator import MultiFactorScorer
-        from ta_engine import TAResult
+        from market.technical import TAResult
 
         seen = []
         ml = SimpleNamespace(is_ready=True, predict_proba=lambda f: seen.append(dict(f)) or 0.5)

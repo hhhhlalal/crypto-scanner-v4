@@ -458,7 +458,7 @@ class HistoricalFeatureBootstrapper:
             build_ml_features,
             finalize_setup_score,
         )
-        from ta_engine import analyze_symbol
+        from market.technical import analyze_symbol
 
         if include_trade_plans and self._rule_scorer is None:
             self._rule_scorer = MultiFactorScorer(_RuleOnlyPredictor())
@@ -564,7 +564,7 @@ class HistoricalFeatureBootstrapper:
                 )
                 verdict = "HISTORICAL_BOOTSTRAP"
             if KRONOS_FEATURES.enabled:
-                from learning.kronos_features import kronos_features_for
+                from learning.features.kronos import kronos_features_for
 
                 if kronos_frame is None:
                     kronos_frame = frames.get(KRONOS_FEATURES.timeframe)

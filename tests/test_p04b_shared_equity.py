@@ -9,8 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import Costs, simulate
-from learning.trend_research import (
+from learning.research.rule_portfolio import Costs, simulate
+from learning.research.trend_research import (
     TREND_RESEARCH_VERSION, MissingRegimeInput, apply_band, evaluate_trend_rules, trend_weights,
 )
 
@@ -107,7 +107,7 @@ def test_evaluation_reports_a_family_that_cannot_run():
     assert family["verdict"] == "INSUFFICIENT_DATA"
     assert family["skipped"] == [{"params": {"lookback": 20, "btc_sma": 200}, "reason": "btc_filter_needs_btc"}]
     assert report["verdict"] != "GO"
-    from learning.trend_research import render_markdown
+    from learning.research.trend_research import render_markdown
 
     assert "INSUFFICIENT_DATA (btc_filter_needs_btc)" in render_markdown(report)
 

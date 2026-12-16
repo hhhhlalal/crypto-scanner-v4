@@ -1,8 +1,8 @@
 import pytest
 
-from learning.candle_context import closed_context, INTERVAL
+from learning.features.candle_context import closed_context, INTERVAL
 from learning.regime import classify_regime
-from learning.replay_policy import regime_block
+from learning.research.replay_policy import regime_block
 from tests.test_p9_portfolio_replay import STAMP, quote, replay, setup
 
 

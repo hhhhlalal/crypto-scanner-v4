@@ -14,9 +14,9 @@ import pytest
 from ai.shadow_review import ShadowReviewWorker
 from config.execution import ExecutionConfig
 from config.performance import PerformanceConfig
-from learning._live_matching import update_with_live_prices
-from scalp_execution import ScalpExecutionService
-from scanner_core import ScannerCore
+from learning.tracking.live_matching import update_with_live_prices
+from scanner.scalp_execution import ScalpExecutionService
+from scanner.core import ScannerCore
 from test_p1_correctness import score, board
 import test_single_entry_execution as fixtures
 
@@ -114,7 +114,7 @@ def test_scanner_routes_shadow_and_keeps_veto_synchronous(mode):
         scanner.ai_brain = SimpleNamespace(evaluate_symbol=evaluate)
         item = score()
         with patch.dict('os.environ', {'AI_REVIEW_MODE': mode}), \
-                patch('scanner_core.finalize_setup_score', side_effect=lambda s, *a: s):
+                patch('scanner.core.finalize_setup_score', side_effect=lambda s, *a: s):
             task = asyncio.create_task(scanner._finalize_trade_setups({item.symbol: item}))
             if mode == 'shadow':
                 assert await asyncio.wait_for(task, 2) == [item]
@@ -223,8 +223,8 @@ def test_backpressure_preserves_touch_and_drain_order(fx):
         instance.queue = asyncio.Queue(maxsize=1)
         def tick(i, bid):
             return dict(e='bookTicker', s='BTCUSDT', E=fx.stamp+i, u=i, b=str(bid), a=str(bid+.01))
-        with patch('scalp_execution.now_ms', return_value=fx.stamp+10), \
-                patch('learning._live_matching._now_ms', return_value=fx.stamp+10):
+        with patch('scanner.scalp_execution.now_ms', return_value=fx.stamp+10), \
+                patch('learning.tracking.live_matching._now_ms', return_value=fx.stamp+10):
             await instance.accept(tick(1, 100))
             stop_quote = asyncio.create_task(instance.accept(tick(2, 98)))
             await asyncio.sleep(0)
@@ -258,13 +258,13 @@ def test_live_quote_expires_while_waiting_for_database(fx):
             clock[0] = fx.stamp+5000
             yield conn
     with patch.object(fx.store, '_connect', delayed_connection), \
-            patch('learning._live_matching._now_ms', side_effect=lambda: clock[0]):
+            patch('learning.tracking.live_matching._now_ms', side_effect=lambda: clock[0]):
         result = update_with_live_prices(fx.tracker, {'BTC/USDT': dict(
             bid=100, ask=100.01, event_ms=fx.stamp+1, update_id=1)})
     assert result['filled'] == 0 and result['rejected_quotes'] == 1
     assert fx.row()['status'] == 'WAIT_ENTRY'
     # Explicit replay time must not be replaced by the machine clock.
-    with patch('learning._live_matching._now_ms', side_effect=AssertionError('wall clock')):
+    with patch('learning.tracking.live_matching._now_ms', side_effect=AssertionError('wall clock')):
         assert fx.tick(100, 100.01)['filled'] == 1
 
 
@@ -272,7 +272,7 @@ def test_metrics_are_throttled_and_shutdown_flushes(fx):
     async def check():
         instance = service(fx)
         instance._save_metrics = Mock()
-        with patch('scalp_execution.time.monotonic', return_value=10) as clock:
+        with patch('scanner.scalp_execution.time.monotonic', return_value=10) as clock:
             for stamp in (10, 11, 14, 15):
                 clock.return_value = stamp
                 await instance._publish_metrics()

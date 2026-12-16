@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from learning import account_ledger
-from learning.risk_exposure import exposure
+from learning.portfolio import account_ledger
+from learning.portfolio.risk_exposure import exposure
 from tests.test_p11c_replay_acceptance import STEPS, _register, _run, _state, _step, _tracker
 
 

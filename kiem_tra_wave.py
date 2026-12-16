@@ -50,10 +50,10 @@ def summary(row):
 
 def run_case(dbfile, side, result, delay, spread):
     import pandas as pd
-    from learning._candle_evaluation import cost_r
-    from learning._tracker_helpers import _policy_for_trade
-    from learning.entry_policy_lab import EntryPolicyLab
-    from learning.outcome_analyzer import enrich_plan_outcomes
+    from learning.tracking.candle_evaluation import cost_r
+    from learning.tracking.helpers import _policy_for_trade
+    from learning.labs.entry_policy import EntryPolicyLab
+    from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
     from learning.store import LearningStore
     from learning.trade_lifecycle import simulate_retest_plan
 

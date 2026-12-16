@@ -4,9 +4,9 @@ Sổ P0.5 ở đây: vào 0,4 hợp đồng giá 100 (danh nghĩa 40 USDT, ký q
 """
 import pytest
 
-from learning._portfolio_equity import equity_state
-from learning.risk_exposure import exposure
-from learning.stress_loss import stress_state
+from learning.portfolio.equity import equity_state
+from learning.portfolio.risk_exposure import exposure
+from learning.portfolio.stress_loss import stress_state
 from tests.test_p05_partial_quantity import NOW, _quote, _register, _tracker
 
 PARTIAL_MS = NOW + 2000

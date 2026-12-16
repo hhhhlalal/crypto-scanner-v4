@@ -12,14 +12,14 @@ import pytest
 
 from ai.scanner_review import review_setup, portfolio_context
 from config import LEARNING
-from learning._portfolio_equity import position_mark_at
-from learning._portfolio_helpers import realized_partial_r
-from learning._portfolio_reporting import live_metrics
+from learning.portfolio.equity import position_mark_at
+from learning.portfolio.helpers import realized_partial_r
+from learning.portfolio.reporting import live_metrics
 from learning.trainer import AdaptiveTrainer
 from scoring.models import ScoreResult, TradePlan
 from scoring.setup_finalizer import finalize_setup_score
-from scalp_engine import _compute_rsi
-from taker_flow import normalize_taker_flow
+from scanner.scalp_engine import _compute_rsi
+from market.taker_flow import normalize_taker_flow
 
 
 def score():
@@ -216,7 +216,7 @@ def test_real_model_bundle_roundtrip_and_backtest(tmp_path):
 
 def test_partial_equity_and_dashboard_use_same_executed_r():
     import test_portfolio_guard_intrabar as fixtures
-    from learning._portfolio_equity import equity_state, observe_equity
+    from learning.portfolio.equity import equity_state, observe_equity
     fx = fixtures.PortfolioGuardIntrabarTests(); fx.setUp()
     try:
         trade_id = fx._register_open('BTC/USDT:USDT')
@@ -228,7 +228,7 @@ def test_partial_equity_and_dashboard_use_same_executed_r():
                 partial_tp_r=.8, cost_r=.1 WHERE paper_trade_id=?""", (now, trade_id))
             # An account event at `now` records the peak (R4a: reads alone never do).
             eq = observe_equity(fx.tracker.portfolio, conn, now, prefer_live=True)
-        with patch('learning._portfolio_reporting._now_ms', return_value=now):
+        with patch('learning.portfolio.reporting._now_ms', return_value=now):
             snap = fx.tracker.portfolio.snapshot()
         position = snap['positions'][0]
         assert eq['equity_usdt'] == pytest.approx(snap['equity_usdt'])
@@ -245,7 +245,7 @@ def test_partial_equity_and_dashboard_use_same_executed_r():
 
 
 def test_taker_collector_requests_period_buckets_not_individual_trades():
-    from _collector_derivatives import fetch_taker_volume_flow
+    from data_collector.derivatives import fetch_taker_volume_flow
     from contextlib import asynccontextmanager
     from unittest.mock import MagicMock
     @asynccontextmanager
@@ -259,8 +259,8 @@ def test_taker_collector_requests_period_buckets_not_individual_trades():
     flow_config = SimpleNamespace(taker_flow_limit=4, taker_flow_period='15m')
     def attr(name, default):
         return {'EXCHANGE': config, 'LIQUIDITY': flow_config}.get(name, default)
-    with patch('_collector_derivatives.get_collector_attr', side_effect=attr), \
-         patch('_collector_derivatives.time.time', return_value=4500):
+    with patch('data_collector.derivatives.get_collector_attr', side_effect=attr), \
+         patch('data_collector.derivatives.time.time', return_value=4500):
         flow = asyncio.run(fetch_taker_volume_flow(collector, 'BTC/USDT:USDT'))
     assert flow.cumulative_volume_delta_1h == 80
     assert session.get.call_args.kwargs['params'] == dict(symbol='BTCUSDT', period='15m',

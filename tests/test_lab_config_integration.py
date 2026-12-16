@@ -15,9 +15,9 @@ import pandas as pd
 
 from config import MACRO_CORRELATION, SESSION_BREAKOUT_LAB, REGIME_EVALUATION
 from learning.backtest import CostModel
-from learning.session_breakout_lab import SessionBreakoutLab, fibonacci_filter, paired_evidence, DAY
+from learning.labs.session_breakout import SessionBreakoutLab, fibonacci_filter, paired_evidence, DAY
 from learning.store import LearningStore
-from macro_correlation import MacroCorrelation, day_end_ms
+from market.macro_correlation import MacroCorrelation, day_end_ms
 from test_entry_policy_lab import _plan
 from test_session_breakout_lab import bar, ms, HOUR
 
@@ -197,7 +197,7 @@ class LabConfigIntegrationTests(unittest.TestCase):
         for asset in ('DXY','WTI'):
             macro.ingest(asset,[('2026-08-27',100),('2026-08-28',101)],observed_at_ms=cutoff)
         runs = []
-        with patch('macro_correlation.time.time',return_value=cutoff/1000):
+        with patch('market.macro_correlation.time.time',return_value=cutoff/1000):
             for asset in ('DXY','WTI'):
                 scoped = MacroCorrelation(self.store,config=replace(MACRO_CORRELATION,assets=(asset,)))
                 report = scoped.run(coins=('BTC/USDT',),as_of_ms=cutoff)

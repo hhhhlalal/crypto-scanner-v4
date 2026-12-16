@@ -7,11 +7,11 @@ from types import SimpleNamespace as NS
 import pytest
 
 from learning.backtest import CostModel
-from learning.optimizer_regime import History, Minimum
+from learning.wave.optimizer.regime import History, Minimum
 from learning.store import LearningStore
 from learning.trade_optimizer import Walk, main, run
-from learning.wave_entry import Limits
-from learning.wave_metrics import DAY
+from learning.wave.entry import Limits
+from learning.wave.metrics import DAY
 from tests.test_optimizer_entry import BAR, T, tape
 from tests.test_wave_lab import database
 
@@ -125,7 +125,7 @@ def test_cli_no_samples(tmp_path, capsys, monkeypatch):
 
 
 def test_minute_horizon_gaps_and_late_import(tmp_path):
-    from learning.optimizer_entry import MINUTE, fine_case
+    from learning.wave.optimizer.entry import MINUTE, fine_case
     from learning.trade_optimizer import horizon
 
     case = sample(0)
@@ -154,9 +154,9 @@ def test_minute_horizon_gaps_and_late_import(tmp_path):
 
 
 def test_one_position_per_symbol_and_disposable_minute_marks(tmp_path):
-    from learning.wave_book import new_book, simulate
-    from learning.wave_replay import Case, replay
-    from learning.wave_risk import WindowConfig
+    from learning.wave.book import new_book, simulate
+    from learning.wave.replay import Case, replay
+    from learning.wave.risk import WindowConfig
     from tests.contract_rules import for_contract
     from tests.test_p05_partial_quantity import RULES
     from tests.test_wave_replay import sample as seed

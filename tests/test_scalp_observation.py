@@ -4,10 +4,10 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from learning.scalp_observation import observe_scalp
+from learning.research.scalp_observation import observe_scalp
 from learning.scalp_replay import register_replay_setup
 from ops.research_capture import captured_opportunity
-from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 from tests.test_p05_partial_quantity import _tracker
 from tests.test_p9_portfolio_replay import STAMP, setup
 from tests.test_research_capture import CaptureHarness, check_arrival_integrity
@@ -27,7 +27,7 @@ def test_capture_exact_scanner_plan_and_distinct_clocks(tmp_path):
     ta = SimpleNamespace(as_of_ms=STAMP, per_tf={"1h": hour}, trend_score=80.)
     signal = ScalpSignal(sym, "BULLISH", ScalpRSISnapshot(), ripple_confirmed=True,
                          trade_plan=ScalpTradePlan(**original["plan"]))
-    with patch("learning.scalp_observation.evaluate_scalp_signal", return_value=signal) as evaluate:
+    with patch("learning.research.scalp_observation.evaluate_scalp_signal", return_value=signal) as evaluate:
         item = observe_scalp(sym, ta, frames, STAMP + 10, STAMP + 30)
         evaluate.assert_called_once_with(sym, ta, frames)
     bundle = SimpleNamespace(ohlcv=frames, execution_rules=original["metadata"]["execution_rules"],
@@ -46,7 +46,7 @@ def test_capture_exact_scanner_plan_and_distinct_clocks(tmp_path):
 
 
 def test_future_candle_not_sent_to_scorer():
-    with patch("learning.scalp_observation.evaluate_scalp_signal") as evaluate:
+    with patch("learning.research.scalp_observation.evaluate_scalp_signal") as evaluate:
         item = observe_scalp("BTC/USDT", SimpleNamespace(as_of_ms=STAMP-1), _frames(), STAMP-1, STAMP)
         assert item["status"] == "missing_causal_clock"
         evaluate.assert_not_called()

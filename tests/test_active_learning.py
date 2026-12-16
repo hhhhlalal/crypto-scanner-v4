@@ -17,12 +17,12 @@ import test_feedback as feedback_fixtures
 import test_economic_payoff as payoff_fixtures
 
 from config import ACTIVE_LEARNING, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
-from learning.active_learning import SELECTOR_VERSION, augment_probability_training, feature_hash, select_diverse
+from learning.training.active_learning import SELECTOR_VERSION, augment_probability_training, feature_hash, select_diverse
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
-from learning.economic_payoff import fit_payoff
-from learning.feedback import FeedbackEngine
-from learning.feedback_evaluation import FeedbackEvaluator
-from learning.feedback_store import FeedbackStore
+from learning.economics.payoff import fit_payoff
+from learning.training.feedback import FeedbackEngine
+from learning.evaluation.feedback import FeedbackEvaluator
+from learning.training.feedback_store import FeedbackStore
 from learning.store import LearningStore
 
 START = 1_700_000_100_000
@@ -360,7 +360,7 @@ class ActiveTrainingTests(unittest.TestCase):
         self.insert()
         trainer = self.make_trainer()
         with mock.patch.object(trainer, "dataset", return_value=self.frame.iloc[:20]), \
-                mock.patch("learning.active_learning.augment_probability_training") as augment:
+                mock.patch("learning.training.active_learning.augment_probability_training") as augment:
             result = trainer.train()
         self.assertEqual(result["reason"], "need_300_terminal_outcomes")
         augment.assert_not_called()

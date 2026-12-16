@@ -10,8 +10,8 @@ from config.execution import ExecutionConfig
 from learning.store import LearningStore
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.scalp_replay import replay_events, forward_report
-from scalp_execution import ScalpExecutionService, percentiles
-from scanner_core import ScannerCore
+from scanner.scalp_execution import ScalpExecutionService, percentiles
+from scanner.core import ScannerCore
 
 
 class ScalpRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -24,7 +24,7 @@ class ScalpRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_book_ticks_are_not_coalesced(self):
         service = ScalpExecutionService(self.store, SimpleNamespace(), tracker=self.tracker)
         service.watched = {'BTCUSDT'}
-        with patch('scalp_execution.now_ms', return_value=10000):
+        with patch('scanner.scalp_execution.now_ms', return_value=10000):
             for index, bid in enumerate((100, 98, 100)):
                 await service.accept({'e': 'bookTicker', 's': 'BTCUSDT', 'E': 10000, 'u': index+1, 'b': str(bid), 'a': str(bid+.01)})
         self.assertEqual(service.queue.qsize(), 3)
@@ -36,7 +36,7 @@ class ScalpRuntimeTests(unittest.IsolatedAsyncioTestCase):
         scanner._compute_ta_pool = AsyncMock(return_value={})
         scanner._run_scalp_pass = AsyncMock(return_value=[])
         scanner.learning = None
-        with patch('scanner_core.EXECUTION', ExecutionConfig(trading_mode='SCALP_ONLY', max_scalp_symbols=2)):
+        with patch('scanner.core.EXECUTION', ExecutionConfig(trading_mode='SCALP_ONLY', max_scalp_symbols=2)):
             result = await scanner.run_cycle(['BTC/USDT', 'ETH/USDT', 'SOL/USDT'])
         self.assertEqual(result.trade_setups, [])
         self.assertEqual(scanner.collector.fetch_universe.await_args.args[0], ['BTC/USDT', 'ETH/USDT'])

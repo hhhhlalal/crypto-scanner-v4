@@ -14,8 +14,8 @@ from config import SCANNER_HEALTH
 from data_collector import DataCollector
 from main import _apply_health_decision, _run_scanner_health_loop
 from notifier import NtfyNotifier
-from scanner_core import ScanCycleResult
-from scanner_health import ScannerHealthMonitor
+from scanner.core import ScanCycleResult
+from scanner.health import ScannerHealthMonitor
 
 
 class HealthIntegrationTests(unittest.IsolatedAsyncioTestCase):

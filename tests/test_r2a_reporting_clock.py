@@ -1,9 +1,9 @@
 from dataclasses import replace
 import pytest
 from tests import test_r2a_decision_time_ledger as r
-from learning._portfolio_equity import equity_state
-from learning._portfolio_reporting import snapshot
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio.equity import equity_state
+from learning.portfolio.reporting import snapshot
+from learning.portfolio.risk_gates import circuit_breaker_gate
 
 
 def test_late_funding_is_not_a_win_and_does_not_rewrite_the_past(tmp_path):
@@ -29,7 +29,7 @@ def test_late_funding_is_not_a_win_and_does_not_rewrite_the_past(tmp_path):
 
 def test_replay_sync_uses_observation_time_with_no_new_trades(tmp_path, monkeypatch):
     tr, _, _ = r._closed(tmp_path)
-    monkeypatch.setattr("learning._portfolio_reporting._now_ms", lambda: r.NOW + 40*r.H)
+    monkeypatch.setattr("learning.portfolio.reporting._now_ms", lambda: r.NOW + 40*r.H)
     # The coverage proof at +26 h cannot be used at +21 h.
     early = tr.portfolio.sync(observe_at_ms=r.DECISION)
     assert early["funding_settlements"]["reconciled_positions"] == 0

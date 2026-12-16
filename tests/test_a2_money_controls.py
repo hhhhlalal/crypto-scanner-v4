@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from learning import account_ledger
-from learning import opportunity_accounting as oa
+from learning.portfolio import account_ledger
+from learning.research import opportunity_accounting as oa
 from tests import a2_money_audit as audit
 from tests import test_r2a_decision_time_ledger as r
 from tests import test_r2b_partial_fee as f

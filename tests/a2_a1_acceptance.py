@@ -17,8 +17,8 @@ import ccxt
 import pandas as pd
 
 import data_collector
-from learning.economic_portfolio import replay_portfolios
-from learning.research_cohort import load_cohort
+from learning.research.economic_portfolio import replay_portfolios
+from learning.research.cohort import load_cohort
 from ops import research_capture
 from ops.capture_quality import audit_capture
 from tests import test_p9_portfolio_replay as p
@@ -118,8 +118,8 @@ async def capture(path, venue, full):
     with (patch.object(data_collector, "EXCHANGE", config),
           patch.object(research_capture, "EXCHANGE", config),
           patch.object(data_collector, "DataCollector", Collector),
-          patch("ta_engine.analyze_symbol", return_value=ta),
-          patch("learning.market_router.ShadowRecorder.capture",
+          patch("market.technical.analyze_symbol", return_value=ta),
+          patch("learning.capture.market_router.ShadowRecorder.capture",
                 side_effect=lambda *a, **kw: loop.call_soon_threadsafe(ready.set)),
           patch.object(aiohttp, "ClientSession", Feed)):
         receipt = await research_capture.capture_public_market(path, symbols, duration_seconds=2)

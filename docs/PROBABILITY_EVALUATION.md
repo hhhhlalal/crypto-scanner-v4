@@ -1,6 +1,6 @@
 # Probability evaluation (P1.2c · `probability-evaluation-v1`)
 
-`learning/probability_evaluation.py` judges a probability model by how well
+`learning/evaluation/probability.py` judges a probability model by how well
 its forecasts match outcomes and by the money made in each forecast band. It
 fits, changes and serves nothing.
 

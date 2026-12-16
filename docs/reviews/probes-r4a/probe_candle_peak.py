@@ -7,8 +7,8 @@ import sys, types
 from dataclasses import replace
 sys.path.insert(0, "tests"); sys.path.insert(0, ".")
 import test_learning_pipeline as fx_mod
-from learning._portfolio_equity import equity_state
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio.equity import equity_state
+from learning.portfolio.risk_gates import circuit_breaker_gate
 
 H = 3_600_000
 fx = fx_mod.PaperTradeTrackerTests(); fx.setUp()

@@ -4,7 +4,7 @@ Synthetic fixtures on temp directories only. No keys, no orders.
 """
 import pytest
 
-from learning import opportunity_ranking as ranking
+from learning.research import opportunity_ranking as ranking
 from tests.test_p9_portfolio_replay import quote, replay, setup
 
 SYMBOLS = ('BTC/USDT', 'ETH/USDT', 'SOL/USDT')
@@ -84,7 +84,7 @@ def test_a_later_arrival_cannot_take_an_earlier_batch_place(tmp_path):
 
 def test_same_batching_isolates_ranking(tmp_path):
     common = {'batch_window_ms': 5, 'max_per_batch': 1}
-    from learning.economic_portfolio import replay_portfolios
+    from learning.research.economic_portfolio import replay_portfolios
     from tests.test_p9_portfolio_replay import contract
     events = ranked_feed()
     paired = replay_portfolios(events, output_directory=tmp_path / 'paired',

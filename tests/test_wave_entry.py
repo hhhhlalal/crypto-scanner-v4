@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from learning.backtest import CostModel
-from learning.wave_entry import Limits, assessment, context, gates
+from learning.wave.entry import Limits, assessment, context, gates
 
 
 @pytest.mark.parametrize("sign,side", [(1, "LONG"), (-1, "SHORT")])

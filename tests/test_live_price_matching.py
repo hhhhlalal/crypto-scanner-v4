@@ -18,15 +18,15 @@ from types import SimpleNamespace
 
 from agent_wave_tracker import WaveTrackerAgent, normalize_symbol, parse_symbols_input
 from config import LEARNING, LIVE_PRICES, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
-from learning.feedback import FeedbackEngine
+from learning.training.feedback import FeedbackEngine
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from live_prices import PriceStore, contract_id
+from market.live_prices import PriceStore, contract_id
 
 
 class LivePriceMatchingTests(unittest.TestCase):
     def setUp(self):
-        clock = patch('learning._setup_registration._now_ms', return_value=1700000000000)
+        clock = patch('learning.tracking.setup_registration._now_ms', return_value=1700000000000)
         clock.start()
         self.addCleanup(clock.stop)
         self.tmp = tempfile.TemporaryDirectory()

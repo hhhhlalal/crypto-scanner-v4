@@ -128,9 +128,9 @@ class CaptureHarness:
             return result
         stack = ExitStack()
         stack.enter_context(patch('data_collector.DataCollector', Collector))
-        stack.enter_context(patch('learning.market_router.ShadowRecorder', Recorder))
-        stack.enter_context(patch('learning.market_router.observe_market', observe))
-        stack.enter_context(patch('ta_engine.analyze_symbol', return_value=None))
+        stack.enter_context(patch('learning.capture.market_router.ShadowRecorder', Recorder))
+        stack.enter_context(patch('learning.capture.market_router.observe_market', observe))
+        stack.enter_context(patch('market.technical.analyze_symbol', return_value=None))
         stack.enter_context(patch('ops.research_capture.aiohttp.ClientSession', Session))
         stack.enter_context(patch('ops.research_capture.freeze_cohort', freeze))
         stack.enter_context(patch.object(Path, 'open', opened))

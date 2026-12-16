@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.market_producers import observe_market
-from learning.research_cohort import encode, freeze_cohort, load_cohort
+from learning.capture.market_producers import observe_market
+from learning.research.cohort import encode, freeze_cohort, load_cohort
 from ops.capture_quality import audit_capture, main
 from ops.research_capture import capture_public_market
 from tests.test_r9_capital_rules import FULL
@@ -17,7 +17,7 @@ from tests.test_research_capture import CaptureHarness, SYMBOLS
 @pytest.fixture(scope="module")
 def original(tmp_path_factory):
     path = tmp_path_factory.mktemp("public") / "batch"
-    with CaptureHarness().patches(), patch("learning.market_router.observe_market", observe_market):
+    with CaptureHarness().patches(), patch("learning.capture.market_router.observe_market", observe_market):
         receipt = asyncio.run(capture_public_market(path, SYMBOLS, duration_seconds=1))
     assert receipt["status"] == "captured"
     return path

@@ -10,8 +10,8 @@ from unittest.mock import patch
 import pytest
 
 from learning.trade_lifecycle import simulate_retest_plan
-from live_prices import LivePriceService, price_snapshot
-from scalp_execution import ScalpExecutionService
+from market.live_prices import LivePriceService, price_snapshot
+from scanner.scalp_execution import ScalpExecutionService
 from tests.test_p05_partial_quantity import NOW, _quote, _register, _tracker, _trade
 
 
@@ -76,7 +76,7 @@ def test_reconnect_during_sqlite_lock_wait_cannot_fill_exit_or_mark(tmp_path, op
         B="1000",
         A="1000",
     )
-    with patch("scalp_execution.now_ms", return_value=stamp):
+    with patch("scanner.scalp_execution.now_ms", return_value=stamp):
         asyncio.run(service.accept(book))
     lock_attempted = Event()
     connect = tracker.store._connect
@@ -94,7 +94,7 @@ def test_reconnect_during_sqlite_lock_wait_cannot_fill_exit_or_mark(tmp_path, op
 
     with (
         ThreadPoolExecutor(max_workers=1) as pool,
-        patch("learning._live_matching._now_ms", return_value=stamp + 1),
+        patch("learning.tracking.live_matching._now_ms", return_value=stamp + 1),
         patch.object(tracker.store, "_connect", observe),
         patch.object(service.markouts, "observe", return_value=[]) as seen,
     ):

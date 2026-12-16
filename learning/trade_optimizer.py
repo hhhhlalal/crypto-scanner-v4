@@ -11,24 +11,24 @@ from types import SimpleNamespace
 
 from config import DATA_QUALITY, LEARNING, TRADE_LIFECYCLE
 from learning.backtest import CostModel
-from learning.optimizer_entry import MODES, anchors, fine_case
-from learning.optimizer_guard import Guard, integrity
-from learning.optimizer_regime import History, candidates, regime
-from learning.optimizer_stops import after_exit, instrument_tick
-from learning.optimizer_targets import abstain, evaluate
-from learning.wave_book import new_book, simulate
-from learning.wave_entry import Limits, number
+from learning.wave.optimizer.entry import MODES, anchors, fine_case
+from learning.wave.optimizer.guard import Guard, integrity
+from learning.wave.optimizer.regime import History, candidates, regime
+from learning.wave.optimizer.stops import after_exit, instrument_tick
+from learning.wave.optimizer.targets import abstain, evaluate
+from learning.wave.book import new_book, simulate
+from learning.wave.entry import Limits, number
 from learning.wave_lab import parity
-from learning.wave_metrics import (
+from learning.wave.metrics import (
     compare,
     covered_days,
     daily_comparison,
     grouped,
     summarize,
 )
-from learning.wave_replay import replay
-from learning.wave_risk import WindowConfig
-from learning.wave_snapshot import snapshot, split, verified
+from learning.wave.replay import replay
+from learning.wave.risk import WindowConfig
+from learning.wave.snapshot import snapshot, split, verified
 
 
 def horizon(conn, case):

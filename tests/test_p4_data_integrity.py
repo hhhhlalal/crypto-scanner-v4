@@ -10,14 +10,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _collector_candles import get_fresh_cached_ohlcv
-from _collector_derivatives import fetch_tickers_snapshot, fetch_binance_funding_snapshot
-from _collector_models import SymbolMarketData
+from data_collector.candles import get_fresh_cached_ohlcv
+from data_collector.derivatives import fetch_tickers_snapshot, fetch_binance_funding_snapshot
+from data_collector.models import SymbolMarketData
 from config import DATA_QUALITY
-from learning._live_matching import universe_mark_map
-from learning.data_archive import create_archive, verify_archive
+from learning.tracking.live_matching import universe_mark_map
+from learning.sources.archive import create_archive, verify_archive
 from learning.data_quality import calculate_psi, feature_drift_alerts
-from learning.dataset_identity import setup_identity
+from learning.sources.dataset_identity import setup_identity
 from learning.feature_schema import (FEATURE_SCHEMA_VERSION, LEGACY_SCHEMA_VERSION,
     finite_feature, schema_metadata, validate_schema, model_matrix)
 from learning.store import LearningStore
@@ -54,11 +54,11 @@ def test_failed_refresh_never_renews_stale_cache():
             _limiter=asyncio.Semaphore(1), exchange=SimpleNamespace(fetch_tickers=Mock()),
             _exchange_call=AsyncMock(side_effect=OSError('offline')),
             _get_session=AsyncMock(side_effect=OSError('offline')))
-        with patch('_collector_derivatives.time.monotonic', return_value=100000):
+        with patch('data_collector.derivatives.time.monotonic', return_value=100000):
             assert await fetch_tickers_snapshot(collector) == {}
             assert await fetch_binance_funding_snapshot(collector) == {}
         assert collector._latest_tickers_at == collector._funding_snapshot_cache_at == 10
-        with patch('_collector_derivatives.time.monotonic', return_value=11):
+        with patch('data_collector.derivatives.time.monotonic', return_value=11):
             assert await fetch_tickers_snapshot(collector) is cached
             assert await fetch_binance_funding_snapshot(collector) is cached
     asyncio.run(check())
@@ -216,7 +216,7 @@ def seed_retention(fx):
 
 def test_retention_archives_before_delete_and_keeps_ledger(fx):
     seed_retention(fx)
-    with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
         result = fx.store.vacuum_old_data(30, archive_root=Path(fx.tmp.name)/'archives')
     assert result['bars'] == 1
     archive = json.loads(fx.store.get_metadata('last_retention_archive'))
@@ -228,7 +228,7 @@ def test_retention_archives_before_delete_and_keeps_ledger(fx):
 
 def test_failed_archive_rolls_back_retention(fx):
     seed_retention(fx)
-    with patch('learning.data_archive.create_archive', side_effect=OSError('disk full')):
+    with patch('learning.sources.archive.create_archive', side_effect=OSError('disk full')):
         with pytest.raises(OSError):
             fx.store.vacuum_old_data(30)
     with fx.store._connect() as conn:
@@ -266,8 +266,8 @@ def test_retention_holds_writer_reservation_across_backup(fx):
         finally:
             conn.close()
         return create_archive(*args, **kwargs)
-    with patch('learning.data_archive.create_archive', side_effect=checked_archive):
-        with patch('learning._store_schema._now_ms', return_value=fx.stamp+60*86400000):
+    with patch('learning.sources.archive.create_archive', side_effect=checked_archive):
+        with patch('learning.storage.schema._now_ms', return_value=fx.stamp+60*86400000):
             assert fx.store.vacuum_old_data(30)['bars'] == 1
 
 
@@ -293,7 +293,7 @@ def test_missing_scope_never_becomes_a_venue_name(missing):
 @pytest.mark.parametrize('first_scope', ['', '1h'])
 def test_mixed_legacy_candidate_duplicates_are_order_independent(first_scope):
     from test_active_learning import ActiveTrainingTests, START
-    from learning.active_learning import SELECTOR_VERSION
+    from learning.training.active_learning import SELECTOR_VERSION
     fixture = ActiveTrainingTests()
     fixture.setUp()
     try:

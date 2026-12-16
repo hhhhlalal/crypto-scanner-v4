@@ -16,13 +16,13 @@ import aiohttp
 from config import EXCHANGE, LEARNING, LIVE_PRICES, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_LIFECYCLE
 from config.execution import EXECUTION
 from config.router import ROUTER
-from learning.research_cohort import digest, encode, engine_fingerprint, freeze_cohort
-from learning.market_session import SESSION, PartWriter, write_json
+from learning.research.cohort import digest, encode, engine_fingerprint, freeze_cohort
+from learning.capture.market_session import SESSION, PartWriter, write_json
 
 
 def captured_opportunity(item, bundle, liquidity, received_ms):
     """Adapt every producer observation; rejected and missing records are retained."""
-    from learning.candle_context import closed_context
+    from learning.features.candle_context import closed_context
     history = getattr(bundle, 'ohlcv', {}).get('5m')
     rows = []
     if history is not None:
@@ -58,7 +58,7 @@ def book_event(payload, contracts, received_ms):
     row = payload.get('data', payload) if isinstance(payload, dict) else None
     if not isinstance(row, dict) or row.get('e') != 'bookTicker' or row.get('s') not in contracts:
         return None
-    from learning.execution_quotes import executable_quote
+    from learning.execution.quotes import executable_quote
     quote = executable_quote({'bid': row.get('b'), 'ask': row.get('a'), 'bid_qty': row.get('B'),
         'ask_qty': row.get('A'), 'event_ms': row.get('E'), 'update_id': row.get('u'),
         'received_ms': received_ms, 'source': 'book_ws', 'exchange': 'binance',
@@ -80,8 +80,8 @@ def book_event(payload, contracts, received_ms):
 
 def _capture_scope(requested):
     """Bind each websocket stream to one USD-M perpetual and one replay name."""
-    from learning.contract_identity import contract_identity
-    from live_prices import contract_id
+    from learning.sources.contract_identity import contract_identity
+    from market.live_prices import contract_id
 
     contracts, ccxt_symbols = {}, []
     for raw in requested:
@@ -122,12 +122,12 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
     path.mkdir(parents=True, exist_ok=False)
     from data_collector import DataCollector
     from learning.store import LearningStore
-    from learning.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
-    from liquidity_engine import analyze_order_book
-    from scalp_execution import ScalpExecutionService
-    from ta_engine import analyze_symbol
+    from learning.capture.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
+    from market.liquidity import analyze_order_book
+    from scanner.scalp_execution import ScalpExecutionService
+    from market.technical import analyze_symbol
     from config import SCALP
-    from learning.scalp_observation import VERSION as RSI_VERSION, observe_scalp
+    from learning.research.scalp_observation import VERSION as RSI_VERSION, observe_scalp
     recorder = ShadowRecorder(LearningStore(str(path / 'shadow.db')),
                               config=replace(config, enabled=True, mode='shadow'))
     collector = DataCollector(public_only=True)

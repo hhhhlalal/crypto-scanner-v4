@@ -33,7 +33,7 @@ from learning.economic_learning import (
 )
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from liquidity_engine import analyze_order_book
+from market.liquidity import analyze_order_book
 
 
 class _ConstantModel:

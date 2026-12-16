@@ -13,9 +13,9 @@ import math
 from pathlib import Path
 import sqlite3
 
-from learning._book_walk_entry import BOOK_WALK_MODEL
+from learning.tracking.book_walk_entry import BOOK_WALK_MODEL
 from learning.data_quality import timeframe_to_milliseconds
-from learning.execution_simulator import effective_slippage_bps
+from learning.execution.simulator import effective_slippage_bps
 
 
 def _number(value):

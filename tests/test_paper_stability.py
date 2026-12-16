@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from learning.paper_stability import analyze, summarize
+from learning.tracking.stability import analyze, summarize
 from portfolio_research import main
 from tests.test_economic_evidence import fixture_registration, fixture_report, seal
 from tests.test_p9_portfolio_replay import quote, replay, setup

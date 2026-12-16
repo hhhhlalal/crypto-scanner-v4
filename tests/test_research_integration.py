@@ -50,8 +50,8 @@ def test_api_reads_saved_summaries_without_evaluation_and_rejects_writes(tmp_pat
     monkeypatch.setenv('PORTFOLIO_RESEARCH_ROOT', str(tmp_path / 'absent-registry'))
     async def run():
         service = DashboardService(str(tmp_path / 'isolated.db'))
-        with patch('learning.economic_portfolio.replay_portfolios', side_effect=AssertionError('GET replayed')), \
-             patch('learning.economic_evidence.evaluate_economic_evidence', side_effect=AssertionError('GET evaluated')):
+        with patch('learning.research.economic_portfolio.replay_portfolios', side_effect=AssertionError('GET replayed')), \
+             patch('learning.economics.evidence.evaluate_economic_evidence', side_effect=AssertionError('GET evaluated')):
             async with TestClient(TestServer(create_web_app(service))) as client:
                 response = await client.get('/api/v1/portfolio-research?method=sweep_reclaim')
                 assert response.status == 200 and response.headers['Cache-Control'] == 'no-store'
@@ -115,7 +115,7 @@ def test_scanner_shadow_observes_range_without_writing_trade_or_capital_tables(t
     import pandas as pd
     import config.router
     from learning.store import LearningStore
-    from scanner_core import ScannerCore
+    from scanner.core import ScannerCore
     stamp = int(time.time()*1000)
     closed = stamp // 300_000 * 300_000
     frame = pd.DataFrame({'open': [100.]*32, 'high': [101.]*32,
@@ -155,7 +155,7 @@ def test_scanner_shadow_observes_range_without_writing_trade_or_capital_tables(t
 def test_scanner_close_awaits_shadow_writer_before_closing_resources():
     import threading
     import config.router
-    from scanner_core import ScannerCore
+    from scanner.core import ScannerCore
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     closed = []
 
@@ -187,11 +187,11 @@ def test_scanner_close_awaits_shadow_writer_before_closing_resources():
         closer = None
         try:
             with patch.object(config.router, 'ROUTER', cfg), \
-                 patch('learning.market_producers.select_observation_symbols', return_value=['X/USDT']), \
-                 patch('learning.market_router.observe_market', return_value=[]), \
-                 patch('learning.market_router.prepare_evidence_cells', return_value=None), \
-                 patch('learning.market_router.route', return_value=None), \
-                 patch('learning.market_router.ShadowRecorder', Recorder):
+                 patch('learning.capture.market_producers.select_observation_symbols', return_value=['X/USDT']), \
+                 patch('learning.capture.market_router.observe_market', return_value=[]), \
+                 patch('learning.capture.market_router.prepare_evidence_cells', return_value=None), \
+                 patch('learning.capture.market_router.route', return_value=None), \
+                 patch('learning.capture.market_router.ShadowRecorder', Recorder):
                 scanner._schedule_router_shadow({'X/USDT': object()},
                     {'X/USDT': SimpleNamespace(ohlcv={})})
                 assert await asyncio.to_thread(started.wait, 5)

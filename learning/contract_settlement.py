@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS contract_settlements (
 
 def canonical(symbol: str) -> str:
     """BTC/USDT and BTC/USDT:USDT name one USD-M contract here, as for funding."""
-    from learning._store_helpers import _canonical_contract_symbol
+    from learning.storage.helpers import _canonical_contract_symbol
 
     return _canonical_contract_symbol(str(symbol))
 
@@ -89,7 +89,7 @@ def record_settlement(conn: Any, exchange: str, symbol: str, *, settled_at_ms: i
     conn.execute("INSERT OR REPLACE INTO contract_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
     # The settlement is also the end of the contract's listed life for funding
     # (funding-schedule-v1): no funding is owed after it.
-    from learning import funding_schedule
+    from learning.sources import funding_schedule
 
     funding_schedule.record_lifecycle(conn, str(exchange), symbol, listed_at_ms=None,
                                       delisted_at_ms=int(settled_at_ms), contract_status="SETTLED",
@@ -169,7 +169,7 @@ def derive_index_settlement(symbol: str, settled_at_ms: int, *, fetch: Optional[
     Returns ``{"status": "derived", "price": ..., "urls": [...]}`` or
     ``{"status": "missing_index_minutes", ...}`` when the archive lacks a minute.
     """
-    from learning.binance_vision import BASE_URL, _epoch_ms, _verified_csv, http_fetch, market_id
+    from learning.sources.binance_vision import BASE_URL, _epoch_ms, _verified_csv, http_fetch, market_id
 
     fetch = fetch or http_fetch
     base_url = base_url or BASE_URL

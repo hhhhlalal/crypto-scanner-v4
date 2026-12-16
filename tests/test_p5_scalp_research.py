@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from learning.scalp_research import (DAY, VERSION, HYPOTHESES, ResearchConfig, ScalpResearch,
+from learning.research.scalp_research import (DAY, VERSION, HYPOTHESES, ResearchConfig, ScalpResearch,
     snapshot, compare, observation, encode, digest, engine_fingerprint, capture_plan)
 from learning.store import LearningStore
 import test_single_entry_execution as fixtures
@@ -119,7 +119,7 @@ def test_research_failure_keeps_holdout_unopened(tmp_path):
 def test_changed_engine_blocks_enrollment(tmp_path):
     lab=ScalpResearch(LearningStore(str(tmp_path/'db')),config=small_config())
     with patch.object(lab,'_rows',return_value=sample_rows()): lab.run(now_ms=20100*DAY)
-    with patch('learning.scalp_research.engine_fingerprint',return_value='changed'):
+    with patch('learning.research.scalp_research.engine_fingerprint',return_value='changed'):
         with pytest.raises(ValueError,match='engine changed'):
             lab.start_forward(now_ms=20101*DAY)
 

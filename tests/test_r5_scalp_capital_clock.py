@@ -16,10 +16,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import scanner_core
+import scanner.core as scanner_core
 from config.execution import ExecutionConfig
-from learning import signal_clock
-from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
+from learning.tracking import signal_clock
+from learning.portfolio.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 from tests.test_a2_hybrid_scalp_registration import OTHER, _scanner
 from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import NOW, RULES, _quote, _trade, _tracker

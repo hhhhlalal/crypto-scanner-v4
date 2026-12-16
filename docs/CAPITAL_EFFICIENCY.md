@@ -1,6 +1,6 @@
 # Hiệu quả sử dụng vốn theo mức vốn (capital-efficiency-v1, giai đoạn A)
 
-`learning.capital_efficiency.capital_efficiency_report(events, contract, levels, output_directory=...)`
+`learning.research.capital_efficiency.capital_efficiency_report(events, contract, levels, output_directory=...)`
 phát lại cùng một luồng sự kiện cho từng mức vốn (mặc định 2, 10, 50, 100 USDT). Chỉ
 `portfolio.initial_balance_usdt` thay đổi; đòn bẩy, giới hạn rủi ro, quy tắc cấp vốn và
 mô hình giữ nguyên. Mỗi mức có báo cáo cho cả `baseline` và `candidate`

@@ -5,7 +5,7 @@ from contextlib import closing
 
 import pytest
 
-from learning.capital_efficiency import branch_efficiency, capital_efficiency_report
+from learning.research.capital_efficiency import branch_efficiency, capital_efficiency_report
 from tests import test_a1_capital_efficiency as fixture
 from tests import test_p9_portfolio_replay as replay
 

@@ -11,11 +11,11 @@ from unittest import mock
 import test_economic_payoff as payoff_fixtures
 
 from config import DRIFT, ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
-from learning.economic_drift import EconomicDriftMonitor, FEATURES, HOUR, ks_distance, load_latest_drift
+from learning.economics.drift import EconomicDriftMonitor, FEATURES, HOUR, ks_distance, load_latest_drift
 from learning.economic_learning import ECONOMIC_FEATURE_ORDER, EconomicSetupPredictor, EconomicSetupTrainer
-from learning.feedback_store import FeedbackStore
+from learning.training.feedback_store import FeedbackStore
 from learning.store import LearningStore
-from learning.training_jobs import DailyTrainingScheduler
+from learning.training.jobs import DailyTrainingScheduler
 
 START = 1_700_000_000_000
 

@@ -12,11 +12,11 @@ import numpy as np
 import test_active_learning as active_fixtures
 from test_execution_replay import insert_plan, plan_fixture, INTERVAL
 from config import FORWARD_TRIAL
-from learning.feedback_store import FeedbackStore
-from learning.feedback import FeedbackEngine
+from learning.training.feedback_store import FeedbackStore
+from learning.training.feedback import FeedbackEngine
 from learning.forward_trial import ForwardTrial, FEATURE_HASH, trial_status
 from learning.learning_efficacy import EfficacyLedger, seal_report
-from learning.policy_registry import encode
+from learning.governance.policy_registry import encode
 from learning.store import LearningStore
 
 

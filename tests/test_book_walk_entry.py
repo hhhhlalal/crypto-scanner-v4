@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 
-from learning._book_walk_entry import BOOK_WALK_MODEL, ladder_levels, plan_book_walk_entry
+from learning.tracking.book_walk_entry import BOOK_WALK_MODEL, ladder_levels, plan_book_walk_entry
 
 LADDER = {
     "best_bid": 99.99,
@@ -72,7 +72,7 @@ class LiveMatchingBookWalkTests(unittest.TestCase):
         from config import PAPER_PORTFOLIO, PAPER_TRACKER
         from learning.paper_trade_tracker import PaperTradeTracker
         from learning.store import LearningStore
-        from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+        from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

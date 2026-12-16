@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from learning.backtest import CostModel, evaluate_probability_signals, metrics_from_returns
-from learning.robustness import (
+from learning.evaluation.robustness import (
     bootstrap_expectancy,
     max_drawdown_pct,
     robustness_report,

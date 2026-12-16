@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from unittest import mock
 
 from data_collector import DataCollector
-from learning.market_observatory import MarketObservatory
+from learning.capture.market_observatory import MarketObservatory
 from learning.store import LearningStore
 
 HOUR = 3600000

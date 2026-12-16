@@ -306,7 +306,7 @@ class PublicOnlyTests(unittest.IsolatedAsyncioTestCase):
             await collector.close()
 
     def test_runtime_entry_points_use_public_only(self):
-        for path in ("scanner_core.py", "learning/historical.py", "learning_cli.py",
+        for path in ("scanner/core.py", "learning/historical.py", "learning_cli.py",
                      "check_exchange_pairs.py"):
             text = (ROOT / path).read_text(encoding="utf-8")
             with self.subTest(path=path):

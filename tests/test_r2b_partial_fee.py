@@ -10,9 +10,9 @@ from dataclasses import replace
 
 import pytest
 
-from learning import account_ledger as L
-from learning import fill_fees
-from learning.stress_loss import stress_state
+from learning.portfolio import account_ledger as L
+from learning.portfolio import fill_fees
+from learning.portfolio.stress_loss import stress_state
 from tests.test_p05_partial_quantity import NOW, _register, _trade, _tracker
 
 H = 3_600_000

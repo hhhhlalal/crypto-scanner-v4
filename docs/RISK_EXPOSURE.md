@@ -1,6 +1,6 @@
 # P1.3b · Rủi ro mở và khôi phục (risk-exposure-v2)
 
-`learning/risk_exposure.py` chỉ đọc sổ paper, không đổi cổng hay vị thế nào.
+`learning/portfolio/risk_exposure.py` chỉ đọc sổ paper, không đổi cổng hay vị thế nào.
 `exposure(portfolio, conn, as_of_ms, gap_bps=50)` trả:
 
 - **Theo chiều:** số vị thế, rủi ro cấp lúc vào (`entry_risk_usdt`), danh nghĩa lúc vào và danh nghĩa mở của phần còn lại, ký quỹ đang giữ (từ R4b, xem mục dưới).

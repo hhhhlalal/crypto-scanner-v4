@@ -178,7 +178,7 @@ class AgentWebAppTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_api_live_prices(self):
-        from live_prices import PriceStore, now_ms
+        from market.live_prices import PriceStore, now_ms
         stamp = now_ms()
         prices = PriceStore(self.agent.store)
         prices.write(

@@ -5,8 +5,8 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock, patch
 
-from live_prices import LivePriceService, get_latest_live_prices, price_snapshot
-from scalp_execution import ScalpExecutionService
+from market.live_prices import LivePriceService, get_latest_live_prices, price_snapshot
+from scanner.scalp_execution import ScalpExecutionService
 from tests.test_p05_partial_quantity import NOW, _tracker, _register, _trade
 
 
@@ -78,8 +78,8 @@ def test_pre_disconnect_book_cannot_fill_even_after_reconnect(tmp_path):
     service.watched = {"AAAUSDT"}
     book = dict(e="bookTicker", s="AAAUSDT", E=NOW+1000, u=1,
                 b="99.99", a="100", B="1000", A="1000")
-    with patch("scalp_execution.now_ms", return_value=NOW+1000), \
-         patch("learning._live_matching._now_ms", return_value=NOW+1010):
+    with patch("scanner.scalp_execution.now_ms", return_value=NOW+1000), \
+         patch("learning.tracking.live_matching._now_ms", return_value=NOW+1010):
         asyncio.run(service.accept(book))
         old = service.queue.get_nowait()
         service.reconnects += 1  # new socket, same symbol

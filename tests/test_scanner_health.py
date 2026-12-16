@@ -1,6 +1,6 @@
 import unittest
 
-from scanner_health import HealthDecision, ScannerHealthMonitor
+from scanner.health import HealthDecision, ScannerHealthMonitor
 
 
 class _FakeClock:

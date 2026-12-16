@@ -4,7 +4,7 @@ utils/http_backoff.py
 Chính sách chờ khi sàn báo quá tải (HTTP 429) hoặc chặn IP (HTTP 418).
 
 Module thuần (không import ccxt/aiohttp) để test được độc lập. Phần gắn vào
-``DataCollector`` nằm ở ``data_collector.py``.
+``DataCollector`` nằm ở ``data_collector/__init__.py``.
 
 - 429: chờ theo header ``Retry-After``; không có thì chờ tăng dần
   ``attempt**2 + 1`` giây (có trần và jitter), rồi thử lại lệnh đọc.

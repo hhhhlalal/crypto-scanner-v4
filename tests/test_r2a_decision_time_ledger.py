@@ -9,8 +9,8 @@ ledger reads 99.976292 and a losing trade. Spec: docs/reviews/agent-trao-doi.md,
 """
 import pytest
 
-from learning import account_ledger as L
-from learning import funding_settlement as F
+from learning.portfolio import account_ledger as L
+from learning.portfolio import funding_settlement as F
 from tests.test_p05_partial_quantity import NOW, _trade, _tracker
 from tests.test_p06c_funding_settlements import _hold, _rows
 

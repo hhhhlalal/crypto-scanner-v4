@@ -1,5 +1,5 @@
 """Synthetic trainer evidence that passes learning.decision_gate (portfolio-gate-v1)."""
-from learning.decision_gate import evidence_lock
+from learning.governance.decision_gate import evidence_lock
 
 
 def gate_metrics(*, positions=200, expectancy=0.12, low=0.03, compounded=4.0, share=1.0,

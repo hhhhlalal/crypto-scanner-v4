@@ -5,20 +5,7 @@ Module này KHÔNG gọi API đặt lệnh. Nó chỉ dùng nến đã đóng tr
 Mọi thay đổi quan trọng được lưu thành event idempotent để khởi động lại bot
 không làm mất trạng thái hoặc đếm trùng.
 
-Architecture Note (v5 Consolidation)
--------------------------------------
-The monolithic tracker (~2,600 lines) has been decomposed into high-cohesion,
-focused sub-modules (< 550 lines each):
-
-  _tracker_helpers.py    – Shared constants, math, data structures
-  _setup_registration.py – Signal filtering and setup registration
-  _live_matching.py      – Real-time tick matching & live price settlement
-  _candle_evaluation.py  – Closed-candle replay, lifecycle FSM, cost accounting
-  _intrabar_audit.py     – Post-confirmation depth audits & intrabar monitoring
-  _tracker_reporting.py  – Active boards, metrics aggregation & event querying
-
-PaperTradeTracker serves as the central Facade preserving 100% backward
-compatibility with existing callers, CLI agents, and test suites.
+PaperTradeTracker điều phối các bước từ đăng ký tới khớp và tất toán trong learning.tracking.
 """
 
 from __future__ import annotations
@@ -37,33 +24,35 @@ from learning.backtest import CostModel
 from learning.paper_portfolio import PaperPortfolio
 from learning.store import LearningStore
 
-# Re-export all constants and helpers for full backward compatibility
-from learning._tracker_helpers import (
-    DATA_REPAIR_STATUS,
-    ACTIVE_STATUSES,
-    WAITING_STATUSES,
-    OPEN_STATUSES,
-    OPEN_LIKE_STATUSES,
-    NO_FILL_STATUSES,
-    TP_STATUSES,
-    SL_STATUSES,
-    BREAKEVEN_STATUSES,
-    TIME_EXIT_STATUSES,
-    RESOLVED_EXIT_STATUSES,
-    _now_ms,
-    _number,
-    _iso_ms,
-    _canonical_symbol,
-    _json_dict,
-    _policy_for_trade,
+# Sub-module delegates
+from learning.tracking import (
+    candle_evaluation,
+    intrabar_audit,
+    live_matching,
+    reporting,
+    setup_registration,
 )
 
-# Sub-module delegates
-from learning import _setup_registration
-from learning import _live_matching
-from learning import _candle_evaluation
-from learning import _intrabar_audit
-from learning import _tracker_reporting
+# Re-export all constants and helpers for full backward compatibility
+from learning.tracking.helpers import (
+    ACTIVE_STATUSES,
+    BREAKEVEN_STATUSES,
+    DATA_REPAIR_STATUS,
+    NO_FILL_STATUSES,
+    OPEN_LIKE_STATUSES,
+    OPEN_STATUSES,
+    RESOLVED_EXIT_STATUSES,
+    SL_STATUSES,
+    TIME_EXIT_STATUSES,
+    TP_STATUSES,
+    WAITING_STATUSES,
+    _canonical_symbol,
+    _iso_ms,
+    _json_dict,
+    _now_ms,
+    _number,
+    _policy_for_trade,
+)
 
 
 class PaperTradeTracker:
@@ -147,47 +136,47 @@ class PaperTradeTracker:
         return False
 
     # =========================================================================
-    # Setup Registration (→ _setup_registration.py)
+    # Setup Registration (→ tracking/setup_registration.py)
     # =========================================================================
 
     def register_setups(self, **kwargs) -> Dict[str, Any]:
         """Đăng ký setup mới; lặp scan/restart không tạo bản ghi trùng."""
-        return _setup_registration.register_setups(self, **kwargs)
+        return setup_registration.register_setups(self, **kwargs)
 
     def register_scalp_setups(self, **kwargs) -> Dict[str, Any]:
         """Đăng ký tín hiệu Scalp chuyên gia vào paper_trades."""
-        return _setup_registration.register_scalp_setups(self, **kwargs)
+        return setup_registration.register_scalp_setups(self, **kwargs)
 
     def log_scalp_decisions(self, **kwargs) -> int:
         """Ghi tín hiệu scalp đã tạo nhưng không đăng ký, để đo phễu."""
-        return _setup_registration.log_scalp_decisions(self, **kwargs)
+        return setup_registration.log_scalp_decisions(self, **kwargs)
 
     # =========================================================================
-    # Live Price Matching (→ _live_matching.py)
+    # Live Price Matching (→ tracking/live_matching.py)
     # =========================================================================
 
     @staticmethod
     def _universe_mark_map(universe: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        return _live_matching.universe_mark_map(universe)
+        return live_matching.universe_mark_map(universe)
 
     def refresh_live_marks(self, universe: Dict[str, Any]) -> Dict[str, int]:
         """Lưu giá quan sát live riêng khỏi mark của nến đóng."""
-        return _live_matching.refresh_live_marks(self, universe)
+        return live_matching.refresh_live_marks(self, universe)
 
     def update_with_live_prices(self, quotes: Any, *, now_ms: Optional[int] = None) -> Dict[str, Any]:
         """Khớp lệnh và chốt lời/cắt lỗ theo đúng giá live thời gian thực."""
-        return _live_matching.update_with_live_prices(self, quotes, now_ms=now_ms)
+        return live_matching.update_with_live_prices(self, quotes, now_ms=now_ms)
 
     # =========================================================================
-    # Closed-Candle Evaluation (→ _candle_evaluation.py)
+    # Closed-Candle Evaluation (→ tracking/candle_evaluation.py)
     # =========================================================================
 
     def _load_future_bars(self, trade: Any, now_ms: Optional[int] = None) -> List[Any]:
-        return _candle_evaluation.load_future_bars(self, trade, now_ms=now_ms)
+        return candle_evaluation.load_future_bars(self, trade, now_ms=now_ms)
 
     def sync_active_bars(self, *, exchange: str, universe: Dict[str, Any]) -> Dict[str, int]:
         """Lưu path đủ dài cho setup active từ frame đã fetch sẵn."""
-        return _candle_evaluation.sync_active_bars(self, exchange=exchange, universe=universe)
+        return candle_evaluation.sync_active_bars(self, exchange=exchange, universe=universe)
 
     @staticmethod
     def _policy_for_trade(trade: Any) -> Any:
@@ -200,12 +189,12 @@ class PaperTradeTracker:
         bars: Sequence[Any],
         interval_ms: int,
     ) -> Dict[str, Optional[float]]:
-        return _candle_evaluation.cost_r(self, trade, result, bars, interval_ms)
+        return candle_evaluation.cost_r(self, trade, result, bars, interval_ms)
 
     def _realized_funding_sum(
         self, trade: Any, entry_time_ms: int, exit_time_ms: int
     ) -> Optional[float]:
-        return _candle_evaluation.realized_funding_sum(self, trade, entry_time_ms, exit_time_ms)
+        return candle_evaluation.realized_funding_sum(self, trade, entry_time_ms, exit_time_ms)
 
     def _write_evaluation(
         self,
@@ -215,7 +204,7 @@ class PaperTradeTracker:
         interval_ms: int,
         policy: Any,
     ) -> bool:
-        return _candle_evaluation.write_evaluation(self, trade, result, bars, interval_ms, policy)
+        return candle_evaluation.write_evaluation(self, trade, result, bars, interval_ms, policy)
 
     def _transition_record(
         self,
@@ -224,22 +213,22 @@ class PaperTradeTracker:
         bars: Sequence[Any],
         interval_ms: int,
     ) -> Optional[Dict[str, Any]]:
-        return _candle_evaluation.transition_record(self, trade, result, bars, interval_ms)
+        return candle_evaluation.transition_record(self, trade, result, bars, interval_ms)
 
     def update_active(self, *, now_ms: Optional[int] = None,
                       collection_cutoff_ms: Optional[int] = None) -> Dict[str, Any]:
         """Replay causal toàn bộ path đang có; an toàn khi gọi lặp/restart."""
-        return _candle_evaluation.update_active(
+        return candle_evaluation.update_active(
             self, now_ms=now_ms, collection_cutoff_ms=collection_cutoff_ms)
 
     # =========================================================================
-    # Intrabar & Execution Audit (→ _intrabar_audit.py)
+    # Intrabar & Execution Audit (→ tracking/intrabar_audit.py)
     # =========================================================================
 
     def pending_fill_execution_audits(
         self, *, limit: Optional[int] = None, now_ms: Optional[int] = None
     ) -> List[Dict[str, Any]]:
-        return _intrabar_audit.pending_fill_execution_audits(self, limit=limit, now_ms=now_ms)
+        return intrabar_audit.pending_fill_execution_audits(self, limit=limit, now_ms=now_ms)
 
     def record_fill_execution_audits(
         self,
@@ -248,36 +237,36 @@ class PaperTradeTracker:
         *,
         observed_at_ms: Optional[int] = None,
     ) -> Dict[str, Any]:
-        return _intrabar_audit.record_fill_execution_audits(
+        return intrabar_audit.record_fill_execution_audits(
             self, requests, liquidity_by_symbol, observed_at_ms=observed_at_ms
         )
 
     def intrabar_watchlist(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-        return _intrabar_audit.intrabar_watchlist(self, limit=limit)
+        return intrabar_audit.intrabar_watchlist(self, limit=limit)
 
     @staticmethod
     def _intrabar_key(symbol: Any, timeframe: Any) -> tuple[str, str]:
-        return _intrabar_audit.intrabar_key(symbol, timeframe)
+        return intrabar_audit.intrabar_key(symbol, timeframe)
 
     def record_intrabar_extremes(
         self, candles: Any, *, observed_at_ms: Optional[int] = None
     ) -> Dict[str, Any]:
-        return _intrabar_audit.record_intrabar_extremes(self, candles, observed_at_ms=observed_at_ms)
+        return intrabar_audit.record_intrabar_extremes(self, candles, observed_at_ms=observed_at_ms)
 
     def _reconcile_intrabar_alerts(self) -> Dict[str, int]:
-        return _intrabar_audit.reconcile_intrabar_alerts(self)
+        return intrabar_audit.reconcile_intrabar_alerts(self)
 
     def intrabar_alerts(
         self, *, limit: int = 20, paper_trade_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        return _intrabar_audit.intrabar_alerts(self, limit=limit, paper_trade_id=paper_trade_id)
+        return intrabar_audit.intrabar_alerts(self, limit=limit, paper_trade_id=paper_trade_id)
 
     # =========================================================================
-    # Board & Reporting (→ _tracker_reporting.py)
+    # Board & Reporting (→ tracking/reporting.py)
     # =========================================================================
 
     def recent_events(self, limit: int = 10) -> List[Dict[str, Any]]:
-        return _tracker_reporting.recent_events(self, limit=limit)
+        return reporting.recent_events(self, limit=limit)
 
     def active_board(
         self,
@@ -288,7 +277,7 @@ class PaperTradeTracker:
         now_ms: Optional[int] = None,
         lightweight: bool = False,
     ) -> Dict[str, Any]:
-        return _tracker_reporting.active_board(
+        return reporting.active_board(
             self,
             universe=universe,
             waiting_limit=waiting_limit,
@@ -299,15 +288,15 @@ class PaperTradeTracker:
 
     @staticmethod
     def _direction_summary(rows: Sequence[Any], side: str) -> Dict[str, Any]:
-        return _tracker_reporting.direction_summary(rows, side)
+        return reporting.direction_summary(rows, side)
 
     def status(self) -> Dict[str, Any]:
-        return _tracker_reporting.status(self)
+        return reporting.status(self)
 
     def list_trades(
         self, *, status: Optional[str] = None, side: Optional[str] = None, limit: int = 50
     ) -> List[Dict[str, Any]]:
-        return _tracker_reporting.list_trades(self, status=status, side=side, limit=limit)
+        return reporting.list_trades(self, status=status, side=side, limit=limit)
 
     def events(self, paper_trade_id: str) -> List[Dict[str, Any]]:
-        return _tracker_reporting.events(self, paper_trade_id)
+        return reporting.events(self, paper_trade_id)

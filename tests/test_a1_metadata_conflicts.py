@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from _collector_metadata import market_execution_rules
-from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
-from learning.contract_identity import contract_identity
+from data_collector.metadata import market_execution_rules
+from learning.portfolio.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
+from learning.sources.contract_identity import contract_identity
 from tests import test_p9_portfolio_replay as p
 from tests.test_a1_contract_identity_pipeline import _market
 from tests.test_a1_wrong_contract_capital import H, RULE, _events, _money_rows

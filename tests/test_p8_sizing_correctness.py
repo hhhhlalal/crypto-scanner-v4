@@ -12,9 +12,9 @@ from config import LEARNING, PAPER_PORTFOLIO, PAPER_TRACKER
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.risk_engine import RiskEngine
-from learning.scalp_research import engine_fingerprint
-from scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
-import scalp_engine
+from learning.research.scalp_research import engine_fingerprint
+from scanner.scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
+import scanner.scalp_engine as scalp_engine
 
 
 def frame():

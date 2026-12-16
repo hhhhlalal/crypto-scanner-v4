@@ -119,7 +119,7 @@ class Counter:
 
 def state(store, tracker, as_of_ms):
     """Money, positions, peaks and decisions, as a hash plus the headline figures."""
-    from learning._portfolio_reporting import snapshot
+    from learning.portfolio.reporting import snapshot
     snap = snapshot(tracker.portfolio, now_ms=as_of_ms)
     with store._connect() as conn:
         tables = {}
@@ -137,12 +137,12 @@ def state(store, tracker, as_of_ms):
 
 
 def run_once(args, count, directory, measure):
-    from learning.economic_portfolio import CONFIGS
+    from learning.research.economic_portfolio import CONFIGS
     from learning.paper_trade_tracker import PaperTradeTracker
     from learning.store import LearningStore
     from learning.scalp_replay import register_replay_setup
-    from learning._live_matching import update_with_live_prices
-    from learning._portfolio_reporting import snapshot
+    from learning.tracking.live_matching import update_with_live_prices
+    from learning.portfolio.reporting import snapshot
     from dataclasses import replace
 
     counter = Counter() if measure else None
@@ -210,7 +210,7 @@ def one(args, count):
             first, store = run_once(args, count, Path(directory) / 'a', True)
         first['peak_rss_mb'] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
         # Restart: a new tracker on the same database, read at the same clock.
-        from learning.economic_portfolio import CONFIGS
+        from learning.research.economic_portfolio import CONFIGS
         from learning.paper_trade_tracker import PaperTradeTracker
         from learning.store import LearningStore
         from dataclasses import replace

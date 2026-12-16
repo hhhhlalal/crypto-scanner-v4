@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from learning.binance_vision import (
+from learning.sources.binance_vision import (
     BinanceVisionCollector,
     archive_periods,
     contract_symbol,

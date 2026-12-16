@@ -13,10 +13,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_paper import (
+from learning.research.rule_paper import (
     RULE_PAPER_VERSION, RulePaperTrial, TrialSpec, first_decision_ms, legacy_trial_version,
 )
-from learning.rule_portfolio import Costs, simulate
+from learning.research.rule_portfolio import Costs, simulate
 from learning.store import LearningStore
 
 DAY, HOUR, MIN = 86_400_000, 3_600_000, 60_000
@@ -192,8 +192,8 @@ def test_first_decision_reads_the_v2_table(tmp_path):
 
 
 def test_research_reports_block_a_held_coin_without_exit_price():
-    from learning.rule_portfolio import evaluate_rules
-    from learning.trend_research import evaluate_trend_rules
+    from learning.research.rule_portfolio import evaluate_rules
+    from learning.research.trend_research import evaluate_trend_rules
 
     rng = np.random.default_rng(2)
     idx = T0 + np.arange(200) * DAY

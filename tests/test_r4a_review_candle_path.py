@@ -22,8 +22,8 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import test_learning_pipeline as fixtures  # noqa: E402
-from learning._portfolio_equity import equity_state  # noqa: E402
-from learning._portfolio_risk_gates import circuit_breaker_gate  # noqa: E402
+from learning.portfolio.equity import equity_state  # noqa: E402
+from learning.portfolio.risk_gates import circuit_breaker_gate  # noqa: E402
 from tests.test_p05_partial_quantity import _quote, _register, _tracker  # noqa: E402
 
 H = 3_600_000
@@ -88,7 +88,7 @@ def test_failed_step_end_peak_write_does_not_hide_a_committed_step(tmp_path):
     def locked(*args, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    with patch("learning._portfolio_equity.record_equity_peak", locked):
+    with patch("learning.portfolio.equity.record_equity_peak", locked):
         _quote(tr, sym, plan.take_profit, 2, direction)   # main: raises after PARTIAL_TP committed
     with tr.store._connect() as conn:
         assert conn.execute("SELECT status FROM paper_trades").fetchone()[0] == "PARTIAL_OPEN"

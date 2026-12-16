@@ -9,8 +9,8 @@ the report time once closed. Fixtures come from tests/test_r2b_partial_fee.py.
 """
 import pytest
 
-from learning import economic_portfolio as ep
-from learning import opportunity_accounting as oa
+from learning.research import economic_portfolio as ep
+from learning.research import opportunity_accounting as oa
 from tests import test_r2b_partial_fee as f
 
 H = f.H

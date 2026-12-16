@@ -12,22 +12,38 @@ import sqlite3
 import time
 import uuid
 from dataclasses import asdict
-from pathlib import Path
 from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 
-from config import (ECONOMIC_LEARNING, FORWARD_TRIAL, LEARNING,
-                    LEARNING_EFFICACY, LearningEfficacyConfig, TRADE_LIFECYCLE)
+from config import (
+    ECONOMIC_LEARNING,
+    FORWARD_TRIAL,
+    LEARNING,
+    LEARNING_EFFICACY,
+    TRADE_LIFECYCLE,
+    LearningEfficacyConfig,
+)
 from learning.data_quality import timeframe_to_milliseconds
-from learning.economic_learning import ECONOMIC_FEATURE_ORDER, ECONOMIC_MISSING_POLICY, EconomicSetupPredictor
-from learning.economic_payoff import PAYOFF_FEATURES, predictions
-from learning.feedback_store import FeedbackStore
-from learning.learning_efficacy import EFFICACY_VERSION, compare_predictions, evidence_ready, seal_report
-from learning.policy_registry import encode
-from learning.regime_calibration import CalibrationGuard, calibration_guard
+from learning.economic_learning import (
+    ECONOMIC_FEATURE_ORDER,
+    ECONOMIC_MISSING_POLICY,
+    EconomicSetupPredictor,
+)
+from learning.economics.payoff import PAYOFF_FEATURES, predictions
+from learning.governance.policy_registry import encode
+from learning.learning_efficacy import (
+    EFFICACY_VERSION,
+    compare_predictions,
+    evidence_ready,
+    seal_report,
+)
+from learning.sources.code import FORWARD_FILES, code_hash
+from learning.training.feedback_store import FeedbackStore
+from learning.training.regime_calibration import CalibrationGuard, calibration_guard
 
 TRIAL_VERSION = 'forward-learning-trial-v2'
 FEATURE_HASH = hashlib.sha256('|'.join(ECONOMIC_FEATURE_ORDER).encode()).hexdigest()[:16]
@@ -58,11 +74,7 @@ def _report_matches(report, trial, bundle):
 
 
 def _engine():
-    files = ('forward_trial.py','economic_payoff.py','economic_learning.py','trainer.py','feedback.py',
-             'feature_schema.py','model_bundles.py','model_governance.py','regime_calibration.py',
-             'risk_engine.py','_portfolio_sizing.py','_portfolio_execution.py','_live_matching.py',
-             'execution_simulator.py')
-    return {'code':hashlib.sha256(b''.join(Path(__file__).with_name(f).read_bytes() for f in files)).hexdigest(),
+    return {'code': code_hash(FORWARD_FILES),
             'runtime':{name:version(name) for name in ('numpy','pandas','lightgbm','scikit-learn')}}
 
 
@@ -290,7 +302,7 @@ class ForwardTrial:
         Separate namespaces preserve Alpha.18 ablation evidence and keep the
         post-promotion monitor on its own future enrollment window.
         """
-        from learning.model_bundles import validate_bundle
+        from learning.training.model_bundles import validate_bundle
         if self.namespace not in ('challenger','monitor') or not self.config.enabled:
             raise ValueError('Incumbent trial not enabled')
         existing = self._trial()

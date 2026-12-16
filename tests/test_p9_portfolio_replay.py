@@ -6,8 +6,8 @@ import sqlite3
 
 import pytest
 
-from learning.economic_portfolio import replay_portfolios, verify_portfolio_report
-from learning.research_cohort import freeze_cohort, load_cohort
+from learning.research.economic_portfolio import replay_portfolios, verify_portfolio_report
+from learning.research.cohort import freeze_cohort, load_cohort
 
 STAMP = 1_900_000_000_000
 RULES = known_rule(quantity_step=.001, min_quantity=.001, price_tick=.01, contract_size=1)
@@ -15,8 +15,8 @@ RULES = known_rule(quantity_step=.001, min_quantity=.001, price_tick=.01, contra
 
 def test_financial_projection_uses_report_cost_hash_and_normalizes_only_database_path():
     from dataclasses import replace
-    from learning.economic_evidence import canonical_hash, cost_fingerprint
-    from learning.economic_portfolio import (
+    from learning.economics.evidence import canonical_hash, cost_fingerprint
+    from learning.research.economic_portfolio import (
         COST_SEMANTICS, CONFIGS, current_financial_binding, effective_financial_configs,
     )
     effective = effective_financial_configs()
@@ -253,7 +253,7 @@ def test_historical_funding_audit_uses_settlement_boundaries_and_partial_exposur
     assert audit['settlement_count'] == 3  # funding exactly at entry is excluded
     # partial-remainder-v1: the remainder is the contracts actually left after
     # the rounded partial, not the configured 50%.
-    from learning.partial_exit import applied_fraction
+    from learning.execution.partial_exit import applied_fraction
     fraction = applied_fraction(row)
     assert fraction == pytest.approx(.5, abs=.01)
     expected = .002 + (1 - fraction) * (.004 + .001)

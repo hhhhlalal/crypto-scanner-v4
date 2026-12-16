@@ -3,7 +3,7 @@
 from tests.contract_rules import for_contract, known_rule
 import pytest
 
-from learning.capital_levels import basket_leg_check, compare_capital_levels, leg_minimum_notional
+from learning.research.capital_levels import basket_leg_check, compare_capital_levels, leg_minimum_notional
 from tests.test_p9_portfolio_replay import contract, quote, setup
 
 # R9: a rule only counts with every contract field, its source and its times (rule_at).

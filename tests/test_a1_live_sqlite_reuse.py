@@ -169,7 +169,7 @@ def test_switch_defaults_on_and_reads_the_environment(monkeypatch):
 
 
 def test_scanner_close_closes_the_learning_store():
-    import scanner_core
+    import scanner.core as scanner_core
     closed = []
 
     async def nothing():

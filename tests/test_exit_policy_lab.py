@@ -4,7 +4,7 @@ import unittest
 
 import pandas as pd
 
-from learning.exit_policy_lab import ExitPolicyLab
+from learning.labs.exit_policy import ExitPolicyLab
 
 
 class _MemoryStore:

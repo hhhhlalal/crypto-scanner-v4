@@ -4,7 +4,7 @@ import sys, json, hashlib, tempfile, copy
 from pathlib import Path
 sys.path.insert(0, "."); sys.path.insert(0, "tests")
 from tests.test_p9_portfolio_replay import setup, quote, contract
-from learning.economic_portfolio import replay_portfolios
+from learning.research.economic_portfolio import replay_portfolios
 
 events = [setup('BTC/USDT', 0), quote(100, 1), quote(101.5, 2), quote(101.9, 3), quote(100.6, 4),
           setup('ETH/USDT', 5), quote(100, 6, 'ETH/USDT'), quote(100.4, 7), quote(102, 8, 'ETH/USDT')]

@@ -8,8 +8,8 @@ import pandas as pd
 import pytest
 
 from config import ECONOMIC_LEARNING
-from learning.regime_calibration import CalibrationGuard, calibration_guard, reliability
-from learning.adaptive_cycle import AdaptiveCycle, DAY
+from learning.training.regime_calibration import CalibrationGuard, calibration_guard, reliability
+from learning.training.adaptive_cycle import AdaptiveCycle, DAY
 from learning.store import LearningStore
 
 
@@ -72,10 +72,10 @@ def cycle(tmp_path):
     manager.health.return_value={'healthy':True,'reasons':[]}
     manager.trainer.train.return_value={'run_id':'new-run'}
     manager.start.return_value={'status':'trial'}
-    with patch('learning.adaptive_cycle.ModelGovernance',return_value=manager):
+    with patch('learning.training.adaptive_cycle.ModelGovernance',return_value=manager):
         item=AdaptiveCycle(LearningStore(str(tmp_path/'db')), economic=replace(ECONOMIC_LEARNING, auto_train=True))
         item._data_marker=Mock(return_value='first-data')
-    with patch('learning.adaptive_cycle.enabled',return_value=True):
+    with patch('learning.training.adaptive_cycle.enabled',return_value=True):
         yield item,manager
 
 
@@ -137,7 +137,7 @@ def test_interrupted_daily_claim_never_fits_again(cycle):
 
 def test_disabled_and_no_candidate_leave_models_untouched(cycle):
     item,manager=cycle
-    with patch('learning.adaptive_cycle.enabled',return_value=False):
+    with patch('learning.training.adaptive_cycle.enabled',return_value=False):
         assert item.run()['status']=='disabled'
     manager.trainer.train.return_value={'status':'skipped','reason':'insufficient'}
     assert item.run(now_ms=10*DAY)['status']=='no_candidate'

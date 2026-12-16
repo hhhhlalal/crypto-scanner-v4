@@ -3,7 +3,7 @@ import types
 import unittest
 
 from learning.store import LearningStore
-from learning.training_jobs import DailyTrainingScheduler, daily_slot_ms
+from learning.training.jobs import DailyTrainingScheduler, daily_slot_ms
 
 
 class DailyTrainingSchedulerTests(unittest.TestCase):

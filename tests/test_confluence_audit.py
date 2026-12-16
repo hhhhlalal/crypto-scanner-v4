@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from config import TIMEFRAMES
-from learning.confluence_audit import audit_confluence
+from learning.evaluation.confluence_audit import audit_confluence
 from learning.data_quality import timeframe_to_milliseconds
 
 

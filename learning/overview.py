@@ -13,7 +13,7 @@ def _call(module, name, *args, **kwargs):
 
 
 def _feedback(store):
-    return _call('learning.feedback_evaluation', 'load_latest_feedback',
+    return _call('learning.evaluation.feedback', 'load_latest_feedback',
                  store, LEARNING.strategy_version) or {'status': 'not_run'}
 
 
@@ -30,7 +30,7 @@ def status_readers(store):
     return {
         'status': store.status,
         'active-learning-status': lambda: read_feedback().get('active_learning') or {'status': 'not_run'},
-        'drift-status': lambda: _call('learning.economic_drift', 'load_latest_drift', store,
+        'drift-status': lambda: _call('learning.economics.drift', 'load_latest_drift', store,
                                      LEARNING.strategy_version),
         'feedback-status': read_feedback,
         'forward-trial-status': lambda: _call('learning.forward_trial', 'trial_status', store,
@@ -38,11 +38,11 @@ def status_readers(store):
         'learning-efficacy-status': lambda: _call('learning.learning_efficacy', 'load_efficacy_report', store,
             LEARNING.strategy_version, TRADE_LIFECYCLE.policy_version,
             ECONOMIC_LEARNING.target_version, history=False),
-        'macro-correlation-status': lambda: _call('macro_correlation', 'MacroCorrelation',
+        'macro-correlation-status': lambda: _call('market.macro_correlation', 'MacroCorrelation',
                                                  store, EXCHANGE.exchange_id).status(),
-        'model-governance-status': lambda: _call('learning.model_governance', 'governance_status', store),
-        'paper-repair-status': lambda: _call('learning.paper_recovery', 'recovery_status', store),
-        'policy-status': lambda: _call('learning.policy_governance', 'PolicyGovernance', store).status(),
+        'model-governance-status': lambda: _call('learning.governance.model_governance', 'governance_status', store),
+        'paper-repair-status': lambda: _call('learning.tracking.recovery', 'recovery_status', store),
+        'policy-status': lambda: _call('learning.governance.policy_governance', 'PolicyGovernance', store).status(),
     }
 
 

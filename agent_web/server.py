@@ -12,8 +12,8 @@ from app_dashboard.service import DashboardService
 from app_dashboard.web import register_dashboard_routes
 from app_version import APP_VERSION
 from config import SCALP, TRAINING_APP
-from live_prices import LivePriceService, get_latest_live_prices
-from scalp_execution import ScalpExecutionService
+from market.live_prices import LivePriceService, get_latest_live_prices
+from scanner.scalp_execution import ScalpExecutionService
 from utils.logger import get_logger
 
 log = get_logger("agent_web.server")
@@ -144,7 +144,7 @@ def create_agent_app(
 
     async def start_background(app):
         if start_live_prices:
-            from derivative_observer import DerivativeObserver
+            from market.derivative_observer import DerivativeObserver
             app[DERIVATIVE_TASK_KEY] = asyncio.create_task(DerivativeObserver(
                 agent.store, agent.scanner.collector, agent.get_focus_symbols).run(stop_event))
             app[LIVE_TASK_KEY] = asyncio.create_task(live_service.run(stop_event))
@@ -292,7 +292,7 @@ async def handle_scan_scalp(request):
 
 
 async def handle_market_observations(request):
-    from learning.market_observations import read_observations
+    from learning.capture.market_observations import read_observations
     result = await asyncio.to_thread(read_observations, request.app[AGENT_KEY].store)
     return response({'status': 'success', **result})
 

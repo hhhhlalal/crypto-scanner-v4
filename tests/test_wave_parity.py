@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from learning._candle_evaluation import cost_r
-from learning._tracker_helpers import _policy_for_trade
-from learning.entry_policy_lab import EntryPolicyLab
-from learning.outcome_analyzer import enrich_plan_outcomes
+from learning.tracking.candle_evaluation import cost_r
+from learning.tracking.helpers import _policy_for_trade
+from learning.labs.entry_policy import EntryPolicyLab
+from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
 from learning.store import LearningStore
 from learning.trade_lifecycle import simulate_retest_plan
 
@@ -166,7 +166,7 @@ def test_partial_weights_only_post_partial_settlements_and_never_double_counts_q
 
 
 def test_observed_net_is_not_reused_by_replay(tmp_path):
-    from learning.entry_policy_lab import _metrics, _observed_outcomes
+    from learning.labs.entry_policy import _metrics, _observed_outcomes
 
     store = LearningStore(str(tmp_path / "test.db"))
     lab, expected = fixture(store)

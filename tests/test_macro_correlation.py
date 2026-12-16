@@ -11,7 +11,7 @@ import pandas as pd
 from learning.store import LearningStore
 from learning_cli import build_parser
 from config import MACRO_CORRELATION
-from macro_correlation import MacroCorrelation, SOURCES, DAY, day_end_ms, parse_daily_csv, parse_yahoo_chart, read_provider_body
+from market.macro_correlation import MacroCorrelation, SOURCES, DAY, day_end_ms, parse_daily_csv, parse_yahoo_chart, read_provider_body
 from test_market_observatory import add_bar
 
 

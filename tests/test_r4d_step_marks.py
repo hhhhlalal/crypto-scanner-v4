@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import pytest
 
-from learning._portfolio_equity import (STEP_MARK_TABLE, UNRECONCILED_PEAK_REASON, equity_state,
+from learning.portfolio.equity import (STEP_MARK_TABLE, UNRECONCILED_PEAK_REASON, equity_state,
                                         open_step_marks)
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio.risk_gates import circuit_breaker_gate
 from learning.paper_portfolio import PaperPortfolio
 from types import SimpleNamespace
 
@@ -140,7 +140,7 @@ def test_a_locked_begin_stops_the_step_before_it_writes(tmp_path):
     with sqlite3.connect(db) as conn:
         before = conn.execute("SELECT status, last_mark_price, last_evaluated_ms FROM paper_trades").fetchall()
     locked = sqlite3.OperationalError("database is locked")
-    with patch("learning._portfolio_equity.open_step_mark", side_effect=locked), \
+    with patch("learning.portfolio.equity.open_step_mark", side_effect=locked), \
             pytest.raises(sqlite3.OperationalError):
         run_part(db, "resume", False)
     with sqlite3.connect(db) as conn:

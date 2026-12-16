@@ -21,7 +21,7 @@ filled. The mid excludes the spread, so a buy at the ask starts near −spread/2
   missing.
 - Rows are written once and never overwritten (`INSERT OR IGNORE`). A failed
   write keeps the rows for the next batch and never stops matching.
-- `learning.markout.summary(conn)` gives mean, median and the share of adverse
+- `learning.execution.markout.summary(conn)` gives mean, median and the share of adverse
   markouts per strategy, version, leg and horizon.
 - `markouts_for(fills_from_events(conn), quotes_from_tape(session))` rebuilds
   the same rows offline from a recorded execution tape, in arrival order. A

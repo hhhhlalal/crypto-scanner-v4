@@ -29,15 +29,15 @@ import numpy as np
 import pandas as pd
 
 from config import ACTIVE_LEARNING, DRIFT, ECONOMIC_LEARNING, LEARNING, LEARNING_EFFICACY, TRADE_LIFECYCLE
-from learning.model_bundles import active_paths, ModelRegistry, publish_training_pair
+from learning.training.model_bundles import active_paths, ModelRegistry, publish_training_pair
 from learning.backtest import CostModel
 from learning.feature_schema import MODEL_FEATURE_ORDER
 from learning.data_quality import timeframe_to_milliseconds
-from learning.economic_payoff import (
+from learning.economics.payoff import (
     PAYOFF_FEATURES, calibrate_interval, evaluate_payoff, fit_payoff,
     predictions as payoff_predictions, validate as validate_payoff,
 )
-from learning.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES, enrich_plan_outcomes
+from learning.evaluation.outcome_analyzer import FILLED_STATUSES, NO_FILL_STATUSES, enrich_plan_outcomes
 from learning.store import LearningStore
 from utils.logger import get_logger
 
@@ -337,7 +337,7 @@ def build_economic_learning_frame(
         *ECONOMIC_FEATURE_ORDER,
     ]
     if shadow_context:
-        from learning.candle_context import CANDLE_FEATURES
+        from learning.features.candle_context import CANDLE_FEATURES
         columns.extend(["paper_trade_id", "decision_snapshot_version", "signal_decided_at_ms", *CANDLE_FEATURES])
     if raw.empty or "outcome_time_ms" not in raw:
         return pd.DataFrame(columns=columns)
@@ -621,8 +621,8 @@ class EconomicSetupTrainer:
                 calibration.loc[calibration["event_time_ms"] >= boundary])
 
     def status(self) -> Dict[str, Any]:
-        from learning.economic_drift import load_latest_drift
-        from learning.feedback_evaluation import load_latest_feedback
+        from learning.economics.drift import load_latest_drift
+        from learning.evaluation.feedback import load_latest_feedback
         from learning.learning_efficacy import load_efficacy_report
 
         frame = self.dataset()
@@ -1097,7 +1097,7 @@ class EconomicSetupTrainer:
                 **self.status(),
             }
 
-        from learning.active_learning import augment_probability_training
+        from learning.training.active_learning import augment_probability_training
 
         probability_train, active_learning = augment_probability_training(
             self.store, train, frame, cutoff_ms=int(calibration["event_time_ms"].min()),
@@ -1307,7 +1307,7 @@ class EconomicSetupTrainer:
         }
 
     def maybe_train(self) -> Dict[str, Any]:
-        from learning.economic_drift import EconomicDriftMonitor
+        from learning.economics.drift import EconomicDriftMonitor
 
         try:
             monitor = EconomicDriftMonitor(self.store, self.learning, self.config, self.lifecycle, self.drift_config)

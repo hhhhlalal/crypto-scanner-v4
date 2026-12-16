@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from learning import account_ledger, fill_fees
+from learning.portfolio import account_ledger, fill_fees
 from tests.test_p05_partial_quantity import _quote, _register, _trade, _tracker
 
 FEE_BPS = 5.0

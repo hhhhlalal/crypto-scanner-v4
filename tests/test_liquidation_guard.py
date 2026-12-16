@@ -2,7 +2,7 @@
 
 import unittest
 
-from learning.perpetual_risk import (
+from learning.portfolio.perpetual_risk import (
     isolated_liquidation_price,
     min_margin_fraction_for_stop,
     stop_before_liquidation,
@@ -88,7 +88,7 @@ class SizingGuardTests(unittest.TestCase):
 
     def test_paper_config_passes_guard_settings(self):
         from types import SimpleNamespace
-        from learning._portfolio_sizing import calculate_sizing
+        from learning.portfolio.sizing import calculate_sizing
 
         config = SimpleNamespace(risk_per_trade_pct=1.0, max_margin_per_trade_pct=1.0,
                                  fallback_max_leverage=125.0, hard_max_leverage=125.0,

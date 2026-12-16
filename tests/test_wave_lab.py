@@ -6,12 +6,12 @@ from contextlib import closing
 import pytest
 
 from learning.store import LearningStore
-from learning.wave_book import new_book, simulate
+from learning.wave.book import new_book, simulate
 from learning.wave_lab import main, run
-from learning.wave_metrics import DAY, bootstrap, compare
-from learning.wave_replay import VARIANTS, Case, Limits, replay
-from learning.wave_risk import WindowConfig
-from learning.wave_snapshot import split
+from learning.wave.metrics import DAY, bootstrap, compare
+from learning.wave.replay import VARIANTS, Case, Limits, replay
+from learning.wave.risk import WindowConfig
+from learning.wave.snapshot import split
 from tests.contract_rules import for_contract
 from tests.test_p05_partial_quantity import RULES
 from tests.test_vps_snapshot import GRACE, IV, NOW, _tracker, bars, scan
@@ -166,7 +166,7 @@ def test_health_experiment_records_missing_clock_without_stopping_original(tmp_p
 def test_health_evidence_detects_stale_gaps_and_mismatched_ledger():
     from types import SimpleNamespace as NS
 
-    from learning.wave_health import evidence
+    from learning.wave.health import evidence
 
     state = {"ledger_ok": True, "pending_gap": False, "settings_sha256": "ok"}
     clock = {"accepted": True, "sampled_at_ms": NOW, "offset_ms": 5}
@@ -186,8 +186,8 @@ def test_health_evidence_detects_stale_gaps_and_mismatched_ledger():
 def test_daily_cost_includes_empty_days_only_with_scan_evidence(tmp_path):
     from types import SimpleNamespace as NS
 
-    from learning.wave_health import BUCKET, record_interval
-    from learning.wave_metrics import covered_days, daily_comparison
+    from learning.wave.health import BUCKET, record_interval
+    from learning.wave.metrics import covered_days, daily_comparison
 
     case = Case(
         {

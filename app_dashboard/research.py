@@ -7,8 +7,8 @@ import sqlite3
 import time
 
 from app_version import APP_VERSION
-from learning.model_bundles import ModelRegistry
-from learning.scalp_research import VERSION as RESEARCH_VERSION, HYPOTHESES
+from learning.training.model_bundles import ModelRegistry
+from learning.research.scalp_research import VERSION as RESEARCH_VERSION, HYPOTHESES
 
 MAX_JSON = 2_000_000
 
@@ -67,7 +67,7 @@ def read_summary(database_path, *, learning, economic, policy, now_ms=None):
     class ReadOnlyStore:
         def _connect(self):
             return closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2))
-    from learning.market_router import summarize
+    from learning.capture.market_router import summarize
     try:
         result['market_router'] = summarize(ReadOnlyStore())
     except (sqlite3.Error, ValueError, OSError, TypeError, KeyError):

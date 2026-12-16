@@ -19,8 +19,8 @@ os.environ["SCANNER_SKIP_DOTENV"] = "1"
 
 # Imported as a module so pytest does not collect the fixture class a second time here.
 from tests import test_learning_pipeline as pipeline
-from learning._portfolio_equity import equity_state
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio.equity import equity_state
+from learning.portfolio.risk_gates import circuit_breaker_gate
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from config import LEARNING
@@ -61,7 +61,7 @@ def run_part(db, part, fail):
             now = fx.start_ms + (k + 1) * H
             tr.sync_active_bars(exchange="binance", universe={
                 "BTC/USDT": SimpleNamespace(ohlcv={"1h": pipeline._frame(fx.start_ms, ROWS[:k])})})
-            injection = patch("learning._portfolio_equity.record_equity_peak",
+            injection = patch("learning.portfolio.equity.record_equity_peak",
                               side_effect=sqlite3.OperationalError("database is locked"))
             with (injection if fail and k == 3 else nullcontext()) as injected:
                 result = tr.update_active(now_ms=now)

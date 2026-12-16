@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from learning import account_ledger as L
-from learning._portfolio_reporting import snapshot
-from learning._portfolio_risk_gates import circuit_breaker_gate
+from learning.portfolio import account_ledger as L
+from learning.portfolio.reporting import snapshot
+from learning.portfolio.risk_gates import circuit_breaker_gate
 from tests.test_p05_partial_quantity import NOW, _quote, _register, _trade, _tracker
 
 

@@ -5,12 +5,12 @@ from types import SimpleNamespace as Obj
 
 import pytest
 
-from learning import funding_schedule
-from learning._store_datasets import (
+from learning.sources import funding_schedule
+from learning.storage.datasets import (
     FUNDING_COMPLETE, FUNDING_CONFLICTING, FUNDING_INCOMPLETE, FUNDING_NO_HISTORY,
     attach_realized_funding, funding_coverage, realized_funding_between)
-from learning.binance_vision import parse_funding
-from learning.funding_settlement import covered_settlements
+from learning.sources.binance_vision import parse_funding
+from learning.portfolio.funding_settlement import covered_settlements
 from learning.store import LearningStore
 
 H = 3_600_000

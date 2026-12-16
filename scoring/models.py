@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from liquidity_engine import OrderBookLiquidity
-from price_projection import PriceProjection
+from market.liquidity import OrderBookLiquidity
+from market.projection import PriceProjection
 
 @dataclass
 class DerivativesSignal:

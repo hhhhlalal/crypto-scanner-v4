@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from config import PAPER_PORTFOLIO
-from learning import stress_loss
+from learning.portfolio import stress_loss
 from tests.test_p9_portfolio_replay import contract, quote, replay, setup
 
 

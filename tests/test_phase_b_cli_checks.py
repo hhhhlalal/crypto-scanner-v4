@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.market_producers import observe_market
+from learning.capture.market_producers import observe_market
 from ops.capture_quality import audit_capture
 from ops.research_capture import capture_public_market
 from tests.test_a1_phase_b_kit import _load
@@ -59,7 +59,7 @@ def test_empty_run_cannot_reconcile(tmp_path):
 def test_script_without_pythonpath_verifies_independent_batches(tmp_path):
     run = tmp_path / "lô thử"
     batch = run / "batch-001"
-    with CaptureHarness().patches(), patch("learning.market_router.observe_market", observe_market):
+    with CaptureHarness().patches(), patch("learning.capture.market_router.observe_market", observe_market):
         asyncio.run(capture_public_market(batch, SYMBOLS, duration_seconds=1))
     quality = audit_capture(batch)
     assert quality["status"] == "replay_input_only"

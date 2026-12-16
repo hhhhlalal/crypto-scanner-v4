@@ -17,9 +17,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import Costs, GoCriteria, evaluate_rules, load_panel, rule_weights, simulate
+from learning.research.rule_portfolio import Costs, GoCriteria, evaluate_rules, load_panel, rule_weights, simulate
 from learning.store import LearningStore
-from learning.trend_research import TrendGoCriteria, evaluate_trend_rules, tradable_panel
+from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules, tradable_panel
 
 DAY = 86_400_000
 HOUR = 3_600_000
@@ -328,7 +328,7 @@ def test_unknown_window_does_not_change_a_complete_panel():
 # -- side effect of P1-1 on the forward paper trial ------------------------------------------
 
 def test_paper_carry_waits_for_the_signal_day_funding(tmp_path):
-    from learning.rule_paper import RulePaperTrial, TrialSpec
+    from learning.research.rule_paper import RulePaperTrial, TrialSpec
     start = 1_735_689_600_000
     store = LearningStore(str(tmp_path / "db.sqlite"))
     for symbol, base, rate in (("A/USDT:USDT", 100.0, 0.0003), ("B/USDT:USDT", 200.0, -0.0001)):

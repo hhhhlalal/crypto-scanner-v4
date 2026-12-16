@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from learning.capital_efficiency import DEFAULT_LEVELS_USDT, branch_efficiency, capital_efficiency_report
+from learning.research.capital_efficiency import DEFAULT_LEVELS_USDT, branch_efficiency, capital_efficiency_report
 from tests import test_p9_portfolio_replay as p
 from tests.contract_rules import for_contract
 

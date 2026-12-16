@@ -49,8 +49,8 @@ def _legacy_capital_inputs(request, monkeypatch):
     if nodeid not in LEGACY_CAPITAL_INPUT_TESTS:
         yield
         return
-    import learning._portfolio_execution as execution
-    import learning.capital_eligibility as eligibility
+    import learning.portfolio.execution as execution
+    import learning.portfolio.capital_eligibility as eligibility
 
     rollback = SimpleNamespace(require_rules_and_depth_for_capital=False)
     monkeypatch.setattr(

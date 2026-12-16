@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from learning import account_ledger, economic_portfolio, opportunity_accounting as oa
+from learning.portfolio import account_ledger
+from learning.research import economic_portfolio, opportunity_accounting as oa
 from tests import test_r2a_decision_time_ledger as r
 
 LATE = r.ADJUSTED - r.KNOWN_AT_CLOSE  # -0.111201 from funding published after the close

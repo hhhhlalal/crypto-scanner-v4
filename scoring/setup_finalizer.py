@@ -2,7 +2,7 @@ from typing import Optional
 import math
 import time
 from config import CONSENSUS, FUNDING, LIQUIDITY, RISK, VOLUME_FLOW
-from liquidity_engine import OrderBookLiquidity, best_target_cluster, strongest_cluster_near
+from market.liquidity import OrderBookLiquidity, best_target_cluster, strongest_cluster_near
 from utils.logger import get_logger
 from scoring.models import TradePlan, ScoreResult
 from scoring.trade_planner import _VP_TP1_MIN_RR

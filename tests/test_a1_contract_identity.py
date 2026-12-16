@@ -6,7 +6,7 @@ stay apart, and nothing missing is filled in.
 """
 import pytest
 
-from learning.contract_identity import (contract_identity, contract_key, identity_mismatch,
+from learning.sources.contract_identity import (contract_identity, contract_key, identity_mismatch,
                                         same_contract)
 from learning.replay_inputs import rule_at
 

@@ -78,7 +78,7 @@ first out-of-sample close, is embargoed. Missing bars are handled by using the
 next existing timestamp, and every symbol on the same timestamp shares one cutoff.
 
 - `selection_slice(result, close_index, split_ms=..., start_ms=...)` in
-  `learning/rule_portfolio.py` is the one place this rule lives.
+  `learning/research/rule_portfolio.py` is the one place this rule lives.
 - `rule-paper report` cuts its backtest reference at the trial's first recorded
   forward decision (`first_decision_ms`), and writes the window into
   `reference.window`.

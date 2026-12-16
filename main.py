@@ -7,7 +7,7 @@ qua ntfy (HTTPS push notification), không còn phụ thuộc Telegram.
 Ngoài vòng lặp quét chính (mặc định 60 giây/chu kỳ), còn có NEWS MONITOR
 chạy SONG SONG, ĐỘC LẬP, tần suất cao hơn nhiều (mặc định 90s) để phát
 hiện và cảnh báo tin tức breaking NHANH NHẤT CÓ THỂ — không đợi chu kỳ
-quét chính. Xem chi tiết trong news_monitor.py.
+quét chính. Xem chi tiết trong market/news.py.
 
 Chạy:
     python main.py
@@ -32,14 +32,14 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     raise SystemExit(0)
 
 from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, SCANNER_HEALTH, TRAINING_APP
-from learning.paper_dashboard import (
+from learning.tracking.dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
 )
-from news_monitor import NewsMonitor
+from market.news import NewsMonitor
 from notifier import NtfyNotifier
-from scanner_core import ScannerCore
-from scanner_health import HealthDecision, ScannerHealthMonitor
+from scanner.core import ScannerCore
+from scanner.health import HealthDecision, ScannerHealthMonitor
 from ops.runtime import record_cycle
 from utils.logger import get_logger
 from config.execution import EXECUTION
@@ -222,7 +222,7 @@ async def run_forever(
     governance_task = None
     health_task = None
     first_cycle = True
-    # Xem scanner_health.py: theo dõi RIÊNG việc scanner còn sống/hoạt động
+    # Xem scanner/health.py: theo dõi RIÊNG việc scanner còn sống/hoạt động
     # bình thường hay không (khác chất lượng tín hiệu). None khi tắt qua
     # .env -> mọi observe_cycle bên dưới là no-op an toàn.
     health_monitor = (
@@ -243,17 +243,17 @@ async def run_forever(
             health_task = asyncio.create_task(
                 _run_scanner_health_loop(ntfy, health_monitor, SCANNER_HEALTH, stop_event))
         if scanner.learning is not None:
-            from derivative_observer import DerivativeObserver
+            from market.derivative_observer import DerivativeObserver
             derivative_task = asyncio.create_task(DerivativeObserver(
                 scanner.learning.store, scanner.collector,
                 lambda: list(scanner.last_ta_by_symbol)).run(stop_event))
-            from live_prices import LivePriceService
+            from market.live_prices import LivePriceService
             price_task = asyncio.create_task(LivePriceService(
                 scanner.learning.store, scanner.collector).run(stop_event))
-            from scalp_execution import ScalpExecutionService
+            from scanner.scalp_execution import ScalpExecutionService
             execution_task = asyncio.create_task(ScalpExecutionService(
                 scanner.learning.store, scanner.collector, tracker=scanner.learning.paper_tracker).run(stop_event))
-            from learning.market_observatory import run_market_observatory
+            from learning.capture.market_observatory import run_market_observatory
             if EXECUTION.trading_mode != "SCALP_ONLY":
                 chart_task = asyncio.create_task(run_market_observatory(
                     scanner.learning.store, scanner.collector, scanner.learning.paper_tracker, stop_event))

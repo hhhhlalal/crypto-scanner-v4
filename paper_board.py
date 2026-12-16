@@ -12,7 +12,7 @@ import time
 
 from app_version import APP_VERSION
 from config import LEARNING, PAPER_TRACKER
-from learning.paper_dashboard import format_paper_board_lines
+from learning.tracking.dashboard import format_paper_board_lines
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 

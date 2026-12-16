@@ -11,7 +11,7 @@ import sqlite3
 
 import pytest
 
-from learning import account_ledger as al
+from learning.portfolio import account_ledger as al
 
 ACCOUNT = "acct"
 KINDS_ZERO = ("REJECT", "RESERVE", "FILL", "RELEASE", "VOID")

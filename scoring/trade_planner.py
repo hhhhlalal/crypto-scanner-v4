@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 from config import RISK, LIQUIDITY
-from ta_engine import TimeframeSignal
-from volume_profile import nearest_level, next_level_beyond
+from market.technical import TimeframeSignal
+from market.volume_profile import nearest_level, next_level_beyond
 from utils.logger import get_logger
 from scoring.models import TradePlan
 

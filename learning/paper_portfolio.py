@@ -1,46 +1,31 @@
 """Sổ tài sản USDT giả định cho các lệnh của :mod:`paper_trade_tracker`.
 
-Architecture Note (v5 Consolidation)
--------------------------------------
-The monolithic PaperPortfolio (~1,960 lines) has been decomposed into high-cohesion,
-focused sub-modules (< 500 lines each):
-
-  _portfolio_helpers.py     – Common constants, timestamps, math formatting & canonical symbols
-  _portfolio_schema.py      – SQLite DDL tables, indexes, schema migrations & initial capital
-  _portfolio_equity.py      – Position queries, reserved margin & mark-to-market equity state
-  _portfolio_risk_gates.py  – Circuit breaker rules, open risk limits & pairwise correlation
-  _portfolio_execution.py   – Trade sizing, leverage resolution, simulation & settlement
-  _portfolio_reporting.py   – Sync reconciliation, live metrics, snapshots & board enrichers
-
-PaperPortfolio serves as the central Facade preserving 100% backward
-compatibility with existing callers, paper trackers, and test suites.
+PaperPortfolio quản lý vốn giả lập. Các phép tính và giao dịch SQLite nằm trong learning.portfolio.
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional
+
 import pandas as pd
 
 from config import PAPER_PORTFOLIO
-from learning.store import LearningStore
+
+# Sub-module delegates
+from learning.portfolio import enrichment, equity, reporting, risk_gates, schema
+from learning.portfolio import execution as allocation
 
 # Re-export helpers & constants for backward compatibility
-from learning._portfolio_helpers import (
-    _now_ms,
-    _number,
-    _round,
-    _canonical_symbol,
+from learning.portfolio.helpers import (
     TRACKER_OPEN_STATUSES,
     TRACKER_REPAIR_STATUS,
     TRUSTED_EXIT_STATUSES,
+    _canonical_symbol,
+    _now_ms,
+    _number,
+    _round,
 )
-
-# Sub-module delegates
-from learning import _portfolio_schema
-from learning import _portfolio_equity
-from learning import _portfolio_risk_gates
-from learning import _portfolio_execution
-from learning import _portfolio_reporting
+from learning.store import LearningStore
 
 
 class PaperPortfolio:
@@ -58,34 +43,34 @@ class PaperPortfolio:
 
     def initialize(self) -> None:
         """Tạo schema/account một lần; không reset balance đã tích lũy."""
-        _portfolio_schema.initialize_schema(self)
+        schema.initialize_schema(self)
 
     def _account(self, conn: Any) -> Optional[Any]:
-        return _portfolio_schema.get_account(self, conn)
+        return schema.get_account(self, conn)
 
     def configure_initial_capital(self, capital: float) -> float:
         """Change only a pristine account; a restart must never erase its ledger."""
-        return _portfolio_schema.configure_initial_capital(self, capital)
+        return schema.configure_initial_capital(self, capital)
 
     # =========================================================================
-    # Position, Margin & Equity State (→ _portfolio_equity.py)
+    # Position, Margin & Equity State (→ portfolio/equity.py)
     # =========================================================================
 
     def _position(self, conn: Any, trade_id: str) -> Optional[Any]:
-        return _portfolio_equity.get_position(self, conn, trade_id)
+        return equity.get_position(self, conn, trade_id)
 
     def _reserved_margin(self, conn: Any) -> float:
-        return _portfolio_equity.get_reserved_margin(self, conn)
+        return equity.get_reserved_margin(self, conn)
 
     def _open_risk(self, conn: Any, side: Optional[str] = None) -> float:
         """Tổng loss-at-stop đã cấp cho các vị thế đang mở."""
-        return _portfolio_equity.get_open_risk(self, conn, side=side)
+        return equity.get_open_risk(self, conn, side=side)
 
     def _position_mark_at(
         self, conn: Any, row: Any, as_of_ms: int, *, prefer_live: bool
     ) -> tuple[float, str, bool]:
         """Giá mark causal tại thời điểm cấp vốn; live chỉ dùng cho snapshot hiện tại."""
-        return _portfolio_equity.position_mark_at(
+        return equity.position_mark_at(
             self, conn, row, as_of_ms, prefer_live=prefer_live
         )
 
@@ -93,18 +78,18 @@ class PaperPortfolio:
         self, conn: Any, as_of_ms: int, *, prefer_live: bool = False
     ) -> Dict[str, Any]:
         """Tái dựng balance/equity point-in-time cho sizing không nhìn tương lai."""
-        return _portfolio_equity.equity_state(
+        return equity.equity_state(
             self, conn, as_of_ms, prefer_live=prefer_live
         )
 
     # =========================================================================
-    # Risk Gates & Circuit Breakers (→ _portfolio_risk_gates.py)
+    # Risk Gates & Circuit Breakers (→ portfolio/risk_gates.py)
     # =========================================================================
 
     def _circuit_breaker_gate(
         self, conn: Any, event_time_ms: int, equity_state: Dict[str, Any]
     ) -> Dict[str, Any]:
-        return _portfolio_risk_gates.circuit_breaker_gate(
+        return risk_gates.circuit_breaker_gate(
             self, conn, event_time_ms, equity_state
         )
 
@@ -117,7 +102,7 @@ class PaperPortfolio:
         requested_risk_usdt: float,
     ) -> Dict[str, Any]:
         """Cấp ngân sách còn lại theo trần tổng và trần cùng hướng."""
-        return _portfolio_risk_gates.portfolio_risk_gate(
+        return risk_gates.portfolio_risk_gate(
             self,
             conn,
             side=side,
@@ -140,7 +125,7 @@ class PaperPortfolio:
         lookback: int,
     ) -> pd.Series:
         """Đọc close point-in-time; không dùng bất kỳ nến sau thời điểm fill."""
-        return _portfolio_risk_gates.close_series(
+        return risk_gates.close_series(
             self,
             conn,
             exchange=exchange,
@@ -154,12 +139,12 @@ class PaperPortfolio:
         self, conn: Any, trade: Any, event_time_ms: int
     ) -> Dict[str, Any]:
         """Giới hạn cụm exposure tương quan tại đúng thời điểm fill."""
-        return _portfolio_risk_gates.correlation_gate(
+        return risk_gates.correlation_gate(
             self, conn, trade, event_time_ms
         )
 
     # =========================================================================
-    # Allocation & Execution Lifecycle (→ _portfolio_execution.py)
+    # Allocation & Execution Lifecycle (→ portfolio/execution.py)
     # =========================================================================
 
     def _insert_event(
@@ -173,7 +158,7 @@ class PaperPortfolio:
         balance_after_usdt: Optional[float] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        _portfolio_execution.insert_event(
+        allocation.insert_event(
             self,
             conn,
             trade_id,
@@ -185,7 +170,7 @@ class PaperPortfolio:
         )
 
     def _resolve_max_leverage(self, trade: Any) -> tuple[float, str]:
-        return _portfolio_execution.resolve_max_leverage(self, trade)
+        return allocation.resolve_max_leverage(self, trade)
 
     def _mark_ignored(
         self,
@@ -199,7 +184,7 @@ class PaperPortfolio:
         circuit_breaker: Optional[Dict[str, Any]] = None,
         event_time_ms: Optional[int] = None,
     ) -> None:
-        _portfolio_execution.mark_ignored(
+        allocation.mark_ignored(
             self,
             conn,
             trade,
@@ -212,13 +197,13 @@ class PaperPortfolio:
         )
 
     def _allocate(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
-        return _portfolio_execution.allocate(self, conn, trade, event_time_ms)
+        return allocation.allocate(self, conn, trade, event_time_ms)
 
     def _settle(self, conn: Any, trade: Any, event_time_ms: int) -> Dict[str, Any]:
-        return _portfolio_execution.settle(self, conn, trade, event_time_ms)
+        return allocation.settle(self, conn, trade, event_time_ms)
 
     # =========================================================================
-    # Synchronization & Reporting (→ _portfolio_reporting.py)
+    # Synchronization & Reporting (→ portfolio/reporting.py)
     # =========================================================================
 
     def sync(self, observe_at_ms: Optional[int] = None, *, closes_step: bool = False) -> Dict[str, Any]:
@@ -226,25 +211,25 @@ class PaperPortfolio:
 
         ``closes_step`` (R4d): bước nến đóng dấu bước của nó trong cùng giao dịch ghi đỉnh.
         """
-        return _portfolio_reporting.sync(self, observe_at_ms=observe_at_ms, closes_step=closes_step)
+        return reporting.sync(self, observe_at_ms=observe_at_ms, closes_step=closes_step)
 
     @staticmethod
     def _live_metrics(row: Any) -> Dict[str, Any]:
-        return _portfolio_reporting.live_metrics(row)
+        return reporting.live_metrics(row)
 
     def snapshot(self, display_quotes=None) -> Dict[str, Any]:
         """Balance đã chốt + equity mark-to-market của các vị thế mở."""
-        return _portfolio_reporting.snapshot(self, display_quotes=display_quotes)
+        return reporting.snapshot(self, display_quotes=display_quotes)
 
     def enrich_board(self, board: Dict[str, Any], display_quotes=None) -> Dict[str, Any]:
         """Gắn PnL USDT/position size vào board mà không đổi lifecycle."""
-        return _portfolio_reporting.enrich_board(
+        return enrichment.enrich_board(
             self, board, display_quotes=display_quotes
         )
 
     def enrich_events(self, events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Thêm sizing/PnL tài khoản vào transition gửi terminal/ntfy."""
-        return _portfolio_reporting.enrich_events(self, events)
+        return enrichment.enrich_events(self, events)
 
     def history(self, limit: int = 50) -> List[Dict[str, Any]]:
-        return _portfolio_reporting.history(self, limit=limit)
+        return reporting.history(self, limit=limit)

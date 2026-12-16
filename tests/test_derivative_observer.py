@@ -6,9 +6,9 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from config.observability import DerivativeObserverConfig
-from derivative_observer import DerivativeObserver, normalize_oi_history, read_derivatives
+from market.derivative_observer import DerivativeObserver, normalize_oi_history, read_derivatives
 from learning.store import LearningStore
-from _collector_derivatives import fetch_open_interest, funding_context, fetch_derivatives
+from data_collector.derivatives import fetch_open_interest, funding_context, fetch_derivatives
 from utils.rate_limiter import AsyncRateLimiter
 
 
@@ -86,12 +86,12 @@ class DerivativeWorkerTests(unittest.IsolatedAsyncioTestCase):
             config=self.config, exchange='binance', **kwargs)
 
     async def test_worker_bounded_shadow_and_cache_cannot_renew_source_age(self):
-        with patch('derivative_observer.time.time', return_value=NOW/1000):
+        with patch('market.derivative_observer.time.time', return_value=NOW/1000):
             await self.observer().cycle()
         self.collector.fetch_derivatives.assert_awaited_once_with(['BTC/USDT'])
         fresh = read_derivatives(self.store, now_ms=NOW)
         self.assertTrue(fresh['rows'][0]['funding']['data_quality']['usable'])
-        with patch('derivative_observer.time.time', return_value=(NOW+700000)/1000):
+        with patch('market.derivative_observer.time.time', return_value=(NOW+700000)/1000):
             await self.observer().cycle()  # Same cached source values, newer receipt.
         old = read_derivatives(self.store, now_ms=NOW+700000)
         self.assertFalse(old['heartbeat_stale'])
@@ -119,7 +119,7 @@ class DerivativeWorkerTests(unittest.IsolatedAsyncioTestCase):
         c = SimpleNamespace(exchange=SimpleNamespace(has={'fetchOpenInterestHistory': True},
             fetch_open_interest_history=AsyncMock()), _limiter=AsyncRateLimiter(),
             _exchange_call=AsyncMock(return_value=history()))
-        with patch('_collector_derivatives.time.time', return_value=NOW/1000):
+        with patch('data_collector.derivatives.time.time', return_value=NOW/1000):
             result = await fetch_open_interest(c, 'BTC/USDT')
         self.assertEqual(result['window_ms'], 1500000)
         self.assertEqual(result['source_time_ms'], NOW)
@@ -130,9 +130,9 @@ class DerivativeWorkerTests(unittest.IsolatedAsyncioTestCase):
         c = SimpleNamespace(_derivatives_cache={'BTC/USDT': (time.monotonic(), self.payload)},
             exchange=SimpleNamespace(market=lambda _: {'id': 'BTCUSDT'}))
         with patch('data_collector.EXCHANGE', replace(EXCHANGE, exchange_id='binance')):
-            with patch('_collector_derivatives.fetch_binance_funding_snapshot', AsyncMock(return_value={
+            with patch('data_collector.derivatives.fetch_binance_funding_snapshot', AsyncMock(return_value={
                 'BTCUSDT': {'lastFundingRate': '.0002', 'time': NOW+60000}})):
-                with patch('_collector_derivatives.fetch_binance_funding_info', AsyncMock(return_value={})):
+                with patch('data_collector.derivatives.fetch_binance_funding_info', AsyncMock(return_value={})):
                     result = await fetch_derivatives(c, ['BTC/USDT'])
         self.assertEqual(result['BTC/USDT']['funding_rate_source_ms'], NOW+60000)
         self.assertEqual(result['BTC/USDT']['oi_observation']['source_time_ms'], NOW)

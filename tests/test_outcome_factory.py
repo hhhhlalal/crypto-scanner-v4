@@ -19,9 +19,9 @@ except ImportError:
     sys.modules["loguru"] = types.SimpleNamespace(logger=_Logger())
 
 from learning.historical import BootstrapBatchResult
-from learning.outcome_factory import OutcomeFactory
+from learning.training.outcome_factory import OutcomeFactory
 from learning.store import LearningStore
-from learning.training_jobs import DailyTrainingScheduler
+from learning.training.jobs import DailyTrainingScheduler
 
 
 def _bars(start_ms: int, count: int, interval_ms: int = 3_600_000) -> pd.DataFrame:
@@ -245,7 +245,7 @@ class OutcomeFactoryOrchestrationTests(unittest.TestCase):
         fake_builder = mock.Mock()
         fake_builder.build_symbol_batch.return_value = batch
         with mock.patch(
-            "learning.outcome_factory.HistoricalFeatureBootstrapper",
+            "learning.training.outcome_factory.HistoricalFeatureBootstrapper",
             return_value=fake_builder,
         ), mock.patch.object(
             OutcomeFactory, "_eligible_symbols",
@@ -284,7 +284,7 @@ class OutcomeFactoryOrchestrationTests(unittest.TestCase):
         fake_builder.build_symbol_batch.return_value = batch
         ticks = iter([0.0, 0.0] + [11.0] * 20)
         with mock.patch(
-            "learning.outcome_factory.HistoricalFeatureBootstrapper",
+            "learning.training.outcome_factory.HistoricalFeatureBootstrapper",
             return_value=fake_builder,
         ), mock.patch.object(
             OutcomeFactory,
@@ -295,7 +295,7 @@ class OutcomeFactoryOrchestrationTests(unittest.TestCase):
                 "label_bars": 1,
             }],
         ), mock.patch(
-            "learning.outcome_factory.time.monotonic",
+            "learning.training.outcome_factory.time.monotonic",
             side_effect=lambda: next(ticks),
         ), mock.patch.object(
             self.store, "resolve_pending", wraps=self.store.resolve_pending

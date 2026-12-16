@@ -1,16 +1,25 @@
-__pycache__/
-*.pyc
+# Môi trường Python và cấu hình cục bộ
+.venv/
+.venv-clean/
+venv/
+.setup/
 .env
 .env.*
 !.env.example
-logs/
-models/*.txt
-models/*.json
-models/candidates/
+
+# Bộ nhớ đệm và công cụ phát triển
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cursor/
+.DS_Store
+
+# Dữ liệu, mô hình và báo cáo cục bộ
 data/
-.venv/
-venv/
-# Model và dữ liệu dung lượng lớn
+logs/
+reports/
 models/*
 !models/.gitkeep
 *.db
@@ -18,29 +27,15 @@ models/*
 *.sqlite3
 *.parquet
 *.csv
+*-audit.json
+*_audit.json
 
-# File đóng gói và build
+# Tệp đóng gói, build và bản vá tạm
 *.zip
 *.rar
 *.7z
 node_modules/
 dist/
 build/
-
-# Công cụ và hệ điều hành
-.cursor/
-.DS_Store
-.venv-clean/
-.pytest_cache/
-.setup/
-
-# Dumps, diffs, và file tạm
 *.diff
 *.patch
-*-audit.json
-*_audit.json
-
-.venv-clean/
-
-# Research cycle reports (deploy/training/research_cycle.sh)
-reports/

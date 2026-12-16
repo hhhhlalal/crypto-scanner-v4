@@ -16,10 +16,10 @@ import test_economic_learning as economic_fixtures
 from config import ECONOMIC_LEARNING, FEEDBACK, LEARNING, PAPER_TRACKER
 from learning.economic_learning import EconomicSetupPredictor, EconomicSetupTrainer, build_economic_learning_frame
 from learning.backtest import CostModel
-from learning.execution_replay import POLICY_DEFAULTS
-from learning.feedback import FeedbackEngine, forecast_snapshot
-from learning.feedback_evaluation import FeedbackEvaluator, load_latest_feedback
-from learning.feedback_store import FeedbackStore
+from learning.execution.replay import POLICY_DEFAULTS
+from learning.training.feedback import FeedbackEngine, forecast_snapshot
+from learning.evaluation.feedback import FeedbackEvaluator, load_latest_feedback
+from learning.training.feedback_store import FeedbackStore
 from learning.store import LearningStore
 from test_execution_replay import INTERVAL, START, bars_fixture, insert_plan, plan_fixture
 
@@ -264,7 +264,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_expired_runtime_budget_defers_work(self):
         self.capture()
-        with mock.patch("learning.feedback.time.monotonic", side_effect=[0, 99, 99]):
+        with mock.patch("learning.training.feedback.time.monotonic", side_effect=[0, 99, 99]):
             report = self.engine.resolve(now_ms=START+INTERVAL)
         self.assertEqual(report["time_budget_exhausted"], 1)
         self.assertEqual(report.get("inspected", 0), 0)

@@ -3,9 +3,9 @@ from types import SimpleNamespace as NS
 import pytest
 
 from learning.backtest import CostModel
-from learning.optimizer_targets import Plan, barriers, evaluate
+from learning.wave.optimizer.targets import Plan, barriers, evaluate
 from learning.store import LearningStore
-from learning.wave_entry import Limits
+from learning.wave.entry import Limits
 from tests.test_optimizer_entry import BAR, T, tape
 
 

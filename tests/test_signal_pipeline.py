@@ -45,7 +45,7 @@ def _install_import_fallbacks() -> None:
 
 _install_import_fallbacks()
 
-from liquidity_engine import analyze_order_book  # noqa: E402
+from market.liquidity import analyze_order_book  # noqa: E402
 from data_collector import DataCollector  # noqa: E402
 from notifier import NtfyNotifier  # noqa: E402
 from predictor_model import (  # noqa: E402
@@ -58,10 +58,10 @@ from predictor_model import (  # noqa: E402
     enrich_trade_plan_with_liquidity,
     finalize_setup_score,
 )
-from scanner_core import ScannerCore  # noqa: E402
-from ta_engine import TAResult, TimeframeSignal, _score_timeframe_volume  # noqa: E402
-from volume_profile import VolumeProfileResult  # noqa: E402
-from sentiment_analyzer import MarketNewsDigest  # noqa: E402
+from scanner.core import ScannerCore  # noqa: E402
+from market.technical import TAResult, TimeframeSignal, _score_timeframe_volume  # noqa: E402
+from market.volume_profile import VolumeProfileResult  # noqa: E402
+from market.sentiment import MarketNewsDigest  # noqa: E402
 
 
 class VolumeFlowTests(unittest.TestCase):

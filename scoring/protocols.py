@@ -1,8 +1,8 @@
 import typing
 from typing import Dict, List, Optional, Protocol, runtime_checkable
 
-from market_data import MarketCapInfo
-from ta_engine import TAResult
+from market.capitalization import MarketCapInfo
+from market.technical import TAResult
 
 if typing.TYPE_CHECKING:
     from scoring.models import DerivativesSignal, ScoreResult

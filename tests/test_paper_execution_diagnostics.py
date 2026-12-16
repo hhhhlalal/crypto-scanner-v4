@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from learning.capital_efficiency import _liquidity
-from learning.capital_levels import leg_minimum_notional
+from learning.research.capital_efficiency import _liquidity
+from learning.research.capital_levels import leg_minimum_notional
 from learning.risk_engine import RiskEngine
 
 
@@ -71,7 +71,7 @@ def test_minimum_size_after_step_and_depth_is_not_a_universal_balance():
 
 
 def test_replay_reports_exchange_cap_on_both_funded_ledgers(tmp_path):
-    from learning.capital_efficiency import capital_efficiency_report
+    from learning.research.capital_efficiency import capital_efficiency_report
     from tests.test_a1_capital_efficiency import _setup
     from tests.test_p9_portfolio_replay import contract, quote
 

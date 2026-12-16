@@ -4,10 +4,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import numpy as np
 from utils.logger import get_logger
-from ta_engine import TAResult
+from market.technical import TAResult
 from scoring.protocols import MLPredictorProtocol
 from learning.feature_schema import MODEL_FEATURE_ORDER, schema_metadata, validate_schema, model_matrix, finite_feature
-from learning.session_features import get_session_features
+from learning.features.session import get_session_features
 from learning.regime import classify_regime
 try:
     import lightgbm as lgb

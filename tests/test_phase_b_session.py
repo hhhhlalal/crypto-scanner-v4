@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.market_producers import observe_market
-from learning.market_session import SESSION, PartWriter, SessionEvents, read_json
-from learning.research_cohort import digest, encode, engine_fingerprint
-from learning.session_replay import replay_session
+from learning.capture.market_producers import observe_market
+from learning.capture.market_session import SESSION, PartWriter, SessionEvents, read_json
+from learning.research.cohort import digest, encode, engine_fingerprint
+from learning.capture.session_replay import replay_session
 from ops.capture_quality import audit_capture
 from ops.research_capture import capture_public_market
 from tests import test_a1_capital_efficiency as eff, test_p9_portfolio_replay as p
@@ -41,7 +41,7 @@ def fixture(path, size=6, rows=None):
 def public(tmp_path_factory):
     folder = tmp_path_factory.mktemp("socket") / "session"
     harness = CaptureHarness(messages=[("BTCUSDT", "100", .07), ("ETHUSDT", "100", .07)] * 13)
-    with harness.patches(), patch("learning.market_router.observe_market", observe_market):
+    with harness.patches(), patch("learning.capture.market_router.observe_market", observe_market):
         import aiohttp
         with patch.object(aiohttp, "ClientSession", wraps=aiohttp.ClientSession) as sessions:
             receipt = asyncio.run(capture_public_market(folder, SYMBOLS, duration_seconds=2,
@@ -165,8 +165,8 @@ def test_process_death_mid_position_recovers_without_reusing_uncommitted_rows(tm
     out = tmp_path / "result"
     code = """
 import os, sys
-from learning import economic_portfolio as engine
-from learning.session_replay import replay_session
+from learning.research import economic_portfolio as engine
+from learning.capture.session_replay import replay_session
 original = engine.update_with_live_prices
 calls = 0
 def interrupt(*args, **kwargs):

@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from market_data import MarketCapInfo, MarketDataProvider, _compute_risk_flags
+from market.capitalization import MarketCapInfo, MarketDataProvider, _compute_risk_flags
 from scoring.derivatives_scorer import score_derivatives
 from scoring.models import DerivativesSignal
 from scoring.orchestrator import MultiFactorScorer
-from ta_engine import TAResult
+from market.technical import TAResult
 
 
 @pytest.mark.parametrize("base", ["USAR", "GLW"])
@@ -52,7 +52,7 @@ def test_computed_market_cap_risks_keep_their_derivative_penalties(dilution, pum
         volume_24h_usd=1_000 if pump else 100,
     )
     thresholds = SimpleNamespace(dilution_risk_threshold=0.25, turnover_pump_threshold=0.5)
-    with patch("market_data.MARKET_DATA", thresholds):
+    with patch("market.capitalization.MARKET_DATA", thresholds):
         _compute_risk_flags(market_info)
 
     expected_flags = (["dilution_risk"] if dilution else []) + (["pump_risk"] if pump else [])

@@ -4,12 +4,12 @@ import tempfile
 import pandas as pd
 import pytest
 
-from learning._store_datasets import realized_funding_between
+from learning.storage.datasets import realized_funding_between
 from learning.backtest import CostModel
-from learning.execution_replay import (
+from learning.execution.replay import (
     ExecutionScenario, POLICY_DEFAULTS, funding_lookup_for, replay_execution, summarize,
 )
-from learning.outcome_analyzer import enrich_plan_outcomes
+from learning.evaluation.outcome_analyzer import enrich_plan_outcomes
 from learning.store import LearningStore
 from test_execution_replay import INTERVAL, START, bars_fixture, plan_fixture
 
@@ -79,7 +79,7 @@ def test_labels_show_where_funding_came_from():
 
 def test_paper_trade_funding_needs_coverage_at_exit(store):
     from types import SimpleNamespace
-    from learning._candle_evaluation import realized_funding_sum
+    from learning.tracking.candle_evaluation import realized_funding_sum
     tracker = SimpleNamespace(store=store)
     trade = {"exchange": "binance", "symbol": "BTC/USDT:USDT", "funding_interval_hours": 8}
     _settle(store, [8 * HOUR, 16 * HOUR], 0.001)

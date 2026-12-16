@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import scalp_engine
-import ta_engine
+import scanner.scalp_engine as scalp_engine
+import market.technical as ta_engine
 from config import INDICATORS
 from tests.test_lookahead_audit import _ohlcv
 

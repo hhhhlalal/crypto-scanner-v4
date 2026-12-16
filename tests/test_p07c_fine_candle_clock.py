@@ -3,8 +3,8 @@
 import pandas as pd
 import pytest
 
-from learning import signal_clock
-from scalp_engine import ScalpSignal, newest_candle_closes
+from learning.tracking import signal_clock
+from scanner.scalp_engine import ScalpSignal, newest_candle_closes
 from tests.test_p05_partial_quantity import NOW, _tracker
 from tests.test_p07_scalp_clocks import _register, _rows, _signal
 

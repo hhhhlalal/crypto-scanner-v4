@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from learning import research_cohort
+from learning.research import cohort as research_cohort
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 

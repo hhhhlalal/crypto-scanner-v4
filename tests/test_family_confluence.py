@@ -4,8 +4,8 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from predictor_model import DerivativesSignal, MultiFactorScorer, build_ml_features
-from scalp_engine import determine_tide
-from ta_engine import (
+from scanner.scalp_engine import determine_tide
+from market.technical import (
     CONFLUENCE_FAMILIES, TAResult, TimeframeSignal, _aggregate_family_votes,
     _compute_confluence, _compute_raw_confluence, _score_from_votes, analyze_symbol,
 )
@@ -69,7 +69,7 @@ class ConfluenceScoreCompatibilityTests(unittest.TestCase):
                                 confluence_ratio=_compute_confluence(votes))
         second = TimeframeSignal('4h', close=100, atr=2, votes={'rsi': -1},
                                  trend_sub_score=0, confluence_ratio=1)
-        with patch('ta_engine.compute_timeframe_signal', side_effect=[first, second]):
+        with patch('market.technical.compute_timeframe_signal', side_effect=[first, second]):
             result = analyze_symbol('TEST/USDT', {'1h': None, '4h': None})
         self.assertAlmostEqual(result.confluence_ratio, (.25 * .5 + .30) / .55)
         self.assertAlmostEqual(result.legacy_confluence_ratio, (.25 * 9 / 11 + .30) / .55)

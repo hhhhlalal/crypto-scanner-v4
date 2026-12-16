@@ -10,13 +10,13 @@ from types import SimpleNamespace
 
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
 def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None):
     """Restore captured signal context before the first possible execution tick."""
     import pandas as pd
-    from learning.candle_context import CANDLE_FEATURES, closed_context
+    from learning.features.candle_context import CANDLE_FEATURES, closed_context
 
     received = int(event['received_ms'])
     if type(order_latency_ms) is not int or order_latency_ms < 0:

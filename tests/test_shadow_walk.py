@@ -5,8 +5,8 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from learning.candle_context import CANDLE_FEATURES
-from learning.shadow_walk import from_database, walk_forward
+from learning.features.candle_context import CANDLE_FEATURES
+from learning.research.shadow_walk import from_database, walk_forward
 from learning.store import LearningStore
 from tests.test_economic_payoff import frame_fixture
 from tests.test_p9_portfolio_replay import quote, replay, setup
@@ -85,7 +85,7 @@ def test_shadow_tp_first_uses_decisive_fills_and_train_only_baselines():
 
 
 def test_job_reasons_are_counted_by_component(tmp_path):
-    from learning.wave_training import diagnostics
+    from learning.wave.training import diagnostics
     with closing(LearningStore(str(tmp_path/"empty.db"))) as store:
         with store._connect() as conn:
             conn.execute("INSERT INTO training_jobs(job_id,job_type,scheduled_for_ms,trigger_source,status,"

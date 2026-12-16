@@ -4,7 +4,7 @@ import copy
 import numpy as np
 import pytest
 
-from learning.economic_evidence import (
+from learning.economics.evidence import (
     DAY_MS,
     canonical_hash,
     cost_fingerprint,

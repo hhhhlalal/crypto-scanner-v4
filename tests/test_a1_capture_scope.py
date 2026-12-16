@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from learning.research_cohort import load_cohort
+from learning.research.cohort import load_cohort
 from ops.research_capture import capture_public_market
 from tests.test_research_capture import CaptureHarness, SYMBOLS
 
@@ -63,7 +63,7 @@ def test_all_market_queries_use_swap_but_cohort_keeps_one_name(tmp_path, inputs)
 def test_usdm_taker_flow_uses_public_binance_contract_id():
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, MagicMock
-    from _collector_derivatives import fetch_taker_volume_flow
+    from data_collector.derivatives import fetch_taker_volume_flow
 
     session = MagicMock()
     session.get.return_value.__aenter__.return_value.status = 404
@@ -76,6 +76,6 @@ def test_usdm_taker_flow_uses_public_binance_contract_id():
             return SimpleNamespace(exchange_id="binanceusdm", testnet=False)
         return default
 
-    with patch("_collector_derivatives.get_collector_attr", side_effect=attr):
+    with patch("data_collector.derivatives.get_collector_attr", side_effect=attr):
         assert asyncio.run(fetch_taker_volume_flow(collector, "BTC/USDT:USDT")) is None
     assert session.get.call_args.kwargs["params"]["symbol"] == "BTCUSDT"

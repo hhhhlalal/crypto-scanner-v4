@@ -15,9 +15,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from learning.rule_portfolio import Costs, GoCriteria, evaluate_rules, render_markdown, rule_weights, simulate
-from learning.trend_research import TrendGoCriteria, evaluate_trend_rules, trend_weights
-from learning.trend_research import render_markdown as render_trend_markdown
+from learning.research.rule_portfolio import Costs, GoCriteria, evaluate_rules, render_markdown, rule_weights, simulate
+from learning.research.trend_research import TrendGoCriteria, evaluate_trend_rules, trend_weights
+from learning.research.trend_research import render_markdown as render_trend_markdown
 
 DAY = 86_400_000
 IDX = 1_735_689_600_000 + np.arange(400) * DAY          # 2025-01-01, daily
@@ -215,7 +215,7 @@ def _paper_report(reference):
 
 
 def test_rule_paper_reference_waiting_for_funding_shows_the_known_part():
-    from learning.rule_paper import backtest_reference, render_paper_markdown
+    from learning.research.rule_paper import backtest_reference, render_paper_markdown
 
     close, funding = _panel()
     funding.loc[IDX[150], "A"] = np.nan
@@ -237,8 +237,8 @@ def test_rule_paper_reference_waiting_for_funding_shows_the_known_part():
 
 
 def test_rule_paper_complete_reference_is_unchanged_control():
-    from learning.rule_paper import backtest_reference, render_paper_markdown
-    from learning.rule_portfolio import selection_slice, summarize
+    from learning.research.rule_paper import backtest_reference, render_paper_markdown
+    from learning.research.rule_portfolio import selection_slice, summarize
 
     close, funding = _panel()
     result = simulate(rule_weights("tsmom", GRID["tsmom"][0], close, funding), close, funding, Costs())
@@ -255,7 +255,7 @@ def test_rule_paper_complete_reference_is_unchanged_control():
 
 
 def test_rule_paper_reference_with_a_held_price_gap_says_so():
-    from learning.rule_paper import backtest_reference, render_paper_markdown
+    from learning.research.rule_paper import backtest_reference, render_paper_markdown
 
     close, funding = _panel()
     row = _held_row(rule_weights("tsmom", GRID["tsmom"][0], close, funding), "A", 150)
