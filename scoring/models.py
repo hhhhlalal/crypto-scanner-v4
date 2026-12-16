@@ -67,6 +67,11 @@ class TradePlan:
     funding_adjusted_rr2: Optional[float] = None
     funding_entry_adjustment: float = 0.0
     funding_applied: bool = False
+    # rr-guard-v1: R:R ròng sau phí tại mép vùng bất lợi nhất (giá khớp xấu
+    # nhất), phí quy ra R tại đó, và vùng có bị thu hẹp để đạt mức tối thiểu.
+    net_rr1_worst_fill: Optional[float] = None
+    cost_r_worst_fill: Optional[float] = None
+    rr_zone_clipped: bool = False
 
 
 @dataclass

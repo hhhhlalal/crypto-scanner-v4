@@ -750,8 +750,11 @@ class DataQualityConfig:
 class TradeLifecycleConfig:
     """Policy causal để đánh giá setup; chưa bao giờ tự gửi lệnh thật."""
 
+    # rr-guard-v1: mỗi lần chốt lời là toàn bộ vị thế tại TP, nên lệnh chạm TP
+    # nhận đúng R:R đã qua cổng. confirmed-partial-v1 là cách cũ: chốt 50% ở
+    # 0.8R rồi dời SL về giá vào, khiến lệnh thắng thường chỉ còn khoảng 0.4R.
     policy_version: str = os.getenv(
-        "PLAN_POLICY_VERSION", "confirmed-partial-v1"
+        "PLAN_POLICY_VERSION", "rr-guard-v1"
     ).strip()
     require_retest_confirmation: bool = (
         os.getenv("PLAN_REQUIRE_RETEST_CONFIRMATION", "true").lower() == "true"
@@ -760,10 +763,18 @@ class TradeLifecycleConfig:
     confirmation_max_bars: int = max(
         1, int(os.getenv("PLAN_CONFIRMATION_MAX_BARS", "2"))
     )
-    partial_tp_r: float = max(0.0, float(os.getenv("PLAN_PARTIAL_TP_R", "0.8")))
+    # 0 tắt mức chốt trung gian của engine nến. Phần trăm chốt tại TP1 của
+    # engine báo giá: 1 đóng toàn bộ tại TP1, 0 giữ toàn bộ tới TP2.
+    partial_tp_r: float = max(0.0, float(os.getenv("PLAN_PARTIAL_TP_R", "0")))
     partial_tp_fraction: float = max(
-        0.0, min(1.0, float(os.getenv("PLAN_PARTIAL_TP_FRACTION", "0.5")))
+        0.0, min(1.0, float(os.getenv("PLAN_PARTIAL_TP_FRACTION", "1.0")))
     )
+    # R:R ròng tối thiểu tại giá khớp xấu nhất trong vùng, sau phí hai chiều,
+    # trượt giá và funding phải trả: (thưởng - phí) / (rủi ro + phí). Áp cho
+    # setup hạng A, B và scalp. 0 tắt cổng. MIN_QUALIFIED_RR là tên cũ.
+    min_net_risk_reward: float = max(0.0, float(
+        os.getenv("MIN_NET_RR", os.getenv("MIN_QUALIFIED_RR", "1.20"))
+    ))
     break_even_trigger_r: float = max(
         0.0, float(os.getenv("PLAN_BREAK_EVEN_TRIGGER_R", "1.0"))
     )
@@ -791,6 +802,22 @@ class TradeLifecycleConfig:
     meta_probability_threshold: float = max(
         0.50, min(0.95, float(os.getenv("META_LABEL_THRESHOLD", "0.60")))
     )
+
+    def validate(self) -> None:
+        if not self.policy_version:
+            raise ValueError("PLAN_POLICY_VERSION không được để trống")
+        if not 0.0 <= self.min_net_risk_reward <= 10.0:
+            raise ValueError("MIN_NET_RR phải nằm trong [0, 10]")
+        if self.policy_version.startswith("rr-guard"):
+            # Chốt một phần dưới TP rồi dời SL về giá vào làm lệnh thắng nhận ít
+            # hơn R:R đã qua cổng. Policy này chỉ chốt toàn bộ tại TP.
+            if self.partial_tp_r > 0 or 0.0 < self.partial_tp_fraction < 1.0:
+                raise ValueError(
+                    f"{self.policy_version} chốt toàn bộ tại TP: đặt PLAN_PARTIAL_TP_R=0 và "
+                    "PLAN_PARTIAL_TP_FRACTION=1 (hoặc 0 để lệnh báo giá giữ tới TP2). "
+                    "Muốn giữ cách chốt một phần cũ thì đặt "
+                    "PLAN_POLICY_VERSION=confirmed-partial-v1"
+                )
 
 
 

@@ -1,6 +1,7 @@
-from typing import Optional
+from typing import Any, Optional
 import time
-from config import FUNDING, LIQUIDITY, VOLUME_FLOW
+from config import FUNDING, LEARNING, LIQUIDITY, TRADE_LIFECYCLE, VOLUME_FLOW
+from learning.execution import rr_guard
 from market.liquidity import OrderBookLiquidity, best_target_cluster, strongest_cluster_near
 from utils.logger import get_logger
 from scoring.models import TradePlan, ScoreResult
@@ -244,9 +245,29 @@ def apply_funding_to_trade_plan(
                 plan.take_profit_2 -= adjustment
                 plan.funding_entry_adjustment = 0.0
 
+    risk_pct = _refresh_rr(plan)
+    if risk_pct is None:
+        return score
+
+    cost_in_r = plan.funding_cost_pct / risk_pct if risk_pct > 0 else 0.0
+    adjustment = max(
+        -FUNDING.setup_score_adjustment_cap,
+        min(FUNDING.setup_score_adjustment_cap, -8.0 * cost_in_r),
+    )
+    # Chỉ cộng thêm crowding/squeeze khi volume đã đi đúng phía; funding
+    # một mình không bao giờ đảo hướng một setup.
+    squeeze_confirmed = score.funding_regime.endswith("SQUEEZE_CONFIRMED")
+    if squeeze_confirmed and plan.funding_cost_pct < 0:
+        adjustment = min(FUNDING.setup_score_adjustment_cap, adjustment + 1.5)
+    score.funding_score_adjustment = adjustment
+    return score
+
+
+def _refresh_rr(plan: TradePlan) -> Optional[float]:
+    """Tính lại R:R thô và R:R sau funding từ entry hiện tại; trả về risk %."""
     risk = abs(plan.entry - plan.stop_loss)
     if plan.entry <= 0 or risk <= 0:
-        return score
+        return None
     reward1 = abs(plan.take_profit_1 - plan.entry)
     reward2 = abs(plan.take_profit_2 - plan.entry)
     plan.risk_reward_1 = reward1 / risk
@@ -267,19 +288,51 @@ def apply_funding_to_trade_plan(
         if risk_after_cost > 0
         else None
     )
+    return risk_pct
 
-    cost_in_r = plan.funding_cost_pct / risk_pct if risk_pct > 0 else 0.0
-    adjustment = max(
-        -FUNDING.setup_score_adjustment_cap,
-        min(FUNDING.setup_score_adjustment_cap, -8.0 * cost_in_r),
+
+def apply_rr_guard(
+    plan: TradePlan,
+    spread_bps: Any = None,
+    *,
+    min_rr: Optional[float] = None,
+    learning: Any = LEARNING,
+) -> bool:
+    """rr-guard-v1: giữ lại phần vùng có R:R ròng đạt tối thiểu; trả về plan có đạt không.
+
+    Lệnh có thể khớp ở bất kỳ đâu trong vùng, và nến xác nhận đóng ở nửa bất
+    lợi, nên R:R đo tại mép xấu nhất chứ không tại tâm. Phí gồm hai chiều giao
+    dịch, trượt giá theo spread và funding phải trả trong horizon dự kiến.
+    """
+    minimum = TRADE_LIFECYCLE.min_net_risk_reward if min_rr is None else float(min_rr)
+    cost = rr_guard.cost_fraction(
+        fee_bps_per_side=float(getattr(learning, "fee_bps_per_side", 5.0)),
+        slippage_bps_per_side=float(getattr(learning, "slippage_bps_per_side", 2.0)),
+        spread_bps=spread_bps,
+        adverse_funding_pct=max(0.0, float(plan.funding_cost_pct or 0.0)),
     )
-    # Chỉ cộng thêm crowding/squeeze khi volume đã đi đúng phía; funding
-    # một mình không bao giờ đảo hướng một setup.
-    squeeze_confirmed = score.funding_regime.endswith("SQUEEZE_CONFIRMED")
-    if squeeze_confirmed and plan.funding_cost_pct < 0:
-        adjustment = min(FUNDING.setup_score_adjustment_cap, adjustment + 1.5)
-    score.funding_score_adjustment = adjustment
-    return score
+    if minimum > 0:
+        zone = rr_guard.clip_zone(plan.side, plan.entry_low, plan.entry_high,
+                                  plan.stop_loss, plan.take_profit_1, cost, minimum)
+        if zone is not None:
+            low, high = zone
+            tolerance = max(abs(plan.entry_high), abs(plan.entry_low)) * 1e-12
+            if abs(low - plan.entry_low) > tolerance or abs(high - plan.entry_high) > tolerance:
+                plan.entry_low, plan.entry_high = low, high
+                plan.entry = (low + high) / 2.0
+                plan.rr_zone_clipped = True
+                plan.entry_status = (
+                    "READY" if low <= plan.current_price <= high else "WAIT_RETEST"
+                )
+                plan.entry_reason += f"; vùng thu hẹp để R:R ròng ≥ {minimum:g}"
+                _refresh_rr(plan)
+    worst = rr_guard.worst_fill(plan.side, plan.entry_low, plan.entry_high)
+    plan.net_rr1_worst_fill = rr_guard.net_rr(
+        plan.side, worst, plan.stop_loss, plan.take_profit_1, cost)
+    plan.cost_r_worst_fill = rr_guard.cost_r(plan.side, worst, plan.stop_loss, cost)
+    if minimum <= 0:
+        return True
+    return plan.net_rr1_worst_fill is not None and plan.net_rr1_worst_fill >= minimum - 1e-9
 
 
 def finalize_setup_score(
@@ -287,13 +340,28 @@ def finalize_setup_score(
     liquidity: Optional[OrderBookLiquidity],
     taker_flow: Optional[object] = None,
 ) -> ScoreResult:
-    """Ch蘯･m setup cu盻訴: volume chi蘯ｿm 50%; order book ch盻・lﾃ l盻孅 xﾃ｡c nh蘯ｭn ph盻･."""
+    """Chấm setup cuối: volume chiếm 50%; order book chỉ là lớp xác nhận phụ."""
     if score.trade_plan is None:
         return score
     score.setup_features = dict(score.ml_features)
     score.liquidity = liquidity
     score.trade_plan = enrich_trade_plan_with_liquidity(score.trade_plan, liquidity)
     score = apply_funding_to_trade_plan(score)
+    rr_ok = apply_rr_guard(
+        score.trade_plan, getattr(liquidity, "spread_bps", None) if liquidity else None)
+    adjusted_rr1 = (
+        score.trade_plan.funding_adjusted_rr1
+        if score.trade_plan.funding_adjusted_rr1 is not None
+        else score.trade_plan.risk_reward_1
+    )
+    if TRADE_LIFECYCLE.min_net_risk_reward > 0:
+        strict_rr_ok = qualified_rr_ok = rr_ok
+        rr_reason = "net_rr_worst_fill"
+    else:
+        # MIN_NET_RR=0 khôi phục đúng cổng cũ: R:R thô sau funding tại tâm vùng.
+        strict_rr_ok = adjusted_rr1 >= 1.0
+        qualified_rr_ok = adjusted_rr1 >= LIQUIDITY.min_qualified_risk_reward
+        rr_reason = "funding_adjusted_rr"
     side = score.trade_plan.side
     proxy_volume_strength = score.volume_score if side == "LONG" else 100.0 - score.volume_score
     strict_taker_flow_ok = True
@@ -352,11 +420,6 @@ def finalize_setup_score(
         + 0.05 * book_strength
         + score.funding_score_adjustment
     )
-    adjusted_rr1 = (
-        score.trade_plan.funding_adjusted_rr1
-        if score.trade_plan.funding_adjusted_rr1 is not None
-        else score.trade_plan.risk_reward_1
-    )
     qualified_volume_direction_ok = (
         score.volume_direction == "BULLISH" if side == "LONG" else score.volume_direction == "BEARISH"
     )
@@ -373,7 +436,7 @@ def finalize_setup_score(
         and score.volume_alignment_ratio >= VOLUME_FLOW.min_timeframe_alignment
         and score.relative_volume >= VOLUME_FLOW.min_relative_volume
         and strict_taker_flow_ok
-        and adjusted_rr1 >= 1.0
+        and strict_rr_ok
         and not toxic_market
     )
     qualified_setup = bool(
@@ -389,7 +452,7 @@ def finalize_setup_score(
         and score.volume_alignment_ratio >= VOLUME_FLOW.qualified_min_timeframe_alignment
         and score.relative_volume >= VOLUME_FLOW.qualified_min_relative_volume
         and qualified_taker_flow_ok
-        and adjusted_rr1 >= LIQUIDITY.min_qualified_risk_reward
+        and qualified_rr_ok
         and not toxic_market
     )
     score.setup_grade = "A" if strict_setup else ("B" if qualified_setup else "")
@@ -403,7 +466,7 @@ def finalize_setup_score(
             ("timeframe_alignment", score.volume_alignment_ratio >= VOLUME_FLOW.qualified_min_timeframe_alignment),
             ("relative_volume", score.relative_volume >= VOLUME_FLOW.qualified_min_relative_volume),
             ("taker_flow", qualified_taker_flow_ok),
-            ("funding_adjusted_rr", adjusted_rr1 >= LIQUIDITY.min_qualified_risk_reward),
+            (rr_reason, qualified_rr_ok),
             ("market_quality", not toxic_market),
         ) if not passed
     ]
