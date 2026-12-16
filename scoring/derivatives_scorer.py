@@ -1,6 +1,6 @@
 import math
 from typing import Optional
-from market_data import MarketCapInfo
+from market.capitalization import MarketCapInfo
 from scoring.models import DerivativesSignal
 
 def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapInfo] = None, *, symmetric: bool = False) -> float:
@@ -21,7 +21,7 @@ def score_derivatives(deriv: DerivativesSignal, market_info: Optional[MarketCapI
       - Long/Short Ratio > 1 nhiều -> đám đông đang long nhiều -> hơi
         thiên bearish (contrarian); < 1 nhiều -> hơi thiên bullish.
 
-    RỦI RO CẤU TRÚC THỊ TRƯỜNG (từ market_data.py, xem docstring module đó):
+    RỦI RO CẤU TRÚC THỊ TRƯỜNG (từ market/capitalization.py, xem docstring module đó):
       - dilution_risk (Market Cap/FDV thấp): phạt -10 điểm — phần lớn cung
         chưa lưu hành, rủi ro bị pha loãng khi mở khoá trong tương lai.
       - pump_risk (Volume/Market Cap bất thường cao): phạt -8 điểm — dấu

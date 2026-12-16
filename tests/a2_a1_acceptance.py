@@ -118,7 +118,7 @@ async def capture(path, venue, full):
     with (patch.object(data_collector, "EXCHANGE", config),
           patch.object(research_capture, "EXCHANGE", config),
           patch.object(data_collector, "DataCollector", Collector),
-          patch("ta_engine.analyze_symbol", return_value=ta),
+          patch("market.technical.analyze_symbol", return_value=ta),
           patch("learning.market_router.ShadowRecorder.capture",
                 side_effect=lambda *a, **kw: loop.call_soon_threadsafe(ready.set)),
           patch.object(aiohttp, "ClientSession", Feed)):

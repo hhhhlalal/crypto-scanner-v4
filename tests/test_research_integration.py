@@ -115,7 +115,7 @@ def test_scanner_shadow_observes_range_without_writing_trade_or_capital_tables(t
     import pandas as pd
     import config.router
     from learning.store import LearningStore
-    from scanner_core import ScannerCore
+    from scanner.core import ScannerCore
     stamp = int(time.time()*1000)
     closed = stamp // 300_000 * 300_000
     frame = pd.DataFrame({'open': [100.]*32, 'high': [101.]*32,
@@ -155,7 +155,7 @@ def test_scanner_shadow_observes_range_without_writing_trade_or_capital_tables(t
 def test_scanner_close_awaits_shadow_writer_before_closing_resources():
     import threading
     import config.router
-    from scanner_core import ScannerCore
+    from scanner.core import ScannerCore
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
     closed = []
 

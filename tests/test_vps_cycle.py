@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pandas as pd
 import pytest
 
-import _collector_universe as module
-import scanner_core
+import data_collector.universe as module
+import scanner.core as scanner_core
 from learning.paper_recovery import PaperRecovery
 from tests.test_a2_hybrid_scalp_registration import _run, _scanner
 from tests.test_p05_partial_quantity import _tracker, _trade
@@ -136,7 +136,7 @@ def test_mirrored_wave_population_keeps_both_sides_through_two_caps(monkeypatch)
     from collections import Counter
     from dataclasses import replace
 
-    from _collector_models import SymbolMarketData
+    from data_collector.models import SymbolMarketData
 
     monkeypatch.setattr(
         scanner_core, "KRONOS_FEATURES", replace(scanner_core.KRONOS_FEATURES, enabled=False)

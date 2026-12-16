@@ -1,5 +1,5 @@
 """
-sentiment_analyzer.py
+market/sentiment.py
 ======================
 Thu thập và chấm điểm sentiment (tâm lý thị trường) cho từng coin, kết hợp
 2 nguồn HOÀN TOÀN MIỄN PHÍ, KHÔNG cần đăng ký API key:

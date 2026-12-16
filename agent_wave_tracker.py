@@ -49,7 +49,7 @@ from learning.paper_dashboard import format_paper_account_lines, format_paper_bo
 from learning.paper_portfolio import PaperPortfolio
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from scanner_core import ScannerCore
+from scanner.core import ScannerCore
 from utils.logger import get_logger
 
 log = get_logger("agent_wave_tracker")

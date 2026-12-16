@@ -36,7 +36,7 @@ def engine_fingerprint() -> str:
              "learning/economic_evidence.py", "learning/market_router.py",
              "learning/experiment_matrix.py", "learning/research_cohort.py",
              "learning/market_producers.py", "config/router.py", "config/execution.py",
-             "config/base.py", "scalp_engine.py")
+             "config/base.py", "scanner/scalp_engine.py")
     contents = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
                 for name in names if (root / name).is_file()}
     from config import SCALP

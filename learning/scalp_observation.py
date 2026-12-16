@@ -3,7 +3,7 @@ from dataclasses import asdict
 
 from config import SCALP
 from learning.market_producers import _regime, _safe_json, digest
-from scalp_engine import evaluate_scalp_signal, newest_candle_closes
+from scanner.scalp_engine import evaluate_scalp_signal, newest_candle_closes
 
 VERSION = "scalp-rsi-observation-v1"
 

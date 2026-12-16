@@ -1,10 +1,10 @@
 """
-scanner_health.py
+scanner/health.py
 ==================
 Theo dõi SỨC KHOẺ VẬN HÀNH của vòng lặp scanner chính (main.py:run_forever) —
 KHÔNG liên quan đến chất lượng tín hiệu/signal, thuần về "tiến trình còn sống
-và hoạt động bình thường hay không". Tách khỏi scanner_core.py vì đây là mối
-quan tâm operational (giống notifier.py), không phải logic sinh tín hiệu.
+và hoạt động bình thường hay không". Tách khỏi scanner/core.py vì đây là mối
+quan tâm operational (giống notifier/__init__.py), không phải logic sinh tín hiệu.
 
 Vấn đề trước khi có module này: nếu scanner lỗi liên tục nhiều chu kỳ, bị
 exchange rate-limit/chặn IP kéo dài, hoặc gửi thông báo thất bại liên tiếp,

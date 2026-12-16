@@ -18,7 +18,7 @@ from config.execution import EXECUTION
 from config.observability import TAPE
 from learning.execution_quotes import executable_quote
 from learning.markout import MarkoutTracker, fill_from_transition
-from live_prices import LivePriceService, now_ms
+from market.live_prices import LivePriceService, now_ms
 from utils.logger import get_logger
 
 log = get_logger("scalp_execution")

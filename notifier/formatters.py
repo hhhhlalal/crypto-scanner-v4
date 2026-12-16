@@ -1,5 +1,5 @@
 """
-_notifier_formatters.py
+notifier/formatters.py
 =======================
 Text formatting and human-readable message builders for push notifications.
 """
@@ -12,11 +12,11 @@ from typing import TYPE_CHECKING, List, Optional
 from config import FUNDING, LEARNING, TRADE_LIFECYCLE
 from learning.paper_dashboard import format_paper_event_line, paper_event_label
 from predictor_model import ScoreResult
-from scalp_engine import ScalpSignal
+from scanner.scalp_engine import ScalpSignal
 
 if TYPE_CHECKING:
-    from news_monitor import BreakingNewsAlert
-    from scanner_core import ScanCycleResult
+    from market.news import BreakingNewsAlert
+    from scanner.core import ScanCycleResult
 
 
 def _fmt_price(p: float) -> str:

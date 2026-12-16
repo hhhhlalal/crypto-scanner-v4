@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from config import DERIBIT_DVOL, EXCHANGE, DeribitDvolConfig
-from macro_correlation import read_provider_body
+from market.macro_correlation import read_provider_body
 from utils.logger import get_logger
 
 log = get_logger("deribit_dvol")

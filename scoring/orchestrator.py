@@ -1,8 +1,8 @@
 from typing import Dict, List, Optional
 import numpy as np
 from config import RISK, WEIGHTS, VOLUME_FLOW, CONSENSUS
-from market_data import MarketCapInfo
-from ta_engine import TAResult
+from market.capitalization import MarketCapInfo
+from market.technical import TAResult
 from utils.logger import get_logger
 from scoring.models import DerivativesSignal, ScoreResult, TradePlan
 from scoring.protocols import MultiFactorScorerProtocol

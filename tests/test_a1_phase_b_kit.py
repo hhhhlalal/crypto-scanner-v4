@@ -147,7 +147,7 @@ def test_environment_websocket_matches_capture_and_observes_after_subscribe(monk
     from types import SimpleNamespace
 
     import aiohttp
-    from scalp_execution import ScalpExecutionService
+    from scanner.scalp_execution import ScalpExecutionService
 
     for both, disconnect, invalid in ((True, False, {}), (False, False, {}), (True, True, {}),
                                       (True, False, {"A": "0"}), (True, False, {"E": 1}),

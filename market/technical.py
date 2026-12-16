@@ -1,5 +1,5 @@
 """
-ta_engine.py
+market/technical.py
 ============
 Bộ máy phân tích kỹ thuật ĐA KHUNG THỜI GIAN (15m/1h/4h/1D).
 
@@ -39,9 +39,9 @@ from typing import Dict, List, Optional
 
 from config import INDICATORS, TIMEFRAMES, VOLUME_FLOW
 from learning.data_quality import timeframe_to_milliseconds
-from price_projection import PriceProjection, compute_price_projection
+from market.projection import PriceProjection, compute_price_projection
 from utils.logger import get_logger
-from volume_profile import VolumeProfileResult, compute_volume_profile
+from market.volume_profile import VolumeProfileResult, compute_volume_profile
 
 log = get_logger("ta_engine")
 

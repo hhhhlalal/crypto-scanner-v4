@@ -78,7 +78,7 @@ def test_all_six_real_report_paths_receive_lifecycle(store):
     from learning.execution_lab import ExecutionLab
     from learning.regime_evaluation import RegimeAwareEvaluator
     from learning.session_breakout_lab import SessionBreakoutLab
-    from macro_correlation import MacroCorrelation
+    from market.macro_correlation import MacroCorrelation
     reports=[EntryPolicyLab(store).run(),ExitPolicyLab(store).run(),ExecutionLab(store).run(),
              RegimeAwareEvaluator(store).run(backfill=False),SessionBreakoutLab(store).run(),MacroCorrelation(store).run()]
     assert {r['lifecycle']['lab'] for r in reports}=={'entry_policy','exit_policy','execution','regime_evaluation','session_breakout','macro_correlation'}

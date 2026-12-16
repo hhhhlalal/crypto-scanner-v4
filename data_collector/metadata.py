@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from typing import Any, Dict, Optional
-from _collector_models import _optional_float
+from data_collector.models import _optional_float
 
 
 def market_max_leverage(exchange: Any, symbol: str) -> Optional[float]:

@@ -1,5 +1,5 @@
 """
-market_data.py
+market/capitalization.py
 ===============
 Dữ liệu vốn hóa thị trường (Market Cap), Fully Diluted Valuation (FDV), và
 nguồn cung lưu hành — dùng để phát hiện các RỦI RO CẤU TRÚC THỊ TRƯỜNG mà
@@ -24,7 +24,7 @@ Nguồn: CoinGecko Public API (keyless, KHÔNG cần đăng ký/API key). Toàn 
 dữ liệu được fetch 1 LẦN/chu kỳ qua endpoint /coins/markets (trả về TỐI ĐA
 250 coin/request, sắp theo vốn hóa giảm dần) rồi dùng lại cho mọi coin
 trong vũ trụ đang quét — cùng kiến trúc "fetch once, reuse for all" như
-sentiment_analyzer.py, vì CoinGecko keyless giới hạn rate khá thấp
+market/sentiment.py, vì CoinGecko keyless giới hạn rate khá thấp
 (~10-30 request/phút).
 """
 import time

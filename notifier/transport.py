@@ -1,5 +1,5 @@
 """
-_notifier_transport.py
+notifier/transport.py
 ======================
 Ntfy HTTP transport, retry logic, delivery monitoring, and state deduplication.
 """
@@ -19,7 +19,7 @@ from learning.paper_dashboard import paper_event_label
 from predictor_model import ScoreResult
 from utils.logger import get_logger
 
-from _notifier_formatters import (
+from notifier.formatters import (
     _display_symbol,
     build_breaking_news_text,
     build_intrabar_alerts_text,
@@ -31,8 +31,8 @@ from _notifier_formatters import (
 )
 
 if TYPE_CHECKING:
-    from news_monitor import BreakingNewsAlert
-    from scanner_core import ScanCycleResult
+    from market.news import BreakingNewsAlert
+    from scanner.core import ScanCycleResult
 
 log = get_logger("notifier")
 
@@ -446,7 +446,7 @@ class NtfyNotifier:
     async def send_system_alert(
         self, title: str, message: str, *, priority: str = "4", tags: str = "warning"
     ) -> bool:
-        """Cảnh báo VẬN HÀNH (health-check/heartbeat của scanner_health.py)."""
+        """Cảnh báo VẬN HÀNH (health-check/heartbeat của scanner/health.py)."""
         if not self.enabled:
             return False
         async with self._send_lock:

@@ -1,5 +1,5 @@
 """
-volume_profile.py
+market/volume_profile.py
 ==================
 Xây dựng VOLUME PROFILE (hồ sơ khối lượng theo giá) từ dữ liệu OHLCV — nền
 tảng để đặt Entry/SL/TP dựa trên MẬT ĐỘ THANH KHOẢN thay vì chỉ dùng ATR

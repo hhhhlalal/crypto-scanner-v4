@@ -12,7 +12,7 @@ import pytest
 from config import LIVE_PRICES
 from config.execution import EXECUTION
 from learning.store import LearningStore
-from scalp_execution import ScalpExecutionService, _database_busy
+from scanner.scalp_execution import ScalpExecutionService, _database_busy
 
 BUSY_CODES = (
     getattr(sqlite3, 'SQLITE_BUSY', 5),
@@ -43,7 +43,7 @@ def database_error(code):
     'database schema is locked: main',
 ))
 def test_python_310_retries_only_canonical_code_less_contention(message):
-    with patch('scalp_execution.sys', SimpleNamespace(version_info=(3, 10))):
+    with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=(3, 10))):
         assert _database_busy(sqlite3.OperationalError(message))
 
 
@@ -56,7 +56,7 @@ def test_python_310_retries_only_canonical_code_less_contention(message):
     'no such table: learning_metadata',
 ))
 def test_python_310_does_not_retry_similar_or_unrelated_code_less_errors(message):
-    with patch('scalp_execution.sys', SimpleNamespace(version_info=(3, 10))):
+    with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=(3, 10))):
         assert not _database_busy(sqlite3.OperationalError(message))
 
 
@@ -67,7 +67,7 @@ def test_python_310_does_not_retry_similar_or_unrelated_code_less_errors(message
     'database schema is locked: main',
 ))
 def test_newer_python_does_not_retry_without_a_sqlite_result_code(version, message):
-    with patch('scalp_execution.sys', SimpleNamespace(version_info=version)):
+    with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=version)):
         assert not _database_busy(sqlite3.OperationalError(message))
 
 
@@ -82,7 +82,7 @@ def test_newer_python_does_not_retry_without_a_sqlite_result_code(version, messa
 def test_sqlite_result_code_takes_precedence_over_error_message(version, code, message, expected):
     error = sqlite3.OperationalError(message)
     error.sqlite_errorcode = code
-    with patch('scalp_execution.sys', SimpleNamespace(version_info=version)):
+    with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=version)):
         assert _database_busy(error) is expected
 
 
@@ -107,7 +107,7 @@ def idle_workers(instance):
 
     session = MagicMock()
     session.__aenter__.return_value = SimpleNamespace()
-    with patch('scalp_execution.aiohttp.ClientSession', return_value=session), \
+    with patch('scanner.scalp_execution.aiohttp.ClientSession', return_value=session), \
             patch.object(instance, '_start_tape'), \
             patch.object(instance, '_stream', new=AsyncMock(side_effect=wait_for_stop)), \
             patch.object(instance, 'consume', new=AsyncMock(side_effect=wait_for_stop)), \
@@ -132,7 +132,7 @@ def test_metrics_retry_after_real_sqlite_writer_releases_lock(service):
         try:
             writer.execute('BEGIN IMMEDIATE')
             with patch.object(store, '_connect', immediate_connection), \
-                    patch('scalp_execution.time.monotonic', return_value=100):
+                    patch('scanner.scalp_execution.time.monotonic', return_value=100):
                 await service._publish_metrics()
                 assert service._last_metrics_saved is None
                 assert store.get_metadata('scalp_execution_metrics') is None
@@ -152,7 +152,7 @@ def test_failed_metrics_save_preserves_timestamp_and_retries_next_cycle(service,
         service._last_metrics_saved = 100
         clock = 100 + EXECUTION.metrics_interval_seconds
         with patch.object(service, '_save_metrics', side_effect=[database_error(code), None]) as save, \
-                patch('scalp_execution.time.monotonic', return_value=clock):
+                patch('scanner.scalp_execution.time.monotonic', return_value=clock):
             await service._publish_metrics()
             assert service._last_metrics_saved == 100
             await service._publish_metrics()
@@ -166,7 +166,7 @@ def test_failed_metrics_save_preserves_timestamp_and_retries_next_cycle(service,
 def test_non_contention_metrics_errors_propagate(service, code):
     async def check():
         error = database_error(code)
-        with patch('scalp_execution.sys', SimpleNamespace(version_info=(3, 11))), \
+        with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=(3, 11))), \
                 patch.object(service, '_save_metrics', side_effect=error), \
                 pytest.raises(sqlite3.OperationalError) as caught:
             await service._publish_metrics()
@@ -206,7 +206,7 @@ def test_non_contention_watchlist_errors_propagate_and_stop_service(service, cod
         service.watched = {'BTCUSDT'}
         stop = asyncio.Event()
         error = database_error(code)
-        with patch('scalp_execution.sys', SimpleNamespace(version_info=(3, 11))), \
+        with patch('scanner.scalp_execution.sys', SimpleNamespace(version_info=(3, 11))), \
                 idle_workers(service), patch.object(service.prices, 'watchlist', side_effect=error), \
                 pytest.raises(sqlite3.OperationalError) as caught:
             await asyncio.wait_for(service.run(stop), timeout=2)

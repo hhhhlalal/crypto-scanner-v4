@@ -310,7 +310,7 @@ def snapshot(portfolio: Any, display_quotes=None, *, now_ms=None) -> Dict[str, A
         valuation = valuations.get(str(row["paper_trade_id"]), {"mark_price": float(row["entry_price"]),
             "mark_source": "entry_fallback_missing_mark", "mark_unavailable": True})
         if display_quotes:
-            from live_prices import contract_id
+            from market.live_prices import contract_id
             from config import LIVE_PRICES
             quote = display_quotes.get(
                 (row['tracker_exchange'], contract_id(row['tracker_exchange'], row['tracker_symbol']))

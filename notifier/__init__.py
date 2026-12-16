@@ -1,16 +1,16 @@
 """
-notifier.py
+notifier/__init__.py
 ===========
 Định dạng và gửi kết quả quét qua ntfy (HTTP push notification, tùy chọn).
 Facade mỏng bảo toàn 100% backward-compatibility:
-  - _notifier_formatters: Định dạng tin tức, mover, setup, paper events
-  - _notifier_payloads: Serializer dict và WebhookNotifier
-  - _notifier_transport: NtfyNotifier HTTP transport, retry và batch monitor
+  - formatters: Định dạng tin tức, mover, setup, paper events
+  - payloads: Serializer dict và WebhookNotifier
+  - transport: NtfyNotifier HTTP transport, retry và batch monitor
 """
 
 from __future__ import annotations
 
-from _notifier_formatters import (
+from notifier.formatters import (
     _display_symbol,
     _fmt_funding_countdown,
     _fmt_large_number,
@@ -30,14 +30,14 @@ from _notifier_formatters import (
     build_report_text,
     build_setup_text,
 )
-from _notifier_payloads import (
+from notifier.payloads import (
     WebhookNotifier,
     _breaking_news_to_dict,
     _mover_to_dict,
     _scalp_to_dict,
     _score_to_dict,
 )
-from _notifier_transport import (
+from notifier.transport import (
     NtfyNotifier,
     _SetupSnapshot,
     _chunk_text,

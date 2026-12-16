@@ -17,7 +17,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence
 
 from config import LIVE_PRICES
-from live_prices import price_snapshot, contract_id
+from market.live_prices import price_snapshot, contract_id
 from learning._tracker_helpers import (
     DATA_REPAIR_STATUS,
     ACTIVE_STATUSES,

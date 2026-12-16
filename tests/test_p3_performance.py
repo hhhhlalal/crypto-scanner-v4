@@ -15,8 +15,8 @@ from ai.shadow_review import ShadowReviewWorker
 from config.execution import ExecutionConfig
 from config.performance import PerformanceConfig
 from learning._live_matching import update_with_live_prices
-from scalp_execution import ScalpExecutionService
-from scanner_core import ScannerCore
+from scanner.scalp_execution import ScalpExecutionService
+from scanner.core import ScannerCore
 from test_p1_correctness import score, board
 import test_single_entry_execution as fixtures
 
@@ -114,7 +114,7 @@ def test_scanner_routes_shadow_and_keeps_veto_synchronous(mode):
         scanner.ai_brain = SimpleNamespace(evaluate_symbol=evaluate)
         item = score()
         with patch.dict('os.environ', {'AI_REVIEW_MODE': mode}), \
-                patch('scanner_core.finalize_setup_score', side_effect=lambda s, *a: s):
+                patch('scanner.core.finalize_setup_score', side_effect=lambda s, *a: s):
             task = asyncio.create_task(scanner._finalize_trade_setups({item.symbol: item}))
             if mode == 'shadow':
                 assert await asyncio.wait_for(task, 2) == [item]
@@ -223,7 +223,7 @@ def test_backpressure_preserves_touch_and_drain_order(fx):
         instance.queue = asyncio.Queue(maxsize=1)
         def tick(i, bid):
             return dict(e='bookTicker', s='BTCUSDT', E=fx.stamp+i, u=i, b=str(bid), a=str(bid+.01))
-        with patch('scalp_execution.now_ms', return_value=fx.stamp+10), \
+        with patch('scanner.scalp_execution.now_ms', return_value=fx.stamp+10), \
                 patch('learning._live_matching._now_ms', return_value=fx.stamp+10):
             await instance.accept(tick(1, 100))
             stop_quote = asyncio.create_task(instance.accept(tick(2, 98)))
@@ -272,7 +272,7 @@ def test_metrics_are_throttled_and_shutdown_flushes(fx):
     async def check():
         instance = service(fx)
         instance._save_metrics = Mock()
-        with patch('scalp_execution.time.monotonic', return_value=10) as clock:
+        with patch('scanner.scalp_execution.time.monotonic', return_value=10) as clock:
             for stamp in (10, 11, 14, 15):
                 clock.return_value = stamp
                 await instance._publish_metrics()

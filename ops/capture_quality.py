@@ -12,7 +12,7 @@ from learning.market_producers import METHODS
 from learning.market_session import SESSION, SessionEvents, read_json
 from learning.replay_inputs import rule_at
 from learning.research_cohort import digest, encode, load_cohort
-from live_prices import contract_id
+from market.live_prices import contract_id
 
 
 def _positive(value):

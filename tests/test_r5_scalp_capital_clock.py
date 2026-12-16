@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import scanner_core
+import scanner.core as scanner_core
 from config.execution import ExecutionConfig
 from learning import signal_clock
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility

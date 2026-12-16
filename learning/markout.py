@@ -87,7 +87,7 @@ def fill_from_transition(transition: Dict[str, Any]) -> Optional[Dict[str, Any]]
 
 def market_key(symbol: Any) -> str:
     """Một khóa chung cho mã của lệnh (BTC/USDT) và của báo giá (BTCUSDT)."""
-    from live_prices import contract_id
+    from market.live_prices import contract_id
     text = str(symbol or "").strip().upper()
     return contract_id("binance", text) or text.split(":", 1)[0]
 

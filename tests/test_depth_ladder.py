@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from liquidity_engine import (
+from market.liquidity import (
     DEPTH_LADDER_BANDS_BPS,
     analyze_order_book,
     build_depth_ladder,

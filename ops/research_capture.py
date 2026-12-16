@@ -81,7 +81,7 @@ def book_event(payload, contracts, received_ms):
 def _capture_scope(requested):
     """Bind each websocket stream to one USD-M perpetual and one replay name."""
     from learning.contract_identity import contract_identity
-    from live_prices import contract_id
+    from market.live_prices import contract_id
 
     contracts, ccxt_symbols = {}, []
     for raw in requested:
@@ -123,9 +123,9 @@ async def capture_public_market(output_directory, symbols, *, duration_seconds=6
     from data_collector import DataCollector
     from learning.store import LearningStore
     from learning.market_router import ShadowRecorder, observe_market, prepare_evidence_cells, route
-    from liquidity_engine import analyze_order_book
-    from scalp_execution import ScalpExecutionService
-    from ta_engine import analyze_symbol
+    from market.liquidity import analyze_order_book
+    from scanner.scalp_execution import ScalpExecutionService
+    from market.technical import analyze_symbol
     from config import SCALP
     from learning.scalp_observation import VERSION as RSI_VERSION, observe_scalp
     recorder = ShadowRecorder(LearningStore(str(path / 'shadow.db')),

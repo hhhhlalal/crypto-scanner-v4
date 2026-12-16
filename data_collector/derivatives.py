@@ -10,8 +10,8 @@ import aiohttp
 
 from config import EXCHANGE, FUNDING, LIQUIDITY, SCANNER
 from utils.logger import get_logger
-from derivative_observer import normalize_oi_history
-from _collector_models import (
+from market.derivative_observer import normalize_oi_history
+from data_collector.models import (
     BINANCE_FUTURES_FUNDING_HISTORY_URL,
     BINANCE_FUTURES_FUNDING_INFO_URL,
     BINANCE_FUTURES_LS_RATIO_URL,
@@ -429,7 +429,7 @@ async def fetch_taker_volume_flow(
     if cfg_exchange.exchange_id not in ("binance", "binanceusdm") or getattr(cfg_exchange, "testnet", False):
         return None
     try:
-        from taker_flow import normalize_taker_flow
+        from market.taker_flow import normalize_taker_flow
         cfg = get_collector_attr("LIQUIDITY", LIQUIDITY)
         limit = int(cfg.taker_flow_limit)
         if not 1 <= limit <= 499:

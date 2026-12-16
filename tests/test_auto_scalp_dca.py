@@ -22,7 +22,7 @@ from agent_web.server import create_agent_app
 from config import PAPER_TRACKER, SCALP
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from scalp_engine import (
+from scanner.scalp_engine import (
     ScalpRSISnapshot,
     ScalpSignal,
     ScalpTradePlan,

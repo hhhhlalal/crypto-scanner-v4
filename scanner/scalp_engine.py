@@ -1,5 +1,5 @@
 """
-scalp_engine.py
+scanner/scalp_engine.py
 ================
 Module SCALPING — phát hiện điểm vào lệnh ngắn hạn theo phong cách "Triple
 Screen Trading System" của Alexander Elder (Trading for a Living), kết hợp
@@ -35,16 +35,16 @@ import numpy as np
 import pandas as pd
 
 from config import RISK, SCALP
-from ta_engine import TAResult, _compute_raw_confluence
+from market.technical import TAResult, _compute_raw_confluence
 from utils.logger import get_logger
-from volume_profile import compute_volume_profile, nearest_level
+from market.volume_profile import compute_volume_profile, nearest_level
 
 log = get_logger("scalp_engine")
 
 
 # =============================================================================
 # RSI THỦ CÔNG (Wilder's smoothing) — không phụ thuộc pandas_ta, nhất quán
-# với cách ta_engine.py đã tự tính ADX/ROC để tránh vấn đề tương thích thư viện.
+# với cách market/technical.py đã tự tính ADX/ROC để tránh vấn đề tương thích thư viện.
 # =============================================================================
 def _compute_rsi(close: pd.Series, period: int) -> pd.Series:
     delta = close.diff()

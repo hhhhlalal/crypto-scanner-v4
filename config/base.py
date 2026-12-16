@@ -250,7 +250,7 @@ DEFAULT_FALLBACK_USDT_PAIRS: List[str] = [
 # =============================================================================
 @dataclass(frozen=True)
 class IndicatorThresholds:
-    """Tham số cho toàn bộ chỉ báo kỹ thuật dùng trong ta_engine.py."""
+    """Tham số cho toàn bộ chỉ báo kỹ thuật dùng trong market/technical.py."""
 
     # --- RSI / Stochastic RSI ---
     rsi_period: int = 14
@@ -1310,7 +1310,7 @@ class LivePricesConfig:
 # trinh scanner chinh (main.py:run_forever) con song/hoat dong binh thuong
 # hay khong. Neu scanner loi lien tiep nhieu chu ky, bi rate-limit/chan IP
 # keo dai, hoac gui thong bao that bai lien tiep, truoc day he thong chi
-# ghi log - khong ai duoc bao chu dong. Xem scanner_health.py.
+# ghi log - khong ai duoc bao chu dong. Xem scanner/health.py.
 @dataclass(frozen=True)
 class ScannerHealthConfig:
     enabled: bool = os.getenv("SCANNER_HEALTH_ENABLED", "true").lower() == "true"

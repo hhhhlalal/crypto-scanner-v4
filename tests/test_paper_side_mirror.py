@@ -4,14 +4,14 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from scalp_engine import evaluate_scalp_signal
+from scanner.scalp_engine import evaluate_scalp_signal
 from scoring.derivatives_scorer import score_derivatives
 from scoring.models import DerivativesSignal
 from scoring.orchestrator import MultiFactorScorer
 from scoring.setup_finalizer import apply_funding_to_trade_plan, finalize_setup_score
-from ta_engine import (TAResult, TimeframeSignal, _compute_confluence, _compute_method_votes,
+from market.technical import (TAResult, TimeframeSignal, _compute_confluence, _compute_method_votes,
                        _score_from_votes, _score_timeframe_volume)
-from volume_profile import VolumeProfileResult
+from market.volume_profile import VolumeProfileResult
 
 
 def _trend(d):

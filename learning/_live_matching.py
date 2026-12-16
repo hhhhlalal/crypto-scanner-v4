@@ -127,7 +127,7 @@ def update_with_live_prices(
     from config.execution import EXECUTION
     from learning.execution_quotes import executable_quote
     from learning.data_quality import timeframe_to_milliseconds
-    from live_prices import contract_id
+    from market.live_prices import contract_id
     EXECUTION = execution_config or EXECUTION
 
     now = int(now_ms if now_ms is not None else _now_ms())

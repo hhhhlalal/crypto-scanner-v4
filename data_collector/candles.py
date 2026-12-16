@@ -18,7 +18,7 @@ from learning.data_quality import (
     timestamp_to_milliseconds,
 )
 from utils.logger import get_logger
-from _collector_models import BINANCE_FUTURES_MARK_FUNDING_URL, _optional_float
+from data_collector.models import BINANCE_FUTURES_MARK_FUNDING_URL, _optional_float
 
 log = get_logger("data_collector")
 
@@ -290,7 +290,7 @@ def parse_display_candle(
     payload: Any, watched: Any, now_ms: int
 ) -> Optional[Dict[str, Any]]:
     from learning.market_observatory import valid_candle
-    from live_prices import contract_id
+    from market.live_prices import contract_id
 
     if not isinstance(payload, dict):
         return None
@@ -349,7 +349,7 @@ async def stream_display_candles(
     collector: Any, watchlist: Any, accept: Any, stop: Any
 ) -> None:
     """One public OHLCV stream for open setups; no marks-to-candle synthesis."""
-    from live_prices import WS_URL, contract_id
+    from market.live_prices import WS_URL, contract_id
 
     delay = 1
     while not stop.is_set():

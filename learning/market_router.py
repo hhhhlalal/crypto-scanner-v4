@@ -465,7 +465,7 @@ def validate_pilot_entry(decision_id, evidence_cells, *, recorder, quote, now_ms
     selected = data['selected']
     if quote.get('exchange') not in (selected['exchange'], 'binanceusdm' if selected['exchange'] == 'binance' else selected['exchange']):
         return False, 'quote_exchange_mismatch'
-    from live_prices import contract_id
+    from market.live_prices import contract_id
     quote_contract = quote.get('contract') or contract_id(selected['exchange'], quote.get('symbol', ''))
     if quote_contract != contract_id(selected['exchange'], selected['symbol']):
         return False, 'quote_contract_mismatch'

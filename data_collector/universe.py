@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from config import DATA_QUALITY, SCANNER, DEFAULT_FALLBACK_USDT_PAIRS
 from utils.logger import get_logger
-from _collector_models import SymbolMarketData, _EXCLUDED_LIQUIDITY_BASES
+from data_collector.models import SymbolMarketData, _EXCLUDED_LIQUIDITY_BASES
 
 log = get_logger("data_collector")
 

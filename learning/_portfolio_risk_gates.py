@@ -14,7 +14,7 @@ from learning._portfolio_helpers import _now_ms, _round, _canonical_symbol
 from learning._portfolio_schema import get_account
 from learning._portfolio_equity import get_open_risk
 from learning.data_quality import timeframe_to_milliseconds
-from market_correlation import compute_correlation, exposure_correlation
+from market.correlation import compute_correlation, exposure_correlation
 
 
 def circuit_breaker_gate(

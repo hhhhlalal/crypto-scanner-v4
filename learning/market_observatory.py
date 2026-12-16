@@ -8,7 +8,7 @@ import time
 
 from config import EXCHANGE, LIVE_PRICES
 from learning.data_quality import timeframe_to_milliseconds
-from live_prices import ACTIVE, contract_id
+from market.live_prices import ACTIVE, contract_id
 from utils.logger import get_logger
 
 log = get_logger("market_observatory")

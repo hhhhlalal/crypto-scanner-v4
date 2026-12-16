@@ -25,7 +25,7 @@ from config import (
 from learning.data_quality import sanitize_closed_ohlcv, timeframe_to_milliseconds, timestamp_to_milliseconds
 from learning.historical import _RuleOnlyPredictor
 from predictor_model import DerivativesSignal, MultiFactorScorer, finalize_setup_score
-from ta_engine import CONFLUENCE_FAMILIES, _aggregate_family_votes, _compute_raw_confluence, analyze_symbol
+from market.technical import CONFLUENCE_FAMILIES, _aggregate_family_votes, _compute_raw_confluence, analyze_symbol
 
 
 def _evenly(items: Sequence, limit: int) -> list:

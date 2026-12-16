@@ -7,7 +7,7 @@ import pytest
 from learning.scalp_observation import observe_scalp
 from learning.scalp_replay import register_replay_setup
 from ops.research_capture import captured_opportunity
-from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 from tests.test_p05_partial_quantity import _tracker
 from tests.test_p9_portfolio_replay import STAMP, setup
 from tests.test_research_capture import CaptureHarness, check_arrival_integrity

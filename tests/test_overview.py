@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_empty_store_uses_status_readers_without_running_workers():
     with tempfile.TemporaryDirectory() as directory:
         store = LearningStore(str(Path(directory) / 'test.db'))
-        from macro_correlation import MacroCorrelation
+        from market.macro_correlation import MacroCorrelation
         from learning.feedback_evaluation import FeedbackEvaluator
         from learning.policy_governance import PolicyGovernance
         with patch.object(MacroCorrelation, 'run', side_effect=AssertionError('research run')) as macro, \

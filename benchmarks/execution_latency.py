@@ -38,8 +38,8 @@ async def benchmark(args):
     from config.execution import ExecutionConfig
     from learning.store import LearningStore
     from learning.paper_trade_tracker import PaperTradeTracker
-    from scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
-    from scalp_execution import ScalpExecutionService, percentiles
+    from scanner.scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
+    from scanner.scalp_execution import ScalpExecutionService, percentiles
 
     loop = asyncio.get_running_loop()
     loop.set_default_executor(ThreadPoolExecutor(max_workers=1))

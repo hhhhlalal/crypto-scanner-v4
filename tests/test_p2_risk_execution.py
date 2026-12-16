@@ -209,7 +209,7 @@ def test_blocked_entry_and_recovery_are_replay_deterministic(tmp_path):
     tf = tape_fixtures.ExecutionTapeTests(); tf.setUp()
     try:
         tf.setup_trade(); tf.tick(100, 1)
-        from scalp_engine import ScalpSignal, ScalpTradePlan, ScalpRSISnapshot
+        from scanner.scalp_engine import ScalpSignal, ScalpTradePlan, ScalpRSISnapshot
         signal = ScalpSignal(symbol='ETH/USDT', tide='BULLISH', rsi=ScalpRSISnapshot(), ripple_confirmed=True,
              trade_plan=ScalpTradePlan(side='LONG', entry=100, stop_loss=99, take_profit=102, risk_reward=2,
                                       basis='test', entry_low=99.9, entry_high=100.1))

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-import _collector_universe as module
+import data_collector.universe as module
 
 
 class Simulated:

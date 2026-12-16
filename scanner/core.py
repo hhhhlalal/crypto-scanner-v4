@@ -1,5 +1,5 @@
 """
-scanner_core.py
+scanner/core.py
 ================
 Bộ ĐIỀU PHỐI TRUNG TÂM (orchestrator) của toàn hệ thống. Một "chu kỳ quét"
 (scan cycle) gồm các bước:
@@ -38,9 +38,9 @@ from config import (
     VOLUME_FLOW,
 )
 from data_collector import DataCollector, SymbolMarketData
-from liquidity_engine import analyze_order_book
+from market.liquidity import analyze_order_book
 from learning.economic_learning import EconomicSetupPredictor
-from market_data import MarketDataProvider
+from market.capitalization import MarketDataProvider
 from predictor_model import (
     DerivativesSignal,
     MLTrendPredictor,
@@ -48,9 +48,9 @@ from predictor_model import (
     ScoreResult,
     finalize_setup_score,
 )
-from scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
-from sentiment_analyzer import MarketNewsDigest, SentimentAnalyzer
-from ta_engine import TAResult, analyze_symbol
+from scanner.scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
+from market.sentiment import MarketNewsDigest, SentimentAnalyzer
+from market.technical import TAResult, analyze_symbol
 from utils.logger import get_logger
 from config.execution import EXECUTION
 from config.performance import PERFORMANCE
@@ -125,7 +125,7 @@ class ScannerCore:
         )
 
         # Cache dữ liệu chu kỳ quét GẦN NHẤT — cho phép các module khác
-        # (vd news_monitor.py khi cascade theo tương quan BTC) TÁI SỬ DỤNG
+        # (vd market/news.py khi cascade theo tương quan BTC) TÁI SỬ DỤNG
         # dữ liệu 1h đã fetch thay vì gọi mạng lại, đúng tinh thần "chọn
         # lọc dựa trên dữ liệu đang có thay vì quét thêm".
         self.last_universe: Dict[str, SymbolMarketData] = {}

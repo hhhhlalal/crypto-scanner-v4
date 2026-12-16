@@ -8,11 +8,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import _collector_candles as candles
+import data_collector.candles as candles
 from config import TIMEFRAMES
 from config.base import TimeframeConfig
 from learning.feature_schema import FEATURE_SCHEMA_VERSION
-from ta_engine import ta
+from market.technical import ta
 
 MIN15 = 15 * 60_000
 

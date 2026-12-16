@@ -1,5 +1,5 @@
 """
-price_projection.py
+market/projection.py
 ====================
 Dự đoán "giá có thể chạy tới đâu" — dùng các phương pháp đo đạc kỹ thuật
 kinh điển trên chart, kết hợp với "nhịp độ thị trường" (đo bằng ROC/ADX

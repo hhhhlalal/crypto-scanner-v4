@@ -443,11 +443,11 @@ class DriftConfig:
 # =============================================================================
 # 9b. MACRO CORRELATION (do tuong quan BTC/coin voi dau/vang/DXY - shadow-only)
 # =============================================================================
-# Truoc ban nay, macro_correlation.py hardcode COINS/nguong mau toi thieu/
+# Truoc ban nay, market/macro_correlation.py hardcode COINS/nguong mau toi thieu/
 # lookback ngay trong module - khac voi convention moi lab khac (deu co
 # dataclass config + validate() de doi duoc qua .env). Gop y nay CHI dua cac
 # nguong da co san (khong doi cong thuc/gia tri mac dinh) vao config; SOURCES
-# (dinh nghia provider Stooq/Yahoo) CO CHU Y giu lai o macro_correlation.py
+# (dinh nghia provider Stooq/Yahoo) CO CHU Y giu lai o market/macro_correlation.py
 # vi la du lieu cau truc long nhau (URL, ma ticker...), khong phai nguong so -
 # ep vao bien .env phang se roi hon la ro rang hon.
 @dataclass(frozen=True)

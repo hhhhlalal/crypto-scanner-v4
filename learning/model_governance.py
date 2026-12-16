@@ -17,7 +17,7 @@ from learning.forward_trial import ForwardTrial, _sealed, _report_matches
 from learning.model_bundles import ModelRegistry, active_paths, freeze_bundle, validate_bundle
 from learning.policy_registry import encode
 from learning.governance_kernel import restore_target
-from live_prices import PriceStore, price_snapshot, contract_id, ACTIVE
+from market.live_prices import PriceStore, price_snapshot, contract_id, ACTIVE
 
 
 def governance_status(store, economic=ECONOMIC_LEARNING):

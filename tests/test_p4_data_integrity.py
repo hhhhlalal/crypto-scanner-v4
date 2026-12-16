@@ -10,9 +10,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _collector_candles import get_fresh_cached_ohlcv
-from _collector_derivatives import fetch_tickers_snapshot, fetch_binance_funding_snapshot
-from _collector_models import SymbolMarketData
+from data_collector.candles import get_fresh_cached_ohlcv
+from data_collector.derivatives import fetch_tickers_snapshot, fetch_binance_funding_snapshot
+from data_collector.models import SymbolMarketData
 from config import DATA_QUALITY
 from learning._live_matching import universe_mark_map
 from learning.data_archive import create_archive, verify_archive
@@ -54,11 +54,11 @@ def test_failed_refresh_never_renews_stale_cache():
             _limiter=asyncio.Semaphore(1), exchange=SimpleNamespace(fetch_tickers=Mock()),
             _exchange_call=AsyncMock(side_effect=OSError('offline')),
             _get_session=AsyncMock(side_effect=OSError('offline')))
-        with patch('_collector_derivatives.time.monotonic', return_value=100000):
+        with patch('data_collector.derivatives.time.monotonic', return_value=100000):
             assert await fetch_tickers_snapshot(collector) == {}
             assert await fetch_binance_funding_snapshot(collector) == {}
         assert collector._latest_tickers_at == collector._funding_snapshot_cache_at == 10
-        with patch('_collector_derivatives.time.monotonic', return_value=11):
+        with patch('data_collector.derivatives.time.monotonic', return_value=11):
             assert await fetch_tickers_snapshot(collector) is cached
             assert await fetch_binance_funding_snapshot(collector) is cached
     asyncio.run(check())

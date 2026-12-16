@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import ta_engine
+import market.technical as ta_engine
 from learning.lookahead_audit import audit_lookahead, default_cut_points
 
 

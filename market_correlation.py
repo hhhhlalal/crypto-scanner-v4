@@ -1,11 +1,5 @@
-"""Compatibility re-export shim for market correlation.
-
-All implementations have been unified into macro_correlation.py.
-This module is maintained for 100% backward-compatibility.
-"""
-from __future__ import annotations
-
-from macro_correlation import (
+"""Compatibility imports for callers using the original correlation API."""
+from market.correlation import (
     CorrelationResult,
     _clean_close,
     compute_correlation,

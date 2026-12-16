@@ -8,7 +8,7 @@ import test_learning_pipeline as fixtures
 from app_dashboard.service import DashboardService
 from config import LIVE_PRICES
 from learning.store import LearningStore
-from live_prices import LivePriceService, PriceStore, contract_id, parse_quote, price_snapshot
+from market.live_prices import LivePriceService, PriceStore, contract_id, parse_quote, price_snapshot
 
 
 class PriceTests(unittest.TestCase):
@@ -123,7 +123,7 @@ class LivePriceAsyncTests(unittest.IsolatedAsyncioTestCase):
             async def finish(_stop,seconds):
                 self.assertLessEqual(seconds,30)
                 stop.set()
-            with mock.patch('live_prices.now_ms',return_value=now), mock.patch.object(service,'_wait',side_effect=finish):
+            with mock.patch('market.live_prices.now_ms',return_value=now), mock.patch.object(service,'_wait',side_effect=finish):
                 await service._stream(stop,session)
             self.assertEqual(socket.send_json.await_args.args[0]['params'],['btcusdt@markPrice@1s'])
             self.assertIn('/market/stream',session.ws_connect.call_args.args[0])
@@ -141,7 +141,7 @@ class LivePriceAsyncTests(unittest.IsolatedAsyncioTestCase):
             service.watched = {'BTCUSDT','ETHUSDT'}
             stop = asyncio.Event()
             async def finish(*args): stop.set()
-            with mock.patch('live_prices.now_ms',return_value=now), mock.patch.object(service,'_wait',side_effect=finish):
+            with mock.patch('market.live_prices.now_ms',return_value=now), mock.patch.object(service,'_wait',side_effect=finish):
                 await service._rest(stop)
             self.assertEqual(set(service.pending),{'BTCUSDT'})
             self.assertEqual(service.pending['BTCUSDT']['event_ms'],now-1000)

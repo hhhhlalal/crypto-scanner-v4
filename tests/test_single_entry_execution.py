@@ -8,7 +8,7 @@ from unittest.mock import patch
 from config import PAPER_PORTFOLIO, PAPER_TRACKER
 from learning.store import LearningStore
 from learning.paper_trade_tracker import PaperTradeTracker
-from scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
+from scanner.scalp_engine import ScalpSignal, ScalpRSISnapshot, ScalpTradePlan
 
 
 class SingleEntryExecutionTests(unittest.TestCase):

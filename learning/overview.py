@@ -38,7 +38,7 @@ def status_readers(store):
         'learning-efficacy-status': lambda: _call('learning.learning_efficacy', 'load_efficacy_report', store,
             LEARNING.strategy_version, TRADE_LIFECYCLE.policy_version,
             ECONOMIC_LEARNING.target_version, history=False),
-        'macro-correlation-status': lambda: _call('macro_correlation', 'MacroCorrelation',
+        'macro-correlation-status': lambda: _call('market.macro_correlation', 'MacroCorrelation',
                                                  store, EXCHANGE.exchange_id).status(),
         'model-governance-status': lambda: _call('learning.model_governance', 'governance_status', store),
         'paper-repair-status': lambda: _call('learning.paper_recovery', 'recovery_status', store),

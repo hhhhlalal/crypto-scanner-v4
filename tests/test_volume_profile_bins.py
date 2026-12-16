@@ -4,7 +4,7 @@ import pandas as pd
 
 from config import VOLUME_FLOW
 from learning.feature_schema import FEATURE_SCHEMA_VERSION
-from volume_profile import compute_volume_profile
+from market.volume_profile import compute_volume_profile
 
 
 def _frame(levels, bars_per_level=40, seed=0, width=0.002):

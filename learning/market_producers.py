@@ -31,7 +31,7 @@ def engine_hash():
     root = Path(__file__).resolve().parent
     files = ('market_producers.py', 'market_router.py', '../config/router.py', 'regime.py', 'risk_engine.py',
              '_portfolio_sizing.py', '_portfolio_execution.py', '_live_matching.py',
-             '../scalp_engine.py')
+             '../scanner/scalp_engine.py')
     from config import SCALP
     return hashlib.sha256(b''.join((root / f).read_bytes() for f in files) + encode(asdict(SCALP)).encode()).hexdigest()
 

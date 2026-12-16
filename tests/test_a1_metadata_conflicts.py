@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from _collector_metadata import market_execution_rules
+from data_collector.metadata import market_execution_rules
 from learning.capital_eligibility import RESEARCH_ONLY_STATUS, capital_eligibility
 from learning.contract_identity import contract_identity
 from tests import test_p9_portfolio_replay as p

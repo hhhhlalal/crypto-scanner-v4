@@ -7,7 +7,7 @@ import unittest
 from dataclasses import replace
 
 from config import DERIBIT_DVOL
-from deribit_dvol import DeribitDvol, parse_dvol_payload, realized_vol_pct, HOUR_MS, DAY_MS
+from market.deribit_dvol import DeribitDvol, parse_dvol_payload, realized_vol_pct, HOUR_MS, DAY_MS
 from learning.store import LearningStore
 from learning_cli import build_parser
 from test_market_observatory import add_bar
@@ -138,9 +138,9 @@ class DeribitDvolTests(unittest.TestCase):
 
     def test_no_scoring_module_imports_dvol_and_cli_is_wired(self):
         root = pathlib.Path(__file__).resolve().parents[1]
-        allowed = {"deribit_dvol.py", "learning_cli.py"}
+        allowed = {"market/deribit_dvol.py", "learning_cli.py"}
         for path in root.rglob("*.py"):
-            if "tests" in path.parts or path.name in allowed or ".venv" in path.parts:
+            if "tests" in path.parts or path.relative_to(root).as_posix() in allowed or ".venv" in path.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             self.assertNotIn("deribit_dvol", text, f"{path} must not read DVOL")

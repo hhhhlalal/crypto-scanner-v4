@@ -14,7 +14,7 @@ from config.observability import DERIVATIVE_OBSERVER
 
 KEY = 'derivative_observer_v1'
 PERIOD_MS = 300_000
-log = logging.getLogger(__name__)
+log = logging.getLogger("derivative_observer")  # Stable name for existing log filters.
 
 
 def number(value):

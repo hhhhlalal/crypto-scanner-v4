@@ -1,7 +1,7 @@
 """Attribution only. Preserve the actual ML, regime, flags and book-selection paths."""
 
 from config import CONSENSUS, RISK, TIMEFRAMES
-from ta_engine import _compute_confluence, _compute_method_votes, _score_from_votes
+from market.technical import _compute_confluence, _compute_method_votes, _score_from_votes
 
 STAGES = ("confluence", "volume_direction", "volume", "trend", "price_or_atr", "geometry")
 

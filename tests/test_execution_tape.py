@@ -9,7 +9,7 @@ from config.execution import ExecutionConfig
 from learning.execution_tape import ExecutionTape, replay_tape
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
 class ExecutionTapeTests(unittest.TestCase):

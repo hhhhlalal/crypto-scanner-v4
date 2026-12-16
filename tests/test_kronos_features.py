@@ -290,7 +290,7 @@ class OrchestratorTests(unittest.TestCase):
     def test_extra_features_reach_ml_but_not_rule_score(self):
         from scoring.models import DerivativesSignal
         from scoring.orchestrator import MultiFactorScorer
-        from ta_engine import TAResult
+        from market.technical import TAResult
 
         seen = []
         ml = SimpleNamespace(is_ready=True, predict_proba=lambda f: seen.append(dict(f)) or 0.5)

@@ -1,5 +1,5 @@
 """
-news_monitor.py
+market/news.py
 ================
 Giám sát tin tức TẦN SUẤT CAO, ĐỘC LẬP với chu kỳ quét chính (mặc định 5
 phút) — mục tiêu "chọn ra những đồng coin bị ảnh hưởng bởi tin tức rồi đưa
@@ -15,12 +15,12 @@ ra lệnh nhanh nhất có thể". Gồm 2 luồng phát hiện:
      cho TẤT CẢ coin (spam, đúng thứ người dùng KHÔNG muốn — "chọn đồng
      có lợi nhất thay vì quét quá nhiều"), hệ thống tính TƯƠNG QUAN giữa
      BTC và các coin khác từ dữ liệu ĐÃ CÓ SẴN (tái sử dụng cache của
-     ScannerCore, không fetch thêm — xem market_correlation.py), rồi chỉ
+     ScannerCore, không fetch thêm — xem market/correlation.py), rồi chỉ
      chọn TOP-K coin tương quan cao nhất để cảnh báo.
 
 Kiến trúc chung:
   - Poll RSS mỗi ~90s (config.NEWS_MONITOR.poll_interval_seconds), ĐỘC LẬP
-    với cache RSS 10 phút của sentiment_analyzer.py.
+    với cache RSS 10 phút của market/sentiment.py.
   - Theo dõi tiêu đề bài viết ĐÃ THẤY (hash set có giới hạn kích thước) để
     chỉ xử lý bài viết THỰC SỰ MỚI kể từ lần poll trước.
   - Cơ chế cooldown theo từng coin tránh spam nhiều cảnh báo liên tiếp cho
@@ -45,10 +45,10 @@ from config import (
     RSS_FEED_URLS,
 )
 from data_collector import DataCollector, SymbolMarketData
-from market_correlation import rank_by_btc_correlation
+from market.correlation import rank_by_btc_correlation
 from predictor_model import TradePlan, build_smart_trade_plan
-from sentiment_analyzer import NewsArticle, _get_match_pattern, _parse_feed_titles, _scan_catalysts
-from ta_engine import TAResult, analyze_symbol
+from market.sentiment import NewsArticle, _get_match_pattern, _parse_feed_titles, _scan_catalysts
+from market.technical import TAResult, analyze_symbol
 from utils.logger import get_logger
 
 log = get_logger("news_monitor")
@@ -209,7 +209,7 @@ class NewsMonitor:
 
           1. Lấy dữ liệu 1h của BTC + toàn bộ vũ trụ coin từ CACHE của
              ScannerCore (chu kỳ quét chính gần nhất) — KHÔNG fetch thêm.
-          2. Xếp hạng các coin theo TƯƠNG QUAN với BTC (market_correlation.py).
+          2. Xếp hạng các coin theo TƯƠNG QUAN với BTC (market/correlation.py).
           3. Chỉ lấy TOP-K coin tương quan cao nhất (mặc định 5) — "chọn
              lọc thay vì quét quá nhiều" đúng yêu cầu.
           4. BTC luôn được đưa vào cảnh báo (vì tin ảnh hưởng trực tiếp).

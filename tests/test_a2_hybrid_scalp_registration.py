@@ -11,7 +11,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock
 
 
-import scanner_core
+import scanner.core as scanner_core
 from config.execution import ExecutionConfig
 from tests.test_p05_partial_quantity import NOW, RULES, _tracker
 from tests.test_p07b_decision_funnel import SYMBOL, _rows, _scalp, _swing

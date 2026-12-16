@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from learning.crowd_sentiment import CrowdSentimentAnalyzer
 from learning.market_observations import capture_observations, capture_observations_safely, read_observations
 from learning.store import LearningStore
-from ta_engine import TAResult, TimeframeSignal
+from market.technical import TAResult, TimeframeSignal
 
 
 class MarketObservationTests(unittest.TestCase):

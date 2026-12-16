@@ -1,5 +1,5 @@
 """
-_notifier_payloads.py
+notifier/payloads.py
 =====================
 JSON payload serializers and generic WebhookNotifier for external integrations.
 """
@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Optional
 import aiohttp
 
 from predictor_model import ScoreResult
-from scalp_engine import ScalpSignal
+from scanner.scalp_engine import ScalpSignal
 from utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from news_monitor import BreakingNewsAlert
-    from scanner_core import ScanCycleResult
+    from market.news import BreakingNewsAlert
+    from scanner.core import ScanCycleResult
 
 log = get_logger("notifier")
 

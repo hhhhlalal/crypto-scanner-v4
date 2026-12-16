@@ -19,7 +19,7 @@ from learning.model_bundles import ModelRegistry, active_paths, freeze_bundle, p
 from learning.model_governance import ModelGovernance, governance_status
 from learning.policy_registry import encode
 from learning.store import LearningStore
-from live_prices import PriceStore
+from market.live_prices import PriceStore
 
 
 class GovernanceTests(unittest.TestCase):

@@ -21,7 +21,7 @@ from config import LEARNING, LIVE_PRICES, PAPER_PORTFOLIO, PAPER_TRACKER, TRADE_
 from learning.feedback import FeedbackEngine
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from live_prices import PriceStore, contract_id
+from market.live_prices import PriceStore, contract_id
 
 
 class LivePriceMatchingTests(unittest.TestCase):

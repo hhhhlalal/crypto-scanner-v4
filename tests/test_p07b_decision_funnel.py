@@ -123,7 +123,7 @@ def test_agent_wave_source_is_kept_apart_from_the_scanner(tmp_path):
 
 
 def test_scalp_pass_keeps_the_signals_it_cuts(monkeypatch):
-    import scanner_core
+    import scanner.core as scanner_core
 
     monkeypatch.setattr(scanner_core, "SCALP", replace(scanner_core.SCALP, enabled=True,
                                                         top_signals_count=2))

@@ -72,7 +72,7 @@ class LiveMatchingBookWalkTests(unittest.TestCase):
         from config import PAPER_PORTFOLIO, PAPER_TRACKER
         from learning.paper_trade_tracker import PaperTradeTracker
         from learning.store import LearningStore
-        from scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
+        from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

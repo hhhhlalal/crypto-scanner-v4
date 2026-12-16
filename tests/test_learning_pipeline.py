@@ -69,9 +69,9 @@ from learning.trade_lifecycle import simulate_retest_plan
 from learning.trainer import AdaptiveTrainer
 from learning_cli import _fully_covered_symbols, _select_collection_symbols, _timeframe_csv
 from config import LEARNING, TRADE_LIFECYCLE
-import ta_engine
+import market.technical as ta_engine
 from data_collector import DataCollector
-from liquidity_engine import analyze_order_book
+from market.liquidity import analyze_order_book
 
 
 def _frame(start_ms, rows):

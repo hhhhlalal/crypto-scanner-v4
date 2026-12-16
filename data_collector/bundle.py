@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from config import TIMEFRAMES
-from _collector_models import SymbolMarketData, _optional_int, _first_present
+from data_collector.models import SymbolMarketData, _optional_int, _first_present
 
 
 async def fetch_symbol_bundle(

@@ -11,8 +11,8 @@ import test_single_entry_execution as fixtures
 from config import LIVE_PRICES, PAPER_TRACKER
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from live_prices import PriceStore, now_ms
-from scalp_execution import ScalpExecutionService
+from market.live_prices import PriceStore, now_ms
+from scanner.scalp_execution import ScalpExecutionService
 
 
 @pytest.fixture
