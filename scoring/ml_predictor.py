@@ -103,6 +103,12 @@ def build_ml_features(ta_result: TAResult) -> Dict[str, float]:
 
 
 
+def _active_model_path() -> str:
+    from config import LEARNING
+
+    return LEARNING.active_model_path
+
+
 class MLTrendPredictor:
     """
     Wrapper LightGBM tùy chọn để nâng cấp scoring rule-based thành có học máy.
@@ -134,10 +140,11 @@ class MLTrendPredictor:
 
     def __init__(
         self,
-        model_path: str = "models/lgbm_trend_predictor.txt",
+        model_path: Optional[str] = None,
         expected_strategy_version: Optional[str] = None,
     ):
-        self.model_path = model_path
+        # None dùng LEARNING_ACTIVE_MODEL_PATH; chuỗi rỗng nghĩa là không nạp model.
+        self.model_path = _active_model_path() if model_path is None else model_path
         self.expected_strategy_version = expected_strategy_version
         self.model = None
         self.metadata = {}
@@ -261,7 +268,7 @@ class MLTrendPredictor:
     def train(
         X: np.ndarray,
         y: np.ndarray,
-        save_path: str = "models/lgbm_trend_predictor.txt",
+        save_path: Optional[str] = None,
         params: Optional[Dict] = None,
     ):
         """
@@ -270,6 +277,8 @@ class MLTrendPredictor:
         Đây là tiện ích chạy TÁCH BIỆT khỏi scanner live — dùng dữ liệu
         lịch sử tự thu thập & tự gán nhãn của bạn.
         """
+        if save_path is None:
+            save_path = _active_model_path()
         if not _ML_AVAILABLE:
             raise ImportError("Chưa cài lightgbm: pip install lightgbm")
 

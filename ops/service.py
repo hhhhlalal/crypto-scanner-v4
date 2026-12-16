@@ -39,11 +39,12 @@ def preflight():
                  "lightgbm", "sklearn", "dotenv", "loguru", "packaging"):
         importlib.import_module(name)
     from config import LEARNING, ECONOMIC_LEARNING, TRAINING_APP
+    from utils.paths import log_dir
     # Confine mutable artifacts to the persistent state directory.
     base = Path.cwd().resolve()
     paths = [LEARNING.database_path, LEARNING.active_model_path, LEARNING.candidate_dir,
              ECONOMIC_LEARNING.active_fill_model_path, ECONOMIC_LEARNING.active_profit_model_path,
-             os.getenv("LOG_DIR", "logs")]
+             log_dir()]
     for raw in paths:
         target = Path(raw).resolve()
         if not target.is_relative_to(base):

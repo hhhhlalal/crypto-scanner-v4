@@ -2,7 +2,7 @@
 
 Scanner quét các cặp USDT Futures, tìm điểm vào LONG/SHORT và theo dõi kết quả trên tài khoản mô phỏng. Mỗi vị thế có một lần vào lệnh. Các báo cáo WAVE so sánh điểm vào, dừng lỗ và chốt lời trên cùng tập tín hiệu.
 
-[Hướng dẫn sử dụng](docs/README.md) · [Bản đồ mã nguồn](docs/ARCHITECTURE.md) · [Bảng đổi import](docs/IMPORTS.md) · [Lịch sử phiên bản](docs/changelog/README.md)
+[Hướng dẫn sử dụng](docs/README.md) · [Bản đồ mã nguồn](docs/ARCHITECTURE.md) · [Dữ liệu lưu ở đâu](docs/DATA_LAYOUT.md) · [Bảng đổi import](docs/IMPORTS.md) · [Lịch sử phiên bản](docs/changelog/README.md)
 
 ## Chạy lần đầu trên Windows
 
@@ -63,4 +63,4 @@ python -m pytest tests -q
 node --test tests/test_dashboard_prices.js tests/test_market_charts.js tests/test_agent_web_ui.js tests/test_research_ui.js
 ```
 
-Các bài kiểm thử giao diện dùng Node.js. Tệp `.env`, dữ liệu, nhật ký và mô hình huấn luyện cục bộ nằm ngoài Git.
+Các bài kiểm thử giao diện dùng Node.js. Pytest dùng cơ sở dữ liệu và thư mục log tạm, không chạm vào `data/learning.db` thật. Tệp `.env`, dữ liệu, nhật ký và mô hình huấn luyện cục bộ nằm ngoài Git; xem [nơi lưu dữ liệu](docs/DATA_LAYOUT.md).

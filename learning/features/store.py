@@ -2,14 +2,17 @@ import os
 import json
 from typing import Dict, List
 import struct
+from typing import Optional
+
+from utils.paths import feature_store_dir
 
 class FeatureStore:
     """
     Incremental Feature Store using local append-only files (or memmap) 
     to store feature arrays in realtime, preventing re-calculation.
     """
-    def __init__(self, directory: str = "data/feature_store"):
-        self.directory = directory
+    def __init__(self, directory: Optional[str] = None):
+        self.directory = directory or feature_store_dir()
         os.makedirs(self.directory, exist_ok=True)
         self.index_file = os.path.join(self.directory, "feature_index.json")
         self.data_file = os.path.join(self.directory, "features.bin")

@@ -1,6 +1,6 @@
 # Mục lục Crypto Scanner
 
-[Chạy nhanh](../README.md) · [Bản đồ mã nguồn](ARCHITECTURE.md) · [Đổi import Python](IMPORTS.md)
+[Chạy nhanh](../README.md) · [Bản đồ mã nguồn](ARCHITECTURE.md) · [Dữ liệu lưu ở đâu](DATA_LAYOUT.md) · [Đổi import Python](IMPORTS.md)
 
 ## Bắt đầu và vận hành
 
@@ -34,6 +34,7 @@
 
 ## Bảo trì
 
+- [Dữ liệu lưu ở đâu](DATA_LAYOUT.md) · [Bảng SQLite](SQLITE_TABLES.md) · [Công cụ trong scripts](IMPORTS.md#script-công-cụ)
 - [Hướng dẫn tác nhân phát triển](CODEX_AGENTS.md) · [Bộ công cụ dự án](AGENT_SKILLS.md)
 - [Lịch sử phiên bản](changelog/README.md) · [Đánh giá mã](reviews/) · [Kiểm toán](audits/) · [Số đo hiệu năng](benchmarks/)
 

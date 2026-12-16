@@ -248,7 +248,7 @@ Các tên `data_collector`, `notifier`, `predictor_model` và `market_correlatio
 
 ## Mô-đun rời trong learning
 
-Tên cũ trong bảng này vẫn trỏ tới đúng mô-đun mới, nên `import`, `patch()` và `python -m learning.<tên cũ>` tiếp tục chạy. Mã mới nên dùng tên hiện tại.
+Trừ `learning.tp1_odds`, tên cũ trong bảng này vẫn trỏ tới đúng mô-đun mới, nên `import`, `patch()` và `python -m learning.<tên cũ>` tiếp tục chạy. Mã mới nên dùng tên hiện tại.
 
 | Import cũ | Import hiện tại |
 | --- | --- |
@@ -262,13 +262,13 @@ Tên cũ trong bảng này vẫn trỏ tới đúng mô-đun mới, nên `import
 | `learning.paper_vps_audit` | [`learning.evaluation.paper_vps_audit`](../learning/evaluation/paper_vps_audit.py) |
 | `learning.replay_inputs` | [`learning.capture.replay_inputs`](../learning/capture/replay_inputs.py) |
 | `learning.stop_cost_audit` | [`learning.evaluation.stop_cost_audit`](../learning/evaluation/stop_cost_audit.py) |
-| `learning.tp1_odds` | [`learning.evaluation.tp1_odds`](../learning/evaluation/tp1_odds.py) |
+| `learning.tp1_odds` | [`learning.evaluation.tp1_odds`](../learning/evaluation/tp1_odds.py), tên cũ đã bỏ vì chỉ CLI được đọc |
 | `learning.trade_lifecycle` | [`learning.tracking.trade_lifecycle`](../learning/tracking/trade_lifecycle.py) |
 | `learning.us_sessions` | [`learning.labs.us_sessions`](../learning/labs/us_sessions.py) |
 
 ## Script công cụ
 
-Bốn công cụ ít dùng đã chuyển vào [scripts](../scripts/). Chúng tự tìm thư mục dự án, nên chạy được từ bất kỳ thư mục nào.
+Các công cụ chạy tay đã chuyển vào [scripts](../scripts/). Chúng tự tìm thư mục dự án, nên chạy được từ bất kỳ thư mục nào.
 
 | Lệnh cũ | Lệnh hiện tại |
 | --- | --- |
@@ -276,3 +276,6 @@ Bốn công cụ ít dùng đã chuyển vào [scripts](../scripts/). Chúng t�
 | `python kiem_tra_wave.py` | `python scripts/kiem_tra_wave.py` |
 | `python test_ntfy.py` | `python scripts/test_ntfy.py` |
 | `.\upgrade_realtime_v3.ps1` | `.\scripts\upgrade_realtime_v3.ps1` |
+| `python ops/_diag_paper.py` | `python scripts/diag_paper.py`, chỉ đọc và dùng `LEARNING_DB_PATH` |
+| `python ops/_diag_log.py <log>` | `python scripts/diag_log.py <log>` |
+| (mới) | `python scripts/schema_map.py`, sinh [bảng SQLite](SQLITE_TABLES.md) |
