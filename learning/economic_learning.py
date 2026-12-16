@@ -338,7 +338,7 @@ def build_economic_learning_frame(
     ]
     if shadow_context:
         from learning.candle_context import CANDLE_FEATURES
-        columns.extend(["decision_snapshot_version", "signal_decided_at_ms", *CANDLE_FEATURES])
+        columns.extend(["paper_trade_id", "decision_snapshot_version", "signal_decided_at_ms", *CANDLE_FEATURES])
     if raw.empty or "outcome_time_ms" not in raw:
         return pd.DataFrame(columns=columns)
 
@@ -380,7 +380,8 @@ def build_economic_learning_frame(
         known = _optional_number(row.get("terminal_known_at_ms"))
         extra = {}
         if shadow_context:
-            extra = {"decision_snapshot_version": row.get("decision_snapshot_version"),
+            extra = {"paper_trade_id": row.get("paper_trade_id"),
+                     "decision_snapshot_version": row.get("decision_snapshot_version"),
                      "signal_decided_at_ms": row.get("signal_decided_at_ms"),
                      **{k: _feature_value(base_features.get(k)) for k in CANDLE_FEATURES}}
         available = (int(known) if known is not None else int(row["outcome_time_ms"])
@@ -631,6 +632,14 @@ class EconomicSetupTrainer:
             span_days = (
                 int(frame["event_time_ms"].max()) - int(frame["event_time_ms"].min())
             ) / 86_400_000.0
+        remaining = dict(terminal=max(0, self.config.min_terminal_samples - len(frame)),
+                         fills=max(0, self.config.min_filled_samples - filled),
+                         days=max(0., self.config.min_training_days - span_days))
+        blockers = [key for key, count in remaining.items() if count > 0]
+        if not len(frame) or frame["fill_label"].nunique() < 2:
+            blockers.append("single_class_fill")
+        if not filled or frame.loc[frame["fill_label"] == 1, "profit_label"].nunique() < 2:
+            blockers.append("single_class_profit")
         active_meta = EconomicSetupPredictor.load_pair_metadata(
             *active_paths(self.config),
         )
@@ -652,13 +661,10 @@ class EconomicSetupTrainer:
             "span_days": round(span_days, 2),
             "minimum_terminal_samples": int(self.config.min_terminal_samples),
             "minimum_filled_samples": int(self.config.min_filled_samples),
-            "ready": bool(
-                len(frame) >= self.config.min_terminal_samples
-                and filled >= self.config.min_filled_samples
-                and frame["fill_label"].nunique() >= 2
-                and frame.loc[frame["fill_label"] == 1, "profit_label"].nunique() >= 2
-                and span_days >= self.config.min_training_days
-            ),
+            "minimum_training_days": self.config.min_training_days,
+            "remaining": remaining,
+            "training_blockers": blockers,
+            "ready": not blockers,
             "feature_count": len(self.feature_order),
             "feature_schema_hash": self._feature_schema_hash(),
             "missing_policy": ECONOMIC_MISSING_POLICY,

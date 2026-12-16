@@ -534,7 +534,7 @@ def load_paper_trade_outcomes(
     with store._connect() as conn:
         rows = conn.execute(
             f"""
-            SELECT exchange, symbol, timeframe,
+            SELECT paper_trade_id, exchange, symbol, timeframe,
                    signal_time_ms AS event_time_ms,
                    strategy_version, policy_version AS plan_policy_version,
                    feature_json, regime_version, market_regime,
