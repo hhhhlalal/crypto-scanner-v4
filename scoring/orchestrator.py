@@ -206,7 +206,15 @@ class MultiFactorScorer:
             reason = "plan" if trade_plan else next((name for name, ok in checks if not ok), "geometry")
             wave_gate = side + "." + reason
 
+        # Paired attribution on the same symbol. Freeze regime, ML and volume,
+        # do not create plans or request additional books for this experiment.
+        from scoring.wave_direction import shadow_gate
+        shadow = shadow_gate(
+            ta_result, total_score, w_trend, w_deriv,
+            score_derivatives(deriv, market_info, symmetric=True) - derivatives_score,
+            ml_proba is not None, qualified_long_volume_ok, qualified_short_volume_ok, can_build_plan)
         return ScoreResult(
+            shadow_wave_gate=shadow,
             symbol=symbol,
             wave_gate=wave_gate,
             trend_score=ta_result.trend_score,

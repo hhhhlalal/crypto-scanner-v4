@@ -487,7 +487,7 @@ def _cmp(left: float, right: float) -> int:
     return 1 if left > right else (-1 if left < right else 0)
 
 
-def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
+def _compute_method_votes(sig: TimeframeSignal, *, symmetric: bool = False) -> Dict[str, int]:
     """
     Mỗi phương pháp trả +1 (bullish), -1 (bearish) hoặc 0 (trung lập).
     Điểm 0-100 vẫn dùng đủ 11 vote thô. Confluence gộp các biến thể cùng
@@ -510,7 +510,11 @@ def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
     votes: Dict[str, int] = {}
 
     # 1. EMA ribbon alignment
-    if sig.ema20 > sig.ema50 > sig.ema200:
+    if symmetric:
+        balance = (_cmp(sig.ema20, sig.ema50) + _cmp(sig.ema50, sig.ema200)
+                   + _cmp(sig.ema20, sig.ema200))
+        votes["ema_ribbon"] = _cmp(balance, 0)
+    elif sig.ema20 > sig.ema50 > sig.ema200:
         votes["ema_ribbon"] = 1
     elif sig.ema20 < sig.ema50 < sig.ema200:
         votes["ema_ribbon"] = -1
@@ -545,7 +549,8 @@ def _compute_method_votes(sig: TimeframeSignal) -> Dict[str, int]:
 
     # 8. ADX/DI — chỉ có hướng khi ADX xác nhận thị trường đang trend thật
     if sig.adx >= INDICATORS.adx_trend_threshold:
-        votes["adx_di"] = 1 if sig.plus_di > sig.minus_di else -1
+        votes["adx_di"] = (_cmp(sig.plus_di, sig.minus_di) if symmetric else
+                           (1 if sig.plus_di > sig.minus_di else -1))
     else:
         votes["adx_di"] = 0  # ADX thấp -> sideway, không ép biểu quyết có hướng
 

@@ -653,11 +653,11 @@ class ScannerCore:
         pauses = pauses if isinstance(pauses, dict) else {}
         before = pauses.copy()
         self.last_book_funnel = self.last_scalp_funnel = {}
-        wave_before, wave_after = {}, {}
+        wave_before, wave_after, mirror_before, mirror_after = {}, {}, {}, {}
         clock_sample = None
 
-        def gate_counts():
-            return dict(Counter(getattr(s, "wave_gate", "") or "unknown" for s in result.scores.values()))
+        def gate_counts(field="wave_gate"):
+            return dict(Counter(getattr(s, field, "") or "unknown" for s in result.scores.values()))
 
         def phase(name):
             nonlocal last_phase
@@ -673,6 +673,11 @@ class ScannerCore:
             paper = result.learning_summary.get("paper_tracker") or {}
             update = paper.get("update") or {}
             recovery = paper.get("recovery") or {}
+            if wave_after:
+                from scoring.wave_direction import first_empty
+                log.info("WAVE first_empty={} mirror_before={} mirror_after={}",
+                         {side: first_empty(wave_after, side) for side in ("LONG", "SHORT")},
+                         mirror_before, mirror_after)
             log.info("Cutoff={} phase_ms={} limiter_pauses={} gaps={} deferred_tail={} "
                      "repair_requests={} repair_results={} gap_detail={} server_time_sample={} "
                      "registered_bar_status={} wave_before={} wave_after={} books={} scalp={}",
@@ -811,6 +816,7 @@ class ScannerCore:
                     result.symbols_scanned += 1
 
         wave_before = gate_counts()
+        mirror_before = gate_counts("shadow_wave_gate")
         phase("score")
         # 5. Chỉ nhóm gần/đã qua gate mới tải funding, OI và long/short;
         # sau đó chấm lại đúng những coin này bằng dữ liệu đã enrich.
@@ -856,6 +862,7 @@ class ScannerCore:
                 log.warning(f"Không enrich được derivatives shortlist: {e}")
 
         wave_after = gate_counts()
+        mirror_after = gate_counts("shadow_wave_gate")
         phase("derivatives")
         # 6. Xếp hạng sơ bộ hai phía trước vòng xác nhận order book
         ranked_desc = sorted(result.scores.values(), key=lambda s: s.total_score, reverse=True)
