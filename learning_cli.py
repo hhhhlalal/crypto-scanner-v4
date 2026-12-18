@@ -67,6 +67,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command in {"rr-audit", "rr-guard-replay", "target-focus"} and args.output:
+        from pathlib import Path
+
+        source = Path(args.db).expanduser().resolve()
+        output = Path(args.output).expanduser().resolve()
+        protected = [Path(str(source) + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
+        if output in protected or (output.exists() and any(p.exists() and output.samefile(p) for p in protected)):
+            parser.error("--output không được trùng DB đầu vào hoặc file WAL/SHM/journal")
+        args.output = str(output)
     if args.command in {'archive-data', 'verify-archive', 'archive-prune'}:
         import sqlite3
         from pathlib import Path
@@ -108,7 +117,7 @@ def main() -> None:
         try:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
                 report = replay(conn, learning=LEARNING, lifecycle=TRADE_LIFECYCLE,
-                                min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward or 1.2,
+                                min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward,
                                 expected_holding_hours=FUNDING.expected_holding_hours,
                                 since_ms=since_ms, limit=args.limit)
             if args.output:
@@ -164,8 +173,15 @@ def main() -> None:
         try:
             # mode=ro: không tạo tệp, không migrate, không ghi vào DB đang chạy.
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)) as conn:
-                report = audit(conn, min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward,
-                               since_ms=since_ms, account_id=args.account_id)
+                conn.execute("BEGIN")
+                if args.split_at_ms is not None:
+                    from config import FUNDING
+                    from learning.evaluation.entry_periods import compare
+                    report = compare(conn, args.split_at_ms, LEARNING, TRADE_LIFECYCLE,
+                                     FUNDING.expected_holding_hours, args.account_id)
+                else:
+                    report = audit(conn, min_net_rr=TRADE_LIFECYCLE.min_net_risk_reward,
+                                   since_ms=since_ms, account_id=args.account_id)
             if args.output:
                 Path(args.output).write_text(
                     json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n',

@@ -8,6 +8,7 @@ from scoring.models import DerivativesSignal, ScoreResult, TradePlan
 from scoring.protocols import MultiFactorScorerProtocol
 from scoring.derivatives_scorer import score_derivatives
 from scoring.trade_planner import build_smart_trade_plan
+from scoring.entry_direction import price_bias
 from scoring.setup_finalizer import enrich_trade_plan_with_liquidity, apply_funding_to_trade_plan, finalize_setup_score
 from scoring.ml_predictor import MLTrendPredictor, build_ml_features
 
@@ -215,6 +216,7 @@ class MultiFactorScorer:
             ml_proba is not None, qualified_long_volume_ok, qualified_short_volume_ok, can_build_plan)
         return ScoreResult(
             shadow_wave_gate=shadow,
+            entry_price_bias=price_bias(ta_result) if trade_plan else None,
             symbol=symbol,
             wave_gate=wave_gate,
             trend_score=ta_result.trend_score,

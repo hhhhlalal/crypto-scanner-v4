@@ -153,12 +153,17 @@ def _format_scalp_line(rank: int, s: ScalpSignal) -> str:
     )
     line += f"   Sóng xác nhận: {', '.join(s.wave_screens_confirmed) or '-'}\n"
     if s.trade_plan:
+        if (getattr(s, "entry_evidence", None) or {}).get("feasible") is False:
+            return line + "   Bỏ qua do vùng giá không đạt R:R ròng hoặc bước giá.\n"
         tp = s.trade_plan
         basis_icon = "🎯" if tp.basis == "volume_profile" else "📏"
         line += (
             f"   Entry: {_fmt_price(tp.entry)} | SL: {_fmt_price(tp.stop_loss)}{basis_icon} | "
-            f"TP: {_fmt_price(tp.take_profit)} | R:R {tp.risk_reward:.1f}\n"
+            f"TP: {_fmt_price(tp.take_profit)} | R:R thô {tp.risk_reward:.2f}\n"
         )
+        if getattr(tp, "net_rr_worst", None) is not None:
+            line += (f"   Vùng {_fmt_price(tp.entry_low)} – {_fmt_price(tp.entry_high)}"
+                     f" | R:R ròng dự kiến ở mép bất lợi {tp.net_rr_worst:.2f}\n")
     return line
 
 
@@ -325,6 +330,18 @@ def build_setup_text(rank: int, score: ScoreResult) -> str:
             f" ~ {_fmt_large_number(plan.liquidity_target_notional)}"
         )
 
+    bias = getattr(score, "entry_price_bias", None)
+    if bias is not None:
+        label = "tăng" if bias > 0 else "giảm" if bias < 0 else "chưa cùng hướng"
+        lines.append(f"Hướng 15m và 1h {label} (điểm đồng thuận {bias:+.2f})")
+    trigger = getattr(plan, "effective_partial_r", None) or TRADE_LIFECYCLE.partial_tp_r
+    fraction = TRADE_LIFECYCLE.partial_tp_fraction
+    if trigger > 0 and fraction > 0:
+        exit_text = f"chốt {fraction*100:.0f}% tại {trigger:.3f}R nếu chưa chạm TP1, phần còn lại tại TP1"
+    else:
+        exit_text = "chốt toàn bộ tại TP1"
+    if getattr(plan, "net_rr1_worst_fill", None) is not None:
+        lines.append(f"R:R ròng dự kiến tại mép bất lợi nếu tới TP1 là {plan.net_rr1_worst_fill:.2f}")
     basis_icon = {"volume_profile": "VP", "order_book_liquidity": "OB", "atr": "ATR"}
     lines.extend(
         [
@@ -335,9 +352,8 @@ def build_setup_text(rank: int, score: ScoreResult) -> str:
             "",
             "⏳ Không market-chase và không vào chỉ vì vừa chạm vùng; chờ nến xác nhận cùng volume/taker flow.",
             (
-                f"🛡️ Paper plan: chốt {TRADE_LIFECYCLE.partial_tp_fraction*100:.0f}% "
-                f"tại {TRADE_LIFECYCLE.partial_tp_r:.1f}R; BE từ "
-                f"{TRADE_LIFECYCLE.break_even_trigger_r:.1f}R; time-stop sau "
+                f"🛡️ PAPER dự kiến {exit_text}. Dời SL về entry từ "
+                f"{TRADE_LIFECYCLE.break_even_trigger_r:.1f}R. Time-stop sau "
                 f"{TRADE_LIFECYCLE.time_stop_bars} nến nếu MFE chưa đạt "
                 f"{TRADE_LIFECYCLE.time_stop_min_mfe_r:.1f}R."
             ),

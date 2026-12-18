@@ -45,6 +45,7 @@ def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None)
                          rsi=ScalpRSISnapshot(), ripple_confirmed=event.get('confirmed', False),
                          confluence_factors=event.get('confluence_factors', []),
                          candle_close_ms=dict(closes), data_as_of_ms=cutoff,
+                         entry_evidence=event.get('entry_evidence'),
                          trade_plan=ScalpTradePlan(**event['plan']))
     feature = event.get('feature_available_at_ms', event.get('event_ms', received))
     if type(feature) is not int or not 0 < feature <= received:

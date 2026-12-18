@@ -104,7 +104,7 @@ def replay(
                      if min_net_rr > 0 else (low, high))
             zone = None if edges is None else (*edges, planned if edges == (low, high) else sum(edges) / 2)
             registered = _arm(row, (low, high, planned), bars, interval, _policy(row, lifecycle), trading_pct)
-            full = _policy(row, lifecycle, partial_tp_r=0.0, partial_tp_fraction=1.0)
+            full = _policy(row, lifecycle, policy_version="rr-guard-v1", partial_tp_r=0.0, partial_tp_fraction=1.0)
             guarded = _arm(row, zone, bars, interval, full, trading_pct)
         except (TypeError, ValueError, OverflowError):
             skipped["invalid_plan"] += 1

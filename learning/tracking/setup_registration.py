@@ -109,6 +109,14 @@ def register_setups(
             str(tracker.policy.policy_version),
             side,
         )
+        partial_r = float(tracker.policy.partial_tp_r)
+        if tracker.policy.policy_version == "rr-adaptive-v1":
+            trigger = _number(getattr(plan, "effective_partial_r", None))
+            if trigger is None or trigger < partial_r:
+                counters["invalid"] += 1
+                decide(index, symbol, side, signal_time_ms, "invalid", "missing_adaptive_threshold")
+                continue
+            partial_r = trigger
         safe_features = {
             key: value
             for key, raw in dict(getattr(score, "setup_features", {}) or getattr(score, "ml_features", {}) or {}).items()
@@ -243,7 +251,7 @@ def register_setups(
                     ),
                     "entry_expiry_bars": int(tracker.policy.entry_expiry_bars),
                     "confirmation_max_bars": int(tracker.policy.confirmation_max_bars),
-                    "partial_tp_r": float(tracker.policy.partial_tp_r),
+                    "partial_tp_r": partial_r,
                     "partial_tp_fraction": stored_fraction(tracker.policy.partial_tp_fraction),
                     "exit_policy_version": PARTIAL_EXIT_POLICY_VERSION,
                     "break_even_trigger_r": float(tracker.policy.break_even_trigger_r),
@@ -525,12 +533,18 @@ def register_scalp_setups(
         # ròng tối thiểu sau phí hai chiều. Stop scalp hẹp làm phí chiếm phần
         # lớn 1R, nên vùng được thu hẹp hoặc tín hiệu bị từ chối.
         min_rr = float(getattr(tracker.policy, "min_net_risk_reward", 0.0) or 0.0)
-        quote = replay_metadata or {}
+        bundle = tracker._universe_bundle(universe, symbol)
+        evidence = dict(getattr(sig, "entry_evidence", None) or {})
+        quote = replay_metadata if replay_metadata is not None else {
+            key: getattr(bundle, key, None) for key in (
+                "funding_rate", "funding_rate_mean", "funding_interval_hours", "next_funding_time_ms")
+        }
+        reserve = None
         decision["rr_snapshot"] = {
             "original": (entry_low, entry_high, planned_entry), "signal_time_ms": signal_time_ms,
             "stop_loss": stop, "take_profit_1": target_1, "take_profit_2": target_2,
             "minimum": min_rr, "order_latency_ms": order_latency_ms, "age_ms": signal_age_ms,
-            "rules": getattr(tracker._universe_bundle(universe, symbol), "execution_rules", None),
+            "rules": getattr(bundle, "execution_rules", None), "entry_evidence": evidence,
             "fee": tracker.learning_config.fee_bps_per_side,
             "slippage": tracker.learning_config.slippage_bps_per_side,
             "exit_rule": replay_exit_rule or "registered", "decision_spread_bps": quote.get("spread_bps"),
@@ -538,15 +552,25 @@ def register_scalp_setups(
                                                "ask_depth_notional", "observed_at_ms")},
         }
         if min_rr > 0:
-            from learning.execution import rr_guard
+            from learning.execution import rr_guard, scalp_prices
 
             costs = tracker.learning_config
-            cost = rr_guard.cost_fraction(
-                fee_bps_per_side=float(costs.fee_bps_per_side),
-                slippage_bps_per_side=float(costs.slippage_bps_per_side),
-                spread_bps=(replay_metadata or {}).get("spread_bps"),
-            )
-            zone = rr_guard.clip_zone(side, entry_low, entry_high, stop, target_1, cost, min_rr)
+            evidence["minimum"] = min_rr
+            reserve = scalp_prices.funding_budget(costs, side, quote, now)
+            decision["rr_snapshot"]["decision_funding_cost_pct"] = reserve
+            tick = _number((getattr(bundle, "execution_rules", None) or {}).get("price_tick"))
+            # The preview may already be clipped to a single executable tick.
+            # Recheck the proposed geometry with decision-time costs, never
+            # accept a preview that failed its structure or tick checks.
+            raw = evidence.get("original", (entry_low, entry_high, planned_entry))
+            decision["rr_snapshot"]["original"] = raw
+            zone, cost = scalp_prices.zone(side, raw[0], raw[1], stop, target_1, min_rr,
+                                           costs, quote.get("spread_bps"), reserve, tick)
+            if evidence.get("feasible") is False:
+                zone = None
+            if zone is not None:
+                low, high = max(zone[0], entry_low), min(zone[1], entry_high)
+                zone = (low, high) if low <= high else None
             if zone is None:
                 worst = rr_guard.worst_fill(side, entry_low, entry_high)
                 net = rr_guard.net_rr(side, worst, stop, target_1, cost)
@@ -557,7 +581,7 @@ def register_scalp_setups(
                 continue
             if zone != (entry_low, entry_high) or not entry_low <= planned_entry <= entry_high:
                 entry_low, entry_high = zone
-                planned_entry = (entry_low + entry_high) / 2
+                planned_entry = scalp_prices.tick_price((entry_low + entry_high) / 2, tick, up=side == "SHORT")
         decision["rr_snapshot"]["after_guard"] = (entry_low, entry_high, planned_entry)
 
         with tracker.store._connect() as conn:
@@ -622,13 +646,14 @@ def register_scalp_setups(
                 "stop_loss": stop,
                 "take_profit_1": target_1,
                 "take_profit_2": target_2,
-                "current_price_at_signal": planned_entry,
-                "atr_at_signal": abs(planned_entry - stop),
+                "current_price_at_signal": raw[2] if min_rr > 0 else planned_entry,
+                "atr_at_signal": _number(getattr(plan, "atr", None)) or abs(planned_entry - stop),
                 "setup_score": 85.0 if getattr(sig, "ripple_confirmed", False) else 75.0,
                 "setup_grade": "A" if getattr(sig, "ripple_confirmed", False) else "B",
                 "total_score": 85.0,
                 "verdict": "ENTER_SCALP",
-                "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", []), "scalp_research": research}),
+                "feature_json": json.dumps({"confluence": getattr(sig, "confluence_factors", []),
+                                            "entry_evidence": evidence, "scalp_research": research}),
                 "status": "WAIT_ENTRY",
                 "active_stop": stop,
                 "strategy_type": "SCALP",
@@ -642,8 +667,11 @@ def register_scalp_setups(
                 "signal_age_ms": signal_age_ms,
                 **{column: decision[column] for column in signal_clock.FINE_COLUMNS},
                 "fine_data_cutoff_ms": decision["fine_data_cutoff_ms"],
-                "decision_snapshot_version": 1,
+                "decision_snapshot_version": 2 if min_rr > 0 and evidence.get("version") == "scalp-entry-v2" else 1,
+                "decision_funding_cost_pct": reserve,
             }
+            for field in ("funding_rate", "funding_rate_mean", "funding_interval_hours", "next_funding_time_ms"):
+                payload[field] = _number(quote.get(field))
             # Replay registers the captured book in the same transaction as the
             # intent. An executable quote may subsequently replace the sizing book.
             if replay_metadata is not None:
@@ -655,9 +683,6 @@ def register_scalp_setups(
                 elif replay_exit_rule == "stall_5m":
                     payload["time_stop_bars"] = 1
                 for key, captured in (
-                    ("funding_rate", "funding_rate"), ("funding_rate_mean", "funding_rate_mean"),
-                    ("funding_interval_hours", "funding_interval_hours"),
-                    ("next_funding_time_ms", "next_funding_time_ms"),
                     ("spread_bps_at_signal", "spread_bps"),
                     ("bid_depth_notional_at_signal", "bid_depth_notional"),
                     ("ask_depth_notional_at_signal", "ask_depth_notional"),

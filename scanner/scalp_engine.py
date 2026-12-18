@@ -34,7 +34,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from config import RISK, SCALP
+from config import LEARNING, RISK, SCALP, TRADE_LIFECYCLE
+from learning.execution import rr_guard, scalp_prices
+from scanner import price_action
 from market.technical import TAResult, _compute_raw_confluence
 from utils.logger import get_logger
 from market.volume_profile import compute_volume_profile, nearest_level
@@ -69,6 +71,10 @@ class ScalpRSISnapshot:
     rsi_5m: Optional[float] = None   # RSI-14 — Màn hình 2 (Wave)
     rsi_15m: Optional[float] = None  # RSI-14 — Màn hình 2 (Wave)
     rsi_1h: Optional[float] = None   # RSI-14 — tham khảo thêm cho Màn hình 1
+
+    previous_1m: Optional[float] = None
+    recent_low: Optional[float] = None
+    recent_high: Optional[float] = None
 
     def overbought_timeframes(self) -> List[str]:
         out = []
@@ -106,6 +112,8 @@ class ScalpTradePlan:
     entry_low: Optional[float] = None
     entry_high: Optional[float] = None
     take_profit_2: Optional[float] = None
+    atr: float = 0.0
+    net_rr_worst: Optional[float] = None
 
 
 @dataclass
@@ -124,6 +132,7 @@ class ScalpSignal:
     candle_close_ms: Dict[str, int] = field(default_factory=dict)
     # R5 scalp-clock-v3: exchange-time cutoff the 1m/5m frames were fetched at.
     data_as_of_ms: Optional[int] = None
+    entry_evidence: Optional[dict] = None
 
 
 
@@ -150,6 +159,10 @@ def compute_rsi_snapshot(ohlcv_by_tf: Dict[str, pd.DataFrame]) -> ScalpRSISnapsh
     try:
         if "1m" in ohlcv_by_tf and len(ohlcv_by_tf["1m"]) >= SCALP.rsi_fast_period + 5:
             r = _compute_rsi(ohlcv_by_tf["1m"]["close"], SCALP.rsi_fast_period)
+            recent = r.iloc[-6:-1]
+            if recent.notna().all():
+                snap.recent_low, snap.recent_high = float(recent.min()), float(recent.max())
+            snap.previous_1m = float(r.iloc[-2]) if pd.notna(r.iloc[-2]) else None
             snap.rsi_1m = float(r.iloc[-1]) if pd.notna(r.iloc[-1]) else None
     except Exception as e:
         log.debug(f"Lỗi tính RSI 1m: {e}")
@@ -382,29 +395,109 @@ def _build_scalp_trade_plan(
     if side == "SHORT" and not (sl > entry > tp):
         sl, tp, basis = sl_atr, tp_atr, "atr"
 
-    # Tạo vùng Entry Retest Zone [entry_low, entry_high]
-    if side == "LONG":
-        entry_low = round(entry - 0.25 * atr_5m, 6)
-        entry_high = round(entry + 0.1 * atr_5m, 6)
-    else:
-        entry_low = round(entry - 0.1 * atr_5m, 6)
-        entry_high = round(entry + 0.25 * atr_5m, 6)
-
+    # Keep full precision until the symbol's tick is known (also for sub-cent tokens).
+    sign = 1 if side == "LONG" else -1
+    low, high = sorted((entry - sign * 0.25 * atr_5m, entry + sign * 0.1 * atr_5m))
+    if not all(math.isfinite(p) and p > 0 for p in (entry, low, high, sl, tp, tp2)):
+        return None
     return ScalpTradePlan(
-        side=side,
-        entry=entry,
-        stop_loss=round(sl, 6),
-        take_profit=round(tp, 6),
-        risk_reward=SCALP.tp_rr,
-        basis=basis,
-        entry_low=entry_low,
-        entry_high=entry_high,
-        take_profit_2=round(tp2, 6),
+        side=side, entry=entry, stop_loss=sl, take_profit=tp, risk_reward=SCALP.tp_rr,
+        basis=basis, entry_low=low, entry_high=high, take_profit_2=tp2, atr=atr_5m,
     )
 
 
+def _reclaimed(side, rsi, reversal, defended):
+    previous, current = rsi.previous_1m, rsi.rsi_1m
+    if previous is None or current is None:
+        return False
+    if side == "LONG":
+        return (reversal and previous <= SCALP.rsi2_extreme_low < current <= 50) or (
+            defended and rsi.recent_low is not None and rsi.recent_low <= SCALP.rsi2_extreme_low
+            and max(previous, SCALP.rsi2_extreme_low) < current <= SCALP.overbought_threshold)
+    return (reversal and previous >= SCALP.rsi2_extreme_high > current >= 50) or (
+        defended and rsi.recent_high is not None and rsi.recent_high >= SCALP.rsi2_extreme_high
+        and min(previous, SCALP.rsi2_extreme_high) > current >= SCALP.oversold_threshold)
+
+
+def prepare_scalp(signal, frame, bundle, cutoff, *, policy=TRADE_LIFECYCLE, costs=LEARNING):
+    """Preview the executable plan before the top-N cut. The tracker still checks every admission."""
+    plan = getattr(signal, "trade_plan", None)
+    if not plan or not signal.ripple_confirmed or not getattr(signal, "entry_evidence", None):
+        return
+    ctx = signal.entry_evidence
+    if "feasible" in ctx:
+        return
+    rules = getattr(bundle, "execution_rules", None) or {}
+    try:
+        tick = float(rules.get("price_tick") or 0.)
+    except (ValueError, TypeError):
+        ctx["feasible"] = False
+        return
+    if not math.isfinite(tick) or tick < 0:
+        ctx["feasible"] = False
+        return
+    quote = {k: getattr(bundle, k, None) for k in
+             ("funding_rate", "funding_rate_mean", "funding_interval_hours", "next_funding_time_ms")}
+    funding = scalp_prices.funding_budget(costs, plan.side, quote, cutoff)
+    minimum = policy.min_net_risk_reward
+    clocks = getattr(signal, "candle_close_ms", {})
+    fresh = cutoff is not None and all(
+        key in clocks and 0 <= cutoff - clocks[key] < period
+        for key, period in (("1m", 60_000), ("5m", 300_000)))
+    if ctx.get("reclaim") and not fresh:
+        ctx["feasible"] = False
+        return
+    raw = (plan.entry_low, plan.entry_high, plan.entry)
+    ctx.update(original=raw, base_target=plan.take_profit, funding_pct=funding, minimum=minimum)
+    # Round stops towards the entry and targets towards the entry. A collapsed
+    # stop or runner is not an executable plan.
+    long = plan.side == "LONG"
+    stop = scalp_prices.tick_price(plan.stop_loss, tick, up=long)
+    target = scalp_prices.tick_price(plan.take_profit, tick, up=not long)
+    runner = scalp_prices.tick_price(plan.take_profit_2, tick, up=not long)
+    if not (0 < stop < raw[0] < raw[1] < target < runner if long
+            else 0 < runner < target < raw[0] < raw[1] < stop):
+        ctx["feasible"] = False
+        return
+    plan.stop_loss, plan.take_profit_2 = stop, runner
+
+    def guard(tp):
+        return scalp_prices.zone(plan.side, raw[0], raw[1], stop, tp, minimum, costs, None, funding, tick)
+
+    allowed, cost = guard(target)
+    ctx["base_feasible"] = allowed is not None
+    room = price_action.target_room(frame, plan.side, plan.entry, plan.atr, cutoff) if fresh else None
+    defended = fresh and price_action.defended_pullback(frame, plan.side, cutoff)
+    ctx.update(room=room, defended=defended)
+    # Do not stretch a valid target just to manufacture more fills. A second
+    # chance needs an actual sweep and recovery, positive pressure and space.
+    if (allowed is None and ctx.get("allow_reclaim") and policy.partial_tp_fraction == 1.0 and defended
+            and ctx.get("impulse", 0.) > 0 and abs(plan.entry-stop) >= 2 * cost * plan.entry):
+        target = scalp_prices.bounded_target(plan.side, plan.entry, stop, target, runner, room, minimum, cost, tick)
+        allowed, cost = guard(target)
+    ctx.update(feasible=allowed is not None, target=target)
+    if allowed is None:
+        return
+    plan.take_profit = target
+    plan.entry_low, plan.entry_high = allowed
+    plan.entry = scalp_prices.tick_price(sum(allowed) / 2, tick, up=not long)
+    plan.risk_reward = abs(target - plan.entry) / abs(plan.entry - stop)
+    worst = rr_guard.worst_fill(plan.side, *allowed)
+    plan.net_rr_worst = rr_guard.net_rr(plan.side, worst, stop, target, cost)
+
+
+def scalp_priority(signal):
+    """A confirmed, cost-feasible signal gets a slot before a rejected signal."""
+    evidence = getattr(signal, "entry_evidence", None)
+    confirmed = signal.ripple_confirmed
+    feasible = (evidence or {}).get("feasible", evidence is None)
+    return (confirmed and feasible, confirmed, len(signal.wave_screens_confirmed),
+            (evidence or {}).get("impulse", 0.))
+
+
 def evaluate_scalp_signal(
-    symbol: str, ta_result: TAResult, ohlcv_by_tf: Dict[str, pd.DataFrame]
+    symbol: str, ta_result: TAResult, ohlcv_by_tf: Dict[str, pd.DataFrame],
+    *, quality: Optional[bool] = None, reclaim: Optional[bool] = None,
 ) -> Optional[ScalpSignal]:
     """
     Áp dụng hệ thống Scalping chuyên gia:
@@ -434,9 +527,25 @@ def evaluate_scalp_signal(
         "1m" in rsi.oversold_timeframes() if tide == "BULLISH" else "1m" in rsi.overbought_timeframes()
     )
 
+    side = "LONG" if tide == "BULLISH" else "SHORT"
+    if quality is None:
+        quality = SCALP.entry_quality_enabled and TRADE_LIFECYCLE.min_net_risk_reward > 0
+    evidence = None
+    if quality:
+        strength, reversal = price_action.impulse(ohlcv_by_tf.get("1m"), side)
+        if reclaim is None:
+            reclaim = SCALP.reclaim_enabled
+        closes = newest_candle_closes(ohlcv_by_tf)
+        defended = strength > 0 and price_action.defended_pullback(
+            ohlcv_by_tf.get("5m"), side, closes.get("1m"))
+        recovered = reclaim and _reclaimed(side, rsi, reversal, defended)
+        evidence = {"version": "scalp-entry-v2", "impulse": strength, "reclaim": recovered,
+                    "allow_reclaim": reclaim}
+        ripple_confirmed = ripple_confirmed or recovered
+
     confluence_factors = [f"TIDE_{tide}", f"WAVE_{'_'.join(wave_screens)}"]
     if ripple_confirmed:
-        confluence_factors.append("RIPPLE_1M_RSI2")
+        confluence_factors.append("RIPPLE_1M_RECLAIM" if evidence and evidence["reclaim"] else "RIPPLE_1M_RSI2")
 
     df_5m = ohlcv_by_tf.get("5m")
     df_1m = ohlcv_by_tf.get("1m")
@@ -467,7 +576,6 @@ def evaluate_scalp_signal(
             confluence_factors.append("MICRO_EMA_ALIGNED")
 
     entry = float(df_1m["close"].iloc[-1]) if df_1m is not None and not df_1m.empty else 0.0
-    side = "LONG" if tide == "BULLISH" else "SHORT"
     trade_plan = _build_scalp_trade_plan(side, entry, df_5m, fvgs=fvgs) if entry > 0 else None
 
     note = (
@@ -489,4 +597,5 @@ def evaluate_scalp_signal(
         confluence_factors=confluence_factors,
         note=note,
         candle_close_ms=newest_candle_closes(ohlcv_by_tf),
+        entry_evidence=evidence,
     )

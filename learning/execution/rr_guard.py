@@ -177,3 +177,28 @@ def policy_net_rr(
     fraction = float(partial_fraction) if 0.0 < float(partial_r) < target_r else 0.0
     weighted = fraction * float(partial_r) + (1.0 - fraction) * target_r
     return (weighted - cost) / (1.0 + cost)
+
+
+def partial_threshold(side, low, high, stop, target, cost, minimum, *, partial_r, partial_fraction):
+    """Earliest partial compatible with the entire full-target zone.
+
+    f * partial_r + (1-f) * target_r >= m + (1+m) * cost_r.
+    The right-hand bound on partial_r is linear-fractional in the fill
+    with a positive denominator, so its maximum is at an endpoint.
+    The candle engine skips the partial when TP1 is reached first.
+    """
+    if not (minimum > 0 and partial_r > 0 and 0 < partial_fraction < 1):
+        return partial_r
+    zone = clip_zone(side, low, high, stop, target, cost, minimum)
+    if zone is None:
+        return partial_r
+    sign = _sign(side)
+    earliest = partial_r
+    for entry in zone:
+        risk = sign * (entry - stop)
+        reward = sign * (target - entry)
+        required = minimum * risk + (1 + minimum) * cost * entry
+        threshold = (required - (1 - partial_fraction) * reward) / (partial_fraction * risk)
+        earliest = max(earliest, threshold)
+    # Round only upward and leave a tiny numerical margin for the second clip.
+    return math.ceil(earliest * 1000) / 1000 if earliest > partial_r else partial_r

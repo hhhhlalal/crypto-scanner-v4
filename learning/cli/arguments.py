@@ -63,7 +63,9 @@ def _add_archive(sub, settings) -> None:
         help="R:R thực tế của lệnh paper đã đóng: lệnh thắng/thua, R mất ở entry, cách thoát và phí; chỉ đọc DB",
     )
     rr_audit.add_argument("--db", default=settings.database_path)
-    rr_audit.add_argument("--since-days", type=float, help="Chỉ tính lệnh đóng trong N ngày gần nhất")
+    period = rr_audit.add_mutually_exclusive_group()
+    period.add_argument("--split-at-ms", type=int, help="So hai giai đoạn theo thời điểm tín hiệu (epoch ms)")
+    period.add_argument("--since-days", type=float, help="Chỉ tính lệnh đóng trong N ngày gần nhất")
     rr_audit.add_argument("--account-id", help="Tài khoản paper cho phần USDT; mặc định mọi tài khoản")
     rr_audit.add_argument("--output", help="Lưu JSON UTF-8; không ghi vào DB")
     focus = sub.add_parser(

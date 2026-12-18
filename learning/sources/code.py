@@ -32,6 +32,11 @@ PRODUCER_FILES = (
     "learning/portfolio/execution.py",
     "learning/tracking/live_matching.py",
     "scanner/scalp_engine.py",
+    "scanner/price_action.py",
+    "scanner/scalp_refresh.py",
+    "learning/research/scalp_observation.py",
+    "learning/execution/scalp_prices.py",
+    "learning/execution/rr_guard.py",
 )
 
 
@@ -44,6 +49,11 @@ SCALP_FILES = (
     "learning/tracking/live_matching.py",
     "learning/execution/simulator.py",
     "scanner/scalp_engine.py",
+    "scanner/price_action.py",
+    "scanner/scalp_refresh.py",
+    "learning/research/scalp_observation.py",
+    "learning/execution/scalp_prices.py",
+    "learning/execution/rr_guard.py",
     "config/base.py",
 )
 
@@ -89,6 +99,10 @@ COHORT_FILES = (
     "config/execution.py",
     "config/base.py",
     "scanner/scalp_engine.py",
+    "scanner/price_action.py",
+    "scanner/scalp_refresh.py",
+    "learning/execution/scalp_prices.py",
+    "learning/execution/rr_guard.py",
 )
 
 

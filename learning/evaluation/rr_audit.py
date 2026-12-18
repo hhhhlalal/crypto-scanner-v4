@@ -153,7 +153,9 @@ def _closed_trades(conn: Any, since_ms: Optional[int]) -> List[Dict[str, Any]]:
            "WHERE net_r IS NOT NULL AND fill_time_ms IS NOT NULL")
     params: List[Any] = sorted(RESOLVED_EXIT_STATUSES)
     sql += " AND status IN (" + ",".join("?" for _ in params) + ")"
-    if since_ms is not None and "exit_time_ms" in available:
+    if since_ms is not None:
+        if "exit_time_ms" not in available:
+            raise ValueError("Thiếu exit_time_ms để lọc thời gian đóng lệnh")
         sql += " AND exit_time_ms >= ?"
         params.append(int(since_ms))
     cursor = conn.execute(sql, params)
@@ -197,7 +199,9 @@ def _account(conn: Any, account_id: Optional[str], since_ms: Optional[int]) -> O
     if account_id is not None and "account_id" in available:
         sql += " AND account_id=?"
         params.append(account_id)
-    if since_ms is not None and "closed_at_ms" in available:
+    if since_ms is not None:
+        if "closed_at_ms" not in available:
+            return None
         sql += " AND closed_at_ms >= ?"
         params.append(int(since_ms))
     pnl = [value for value in (_number(row[0]) for row in conn.execute(sql, params)) if value is not None]
