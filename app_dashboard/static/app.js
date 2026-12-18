@@ -252,6 +252,19 @@ function intrabarAlertView(alert) {
   };
 }
 
+function rewardRiskShadow(item) {
+  const rr = item.reward_risk_shadow;
+  if (!rr) return "";
+  if (!Number.isFinite(rr.net_rr) || !Number.isFinite(rr.minimum_net_rr) || rr.verdict === "unknown") {
+    return "<small>R:R ròng (shadow) · thiếu dữ liệu</small>";
+  }
+  const met = rr.verdict === "meets_floor";
+  const plan = Number.isFinite(rr.planned_net_rr) ? number(rr.planned_net_rr, 3) : "--";
+  const stage = rr.stage === "fill" ? `kế hoạch ${plan} → lúc khớp` : "kế hoạch";
+  const note = rr.funding_basis === "fallback" ? " · funding ước tính" : "";
+  return `<small class="${met ? "positive" : "warning"}" title="Lãi ròng nếu chạm mục tiêu chia cho lỗ ròng tại stop ban đầu. Chỉ dùng để theo dõi.">R:R ròng (shadow) · ${stage} ${number(rr.net_rr, 3)} · ${met ? "đạt" : "dưới"} ${number(rr.minimum_net_rr, 2)}${note}</small>`;
+}
+
 function economicShadowCell(item) {
   if (item.economic_prediction_mode !== "shadow" || item.economic_fill_probability == null) {
     return `<span class="tag tag-muted">CHƯA CÓ MODEL</span><small>Không ảnh hưởng setup</small>`;
@@ -301,7 +314,7 @@ function positionRows(items) {
       <td><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span><small class="position-confirmed">${escapeHtml(lifecycle)}</small></td>
       <td class="number"><strong>${price(item.entry_price)} → ${price(item.mark_price)}</strong>${markLabel(item)}</td>
       <td><strong class="${tone(pnl)}">${percent(pnl, 2, true)}</strong><small>${rMultiple(item.net_r_estimate)} net~ trước outcome</small></td>
-      <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small></td>
+      <td class="number"><strong>${price(item.take_profit_1)} / ${price(item.active_stop)}</strong><small>TP còn ${percent(item.distance_to_tp1_pct, 2, true)} · Stop cách ${percent(item.distance_to_stop_pct, 2, true)}</small>${rewardRiskShadow(item)}</td>
       <td>${funded
         ? `<span class="tag tag-funded">ĐÃ CẤP VỐN</span><strong class="${tone(accountPnl)}">PnL account ${money(accountPnl, true)}</strong><small>margin ${money(item.account_margin_usdt)} @${number(item.account_max_leverage, 1)}x · ${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · ${escapeHtml(executionNote)}</small>`
         : `<span class="tag tag-observe">KHÔNG CẤP VỐN</span><strong>${escapeHtml(item.account_allocation_label || "Chỉ theo dõi outcome")}</strong><small>${escapeHtml(riskNote)} · ${escapeHtml(clusterNote)} · không tính vào equity/PnL account</small>`}
@@ -357,7 +370,7 @@ function renderWaiting(data) {
       <td><strong>${escapeHtml(symbolName(item.symbol))}</strong><small><span class="tag ${side === "LONG" ? "tag-long" : "tag-short"}">${side}</span> · hạng ${escapeHtml(item.setup_grade || "--")}</small></td>
       <td><span class="tag ${stageClass}">${escapeHtml(stageLabel)}</span><small>${escapeHtml(stageDetail)}</small></td>
       <td class="number"><strong>${price(item.mark_price)}</strong>${markLabel(item)}</td>
-      <td class="number"><strong>${price(item.entry_low)} – ${price(item.entry_high)}</strong><small>kế hoạch ${price(item.planned_entry)}</small></td>
+      <td class="number"><strong>${price(item.entry_low)} – ${price(item.entry_high)}</strong><small>kế hoạch ${price(item.planned_entry)}</small>${rewardRiskShadow(item)}</td>
       <td class="number ${inZone && !item.mark_stale ? "positive" : "warning"}">${percent(item.entry_distance_pct)}</td>
       <td>${integer(item.entry_bars_remaining)} nến</td>
       <td class="number">${item.funding_rate == null ? "--" : percent(Number(item.funding_rate) * 100, 4, true)}</td>

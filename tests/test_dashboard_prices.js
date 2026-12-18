@@ -65,3 +65,14 @@ test('pause and hidden tab stop price requests', async () => {
   await context.loadPrices();
   assert.equal(requests,0);
 });
+
+test('PAPER shadow shows planned and fill reward/risk without assigning zero to missing data', () => {
+  const {context} = harness();
+  const view = {stage:'fill', planned_net_rr:1.51, minimum_net_rr:1.2, net_rr:1.09, verdict:'below_floor'};
+  const html = context.rewardRiskShadow({reward_risk_shadow:view});
+  assert.match(html, /kế hoạch 1,510 → lúc khớp 1,090/);
+  assert.match(html, /dưới 1,20/);
+  assert.match(context.rewardRiskShadow({reward_risk_shadow:{...view,net_rr:null}}), /thiếu dữ liệu/);
+  assert.match(context.rewardRiskShadow({reward_risk_shadow:{...view,stage:'plan',net_rr:1.2,verdict:'meets_floor'}}),/đạt 1,20/);
+  assert.equal(context.rewardRiskShadow({}), '');
+});

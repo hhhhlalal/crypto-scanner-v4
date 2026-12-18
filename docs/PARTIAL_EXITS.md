@@ -91,3 +91,56 @@ SHORT is symmetric within 0.0004%. These are the economics of the fixed
 geometry, not a defect. The test exists so that a change to fills, costs or
 partial exits shows up as a changed figure. Whether to filter or reshape scalp
 exits on this basis is item A4 in wave C, after measured execution costs.
+
+## Net reward/risk shadow
+
+The PAPER board and terminal compare the **estimated net reward at the
+target** with the **estimated net loss at the original stop**, first for the
+planned entry and again at the fill. The reference is 1.20 for both directions
+and both grades. The comparison cannot reject an entry or change any exit.
+The current mark and trailing stop do not replace the original prices.
+
+Run the read-only report on a consistent PAPER snapshot with the intended
+cost configuration. Add `--account ID` if there is more than one account.
+
+```bash
+python -m learning.paper_vps_audit snapshot.db --rr
+```
+
+The full `--sizing` report also includes the same `reward_risk` section.
+
+- For WAVE the candle path ends at `take_profit_1`. If the R-based partial
+  level comes first, its share earns `partial_tp_r` and the rest earns the
+  R multiple of that final price. The displayed TP2 is outside this path.
+  A quantity too small to split can skip the earlier partial.
+- For SCALP the continuous target path follows the versioned TP1/TP2 rules
+  above. A jump directly to TP2 can produce a different actual result.
+  The estimator uses bid/ask and avoids charging entry slippage twice for
+  a book-walk fill.
+- Both paths model costs on both outcomes. WAVE uses the frozen decision
+  spread. An absent spread gives an unknown result. The estimate reserves
+  forecast funding charges on the full size, ignores potential credits
+  and falls back to the configured funding rate over the tracking horizon
+  when a forecast is unavailable. It does not use realized funding, exit
+  times or realized partial proceeds to qualify a trade.
+- `plan_counts` covers registered plans. `at_fill_counts` covers fills.
+  `orders` shows pending and filled trades with their two scenarios.
+  `lost_on_price` isolates a crossing below 1.20 after changing entry price
+  alone. `at_fill_reasons` separates insufficient target distance, partial
+  profit taking, costs and missing inputs. These counts are descriptive.
+
+For example, suppose the initial stop distance is 1% of entry, the fee
+and slippage total 7 bps per side, the spread adds no cost and funding is
+zero. A WAVE trade closing half at 0.8 R and half at 1.5 R earns 1.15 R
+gross. Its net target scenario earns 1.01 R, while its stop scenario loses
+1.14 R. The resulting ratio is about 0.886. Under these assumptions,
+`minimum_target_r` is 2.216 for the remaining half. This diagnostic never
+moves the target and does not estimate the probability of reaching it.
+
+For **realized** payoff, `tracker_net_r` and `funded_net_usdt` separately
+divide the average positive outcome by the average absolute negative outcome.
+A close after partial profit taking counts by its actual net sign. Flat
+observations count toward the mean, missing values are reported separately,
+and a missing win or loss group leaves the ratio null. Profit factor uses
+totals. `closed_by_fill_verdict` groups the original tracker outcomes and
+does not simulate the effect of reallocating capital to other trades.

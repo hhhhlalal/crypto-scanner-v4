@@ -10,6 +10,7 @@ This module isolates:
 from __future__ import annotations
 
 from learning.partial_exit import applied_fraction
+from learning import reward_risk_shadow
 from learning._portfolio_helpers import realized_partial_r
 
 import json
@@ -89,11 +90,14 @@ def active_board(
     with tracker.store._connect() as conn:
         rows = conn.execute(
             f"""
-            SELECT * FROM paper_trades
-            WHERE status IN ({placeholders})
-            ORDER BY signal_time_ms DESC, paper_trade_id
+            SELECT t.*, p.filled_contracts AS rr_contracts, p.execution_json AS rr_execution
+            FROM paper_trades AS t
+            LEFT JOIN paper_portfolio_positions AS p
+              ON p.paper_trade_id=t.paper_trade_id AND p.account_id=?
+            WHERE t.status IN ({placeholders})
+            ORDER BY t.signal_time_ms DESC, t.paper_trade_id
             """,
-            tuple(sorted(ACTIVE_STATUSES)),
+            (tracker.portfolio.account_id, *sorted(ACTIVE_STATUSES)),
         ).fetchall()
         latest_alert_rows = conn.execute(
             f"""
@@ -125,6 +129,7 @@ def active_board(
 
     waiting: List[Dict[str, Any]] = []
     positions: List[Dict[str, Any]] = []
+    rr_costs = reward_risk_shadow.assumptions(tracker.cost_model)
     for row in rows:
         exact = str(row["symbol"]).strip().upper()
         live = current_marks.get(exact) or current_marks.get(_canonical_symbol(exact))
@@ -172,6 +177,11 @@ def active_board(
             "mark_stale_after_seconds": LIVE_PRICES.stale_seconds if quote else stale_seconds,
             "setup_grade": row["setup_grade"],
             "setup_score": _number(row["setup_score"]),
+            "reward_risk_shadow": reward_risk_shadow.board_view(
+                dict(zip(row.keys(), row)),
+                {"filled_contracts": row["rr_contracts"], "execution_json": row["rr_execution"]},
+                rr_costs,
+            ),
             "funding_rate": _number(row["funding_rate"]),
             "economic_target_version": row["economic_target_version"],
             "economic_model_run_id": row["economic_model_run_id"],
@@ -400,6 +410,7 @@ def status(tracker: Any) -> Dict[str, Any]:
         "sl_rate_after_fill_pct": round(100.0 * sl_count / len(closed_filled), 2) if closed_filled else 0.0,
         "average_net_r_closed": round(sum(net_values) / len(net_values), 4) if net_values else 0.0,
         "profit_factor_net_r": round(positive_r / negative_r, 4) if negative_r > 0 else ("inf" if positive_r > 0 else 0.0),
+        "realized_payoff_net_r": reward_risk_shadow.payoff(row["net_r"] for row in closed_filled),
         "status_counts": dict(sorted(statuses.items())),
         "policy_versions": dict(sorted(Counter(str(row["policy_version"]) for row in rows).items())),
         "strategy_versions": dict(sorted(Counter(str(row["strategy_version"]) for row in rows).items())),

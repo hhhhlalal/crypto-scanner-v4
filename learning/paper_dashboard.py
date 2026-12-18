@@ -201,6 +201,21 @@ def format_paper_transition_lines(events: List[Dict[str, Any]]) -> List[str]:
     ]
 
 
+def _rr_line(item: Dict[str, Any]) -> List[str]:
+    view = item.get("reward_risk_shadow")
+    if not view:
+        return []
+    estimate = _number(view.get("net_rr"))
+    if estimate is None:
+        return ["        R:R ròng ước tính (shadow) · thiếu dữ liệu"]
+    planned = _number(view.get("planned_net_rr"))
+    stage = "kế hoạch"
+    if view.get("stage") == "fill":
+        stage = f"kế hoạch {planned:.3f} → lúc khớp" if planned is not None else "lúc khớp"
+    label = "đạt" if view["verdict"] == "meets_floor" else "dưới"
+    return [f"        R:R ròng ước tính (shadow) · {stage} {estimate:.3f} · {label} {view['minimum_net_rr']:.2f}"]
+
+
 def _waiting_lines(item: Dict[str, Any]) -> List[str]:
     state = str(item.get("entry_stage_label") or {
         "WAIT_ENTRY": "CHỜ ENTRY",
@@ -219,6 +234,7 @@ def _waiting_lines(item: Dict[str, Any]) -> List[str]:
             f"| còn {remaining_text} nến"
         ),
     ]
+    lines.extend(_rr_line(item))
     if item.get("entry_stage_detail"):
         lines.append(f"        ↳ {item['entry_stage_detail']}")
     if item.get("economic_prediction_mode") == "shadow":
@@ -256,6 +272,7 @@ def _position_lines(item: Dict[str, Any]) -> List[str]:
             f"| {_mark_note(item)}"
         ),
     ]
+    lines.extend(_rr_line(item))
     if repair:
         lines.append(
             "        DỮ LIỆU TẠM DỪNG KẾT LUẬN "

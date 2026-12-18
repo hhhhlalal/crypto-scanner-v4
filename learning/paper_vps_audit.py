@@ -396,7 +396,7 @@ def _gaps(conn):
     return result
 
 
-def audit_snapshot(path, *, account=None, sizing=False):
+def audit_snapshot(path, *, account=None, sizing=False, rr=False):
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         conn.row_factory = sqlite3.Row
@@ -436,6 +436,13 @@ def audit_snapshot(path, *, account=None, sizing=False):
     )
     if sizing:
         report["scenario"] = _scenario(trades, positions)
+    if rr or sizing:
+        from config import LEARNING
+        from learning import reward_risk_shadow
+
+        report["reward_risk"] = reward_risk_shadow.report(
+            trades, positions, reward_risk_shadow.assumptions(LEARNING)
+        )
     return report
 
 
@@ -446,10 +453,16 @@ if __name__ == "__main__":
     parser.add_argument(
         "--sizing", action="store_true", help="Use current configuration for isolated shadow scenarios"
     )
+    parser.add_argument(
+        "--rr",
+        action="store_true",
+        help="Only show the 1.20 net reward/risk shadow and realized payoffs unless --sizing is also set",
+    )
     args = parser.parse_args()
+    result = audit_snapshot(args.snapshot, account=args.account, sizing=args.sizing, rr=args.rr)
     print(
         json.dumps(
-            audit_snapshot(args.snapshot, account=args.account, sizing=args.sizing),
+            result["reward_risk"] if args.rr and not args.sizing else result,
             indent=2,
             allow_nan=False,
         )
