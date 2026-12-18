@@ -80,6 +80,8 @@ def integrity(coverage, report):
     reasons = []
     if coverage["source_ledger"]["status"] != "ok":
         reasons.append("source_ledger_unverified")
+    if report["parity"].get("cash", {}).get("status") == "different":
+        reasons.append("cash_parity")
     if report["parity"]["discrepancies"]:
         reasons.append("E0_discrepancy")
     for name in ("baseline_book", "book"):

@@ -54,6 +54,7 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 | [`paper_portfolio_events`](#paper_portfolio_events) | [learning/portfolio/schema.py](../learning/portfolio/schema.py) | lần chạy đầu | learning.db | 9 |
 | [`paper_portfolio_positions`](#paper_portfolio_positions) | [learning/portfolio/schema.py](../learning/portfolio/schema.py) | lần chạy đầu | learning.db | 44 |
 | [`paper_recovery_state`](#paper_recovery_state) | [learning/tracking/recovery.py](../learning/tracking/recovery.py) | lần chạy đầu | learning.db | 7 |
+| [`paper_rr_opportunities`](#paper_rr_opportunities) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 13 |
 | [`paper_signal_decisions`](#paper_signal_decisions) | [learning/tracking/signal_clock.py](../learning/tracking/signal_clock.py) | LearningStore | learning.db | 28 |
 | [`paper_trade_events`](#paper_trade_events) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 8 |
 | [`paper_trades`](#paper_trades) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 141 |
@@ -257,6 +258,10 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 ### paper_recovery_state
 
 **`paper_trade_id`**, `checked_at_ms`, `next_retry_ms`, `expected_ms`, `attempts`, `last_result`, `new_bars`
+
+### paper_rr_opportunities
+
+**`intent_id`**, `signal_time_ms`, `signal_decided_at_ms`, `exchange`, `symbol`, `side`, `timeframe`, `strategy_type`, `strategy_version`, `policy_version`, `outcome`, `reason`, `snapshot_json`
 
 ### paper_signal_decisions
 

@@ -76,6 +76,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
     window = DirectionWindow(window_config)
     events, diagnostics = defaultdict(list), Counter()
     pnl, accepted, pending, closed = {}, {}, {}, {}
+    settlements = {}
     for case in cases:
         path = paths[case.key]
         if path.get("fill_time_ms") is None:
@@ -116,7 +117,11 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
             result = settle(book, conn, trade, at, known_at_ms=at)
             if result["status"] != "closed":
                 raise ValueError("Untrusted shadow settlement")
-            paid = float(book._position(conn, key)["net_pnl_usdt"])
+            position = book._position(conn, key)
+            paid = float(position["net_pnl_usdt"])
+            if variant == "E0":
+                settlements[key] = (position["quantity"], position["cost_usdt"],
+                                    position["gross_pnl_usdt"], paid)
             window.close(key, at, paid, trade["status"])
             pnl[key] = paid
             closed[key] = at
@@ -207,6 +212,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
         "elapsed_days": days,
         "operating_cost_usdt": daily_cost * days,
         "after_opex_usdt": change - daily_cost * days,
+        "settlement_by_id": settlements,
         "pnl_by_id": pnl,
         "risk_by_id": accepted,
         "closed_by_id": closed,

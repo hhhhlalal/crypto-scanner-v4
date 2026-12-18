@@ -65,18 +65,20 @@ Lệnh mở cơ sở dữ liệu ở chế độ chỉ đọc. Mỗi nhóm (toà
 | --- | --- |
 | `average_win_net_r`, `average_loss_net_r`, `payoff_ratio` | R ròng trung bình của lệnh thắng, của lệnh thua, và tỉ lệ giữa hai số |
 | `wins_below_min_net_rr` | Số lệnh thắng nhận ít hơn `MIN_NET_RR` |
-| `fills_below_min_net_rr` | Số lệnh đã khớp ở giá mà cổng mới sẽ từ chối |
+| `fills_below_min_net_rr` | Số lệnh có R:R tại giá khớp dưới ngưỡng khi tính lại bằng chi phí đã quan sát |
 | `target_exits` | Với lệnh chạm TP: R:R tại tâm vùng, tại giá khớp, R gộp đã chốt và R ròng. Khoảng chênh giữa các bước cho biết R mất ở entry, ở cách thoát hay ở phí |
-| `expectancy_net_r` | R ròng trung bình mỗi lệnh đã khớp, con số quyết định có lãi hay không |
+| `expectancy_net_r` | R ròng trung bình mỗi lệnh đã khớp và đóng trong mẫu |
 | `account.payoff_ratio` | Tỉ lệ lãi trung bình của vị thế thắng trên lỗ trung bình của vị thế thua, tính bằng USDT |
 
-Để biết rr-guard-v1 tốt hơn hay kém hơn trên chính các tín hiệu đã ghi, chạy:
+Để so sánh vùng vào và cách thoát trên các cơ hội đã ghi, chạy lệnh sau.
 
 ```powershell
 python learning_cli.py rr-guard-replay --output rr-guard-replay.json
 ```
 
-Mỗi tín hiệu có đủ nến được chạy qua engine nến hai lần. Lần `registered` dùng vùng và policy lúc đăng ký. Lần `rr_guard` dùng vùng đã thu hẹp (hoặc từ chối, tính 0R) và chốt toàn bộ tại TP. Hai lần dùng cùng mức phí ước tính. `paired.delta_net_r_per_signal` là chênh lệch R ròng mỗi tín hiệu, kèm `ci95` tính theo cụm ngày UTC. Khoảng tin cậy nằm hẳn trên 0 nghĩa là thay đổi giúp ích trên dữ liệu đã có. Lệnh scalp được khớp theo báo giá, nên phát lại trên nến chỉ là xấp xỉ.
+`rr-guard-replay-v2` giữ `all.registered` và `all.rr_guard` cho tín hiệu nến đã đăng ký. Chỉ dùng dự toán tại quyết định để xét cổng. Funding thực tế có dấu được tính cho phần vị thế đang giữ. Xem `funding` để biết số liệu nào còn phải ước tính. SCALP nằm riêng trong `quote_execution` và cần chuỗi bid/ask để phát lại.
+
+Với dữ liệu thu từ Alpha.34, `factorial` so sánh bốn phương án trên cùng tập cơ hội trước cổng. Xem [cách đọc ma trận 2×2 và kiểm tra sổ vốn](ALPHA_34.md). Tín hiệu thiếu vùng gốc không được dùng để suy ra tác động của cổng.
 
 ## Giới hạn
 

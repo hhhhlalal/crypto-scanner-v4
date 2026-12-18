@@ -141,6 +141,7 @@ class History:
         self.minimum = minimum
         self.baseline = Evidence()
         self.stats = defaultdict(Evidence)
+        self.lifts = defaultdict(Evidence)
         self.noise = defaultdict(Counter)
         self.latest = None
 
@@ -152,6 +153,8 @@ class History:
         group = (regime(row), row["side"])
         for key, path in outcomes.items():
             self.stats[(*group, key)].add(path)
+            if path["plan_status"] != "UNKNOWN":
+                self.lifts[(*group, key)].add(dict(path, net_r=path["net_r"] - base["net_r"]))
         # Measure how far winning E0 trades first moved past the registered zone.
         ctx, _ = anchors(row)
         atr = number(ctx.get("atr"))
@@ -161,6 +164,14 @@ class History:
             edge = row["entry_low" if d == 1 else "entry_high"]
             penetration = (base["mae_r"] * abs(entry - base["stop"]) - d * (entry - edge)) / atr
             self.noise[group][min(20, max(0, ceil(20 * penetration)))] += 1
+
+    def lift_report(self, key):
+        # A missed loser can produce positive lift without an optimizer fill.
+        # Never interpret paired differences as a win rate per fill.
+        if key not in self.lifts:
+            return None
+        stats = self.lifts[key].estimate()
+        return {k: stats[k] for k in ("setups", "days", "expected_r_per_setup", "penalized_r")}
 
     def buffer(self, row):
         counts = self.noise.get((regime(row), row["side"]), {})
@@ -196,8 +207,13 @@ class History:
             ):
                 continue
             estimate = stats.estimate()
-            if estimate["penalized_r"] is not None and estimate["penalized_r"] > 0:
+            paired = self.lifts.get((bucket, row["side"], plan.key))
+            if not paired or paired.n != stats.n:
+                continue
+            lift = paired.estimate()
+            estimate.update(delta_r_vs_e0=lift["expected_r_per_setup"], penalized_delta_r=lift["penalized_r"])
+            if all(estimate[k] is not None and estimate[k] > 0 for k in ("penalized_r", "penalized_delta_r")):
                 valid.append((plan, estimate))
         if not valid:
             return None, {"reason": "no_supported_edge"}
-        return max(valid, key=lambda pair: pair[1]["penalized_r"])
+        return max(valid, key=lambda pair: (pair[1]["penalized_delta_r"], pair[1]["penalized_r"]))

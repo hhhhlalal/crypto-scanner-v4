@@ -13,6 +13,7 @@ from config import ECONOMIC_LEARNING, LEARNING, TRADE_LIFECYCLE
 from learning.tracking.helpers import _number
 from learning.backtest import CostModel
 from learning.wave.book import new_book, simulate
+from learning.wave.cash import cash_parity
 from learning.wave.entry import Limits
 from learning.wave.metrics import (
     DAY,
@@ -24,7 +25,7 @@ from learning.wave.metrics import (
 )
 from learning.wave.replay import BOOKS, VARIANTS, replay
 from learning.wave.risk import WindowConfig
-from learning.wave.snapshot import snapshot, split, verified
+from learning.wave.snapshot import locked_split, snapshot, verified
 from learning.wave.training import diagnostics, verified_walk
 
 DEFAULT_LIMITS = Limits()
@@ -48,10 +49,12 @@ def parity(tracker, cases, paths, limits):
             if row[name] != path.get(key):
                 counts[name] += 1
         if path["fill_time_ms"] is not None:
-            for key in ("actual_entry_price", "cost_r", "net_r"):
+            if row["exit_time_ms"] != path.get("outcome_time_ms"):
+                counts["exit_time_ms"] += 1
+            for key in ("actual_entry_price", "exit_price", "gross_r", "cost_r", "net_r", "funding_cost_pct"):
                 if _number(row[key]) is None:
                     counts["missing_" + key] += 1
-                elif not math.isclose(row[key], path[key], rel_tol=1e-7, abs_tol=1e-8):
+                elif _number(path.get(key)) is None or not math.isclose(row[key], path[key], rel_tol=1e-7, abs_tol=1e-8):
                     counts[key] += 1
     return {"compared": len(cases), "discrepancies": dict(counts)}
 
@@ -90,6 +93,8 @@ def _report(tracker, cases, variants, limits, window, daily, detail):
         reference = {c.key: base[c.key] for c in pairs}
         alt = {c.key: paths[c.key] for c in pairs}
         original = portfolio(pairs, reference, "E0")
+        if name == "E0":
+            evidence["cash"] = cash_parity(tracker.store, pairs, original)
         candidate = portfolio(pairs, alt, name)
         delta = compare(reference, alt)
         if pairs:
@@ -136,6 +141,7 @@ def run(
     window=DEFAULT_WINDOW,
     daily_cost_usdt=0.0,
     holdout=False,
+    expect_split=None,
     walk=False,
     detail=False,
     as_of_ms=None,
@@ -156,10 +162,11 @@ def run(
         "costs": asdict(costs),
         "daily_cost_usdt": daily_cost_usdt,
     }
-    with snapshot(database) as store:
+    with snapshot(database, fingerprint=True) as store:
         tracker = SimpleNamespace(store=store, cost_model=costs)
         all_cases, coverage = verified(store, strategy, policy, as_of)
-        subset, boundary = split(all_cases, holdout)
+        dev, test, lock = locked_split(store, all_cases, as_of, dict(config, walk=walk), holdout, expect_split)
+        subset = test if holdout else dev
         jobs = diagnostics(store, strategy)
         times = sorted({case.row["signal_decided_at_ms"] for case in all_cases})
         if walk:
@@ -179,6 +186,10 @@ def run(
     blockers = [k for k, v in shortfall.items() if v]
     if coverage["source_ledger"]["status"] != "ok":
         blockers.append("source_ledger")
+    if coverage["source_ledger"].get("pending_funding"):
+        blockers.append("pending_funding")
+    if evidence["cash"]["status"] != "matched":
+        blockers.append("cash_parity")
     if evidence["discrepancies"]:
         blockers.append("parity")
     if "unknown" in coverage["source_commits"] or len(coverage["source_commits"]) > 1:
@@ -207,7 +218,8 @@ def run(
         "status": "insufficient_data" if any(shortfall.values()) else "diagnostic_only",
         "mode": "holdout" if holdout else "development",
         "as_of_ms": as_of,
-        "holdout_start_ms": boundary,
+        "split": lock,
+        "holdout_start_ms": lock["boundary_ms"],
         "config": config,
         "experiment_sha256": digest,
         "coverage": coverage,
@@ -229,6 +241,8 @@ def main():
     parser.add_argument("--walk", action="store_true")
     parser.add_argument("--detail", action="store_true")
     parser.add_argument("--holdout", action="store_true")
+    parser.add_argument("--as-of-ms", type=int)
+    parser.add_argument("--expect-split", help="Reuse split.sha256 and --as-of-ms from development")
     for settings in (Limits(), WindowConfig()):
         for name, value in vars(settings).items():
             parser.add_argument("--" + name.replace("_", "-"), type=type(value), default=value)

@@ -352,6 +352,10 @@ def finalize_setup_score(
     score.liquidity = liquidity
     score.trade_plan = enrich_trade_plan_with_liquidity(score.trade_plan, liquidity)
     score = apply_funding_to_trade_plan(score)
+    # Copy scalar values before the guard can narrow the plan in place.
+    plan = score.trade_plan
+    original = (plan.entry_low, plan.entry_high, plan.entry)
+    old_rr = plan.funding_adjusted_rr1 if plan.funding_adjusted_rr1 is not None else plan.risk_reward_1
     rr_ok = apply_rr_guard(
         score.trade_plan, getattr(liquidity, "spread_bps", None) if liquidity else None)
     adjusted_rr1 = (
@@ -433,7 +437,7 @@ def finalize_setup_score(
         if side == "LONG"
         else score.volume_score <= VOLUME_FLOW.bearish_score_threshold
     )
-    strict_setup = bool(
+    strict_base = bool(
         score.verdict in {"STRONG_BULLISH", "STRONG_BEARISH"}
         and score.setup_score >= LIQUIDITY.min_setup_score
         and qualified_volume_direction_ok
@@ -441,10 +445,9 @@ def finalize_setup_score(
         and score.volume_alignment_ratio >= VOLUME_FLOW.min_timeframe_alignment
         and score.relative_volume >= VOLUME_FLOW.min_relative_volume
         and strict_taker_flow_ok
-        and strict_rr_ok
         and not toxic_market
     )
-    qualified_setup = bool(
+    qualified_base = bool(
         score.verdict
         in {
             "STRONG_BULLISH",
@@ -457,9 +460,25 @@ def finalize_setup_score(
         and score.volume_alignment_ratio >= VOLUME_FLOW.qualified_min_timeframe_alignment
         and score.relative_volume >= VOLUME_FLOW.qualified_min_relative_volume
         and qualified_taker_flow_ok
-        and qualified_rr_ok
         and not toxic_market
     )
+    strict_setup = strict_base and strict_rr_ok
+    qualified_setup = qualified_base and qualified_rr_ok
+    legacy_a = strict_base and old_rr >= 1.0
+    legacy_b = qualified_base and old_rr >= LIQUIDITY.min_qualified_risk_reward
+    score.rr_snapshot = {
+        "original": original, "after_guard": (plan.entry_low, plan.entry_high, plan.entry),
+        "stop_loss": plan.stop_loss, "take_profit_1": plan.take_profit_1,
+        "legacy_ok": bool(legacy_a or legacy_b), "guard_ok": bool(rr_ok and (strict_base or qualified_base)),
+        "legacy_grade": "A" if legacy_a else ("B" if legacy_b else ""),
+        "guard_grade": "A" if strict_setup else ("B" if qualified_setup else ""),
+        "minimum": TRADE_LIFECYCLE.min_net_risk_reward,
+        "qualified_minimum": LIQUIDITY.min_qualified_risk_reward,
+        "decision_funding_cost_pct": plan.funding_cost_pct,
+        "decision_spread_bps": getattr(liquidity, "spread_bps", None),
+        "fee": LEARNING.fee_bps_per_side, "slippage": LEARNING.slippage_bps_per_side,
+        "expected_hours": FUNDING.expected_holding_hours,
+    }
     score.setup_grade = "A" if strict_setup else ("B" if qualified_setup else "")
     score.actionable = bool(score.setup_grade)
     # Audit the existing qualified gate without changing its decision.

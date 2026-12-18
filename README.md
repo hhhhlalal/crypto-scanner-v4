@@ -39,7 +39,8 @@ Chạy các lệnh sau trong môi trường `.venv` đã kích hoạt. Hai lện
 | So sánh các phương án WAVE | `python -m learning.wave_lab data/learning.db --walk` |
 | Đánh giá điểm vào, SL và TP | `python -m learning.trade_optimizer data/learning.db --detail` |
 | Xem R:R thực tế và chỗ R bị mất | `python learning_cli.py rr-audit` |
-| So policy cũ với rr-guard trên tín hiệu đã ghi | `python learning_cli.py rr-guard-replay` |
+| So sánh vùng vào và cách chốt lời trên cùng cơ hội | `python learning_cli.py rr-guard-replay` |
+| Đối soát dòng tiền và khóa mẫu WAVE | [Hướng dẫn Alpha.34](docs/ALPHA_34.md) |
 | Xếp hạng coin, chiều lệnh, điều kiện thị trường | `python learning_cli.py target-focus --summary` |
 | Tra cứu toàn bộ lệnh | `python learning_cli.py --help` |
 

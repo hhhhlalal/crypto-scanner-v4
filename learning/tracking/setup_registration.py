@@ -18,7 +18,7 @@ from learning.tracking.helpers import (
 )
 from learning.regime import classify_regime
 from learning.execution.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
-from learning.tracking import signal_clock
+from learning.tracking import rr_capture, signal_clock
 from learning.wave import entry as wave_entry, health as wave_health
 
 
@@ -27,6 +27,7 @@ def register_setups(
     *,
     exchange: str,
     setups: Iterable[Any],
+    rr_candidates: Optional[Iterable[Any]] = None,
     ta_by_symbol: Dict[str, Any],
     strategy_version: str,
     timeframe: Optional[str] = None,
@@ -64,6 +65,7 @@ def register_setups(
             strategy_type="SWING", source="scanner",
             **signal_clock.swing_clock(ta_result, bundle, selected_timeframe, now_ms)))
 
+    setups = list(setups)
     for index, score in enumerate(setups):
         plan = getattr(score, "trade_plan", None)
         symbol = str(getattr(score, "symbol", "")).upper()
@@ -410,12 +412,15 @@ def register_setups(
                 "net_r": None,
             })
 
-    if decisions:
-        with tracker.store._connect() as conn:
-            for row in decisions:
-                signal_clock.log_decision(conn, **row)
+    candidates = setups if rr_candidates is None else rr_candidates
+    with tracker.store._connect() as conn:
+        for row in decisions:
+            signal_clock.log_decision(conn, **row)
+        rr_stats = rr_capture.wave(conn, tracker, candidates, ta_by_symbol, decisions, exchange,
+                                   selected_timeframe, strategy_version, now_ms, universe)
 
     return {
+        "rr_capture": rr_stats,
         "registered": int(counters["registered"]),
         "shadow_health_blocks": dict(warnings),
         "registered_bar_status": dict(Counter(
@@ -520,6 +525,18 @@ def register_scalp_setups(
         # ròng tối thiểu sau phí hai chiều. Stop scalp hẹp làm phí chiếm phần
         # lớn 1R, nên vùng được thu hẹp hoặc tín hiệu bị từ chối.
         min_rr = float(getattr(tracker.policy, "min_net_risk_reward", 0.0) or 0.0)
+        quote = replay_metadata or {}
+        decision["rr_snapshot"] = {
+            "original": (entry_low, entry_high, planned_entry), "signal_time_ms": signal_time_ms,
+            "stop_loss": stop, "take_profit_1": target_1, "take_profit_2": target_2,
+            "minimum": min_rr, "order_latency_ms": order_latency_ms, "age_ms": signal_age_ms,
+            "rules": getattr(tracker._universe_bundle(universe, symbol), "execution_rules", None),
+            "fee": tracker.learning_config.fee_bps_per_side,
+            "slippage": tracker.learning_config.slippage_bps_per_side,
+            "exit_rule": replay_exit_rule or "registered", "decision_spread_bps": quote.get("spread_bps"),
+            "book": {k: quote.get(k) for k in ("best_bid", "best_ask", "bid_depth_notional",
+                                               "ask_depth_notional", "observed_at_ms")},
+        }
         if min_rr > 0:
             from learning.execution import rr_guard
 
@@ -538,7 +555,10 @@ def register_scalp_setups(
                     "net_rr_worst_fill:" + ("invalid" if net is None else f"{net:.2f}")
                     + f"<{min_rr:g}")})
                 continue
-            entry_low, entry_high = zone
+            if zone != (entry_low, entry_high) or not entry_low <= planned_entry <= entry_high:
+                entry_low, entry_high = zone
+                planned_entry = (entry_low + entry_high) / 2
+        decision["rr_snapshot"]["after_guard"] = (entry_low, entry_high, planned_entry)
 
         with tracker.store._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -674,6 +694,9 @@ def register_scalp_setups(
             if capital_reason and bool(getattr(portfolio_config,
                                                "require_closed_1m_for_capital", True)):
                 reasons.append(f"capital_blocked:{capital_reason}")
+            rr_capture.save(conn, dict(decision, outcome="registered", reason=",".join(reasons) or None),
+                            "SCALP", "5m", {**decision["rr_snapshot"],
+                                           "partial_tp_fraction": payload["partial_tp_fraction"]})
             signal_clock.log_decision(conn, **decision, outcome="registered",
                                       reason=",".join(reasons) or None,
                                       paper_trade_id=trade_id)
@@ -699,6 +722,8 @@ def register_scalp_setups(
         with tracker.store._connect() as conn:
             for row in decisions:
                 signal_clock.log_decision(conn, **row)
+                if "rr_snapshot" in row:
+                    rr_capture.save(conn, row, "SCALP", "5m", row["rr_snapshot"])
 
     return {
         "ranked_out": int(counters["ranked_out"]),

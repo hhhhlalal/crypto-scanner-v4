@@ -36,6 +36,23 @@ def ensure_system_events(conn: Any) -> None:
 
 def initialize_schema(store: Any) -> None:
     schema = """
+    CREATE TABLE IF NOT EXISTS paper_rr_opportunities (
+        intent_id TEXT PRIMARY KEY,
+        signal_time_ms INTEGER NOT NULL,
+        signal_decided_at_ms INTEGER NOT NULL,
+        exchange TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        strategy_type TEXT NOT NULL,
+        strategy_version TEXT NOT NULL,
+        policy_version TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        reason TEXT,
+        snapshot_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rr_time ON paper_rr_opportunities(signal_time_ms, intent_id);
+
     CREATE TABLE IF NOT EXISTS wave_scan_intervals (
         exchange TEXT NOT NULL,
         strategy TEXT NOT NULL,

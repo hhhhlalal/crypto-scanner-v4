@@ -1,5 +1,7 @@
 # Ghi chú phát hành từ README v4
 
+[Alpha.34 · Đối soát paper và so sánh cơ hội trước cổng](../ALPHA_34.md) bổ sung ma trận 2×2, tách SCALP theo báo giá và yêu cầu mã khóa trước khi mở tập kiểm tra WAVE có dữ liệu.
+
 [Tối ưu điểm vào, SL và TP cho WAVE (P6–P11)](../WAVE_OPTIMIZER.md) chạy ngoại tuyến bằng `python -m learning.trade_optimizer data/learning.db --detail`. Kết quả thử nghiệm không tự thay đổi chiến lược đang chạy.
 
 [Kiểm định WAVE trên giao dịch giấy](../WAVE_PAIRED_VALIDATION.md) dùng lệnh `python -m learning.wave_lab data/learning.db --walk` để so các phương án trên cùng tín hiệu và sổ mô phỏng 100 USDT.
