@@ -5,6 +5,7 @@ import json
 import sqlite3
 from dataclasses import asdict
 
+from config import LIQUIDITY
 from learning.portfolio import account_ledger
 from learning.wave.entry import number
 
@@ -41,6 +42,8 @@ def settings_id(cost, policy, portfolio):
             )
         },
     }
+    if LIQUIDITY.rank_price_direction and getattr(policy, "policy_version", "") == "rr-adaptive-v1":
+        values["direction_rank"] = "signed-15m-1h-v1"
     return hashlib.sha256(json.dumps(values, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 

@@ -41,7 +41,7 @@ Ví dụ một lệnh có TP1 ở 1,5R. Chốt một nửa ở 0,8R rồi chốt
 1. Tìm phần vùng gốc vẫn đủ R:R khi giữ tới TP1. Bỏ qua nếu không còn giá đạt chuẩn.
 2. Tính mốc chốt đầu sớm nhất tại hai mép vùng. Với tỷ lệ chốt `f`, yêu cầu `m`, tổng chi phí theo R là `c`, và khoảng cách đến TP1 là `T`, mốc phải ít nhất bằng `(m + (1 + m) × c − (1 − f) × T) / f`. Làm tròn lên 0,001R rồi kiểm tra lại hai mép. Nếu TP1 đến trước mốc này thì đóng toàn bộ tại TP1.
 3. Giữ nguyên SL và TP1 đã hiệu chỉnh theo dữ liệu thị trường. Giữ quy tắc dời SL về entry đang cấu hình. Thoát sớm, trượt giá và funding thực tế vẫn có thể làm payoff thấp hơn yêu cầu.
-4. Trong cùng hạng và cùng phần nguyên của điểm setup, ưu tiên hướng được cả khung 15m và 1h ủng hộ. Mỗi nhóm chỉ báo có một phiếu, loại tín hiệu MACD trùng, bỏ qua khung thiếu hoặc quá cũ. Điểm từ −1 đến +1 biểu thị hướng và mức đồng thuận. Đây không phải xác suất thắng.
+4. Mặc định chỉ hiển thị điểm đồng thuận. Nếu bật riêng `WAVE_DIRECTION_RANK=true` cùng `rr-adaptive-v1`, trong cùng hạng và cùng phần nguyên của điểm setup, bot ưu tiên hướng được cả khung 15m và 1h ủng hộ. Mỗi nhóm chỉ báo có một phiếu, loại tín hiệu MACD trùng, bỏ qua khung thiếu hoặc quá cũ. Điểm từ −1 đến +1 biểu thị hướng và mức đồng thuận. Đây không phải xác suất thắng.
 5. Ngoài xác nhận qua tâm vùng, cho phép giá tốt hơn khi nến tiếp theo quét đỉnh hoặc đáy nến trước rồi đóng cửa đảo chiều trong 25% biên độ có lợi, vẫn trong vùng đạt R:R. Không dùng nến trùng thời điểm ra quyết định. Không dùng cực trị của nến xác nhận để tính TP/SL sau khớp.
 
 Trong báo cáo theo giai đoạn, `fixed` dùng mốc đã lưu, `adaptive_exit_only` thay mốc chốt, `adaptive` thử thêm xác nhận đảo chiều và `full` giữ tới TP1. So sánh trên vùng cũ không mô phỏng lại xếp hạng toàn thị trường. Để quay lại chốt một phần cố định, dùng `confirmed-partial-v1` với hai thông số chốt như trước. Để dùng mặc định, chọn `rr-guard-v1` cùng `PLAN_PARTIAL_TP_R=0` và `PLAN_PARTIAL_TP_FRACTION=1`.
@@ -74,3 +74,13 @@ SCANNER_SKIP_DOTENV=1 python -m scripts.compare_scalp_entries archives --months 
 | 11–12/2025, đánh giá riêng | Thử hồi phục | 16 | 1 | −1,65 |
 
 Quét mỗi 5 phút sau 240 giờ làm nóng. Mô phỏng báo giá bằng giá mở nến 1 phút kế tiếp với spread giả định 2 bps. Tính phí 5 bps, trượt giá 2 bps mỗi bên và funding lịch sử trong khoảng giữ lệnh. Một kế hoạch hoạt động mỗi mã. Không mô phỏng độ sâu sổ lệnh, giới hạn vốn, top N toàn sàn, độ trễ VPS hay bước giá từng hợp đồng. Tổng R đo theo khoảng cách đến SL, không quy đổi sang số dư tài khoản. Một lần khớp trên tập đánh giá riêng chưa đủ để kết luận về hiệu quả hoặc tỷ lệ dự đoán đúng.
+
+## Kiểm tra hướng giá độc lập
+
+Dùng cùng bộ lưu trữ sáu mã, lấy một mẫu mỗi sáu giờ sau khi có 240 nến giờ. Mỗi thời điểm chỉ dùng 240 nến 15m và 240 nến 1h đã đóng. Đo hướng thay đổi từ giá mở nến phút kế tiếp tới 60 phút sau, tính cả các lần giá đứng yên vào mẫu số.
+
+```sh
+SCANNER_SKIP_DOTENV=1 python -m scripts.compare_wave_direction archives --months 2025-11 2025-12
+```
+
+Trên 1.224 mẫu, hai khung đồng thuận 724 lần. Điểm mới đoán đúng 322 lần (44,5%), so với hướng từ điểm xu hướng 1h đúng 320 lần (44,2%) cùng tập con. Có ba lần giá đứng yên. Các thời điểm được chọn theo lịch cố định, chưa lọc theo điều kiện vào WAVE. Chênh lệch hai lần chưa đủ để dùng hướng giá làm tiêu chí xếp hạng mặc định.

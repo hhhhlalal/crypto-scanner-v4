@@ -644,6 +644,7 @@ class LiquidityConfig:
     taker_flow_period: str = os.getenv("TAKER_FLOW_PERIOD", "15m")
     taker_flow_limit: int = int(os.getenv("TAKER_FLOW_LIMIT", "4"))
     max_entry_distance_atr: float = float(os.getenv("MAX_ENTRY_DISTANCE_ATR", "3"))
+    rank_price_direction: bool = os.getenv("WAVE_DIRECTION_RANK", "false").lower() == "true"
     entry_zone_half_width_atr: float = float(os.getenv("ENTRY_ZONE_HALF_WIDTH_ATR", "0.15"))
     min_setup_score: float = float(os.getenv("MIN_SETUP_SCORE", "68"))
     min_qualified_setup_score: float = float(os.getenv("MIN_QUALIFIED_SETUP_SCORE", "62"))

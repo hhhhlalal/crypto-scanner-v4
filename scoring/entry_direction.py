@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from config import LIQUIDITY
 from market.technical import CONFLUENCE_FAMILIES, _aggregate_family_votes, _compute_method_votes
 
 
@@ -31,11 +32,13 @@ def price_bias(ta):
     return min(balances) if min(balances) > 0 else max(balances) if max(balances) < 0 else 0.
 
 
-def entry_rank(score):
+def entry_rank(score, *, use_bias=None):
     """Break near ties only for opt-in plans. Preserve the existing grade and gates."""
     plan = score.trade_plan
     bias = getattr(score, "entry_price_bias", None) or 0.
-    adaptive = getattr(plan, "effective_partial_r", None) is not None
+    if use_bias is None:
+        use_bias = LIQUIDITY.rank_price_direction
+    adaptive = use_bias and getattr(plan, "effective_partial_r", None) is not None
     alignment = bias * (1 if plan.side == "LONG" else -1) if adaptive else 0.
     return (int(score.setup_grade == "A"), int(score.setup_score), alignment,
             score.setup_score, plan.entry_score if plan else 0.)

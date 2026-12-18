@@ -307,5 +307,6 @@ def test_wave_bias_is_signed_symmetric_and_abstains_on_stale_data(d):
     opposing = replace(score, entry_price_bias=-bias, setup_score=75.8)
     assert entry_rank(opposing) > entry_rank(score)
     plan.effective_partial_r = 1.4
-    assert entry_rank(opposing) < entry_rank(score)
-    assert entry_rank(replace(opposing, setup_score=76.1)) > entry_rank(score)
+    assert entry_rank(opposing, use_bias=False) > entry_rank(score, use_bias=False)
+    assert entry_rank(opposing, use_bias=True) < entry_rank(score, use_bias=True)
+    assert entry_rank(replace(opposing, setup_score=76.1), use_bias=True) > entry_rank(score, use_bias=True)
