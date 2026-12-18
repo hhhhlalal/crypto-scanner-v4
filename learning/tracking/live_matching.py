@@ -11,6 +11,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from config import LEARNING
+from learning.execution import scalp_prices
 from learning.tracking.book_walk_entry import (
     BOOK_WALK_MODEL,
     apply_book_walk_entry,
@@ -245,9 +246,12 @@ def update_with_live_prices(
                 if policy.require_retest_confirmation:
                     continue
                 deadline = int(trade["signal_time_ms"]) + policy.entry_expiry_bars * timeframe_to_milliseconds(trade["timeframe"])
-                invalidated = (replay_policy and replay_policy.get("entry_filter") == "cancel_on_stop"
-                               and direction * ((quote["bid"] if side == "LONG" else quote["ask"])
-                                                - float(trade["stop_loss"])) <= 0)
+                guarded = trade["decision_snapshot_version"] == 2 and trade["strategy_type"] == "SCALP"
+                executable_exit = quote["bid"] if side == "LONG" else quote["ask"]
+                stop_first = direction * (executable_exit - float(trade["stop_loss"])) <= 0
+                target_first = direction * (executable_exit - float(trade["take_profit_1"])) >= 0
+                invalidated = (guarded and (stop_first or target_first)) or (
+                    replay_policy and replay_policy.get("entry_filter") == "cancel_on_stop" and stop_first)
                 if stamp >= deadline or invalidated:
                     conn.execute("""UPDATE paper_trades SET status='NO_FILL_EXPIRED',
                                  terminal_at_ms=?, terminal_known_at_ms=?, last_evaluated_ms=?,
@@ -255,9 +259,9 @@ def update_with_live_prices(
                                  (stamp, max(stamp, now), stamp, now, trade_id))
                     if invalidated and stamp < deadline:
                         result["blocked_entries"] += 1
-                        result["entry_blocks"].append({"paper_trade_id": trade_id,
-                                                       "reason": "stop_before_fill"})
-                        event("NO_FILL_EXPIRED", midpoint, reason="stop_before_fill")
+                        reason = "stop_before_fill" if stop_first else "target_before_fill"
+                        result["entry_blocks"].append({"paper_trade_id": trade_id, "reason": reason})
+                        event("NO_FILL_EXPIRED", midpoint, reason=reason)
                     else:
                         event("NO_FILL_EXPIRED", midpoint)
                     continue
@@ -273,6 +277,25 @@ def update_with_live_prices(
                         not float(trade["entry_low"]) <= price <= float(trade["entry_high"]) or
                         direction * (price - stop) <= 0):
                     continue
+                # Never use depth beyond the last price admitted by the net R:R guard.
+                # Older quote policies retain their original execution assumptions.
+                walk_limit = float(EXECUTION.book_walk_max_slippage_bps)
+                if guarded:
+                    try:
+                        evidence = json.loads(trade["feature_json"])["entry_evidence"]
+                        minimum = _number(evidence["minimum"])
+                    except (KeyError, TypeError, ValueError):
+                        minimum = None
+                    funding = scalp_prices.funding_budget(tracker.learning_config, side, dict(trade), stamp)
+                    edge = scalp_prices.fill_edge(
+                        side, float(trade["entry_low"]), float(trade["entry_high"]), stop,
+                        float(trade["take_profit_1"]), minimum, tracker.learning_config,
+                        quote["spread_bps"], max(funding, _number(trade["decision_funding_cost_pct"], 0.)))
+                    if edge is None or direction * (edge - price) < 0:
+                        result["blocked_entries"] += 1
+                        result["entry_blocks"].append({"paper_trade_id": trade_id, "reason": "net_rr_at_quote"})
+                        continue
+                    walk_limit = min(walk_limit, max(0., direction * (edge - price) / price * 10_000))
                 if replay_policy and replay_policy.get("cost_filter"):
                     from learning.research.replay_policy import exit_scenarios
                     net = exit_scenarios(trade, price, stamp, tracker.cost_model)
@@ -326,7 +349,7 @@ def update_with_live_prices(
                         if ladder and (ask_depth if side == "LONG" else bid_depth) is not None:
                             walkable = walkable_depth_notional(
                                 ladder, side, price, ask_qty if side == "LONG" else bid_qty,
-                                float(EXECUTION.book_walk_max_slippage_bps))
+                                walk_limit)
                             if walkable is not None:
                                 if side == "LONG":
                                     ask_depth = walkable
@@ -345,7 +368,7 @@ def update_with_live_prices(
                         # sổ lệnh lúc tín hiệu để kiểm tra độ cũ của depth ladder.
                         walk = apply_book_walk_entry(
                             conn, tracker.portfolio, trade, quote,
-                            max_slippage_bps=float(EXECUTION.book_walk_max_slippage_bps),
+                            max_slippage_bps=walk_limit,
                             max_ladder_age_ms=int(EXECUTION.book_walk_max_ladder_age_ms),
                             now_ms=stamp,
                             fresh_ladder_age_ms=int(getattr(EXECUTION, "book_walk_fresh_ladder_age_ms", 2000)),

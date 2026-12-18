@@ -397,6 +397,8 @@ class ScalpConfig:
     atr_sl_multiplier: float = 0.8
     tp_rr: float = 1.2
 
+    entry_quality_enabled: bool = os.getenv("SCALP_ENTRY_QUALITY", "true").lower() == "true"
+    reclaim_enabled: bool = os.getenv("SCALP_RECLAIM", "false").lower() == "true"
     top_signals_count: int = 5
 
     # Phương pháp chuyên gia: Fair Value Gap (ICT/SMC), Micro-VWAP & EMA Cloud
@@ -808,6 +810,10 @@ class TradeLifecycleConfig:
             raise ValueError("PLAN_POLICY_VERSION không được để trống")
         if not 0.0 <= self.min_net_risk_reward <= 10.0:
             raise ValueError("MIN_NET_RR phải nằm trong [0, 10]")
+        if self.policy_version == "rr-adaptive-v1" and not (
+            self.min_net_risk_reward > 0 and self.partial_tp_r > 0 and 0 < self.partial_tp_fraction < 1
+        ):
+            raise ValueError("rr-adaptive-v1 cần MIN_NET_RR > 0, PLAN_PARTIAL_TP_R > 0 và tỷ lệ chốt trong (0, 1)")
         if self.policy_version.startswith("rr-guard"):
             # Chốt một phần dưới TP rồi dời SL về giá vào làm lệnh thắng nhận ít
             # hơn R:R đã qua cổng. Policy này chỉ chốt toàn bộ tại TP.

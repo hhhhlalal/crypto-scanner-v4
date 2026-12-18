@@ -72,6 +72,8 @@ class TradePlan:
     net_rr1_worst_fill: Optional[float] = None
     cost_r_worst_fill: Optional[float] = None
     rr_zone_clipped: bool = False
+    # Frozen only on the opt-in WAVE policy. Never change the trigger on an open position.
+    effective_partial_r: Optional[float] = None
 
 
 @dataclass
@@ -156,4 +158,5 @@ class ScoreResult:
     setup_rejection_reasons: List[str] = field(default_factory=list)
     wave_gate: str = ""  # diagnostic only, not an input to the score or ML
     shadow_wave_gate: str = ""
+    entry_price_bias: Optional[float] = None
     rr_snapshot: Optional[Dict[str, Any]] = None  # research only

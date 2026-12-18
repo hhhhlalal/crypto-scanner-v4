@@ -49,7 +49,9 @@ from predictor_model import (
     ScoreResult,
     finalize_setup_score,
 )
-from scanner.scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal
+from scanner.scalp_refresh import refresh_shortlist
+from scoring.entry_direction import entry_rank
+from scanner.scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal, prepare_scalp, scalp_priority
 from market.sentiment import MarketNewsDigest, SentimentAnalyzer
 from market.technical import TAResult, analyze_symbol
 from utils.logger import get_logger
@@ -384,6 +386,13 @@ class ScannerCore:
                     funnel[side+".no_ripple"] += 1
                 else:
                     funnel[side+".confirmed"] += 1
+                    prepare_scalp(signal, fine.get("5m"), bundle, as_of_ms)
+                    evidence = getattr(signal, "entry_evidence", None)
+                    if evidence:
+                        if not evidence.get("feasible"):
+                            funnel[side+".infeasible"] += 1
+                        if evidence.get("reclaim"):
+                            funnel[side+".reclaimed"] += 1
                 if signal is not None and as_of_ms is not None:
                     signal.data_as_of_ms = int(as_of_ms)
                 return signal
@@ -397,7 +406,7 @@ class ScannerCore:
 
         # Ưu tiên tín hiệu đã xác nhận đủ cả 3 màn hình (ripple_confirmed=True)
         # và có nhiều khung Wave đồng thuận hơn lên đầu danh sách.
-        signals.sort(key=lambda s: (s.ripple_confirmed, len(s.wave_screens_confirmed)), reverse=True)
+        signals.sort(key=scalp_priority, reverse=True)
         # P0.7: giữ lại tín hiệu bị cắt khỏi top N cùng thứ hạng, để nhật ký
         # quyết định ghi được cả cơ hội không được đăng ký.
         keep = SCALP.top_signals_count
@@ -550,14 +559,7 @@ class ScannerCore:
                 reasons = getattr(finalized_score, "setup_rejection_reasons", None) or ["other"]
                 book_funnel[score.trade_plan.side+"."+str(reasons[0])] += 1
 
-        finalized.sort(
-            key=lambda s: (
-                1 if s.setup_grade == "A" else 0,
-                s.setup_score,
-                s.trade_plan.entry_score if s.trade_plan else 0.0,
-            ),
-            reverse=True,
-        )
+        finalized.sort(key=entry_rank, reverse=True)
         selected = self._take_direction_balanced(
             finalized,
             LIQUIDITY.top_setups_count,
@@ -723,11 +725,13 @@ class ScannerCore:
             if record_learning and self.learning is not None:
                 from learning.capture.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
+                result.scalp_signals, fresh_ta, fresh_bundles, refresh = await refresh_shortlist(
+                    self.collector, result.scalp_signals, ta, universe)
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
-                    exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=ta,
-                    universe=universe, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}),
+                    exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=fresh_ta,
+                    universe=fresh_bundles, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}),
                     ranked_out=getattr(self, 'last_scalp_ranked_out', []))
-                result.learning_summary = {"scalp_registration": registration}
+                result.learning_summary = {"scalp_registration": registration, "scalp_refresh": refresh}
                 result.paper_events = registration.get("new_setups", [])
                 result.paper_board = await asyncio.to_thread(self.learning.paper_tracker.active_board)
             phase("learning")
@@ -1072,6 +1076,10 @@ class ScannerCore:
                     exchange=EXCHANGE.exchange_id, signals=held, ta_by_symbol=ta_by_symbol,
                     outcome="not_registered", reason="swing_cycle_failed_same_symbol",
                     source="scanner")
+            signals, ta_by_symbol, universe, refresh = await refresh_shortlist(
+                self.collector, signals, ta_by_symbol, universe)
+            result.learning_summary["scalp_refresh"] = refresh
+            result.scalp_signals = signals + held
             registration = await asyncio.to_thread(tracker.register_scalp_setups,
                 exchange=EXCHANGE.exchange_id, scalp_signals=signals,
                 ta_by_symbol=ta_by_symbol, universe=universe,

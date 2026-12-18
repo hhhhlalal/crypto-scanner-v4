@@ -61,6 +61,20 @@ def _result(
     }
 
 
+def rejected_break(side, previous, bar, stop):
+    """A second closed bar sweeps and recovers the prior extreme without violating the stop."""
+    opened, high, low, close = (float(_value(bar, k)) for k in ("open", "high", "low", "close"))
+    prior_high, prior_low, prior = (float(_value(previous, k)) for k in ("high", "low", "close"))
+    if not (0 < low < high and low <= opened <= high and low <= close <= high
+            and 0 < prior_low <= prior <= prior_high):
+        return False
+    if side == "LONG":
+        return (stop < low <= prior_low and close > max(opened, prior)
+                and high - close <= (high - low) / 4)
+    return (stop > high >= prior_high and close < min(opened, prior)
+            and close - low <= (high - low) / 4)
+
+
 def simulate_retest_plan(
     row: Any,
     future: Sequence[Any],
@@ -166,8 +180,14 @@ def simulate_retest_plan(
         midpoint_reclaimed = (
             close >= planned_entry if side == "LONG" else close <= planned_entry
         )
+        # Only the opt-in policy can confirm at a better price after a
+        # second, strong rejection. Never use the candle overlapping the decision.
+        recovery = (getattr(policy, "policy_version", "") == "rr-adaptive-v1"
+                    and not midpoint_reclaimed and closes_inside_zone and touch_index < index
+                    and int(_value(future[index-1], "event_time_ms")) == bar_time_ms - interval_ms
+                    and rejected_break(side, future[index-1], bar, stop))
         confirms = closes_inside_zone and directional_close and (
-            confirmation_mode == "directional_zone" or midpoint_reclaimed
+            confirmation_mode == "directional_zone" or midpoint_reclaimed or recovery
         )
         if confirms:
             confirmation_index = fill_index = index

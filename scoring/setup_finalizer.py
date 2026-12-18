@@ -314,7 +314,13 @@ def apply_rr_guard(
         adverse_funding_pct=max(0.0, float(plan.funding_cost_pct or 0.0)),
     )
     zone = None
+    plan.effective_partial_r = None
     if minimum > 0:
+        if TRADE_LIFECYCLE.policy_version == "rr-adaptive-v1":
+            plan.effective_partial_r = rr_guard.partial_threshold(
+                plan.side, plan.entry_low, plan.entry_high, plan.stop_loss, plan.take_profit_1,
+                cost, minimum, **policy)
+            policy["partial_r"] = plan.effective_partial_r
         zone = rr_guard.clip_zone(plan.side, plan.entry_low, plan.entry_high,
                                    plan.stop_loss, plan.take_profit_1, cost, minimum, **policy)
         if zone is not None:
@@ -473,6 +479,8 @@ def finalize_setup_score(
         "legacy_grade": "A" if legacy_a else ("B" if legacy_b else ""),
         "guard_grade": "A" if strict_setup else ("B" if qualified_setup else ""),
         "minimum": TRADE_LIFECYCLE.min_net_risk_reward,
+        "effective_partial_r": plan.effective_partial_r,
+        "entry_price_bias": getattr(score, "entry_price_bias", None),
         "qualified_minimum": LIQUIDITY.min_qualified_risk_reward,
         "decision_funding_cost_pct": plan.funding_cost_pct,
         "decision_spread_bps": getattr(liquidity, "spread_bps", None),

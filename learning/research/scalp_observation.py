@@ -3,7 +3,7 @@ from dataclasses import asdict
 
 from config import SCALP
 from learning.capture.market_producers import _regime, _safe_json, digest
-from scanner.scalp_engine import evaluate_scalp_signal, newest_candle_closes
+from scanner.scalp_engine import evaluate_scalp_signal, newest_candle_closes, prepare_scalp
 
 VERSION = "scalp-rsi-observation-v1"
 
@@ -31,4 +31,10 @@ def observe_scalp(symbol, ta, frames, cutoff, decision_ms):
                wave_screens_confirmed=signal.wave_screens_confirmed, rsi=asdict(signal.rsi))
     if not signal.ripple_confirmed or plan is None:
         return _safe_json(dict(row, status="rejected_ripple_or_plan"))
+    prepare_scalp(signal, frames.get("5m"), None, cutoff)
+    evidence = getattr(signal, "entry_evidence", None)
+    if evidence:
+        row["entry_evidence"] = evidence
+        if evidence.get("feasible") is False:
+            return _safe_json(dict(row, status="rejected_rr"))
     return _safe_json(dict(row, plan=asdict(plan), confirmed=True, status="accepted"))

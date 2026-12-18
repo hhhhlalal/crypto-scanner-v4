@@ -1,5 +1,7 @@
 # Ghi chú phát hành từ README v4
 
+[Alpha.35 · Giá vào và chốt lời](../ALPHA_35.md) bổ sung so sánh theo thời điểm tín hiệu, làm mới nến SCALP và thử chốt một phần theo chi phí WAVE.
+
 [Alpha.34 · Đối soát paper và so sánh cơ hội trước cổng](../ALPHA_34.md) bổ sung ma trận 2×2, tách SCALP theo báo giá và yêu cầu mã khóa trước khi mở tập kiểm tra WAVE có dữ liệu.
 
 [Tối ưu điểm vào, SL và TP cho WAVE (P6–P11)](../WAVE_OPTIMIZER.md) chạy ngoại tuyến bằng `python -m learning.trade_optimizer data/learning.db --detail`. Kết quả thử nghiệm không tự thay đổi chiến lược đang chạy.
