@@ -28,7 +28,7 @@ python -m learning.wave_lab --help
 - `--strategy` và `--policy` chọn phiên bản. Kiểm tra hai giá trị này khi `coverage.scoped` bằng 0.
 - `--walk` chạy huấn luyện và đánh giá ngoại tuyến. Không ghi mô hình, thay thứ tự tín hiệu hay cấp vốn.
 - `--detail` xuất từng ID, thời điểm, lý do, chi phí dự kiến và kết quả khi có. `funded_net_usdt = null` nghĩa là sổ không cấp vốn.
-- `--holdout` chỉ dùng để kiểm tra cuối trên bản chụp đã cố định sau khi khóa giả thuyết. Công cụ không giới hạn số lần mở. Thay đổi dữ liệu đầu vào có thể làm dịch ranh giới.
+- Với tập giữ lại có dữ liệu, `--holdout` cần `--expect-split` từ `split.sha256` và cùng `--as-of-ms` của lần phát triển. Xem [quy trình khóa mẫu](ALPHA_34.md). Công cụ không giới hạn số lần mở.
 - Để ghi phiên bản mã cho lần chạy scanner tiếp theo, đặt biến `SCANNER_COMMIT_SHA` bằng mã Git đủ 40 ký tự lúc triển khai. Trên PowerShell có thể dùng `$env:SCANNER_COMMIT_SHA = git rev-parse HEAD`. Biến này do người triển khai khai báo, công cụ không xác thực máy chủ từ xa.
 
 ## Cách đọc kết quả

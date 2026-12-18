@@ -156,3 +156,4 @@ class ScoreResult:
     setup_rejection_reasons: List[str] = field(default_factory=list)
     wave_gate: str = ""  # diagnostic only, not an input to the score or ML
     shadow_wave_gate: str = ""
+    rr_snapshot: Optional[Dict[str, Any]] = None  # research only

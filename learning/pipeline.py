@@ -131,6 +131,7 @@ class AdaptiveLearningCoordinator:
         paper_registration = self.paper_tracker.register_setups(
             exchange=EXCHANGE.exchange_id,
             setups=trade_setups or [],
+            rr_candidates=scores.values(),
             ta_by_symbol=ta_by_symbol,
             strategy_version=self.config.strategy_version,
             timeframe=PAPER_TRACKER.timeframe,

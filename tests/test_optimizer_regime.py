@@ -71,9 +71,24 @@ def test_expanding_no_same_day_peek_or_small_sample_winner():
         outcomes = {plans[0].key: fill, plans[1].key: dict(fill, net_r=30 if i == 0 else -0.1)}
         if i == 0:
             outcomes[plans[2].key] = dict(fill, net_r=500)
-        hist.learn(row, fill, outcomes, T + i * DAY + 2)
+        hist.learn(row, dict(fill, net_r=0.5), outcomes, T + i * DAY + 2)
     assert hist.choose(row, plans)[0] == plans[0]
     assert 0.59 <= hist.buffer(row) <= 0.65
     row["signal_decided_at_ms"] = hist.latest
     with pytest.raises(ValueError):
         hist.choose(row, plans)
+
+@pytest.mark.parametrize("candidate", [0.15, 0.30, 0.31])
+def test_positive_absolute_result_alone_cannot_beat_e0(candidate):
+    hist = History()
+    row = dict(tape().row, trend_regime="TREND_UP", volatility_regime="NORMAL_VOL",
+               signal_decided_at_ms=T + 301 * DAY)
+    plan = candidates(row, False)[0]
+    for i in range(300):
+        base = dict(decision_ms=T + i * DAY, fill_time_ms=T + i * DAY + 1, plan_status="TP1", net_r=0.30)
+        hist.learn(row, base, {plan.key: dict(base, net_r=candidate)}, T + i * DAY + 2)
+    chosen, forecast = hist.choose(row, [plan])
+    if candidate > 0.30:
+        assert chosen == plan and forecast["penalized_delta_r"] == pytest.approx(0.01)
+    else:
+        assert chosen is None and forecast["reason"] == "no_supported_edge"

@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, replace
 from types import SimpleNamespace
 
-from config import DATA_QUALITY, LEARNING, TRADE_LIFECYCLE
+from config import DATA_QUALITY, LEARNING, PAPER_PORTFOLIO, TRADE_LIFECYCLE
 from learning.backtest import CostModel
 from learning.wave.optimizer.entry import MODES, anchors, fine_case
 from learning.wave.optimizer.guard import Guard, integrity
@@ -17,7 +17,9 @@ from learning.wave.optimizer.regime import History, candidates, regime
 from learning.wave.optimizer.stops import after_exit, instrument_tick
 from learning.wave.optimizer.targets import abstain, evaluate
 from learning.wave.book import new_book, simulate
+from learning.wave.cash import cash_parity
 from learning.wave.entry import Limits, number
+from learning.wave.health import settings_id
 from learning.wave_lab import parity
 from learning.wave.metrics import (
     compare,
@@ -28,7 +30,7 @@ from learning.wave.metrics import (
 )
 from learning.wave.replay import replay
 from learning.wave.risk import WindowConfig
-from learning.wave.snapshot import snapshot, split, verified
+from learning.wave.snapshot import locked_split, snapshot, verified
 
 
 def horizon(conn, case):
@@ -206,7 +208,9 @@ class Walk:
                 trained_through_ms=self.history.latest,
                 minimum=asdict(self.history.minimum),
             ),
-            "matrix": {"/".join(k): v.report() for k, v in sorted(self.history.stats.items())},
+            "matrix": {"/".join(k): dict(
+                v.report(), paired_vs_e0=self.history.lift_report(k)
+            ) for k, v in sorted(self.history.stats.items())},
             "decisions": dict(self.decisions),
             "parity": parity(self.tracker, self.original, base, self.limits),
             "baseline": summarize(base.values()),
@@ -220,6 +224,7 @@ class Walk:
                 "strategy": excursions(self.cases, alt),
             },
         }
+        result["parity"]["cash"] = cash_parity(self.tracker.store, self.original, ref_book)
         if detail:
             result["paths"] = [
                 dict(
@@ -258,6 +263,36 @@ def excursions(cases, paths):
     }
 
 
+def evidence(report, holdout, status, coverage):
+    """Conservative research screen, never a promotion or live trading signal."""
+    reasons = []
+    if coverage["source_ledger"].get("pending_funding"):
+        reasons.append("pending_funding")
+    if coverage["excluded"] or report["guard"]["blocked"]:
+        reasons.append("incomplete_coverage")
+    if not holdout:
+        reasons.append("development_only")
+    if status != "shadow":
+        reasons.append(status)
+    if not report["training"]["ready"]:
+        reasons.append("training_not_ready")
+    if not report["book"].get("funded"):
+        reasons.append("no_funded_candidate")
+    if report["parity"]["cash"]["status"] != "matched":
+        reasons.append("cash_not_verified")
+    if report["unavailable"]:
+        reasons.append("missing_pairs")
+    if any(report[k]["fills"] != report[k]["measured_funding"] for k in ("baseline", "strategy")):
+        reasons.append("funding_not_measured")
+    for unit, fields in (("bootstrap", ("net_r_per_setup", "delta_r_per_setup")),
+                         ("daily", ("after_opex_usdt", "delta_usdt"))):
+        bounds = report["paired"].get(unit, {}).get("ci95") or {}
+        for k in fields:
+            if not bounds.get(k) or not bounds[k][0] > 0:
+                reasons.append("no_positive_lower_bound_" + k)
+    return {"status": "inconclusive" if reasons else "eligible_for_stress_review", "reasons": reasons}
+
+
 def run(
     database,
     *,
@@ -268,6 +303,7 @@ def run(
     early=False,
     daily_cost_usdt=0.0,
     holdout=False,
+    expect_split=None,
     detail=False,
     as_of_ms=None,
     limits=Limits(),
@@ -278,11 +314,14 @@ def run(
     costs = CostModel(
         LEARNING.fee_bps_per_side, LEARNING.slippage_bps_per_side, LEARNING.funding_bps_per_8h
     )
-    with snapshot(database) as store:
+    with snapshot(database, fingerprint=True) as store:
         tracker = SimpleNamespace(store=store, cost_model=costs)
         cases, coverage = verified(store, strategy, policy, as_of)
-        development, boundary = split(cases, False)
-        test, _ = split(cases, True)
+        config = dict(strategy=strategy, policy=policy, mode=mode, full_matrix=matrix, early=early,
+                      daily_cost_usdt=float(daily_cost_usdt), limits=asdict(limits), costs=asdict(costs),
+                      settings=settings_id(costs, TRADE_LIFECYCLE, PAPER_PORTFOLIO))
+        development, test, lock = locked_split(store, cases, as_of, config, holdout, expect_split)
+        boundary = lock["boundary_ms"]
         walk = Walk(tracker, limits=limits, mode=mode, matrix=matrix, early=early)
         with store._connect() as conn:
             walk.feed(conn, development, boundary or as_of + 1, train=True, score=not holdout)
@@ -301,23 +340,9 @@ def run(
             auto_promote=False,
             paper_only=True,
             as_of_ms=as_of,
-            config={
-                "strategy": strategy,
-                "policy": policy,
-                "mode": mode,
-                "full_matrix": matrix,
-                "early": early,
-                "daily_cost_usdt": daily_cost_usdt,
-                "limits": asdict(limits),
-                "costs": asdict(costs),
-            },
-            split={
-                "holdout": holdout,
-                "boundary_ms": boundary,
-                "development": len(development),
-                "reserved": len(test),
-                "purged": len(cases) - len(development) - len(test),
-            },
+            config=config,
+            evidence=evidence(report, holdout, status, coverage),
+            split=lock,
             coverage=coverage,
             **report,
         )
@@ -340,6 +365,7 @@ def main():
     parser.add_argument(
         "--holdout", action="store_true", help="Score the sealed last 15 percent with frozen estimates"
     )
+    parser.add_argument("--expect-split", help="Development split.sha256 for this exact snapshot and settings")
     parser.add_argument("--detail", action="store_true")
     print(json.dumps(run(**vars(parser.parse_args())), allow_nan=False, indent=2))
 

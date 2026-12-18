@@ -1,13 +1,15 @@
 """Strict WAVE cohort. Migrate a private backup and never write to the supplied file."""
 
+import hashlib
+import json
 import sqlite3
 from collections import Counter
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from config import DATA_QUALITY
-from learning.portfolio import account_ledger
+from config import DATA_QUALITY, PAPER_PORTFOLIO
 from learning.tracking.helpers import (
     NO_FILL_STATUSES,
     RESOLVED_EXIT_STATUSES,
@@ -16,12 +18,13 @@ from learning.tracking.helpers import (
 from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.evaluation.paper_vps_audit import _decisions, _evidence
 from learning.store import LearningStore
+from learning.wave.cash import original_ledgers
 from learning.wave.entry import number
 from learning.wave.replay import Case
 
 
 @contextmanager
-def snapshot(path):
+def snapshot(path, *, fingerprint=False):
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
     with TemporaryDirectory() as tmp:
         clone = str(Path(tmp) / "wave.db")
@@ -32,7 +35,15 @@ def snapshot(path):
             ).fetchone():
                 raise ValueError("Expected a paper snapshot")
             source.backup(dest)
+        # Hash a consistent backup (including WAL), before private migrations.
+        if fingerprint:
+            digest = hashlib.sha256()
+            with open(clone, "rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
         with closing(LearningStore(clone)) as store:
+            if fingerprint:
+                store.snapshot_sha256 = digest.hexdigest()
             yield store
 
 
@@ -126,19 +137,6 @@ def _valid(bar):
     )
 
 
-def original_ledgers(conn):
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not {"paper_accounts", "paper_account_ledger"} <= tables:
-        return {"status": "unavailable"}
-    accounts = [r[0] for r in conn.execute("SELECT account_id FROM paper_accounts ORDER BY account_id")]
-    checks = [account_ledger.reconcile(conn, a)["ok"] for a in accounts]
-    return {
-        "status": "ok" if checks and all(checks) else "unverified",
-        "accounts": len(checks),
-        "mismatches": checks.count(False),
-    }
-
-
 def verified(store, strategy, policy, as_of):
     cases, excluded, versions, settings = [], Counter(), Counter(), Counter()
     with store._connect() as conn:
@@ -203,3 +201,25 @@ def split(cases, holdout):
         < boundary
         and (c.row.get("terminal_known_at_ms") or 0) < boundary
     ], boundary
+
+
+def locked_split(store, cases, as_of, config, holdout, expected):
+    """Verify the complete private backup, frozen cohort, cutoff and run parameters before scoring."""
+    development, boundary = split(cases, False)
+    test, _ = split(cases, True)
+    sizing = asdict(PAPER_PORTFOLIO)
+    sizing.pop("account_id", None)
+    manifest = dict(version="paired-e0-v1", database_sha256=store.snapshot_sha256, as_of_ms=as_of,
+                    boundary_ms=boundary, config=config, portfolio=sizing,
+                    grace=DATA_QUALITY.candle_close_grace_ms,
+                    development=[c.key for c in development], reserved=[c.key for c in test])
+    digest = hashlib.sha256(json.dumps(manifest, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    if expected and expected != digest:
+        raise ValueError("Split mismatch: snapshot, cohort, as-of time or configuration changed")
+    if holdout and test and not expected:
+        raise ValueError("Run development first, reuse --as-of-ms and supply --expect-split from split.sha256")
+    return development, test, {
+        "sha256": digest, "database_sha256": store.snapshot_sha256, "locked": bool(expected),
+        "holdout": holdout, "boundary_ms": boundary, "development": len(development), "reserved": len(test),
+        "purged": len(cases) - len(development) - len(test),
+    }

@@ -5,11 +5,14 @@ sorted or rewritten. Output DB must be new to protect live paper history.
 """
 import argparse
 import json
+import sqlite3
+from contextlib import closing, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
+from learning.tracking.helpers import RESOLVED_EXIT_STATUSES
 from scanner.scalp_engine import ScalpRSISnapshot, ScalpSignal, ScalpTradePlan
 
 
@@ -59,7 +62,9 @@ def register_replay_setup(tracker, event, *, order_latency_ms=0, exit_rule=None)
     return report
 
 
-def replay_events(tracker, events):
+def replay_events(tracker, events, *, order_latency_ms=0, exit_rule=None):
+    if type(order_latency_ms) is not int or order_latency_ms < 0 or exit_rule not in (None, "full_tp1"):
+        raise ValueError("Invalid replay latency or exit policy")
     counts = {"setups": 0, "quotes": 0, "filled": 0, "exited": 0, "rejected_quotes": 0, "blocked_entries": 0}
     previous_received = None
     for event in events:
@@ -82,7 +87,8 @@ def replay_events(tracker, events):
             raise ValueError('received_ms must preserve arrival order')
         previous_received = received
         if event['kind'] == 'setup':
-            report = register_replay_setup(tracker, event)
+            report = register_replay_setup(tracker, event, order_latency_ms=order_latency_ms, exit_rule=exit_rule)
+            counts["rejected_rr"] = counts.get("rejected_rr", 0) + report.get("rejected_rr", 0)
             counts['setups'] += report['registered']
         elif event['kind'] == 'quote':
             report = tracker.update_with_live_prices({event['symbol']: event}, now_ms=received)
@@ -96,12 +102,13 @@ def replay_events(tracker, events):
 
 def forward_report(store, *, min_fills=200, min_days=14):
     with store._connect() as conn:
-        rows = conn.execute("""SELECT created_at_ms, fill_time_ms, exit_time_ms, net_r, cost_r
+        rows = conn.execute("""SELECT created_at_ms, fill_time_ms, exit_time_ms, net_r, cost_r, status
             FROM paper_trades WHERE strategy_type='SCALP' AND strategy_version='scalp-single-entry-v1'
             AND execution_model='bid-ask-single-entry-v1' ORDER BY created_at_ms""").fetchall()
         legacy = conn.execute('SELECT COUNT(*) FROM paper_trades WHERE dca_count>0').fetchone()[0]
     filled = [r for r in rows if r['fill_time_ms'] is not None]
-    closed = [r for r in filled if r['exit_time_ms'] is not None and r['net_r'] is not None]
+    closed = [r for r in filled if r['status'] in RESOLVED_EXIT_STATUSES
+              and r['exit_time_ms'] is not None and r['net_r'] is not None]
     days = (max(r['exit_time_ms'] or r['created_at_ms'] for r in rows) - min(r['created_at_ms'] for r in rows)) / 86400000 if rows else 0
     total_r = sum(r['net_r'] for r in closed)
     return {'strategy_version': 'scalp-single-entry-v1', 'execution_model': 'bid-ask-single-entry-v1',
@@ -119,19 +126,28 @@ def main():
     parser.add_argument('--events', help='Arrival-ordered setup/quote JSONL')
     parser.add_argument('--database', required=True, help='New replay DB; or existing DB with --report-only')
     parser.add_argument('--report-only', action='store_true')
+    parser.add_argument('--order-latency-ms', type=int, default=0)
+    parser.add_argument('--exit-rule', choices=['full_tp1'], help="Override the configured exit on a fresh replay")
     args = parser.parse_args()
+    if args.order_latency_ms < 0 or (args.report_only and (args.order_latency_ms or args.exit_rule)):
+        parser.error("Replay parameters require new output and nonnegative latency")
     path = Path(args.database)
     if not args.report_only and (not args.events or path.exists()):
         parser.error('Replay requires --events and a new --database path')
     if args.report_only and not path.exists():
         parser.error('Report database does not exist')
-    store = LearningStore(str(path))
-    if not args.report_only:
+    if args.report_only:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            print(json.dumps(forward_report(SimpleNamespace(_connect=lambda: nullcontext(conn))), indent=2))
+        return
+    with closing(LearningStore(str(path))) as store:
         tracker = PaperTradeTracker(store)
         with open(args.events, encoding='utf-8') as stream:
             events = (json.loads(line) for line in stream if line.strip())
-            print(json.dumps(replay_events(tracker, events)))
-    print(json.dumps(forward_report(store), indent=2))
+            print(json.dumps(replay_events(tracker, events, order_latency_ms=args.order_latency_ms,
+                                           exit_rule=args.exit_rule)))
+        print(json.dumps(forward_report(store), indent=2))
 
 
 if __name__ == '__main__':

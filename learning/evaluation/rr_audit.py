@@ -23,6 +23,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
+from learning.tracking.helpers import OPEN_LIKE_STATUSES, RESOLVED_EXIT_STATUSES
+
 RR_AUDIT_VERSION = "rr-audit-v1"
 TARGET_STATUSES = frozenset({"TP1"})
 CHAIN_FIELDS = ("plan_rr_center", "target_r_at_fill", "gross_r", "net_r")
@@ -59,8 +61,8 @@ def _trade(row: Mapping[str, Any], min_net_rr: float) -> Dict[str, Any]:
     side = str(row.get("side") or "").upper()
     stop, target = _number(row.get("stop_loss")), _number(row.get("take_profit_1"))
     planned = _number(row.get("planned_entry"))
+    low, high = _number(row.get("entry_low")), _number(row.get("entry_high"))
     if planned is None:
-        low, high = _number(row.get("entry_low")), _number(row.get("entry_high"))
         planned = (low + high) / 2 if low is not None and high is not None else None
     fill = _number(row.get("actual_entry_price"))
     cost = _number(row.get("cost_r"))
@@ -78,6 +80,8 @@ def _trade(row: Mapping[str, Any], min_net_rr: float) -> Dict[str, Any]:
         "plan_rr_center": _target_r(side, planned, stop, target),
         "target_r_at_fill": target_at_fill,
         "net_rr_at_fill": net_rr_at_fill,
+        "outside_zone": None if None in (fill, low, high) else not low <= fill <= high,
+        "centre_outside_zone": None if None in (planned, low, high) else not low <= planned <= high,
         "below_min_at_fill": None if net_rr_at_fill is None else net_rr_at_fill < min_net_rr,
         "partial": row.get("partial_time_ms") is not None,
     }
@@ -113,6 +117,8 @@ def summarize(trades: List[Dict[str, Any]], min_net_rr: float) -> Dict[str, Any]
         "average_cost_r": _mean(t["cost_r"] for t in trades),
         "trades_with_partial": sum(t["partial"] for t in trades),
         "fills_below_min_net_rr": sum(at_fill),
+        "fills_outside_zone": sum(t["outside_zone"] is True for t in trades),
+        "centres_outside_zone": sum(t["centre_outside_zone"] is True for t in trades),
         "share_of_fills_below_min_net_rr": sum(at_fill) / len(at_fill) if at_fill else None,
         "target_exits": {
             "trades": len(target_exits),
@@ -145,7 +151,8 @@ def _closed_trades(conn: Any, since_ms: Optional[int]) -> List[Dict[str, Any]]:
     columns = [name for name in TRADE_COLUMNS if name in available]
     sql = (f"SELECT {', '.join(columns)} FROM paper_trades "
            "WHERE net_r IS NOT NULL AND fill_time_ms IS NOT NULL")
-    params: List[Any] = []
+    params: List[Any] = sorted(RESOLVED_EXIT_STATUSES)
+    sql += " AND status IN (" + ",".join("?" for _ in params) + ")"
     if since_ms is not None and "exit_time_ms" in available:
         sql += " AND exit_time_ms >= ?"
         params.append(int(since_ms))
@@ -213,6 +220,10 @@ def audit(
 ) -> Dict[str, Any]:
     """Report realized reward:risk of closed PAPER trades; ``conn`` is only read."""
     rows = _closed_trades(conn, since_ms)
+    # An open position can carry an interim mark in net_r. Its final return is unknown.
+    unresolved = {name: count for name, count in conn.execute(
+        "SELECT status, COUNT(*) FROM paper_trades WHERE fill_time_ms IS NOT NULL GROUP BY status"
+    ) if name in OPEN_LIKE_STATUSES}
     allocations = _allocations(conn, account_id)
     for row in rows:
         row["allocation_status"] = allocations.get(str(row.get("paper_trade_id")), "no_position")
@@ -228,5 +239,6 @@ def audit(
         "min_net_rr": float(min_net_rr),
         "since_ms": since_ms,
         "groups": groups,
+        "unresolved_fills": unresolved,
         "account": _account(conn, account_id, since_ms),
     }

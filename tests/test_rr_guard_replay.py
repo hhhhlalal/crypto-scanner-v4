@@ -1,4 +1,4 @@
-"""rr-guard-replay-v1 runs each recorded signal through the candle engine twice."""
+"""rr-guard-replay-v2 runs each recorded signal through the candle engine twice."""
 
 import os
 import sqlite3
@@ -76,5 +76,5 @@ def test_rr_guard_replay_command_reads_without_writing(tmp_path):
         env={**os.environ, "PYTHONUTF8": "1"},
     )
     assert result.returncode == 0, result.stderr
-    assert '"rr-guard-replay-v1"' in result.stdout
+    assert '"rr-guard-replay-v2"' in result.stdout
     assert path.stat().st_mtime_ns == before

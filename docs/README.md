@@ -19,6 +19,7 @@
 | Đánh giá sau khi khớp bằng cách nào? | [Chất lượng khớp](EXECUTION_QUALITY.md) · [Giá sau khi khớp](EXECUTION_MARKOUTS.md) · [Thoát từng phần](PARTIAL_EXITS.md) |
 | So sánh điểm vào, SL và TP ở đâu? | [WAVE trên cùng tập tín hiệu](WAVE_PAIRED_VALIDATION.md) · [Bộ tối ưu WAVE](WAVE_OPTIMIZER.md) |
 | Vì sao lệnh thắng nhận ít hơn R:R kế hoạch? | [R:R ròng tối thiểu](RR_GUARD.md) |
+| Kiểm tra cơ hội trước cổng, đối soát tiền và khóa tập kiểm tra thế nào? | [Alpha.34](ALPHA_34.md) |
 | Nên tập trung vào coin và điều kiện nào? | [Phân loại mục tiêu](TARGET_FOCUS.md) |
 
 ## Nghiên cứu và kiểm định
