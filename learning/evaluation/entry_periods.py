@@ -1,9 +1,10 @@
 """Compare PAPER signal cohorts. Never infer pre-selection counts from registered trades."""
+import json
 from collections import Counter, defaultdict
 from math import isfinite
 
 from learning.evaluation.rr_audit import _columns, _mean, _number, _trade, summarize
-from learning.execution import rr_guard
+from learning.execution import rr_guard, scalp_prices
 from learning.execution.simulator import effective_slippage_bps
 from learning.research.rr_candles import _arm, _arm_summary, _bars, _policy, _settle
 from learning.storage.data_quality import timeframe_to_milliseconds
@@ -132,7 +133,7 @@ def compare(conn, split_ms, costs, lifecycle, hours, account_id=None):
     groups = {"before": defaultdict(list), "after": defaultdict(list)}
     from learning.research.rr_guard_replay import TRADE_COLUMNS
     columns = set(TRADE_COLUMNS) | needed | {"entry_touch_time_ms", "actual_entry_price", "gross_r", "cost_r",
-                                    "atr_at_signal", "partial_time_ms"}
+                                    "atr_at_signal", "partial_time_ms", "exchange_rules_json"}
     select = ", ".join(sorted(columns & _columns(conn, "paper_trades")))
     cursor = conn.execute(f"SELECT {select} FROM paper_trades ORDER BY signal_time_ms, paper_trade_id")
     names = [d[0] for d in cursor.description]
@@ -185,12 +186,27 @@ def compare(conn, split_ms, costs, lifecycle, hours, account_id=None):
                 # Include pending rows. A historical exception does not establish
                 # a regression in the current registration path.
                 centres = defaultdict(lambda: {"checked": 0, "outside": 0})
+                grid = Counter(executable=0, no_executable_tick=0, unknown_tick=0)
                 for r in rows:
+                    # Only inspect the rule saved with that signal. A current
+                    # exchange rule cannot reconstruct an older price grid.
+                    try:
+                        rules = json.loads(r.get("exchange_rules_json") or "{}")
+                        tick = _number(rules.get("price_tick")) if isinstance(rules, dict) else None
+                    except (TypeError, ValueError):
+                        tick = None
+                    if tick is None or tick <= 0:
+                        grid["unknown_tick"] += 1
+                    elif scalp_prices.grid_zone(r["entry_low"], r["entry_high"], tick) is None:
+                        grid["no_executable_tick"] += 1
+                    else:
+                        grid["executable"] += 1
                     entry = _number(r.get("planned_entry"))
                     if entry is not None:
                         key = str(r.get("decision_snapshot_version") or "legacy")
                         centres[key]["checked"] += 1
                         centres[key]["outside"] += int(not r["entry_low"] <= entry <= r["entry_high"])
+                group["price_grid"] = dict(grid)
                 group["centres_by_snapshot"] = dict(centres)
                 waited = [r for r in rows if r["paper_trade_id"] in depth_waits]
                 group["depth_wait"] = {

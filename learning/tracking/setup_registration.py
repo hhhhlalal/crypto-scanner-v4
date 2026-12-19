@@ -589,20 +589,31 @@ def register_scalp_setups(
                 continue
             raw = tuple(map(float, raw))
             decision["rr_snapshot"]["original"] = raw
+            # Separate the continuous R:R constraint from the exchange grid.
+            # A non-empty interval may contain no executable tick.
             zone, cost = scalp_prices.zone(side, raw[0], raw[1], stop, target_1, min_rr,
-                                           costs, quote.get("spread_bps"), reserve, tick)
-            if evidence.get("feasible") is False:
-                zone = None
-            if zone is not None:
-                low, high = max(zone[0], entry_low), min(zone[1], entry_high)
-                zone = scalp_prices.grid_zone(low, high, tick)
+                                           costs, quote.get("spread_bps"), reserve, tick=None)
             if zone is None:
                 worst = rr_guard.worst_fill(side, entry_low, entry_high)
                 net = rr_guard.net_rr(side, worst, stop, target_1, cost)
+                reason = ("net_rr_worst_fill:invalid" if net is None or net >= min_rr
+                          else f"net_rr_worst_fill:{net:.6g}<{min_rr:g}")
                 counters["rejected_rr"] += 1
-                decisions.append({**decision, "outcome": "rejected_rr", "reason": (
-                    "net_rr_worst_fill:" + ("invalid" if net is None else f"{net:.2f}")
-                    + f"<{min_rr:g}")})
+                decisions.append({**decision, "outcome": "rejected_rr", "reason": reason})
+                continue
+            low, high = max(zone[0], entry_low), min(zone[1], entry_high)
+            if low > high:
+                counters["rejected_rr"] += 1
+                decisions.append({**decision, "outcome": "rejected_rr", "reason": "no_overlap_after_rr"})
+                continue
+            zone = scalp_prices.grid_zone(low, high, tick)
+            if zone is None:
+                counters["rejected_exchange_rules"] += 1
+                decisions.append({**decision, "outcome": "rejected_exchange_rules", "reason": "no_executable_tick"})
+                continue
+            if evidence.get("feasible") is False:
+                counters["invalid"] += 1
+                decisions.append({**decision, "outcome": "invalid", "reason": "infeasible_preview"})
                 continue
             entry_low, entry_high = zone
             planned_entry = scalp_prices.zone_centre(side, zone, tick)

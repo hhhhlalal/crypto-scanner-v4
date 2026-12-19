@@ -213,8 +213,14 @@ def test_scalp_intersection_recentres_on_a_single_legal_tick(tmp_path, d):
             snap = json.loads(db.execute("SELECT snapshot_json FROM paper_rr_opportunities").fetchone()[0])
             assert snap["after_guard"] == [expected]*3
             assert db.execute("SELECT price FROM paper_trade_events").fetchone()[0] == expected
-            assert compare(db, NOW, LEARNING, RR_POLICY, 12)["after"]["SCALP"]["centres_by_snapshot"] == {
-                "2": {"checked": 1, "outside": 0}}
+            group = compare(db, NOW, LEARNING, RR_POLICY, 12)["after"]["SCALP"]
+            assert group["centres_by_snapshot"] == {"2": {"checked": 1, "outside": 0}}
+            assert group["price_grid"] == dict(executable=1, no_executable_tick=0, unknown_tick=0)
+            # An old off-grid zone is still visible. Audit must not rewrite it.
+            db.execute("UPDATE paper_trades SET entry_low=99.941, entry_high=99.949")
+            assert compare(db, NOW, LEARNING, RR_POLICY, 12)["after"]["SCALP"]["price_grid"]["no_executable_tick"] == 1
+            db.execute("UPDATE paper_trades SET exchange_rules_json='{}'")
+            assert compare(db, NOW, LEARNING, RR_POLICY, 12)["after"]["SCALP"]["price_grid"]["unknown_tick"] == 1
 
 
 def test_scalp_intersection_rejects_empty_price_grid(tmp_path):
@@ -223,7 +229,11 @@ def test_scalp_intersection_rejects_empty_price_grid(tmp_path):
     s.entry_evidence.update(original=(99.85, 100.15, 100.), feasible=True)
     s.trade_plan.entry_low, s.trade_plan.entry_high = 99.941, 99.949
     with closing(paper.store):
-        assert register(paper, 1, s=s)["registered"] == 0
+        result = register(paper, 1, s=s)
+        assert result["registered"] == result["rejected_rr"] == 0
+        assert result["rejected_exchange_rules"] == 1
+        with paper.store._connect() as db:
+            assert db.execute("SELECT reason FROM paper_rr_opportunities").fetchone()[0] == "no_executable_tick"
 
 
 @pytest.mark.parametrize("d", (1, -1))

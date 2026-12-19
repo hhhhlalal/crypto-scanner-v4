@@ -51,6 +51,7 @@ python learning_cli.py rr-guard-replay --db snapshot.db --output guards.json
 | `after.WAVE.below_tenth_atr` | Có bao nhiêu vùng **đã đăng ký** hẹp dưới 0,1 ATR? Số này không phải số lần cổng từ chối. |
 | `after.WAVE.comparison.width_comparison` | Trong số vùng đã qua R:R theo từng nhánh, bao nhiêu vùng quá hẹp? `too_narrow_after_rr` tính trước khi cần nến tương lai. So `with_floor` với `without_floor` trên cùng mẫu có ATR, nến và kết quả quyết toán dùng được. Tín hiệu bị từ chối nhận 0R và vẫn nằm trong mẫu. |
 | `after.SCALP.centres_by_snapshot` | Tâm có nằm ngoài vùng ở phiên bản cũ hay mới? Đếm cả lệnh chờ và lệnh mở. |
+| `after.SCALP.price_grid` | Trong các vùng đã đăng ký, bao nhiêu vùng chứa ít nhất một bước giá hợp lệ, không còn bước giá (`no_executable_tick`) hoặc thiếu bước giá lịch sử (`unknown_tick`)? Chỉ kiểm tra hình học theo quy tắc đã lưu. |
 | `after.SCALP.depth_wait` | Trong các tín hiệu từng chờ độ sâu, bao nhiêu đã khớp, được cấp vốn, hoặc hết hạn? |
 | `factorial.gate_diagnostics` | Trên vùng **gốc** trước cổng với đủ chi phí lúc quyết định, ba cách chốt cố định, thích ứng và toàn bộ để lại bao nhiêu vùng? Xem ngay cả khi chưa có nến tương lai. Dữ liệu cũ thiếu ngưỡng chiều rộng dùng ngưỡng lịch sử bằng 0. |
 | `factorial.cohorts` và `factorial.skipped` | Có bao nhiêu cơ hội đã đủ nến, đúng thời gian và có thể so sánh theo cặp? `missing_bars` là thiếu bảng nến, `incomplete_bars` là thiếu chuỗi nến liên tục. |
