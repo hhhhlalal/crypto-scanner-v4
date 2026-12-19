@@ -165,6 +165,19 @@ def clip_zone(
     return (low, high) if low < high else None
 
 
+def wave_width_rejection(low, high, atr, minimum):
+    """Applied only after the net gate. Do not widen a zone to satisfy the floor."""
+    if minimum <= 0:
+        return ""
+    if atr is None or not math.isfinite(atr) or atr <= 0:
+        return "invalid_zone_atr"
+    width = high - low
+    # Tolerate cancellation at the exact boundary, including sub-cent quotes.
+    if width <= 0 or width + 4 * max(math.ulp(low), math.ulp(high)) < minimum * atr:
+        return "zone_too_narrow"
+    return ""
+
+
 def policy_net_rr(
     target_r: float, cost_r_value: float, *, partial_r: float = 0.0, partial_fraction: float = 0.0
 ) -> float:
@@ -202,3 +215,14 @@ def partial_threshold(side, low, high, stop, target, cost, minimum, *, partial_r
         earliest = max(earliest, threshold)
     # Round only upward and leave a tiny numerical margin for the second clip.
     return math.ceil(earliest * 1000) / 1000 if earliest > partial_r else partial_r
+
+
+def exit_zones(side, low, high, stop, target, cost, minimum, start, fraction):
+    """Compare exit schedules on the same structural levels, before observing future bars."""
+    adaptive = partial_threshold(side, low, high, stop, target, cost, minimum,
+                                 partial_r=start, partial_fraction=fraction)
+    return {
+        name: (clip_zone(side, low, high, stop, target, cost, minimum,
+                         partial_r=r, partial_fraction=f), r, f)
+        for name, r, f in (("fixed", start, fraction), ("adaptive", adaptive, fraction), ("full", 0., 1.))
+    }

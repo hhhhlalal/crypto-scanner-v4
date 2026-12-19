@@ -142,6 +142,7 @@ def test_wave_better_half_needs_second_closed_rejection(d):
         return simulate_retest_plan({**row, **extra}, bars, interval_ms=900_000, policy=policy)
     assert path(ADAPTIVE)["fill_time_ms"] == 1_800_000
     assert path(FIXED)["fill_time_ms"] is None
+    assert path(replace(ADAPTIVE, policy_version="rr-adaptive-exit-v1"))["fill_time_ms"] is None
     assert path(ADAPTIVE, fill_eligible_at_ms=1)["fill_time_ms"] is None
     bars[1] = bar(1, -.14, .4, -.3, -.09)
     assert path(ADAPTIVE)["fill_time_ms"] is None

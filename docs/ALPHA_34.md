@@ -49,7 +49,7 @@ Trong `factorial`, đọc `registration`, `reasons`, `wave_trade_status`, `wave_
 | C | Vùng sau khi kiểm tra R:R ròng, cùng quyết định với D | Chốt 50% tại 0,8R |
 | D | Cổng R:R ròng đã ghi | Chốt hết ở TP1 |
 
-Chỉ nhận cấu hình có cổng ròng bật và chốt toàn bộ. C là giả thuyết nghiên cứu để tách ảnh hưởng của cách thoát. Mỗi cơ hội qua ít nhất một cổng có mặt ở cả bốn nhánh. Từ chối hoặc hết hạn không khớp nhận 0R. Thiếu nến, mốc giờ sai hoặc lịch sử funding có khoảng trống, mâu thuẫn thì loại cả bộ khỏi so sánh và đếm lý do.
+Alpha.34 chỉ nhận cấu hình có cổng ròng bật và chốt toàn bộ. [Alpha.36](ALPHA_36.md) mở rộng sang chính sách chốt một phần và tách từng cấu hình. C là giả thuyết nghiên cứu để tách ảnh hưởng của cách thoát. Mỗi cơ hội qua ít nhất một cổng có mặt ở cả bốn nhánh. Từ chối hoặc hết hạn không khớp nhận 0R. Thiếu nến, mốc giờ sai hoặc lịch sử funding có khoảng trống, mâu thuẫn thì loại cả bộ khỏi so sánh và đếm lý do.
 
 Dùng `gate_full` (D−B) để đo thay đổi cổng khi chốt toàn bộ, `exit_guard` (D−C) để đo thay đổi cách thoát khi giữ cổng và `combined` (D−A) để đo tổng hợp. Đọc thêm `gate_partial` (C−A), `exit_old` (B−A) và `breakdown`. Khoảng 95% gom theo ngày UTC chỉ có giá trị mô tả. Chưa áp thứ hạng toàn thị trường, giới hạn vị thế đồng thời hoặc bước khối lượng vào ma trận này. Dùng sổ WAVE để kiểm tra vốn thật sự được cấp trong mô phỏng.
 

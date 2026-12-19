@@ -6,6 +6,7 @@ from collections import Counter
 from copy import copy
 
 from config import DATA_QUALITY, SCALP
+from learning.tracking.signal_clock import capital_clock
 from market.technical import compute_timeframe_signal
 from scanner.scalp_engine import evaluate_scalp_signal, newest_candle_closes, prepare_scalp, scalp_priority
 from utils.logger import get_logger
@@ -24,8 +25,13 @@ async def refresh_shortlist(collector, signals, ta_map, universe):
     latest = cutoff - grace
     # Avoid paying for an extra pass on fast cycles. At most one refresh,
     # and the capital clock still runs independently at actual registration.
-    stale = [s for s in candidates if cutoff - s.data_as_of_ms >= 60_000
-             or cutoff - s.candle_close_ms.get("1m", 0) >= 120_000]
+    def needs_refresh(s):
+        closes = s.candle_close_ms
+        _, reason = capital_clock(closes.get("1m"), closes.get("5m"), cutoff, s.data_as_of_ms)
+        return (cutoff - s.data_as_of_ms >= 60_000 or cutoff - closes.get("1m", 0) >= 120_000
+                or reason is not None)
+
+    stale = [s for s in candidates if needs_refresh(s)]
     if not stale:
         return signals, ta_map, universe, {}
     ta, bundles = dict(ta_map), dict(universe)

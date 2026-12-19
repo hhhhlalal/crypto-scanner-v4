@@ -16,6 +16,23 @@ def tick_price(price, tick, *, up):
     return float(units * grid)
 
 
+def grid_zone(low, high, tick):
+    """Round both limits inward, including after intersection with a preview."""
+    if not (math.isfinite(low) and math.isfinite(high) and 0 < low <= high):
+        return None
+    if tick:
+        if not math.isfinite(tick) or tick < 0:
+            return None
+        low, high = tick_price(low, tick, up=True), tick_price(high, tick, up=False)
+    return (low, high) if low <= high else None
+
+
+def zone_centre(side, zone, tick):
+    low, high = zone
+    midpoint = low + (high - low) / 2
+    return max(low, min(high, tick_price(midpoint, tick, up=side == "SHORT")))
+
+
 def funding_budget(costs, side, metadata, now_ms):
     """Reserve adverse funding over the 48 x 5m tracking window, never spend projected credits."""
     model = CostModel(funding_bps_per_8h=float(costs.funding_bps_per_8h))
@@ -45,16 +62,12 @@ def cost_bound(low, stop, target, costs, spread, funding_pct):
 def zone(side, low, high, stop, target, minimum, costs, spread, funding_pct, tick):
     """Only prices on the exchange grid can fill."""
     cost = cost_bound(low, stop, target, costs, spread, funding_pct)
-    allowed = rr_guard.clip_zone(side, low, high, stop, target, cost, minimum)
-    if allowed is None:
+    allowed = ((low, high) if low == high else
+               rr_guard.clip_zone(side, low, high, stop, target, cost, minimum))
+    legal = grid_zone(*allowed, tick) if allowed else None
+    if legal is None:
         return None, cost
-    lo, hi = allowed
-    if tick:
-        if not math.isfinite(tick) or tick < 0:
-            return None, cost
-        lo, hi = tick_price(lo, tick, up=True), tick_price(hi, tick, up=False)
-    if lo > hi:
-        return None, cost
+    lo, hi = legal
     worst = rr_guard.worst_fill(side, lo, hi)
     net = rr_guard.net_rr(side, worst, stop, target, cost)
     if net is None or net < minimum - 1e-9:

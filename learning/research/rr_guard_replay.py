@@ -65,6 +65,7 @@ def replay(
     fee = float(getattr(learning, "fee_bps_per_side", 5.0))
     slippage = float(getattr(learning, "slippage_bps_per_side", 2.0))
     skipped = Counter(legacy_dca=0, incomplete_bars=0, invalid_plan=0, quote_execution=0)
+    has_bars = bool(conn.execute("PRAGMA table_info(bars)").fetchone())
     quote_closed = []
     snapshots = Counter()
     pairs: List[Dict[str, Any]] = []
@@ -79,6 +80,9 @@ def replay(
             skipped["quote_execution"] += 1
             if row.get("status") in RESOLVED_EXIT_STATUSES and _number(row.get("net_r")) is not None:
                 quote_closed.append(float(row["net_r"]))
+            continue
+        if not has_bars:
+            skipped["missing_bars"] += 1
             continue
         try:
             interval = timeframe_to_milliseconds(str(row["timeframe"]))
@@ -128,6 +132,7 @@ def replay(
         by_type.setdefault(pair["strategy_type"], []).append(pair)
     return {
         "version": RR_GUARD_REPLAY_VERSION,
+        "rr_guard_basis": "registered_zone_full_tp1_without_width_floor",
         "min_net_rr": float(min_net_rr),
         "costs": {"fee_bps_per_side": fee, "slippage_bps_per_side": slippage},
         "skipped": dict(skipped),

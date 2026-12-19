@@ -749,6 +749,9 @@ class DataQualityConfig:
 # =============================================================================
 # 8. VÒNG ĐỜI SETUP RETEST / QUẢN LÝ LỆNH PAPER
 # =============================================================================
+ADAPTIVE_EXIT_POLICIES = frozenset({"rr-adaptive-v1", "rr-adaptive-exit-v1"})
+
+
 @dataclass(frozen=True)
 class TradeLifecycleConfig:
     """Policy causal để đánh giá setup; chưa bao giờ tự gửi lệnh thật."""
@@ -778,6 +781,8 @@ class TradeLifecycleConfig:
     min_net_risk_reward: float = max(0.0, float(
         os.getenv("MIN_NET_RR", os.getenv("MIN_QUALIFIED_RR", "1.20"))
     ))
+    # Width of the whole WAVE retest zone after cost clipping. Zero opts out.
+    wave_min_zone_atr: float = float(os.getenv("WAVE_MIN_ZONE_ATR", "0.10"))
     break_even_trigger_r: float = max(
         0.0, float(os.getenv("PLAN_BREAK_EVEN_TRIGGER_R", "1.0"))
     )
@@ -806,15 +811,29 @@ class TradeLifecycleConfig:
         0.50, min(0.95, float(os.getenv("META_LABEL_THRESHOLD", "0.60")))
     )
 
+    def partial_warning(self, target_r: float) -> Optional[str]:
+        if self.policy_version in ADAPTIVE_EXIT_POLICIES or not (
+                0 < self.partial_tp_r < target_r and 0 < self.partial_tp_fraction < 1):
+            return None
+        gross = self.partial_tp_fraction * self.partial_tp_r + (1 - self.partial_tp_fraction) * target_r
+        if gross <= self.min_net_risk_reward:
+            return (f"WAVE {self.policy_version} chốt {self.partial_tp_fraction:.0%} ở {self.partial_tp_r:g}R, "
+                    f"phần còn lại tại TP1 mẫu {target_r:g}R. Tổng {gross:g}R trước phí "
+                    f"≤ MIN_NET_RR={self.min_net_risk_reward:g} ở tâm. Vùng có thể bị thu hẹp hoặc bị loại. "
+                    "Kiểm tra rr-audit trước khi đổi policy.")
+        return None
+
     def validate(self) -> None:
         if not self.policy_version:
             raise ValueError("PLAN_POLICY_VERSION không được để trống")
         if not 0.0 <= self.min_net_risk_reward <= 10.0:
             raise ValueError("MIN_NET_RR phải nằm trong [0, 10]")
-        if self.policy_version == "rr-adaptive-v1" and not (
+        if not 0 <= self.wave_min_zone_atr <= 1:
+            raise ValueError("WAVE_MIN_ZONE_ATR phải nằm trong [0, 1]")
+        if self.policy_version in ADAPTIVE_EXIT_POLICIES and not (
             self.min_net_risk_reward > 0 and self.partial_tp_r > 0 and 0 < self.partial_tp_fraction < 1
         ):
-            raise ValueError("rr-adaptive-v1 cần MIN_NET_RR > 0, PLAN_PARTIAL_TP_R > 0 và tỷ lệ chốt trong (0, 1)")
+            raise ValueError(f"{self.policy_version} cần MIN_NET_RR > 0, PLAN_PARTIAL_TP_R > 0 và tỷ lệ chốt trong (0, 1)")
         if self.policy_version.startswith("rr-guard"):
             # Chốt một phần dưới TP rồi dời SL về giá vào làm lệnh thắng nhận ít
             # hơn R:R đã qua cổng. Policy này chỉ chốt toàn bộ tại TP.
@@ -1119,6 +1138,8 @@ class PaperPortfolioConfig:
     max_depth_participation_pct: float = float(
         os.getenv("PAPER_ACCOUNT_MAX_DEPTH_PARTICIPATION_PCT", "1")
     )
+    # Chỉ áp dụng cho SCALP mới. Quyết định chờ độ sâu được lưu khi đăng ký.
+    scalp_capital_preflight: bool = os.getenv("SCALP_CAPITAL_PREFLIGHT", "true").lower() == "true"
     # P0.5 (capital-eligibility-v1): tín hiệu thiếu rule contract hoặc thiếu
     # độ sâu phía khớp chỉ được ghi để nghiên cứu, không được cấp vốn paper.
     # Đặt "false" để quay về hành vi cũ (rollback).

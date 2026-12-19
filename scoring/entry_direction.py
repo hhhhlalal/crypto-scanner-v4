@@ -38,7 +38,8 @@ def entry_rank(score, *, use_bias=None):
     bias = getattr(score, "entry_price_bias", None) or 0.
     if use_bias is None:
         use_bias = LIQUIDITY.rank_price_direction
-    adaptive = use_bias and getattr(plan, "effective_partial_r", None) is not None
+    adaptive = (use_bias and getattr(plan, "effective_partial_r", None) is not None
+                and (getattr(score, "rr_snapshot", None) or {}).get("exit_only") is not True)
     alignment = bias * (1 if plan.side == "LONG" else -1) if adaptive else 0.
     return (int(score.setup_grade == "A"), int(score.setup_score), alignment,
             score.setup_score, plan.entry_score if plan else 0.)

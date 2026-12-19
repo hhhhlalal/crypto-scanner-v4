@@ -5,9 +5,11 @@ import json
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 
+from config.base import ADAPTIVE_EXIT_POLICIES
+from learning.execution import rr_guard
 from learning.execution.simulator import effective_slippage_bps
 from learning.research.rr_candles import (
-    POLICY_FIELDS, _arm, _arm_summary, _bars, _paired, _settle,
+    POLICY_FIELDS, _arm, _arm_summary, _bars, _number, _paired, _settle,
 )
 from learning.research.target_focus import DAY_MS
 from learning.storage.data_quality import timeframe_to_milliseconds
@@ -25,18 +27,57 @@ def _section(pairs, minimum):
     }
 
 
-def _pair(conn, row, snap, skipped):
+def _gate_counts(row, snap):
+    """Original, pre-selection zones. This diagnostic does not predict fills or change C/D."""
+    counts = Counter(observed=1)
+    # Old snapshots lack base_ok. Passing either gate proves the non-RR filters passed.
+    if not snap.get("base_ok", snap["legacy_ok"] or snap["guard_ok"]):
+        counts["base_failed_or_unknown"] += 1
+        return counts
+    fields = ("fee", "slippage", "decision_spread_bps", "decision_funding_cost_pct")
+    if any(_number(snap.get(k)) is None for k in fields):
+        counts["missing_cost"] += 1
+        return counts
+    cost = rr_guard.cost_fraction(fee_bps_per_side=snap["fee"], slippage_bps_per_side=snap["slippage"],
+                                  spread_bps=snap["decision_spread_bps"],
+                                  adverse_funding_pct=snap["decision_funding_cost_pct"])
+    low, high, _ = snap["original"]
+    # Fixed 0.8R/50% and adaptive from that same start, irrespective of deployment policy.
+    plans = rr_guard.exit_zones(row["side"], low, high, snap["stop_loss"], snap["take_profit_1"],
+                                cost, snap["minimum"], .8, .5)
+    counts["compared"] += 1
+    floor = snap.get("min_zone_atr", 0.)
+    atr = _number(snap.get("atr"))
+    for name, (zone, _, _) in plans.items():
+        if zone is None:
+            reason = "net_rr_worst_fill"
+        else:
+            reason = rr_guard.wave_width_rejection(*zone, atr, floor) or "eligible"
+        counts[f"{name}.{reason}"] += 1
+    return counts
+
+
+def _pair(conn, row, snap, skipped, gate_counts, has_bars):
     policy = snap["policy"]
-    if not (snap["minimum"] > 0 and snap["minimum"] == policy["min_net_risk_reward"]
-            and (policy["partial_tp_fraction"] in (0, 1) or policy["partial_tp_r"] == 0)):
+    # C and D must share the same recorded gate, even for a partial policy.
+    # Never substitute a hypothetical full-target gate for a rejected setup.
+    partial_gate = (row["policy_version"] in (ADAPTIVE_EXIT_POLICIES | {"confirmed-partial-v1"})
+                    and 0 < policy["partial_tp_fraction"] < 1 and policy["partial_tp_r"] > 0)
+    full_gate = policy["partial_tp_r"] == 0 or policy["partial_tp_fraction"] == 0
+    if not (0 < snap["minimum"] <= 10 and snap["minimum"] == policy["min_net_risk_reward"]
+            and (full_gate or partial_gate)):
         skipped["different_policy"] += 1
-        return
-    if not (snap["legacy_ok"] or snap["guard_ok"]):
-        skipped["neither_gate"] += 1
         return
     decided = row["signal_decided_at_ms"]
     if decided < row["signal_time_ms"] or snap["signal_time_ms"] != row["signal_time_ms"]:
         skipped["invalid_clock"] += 1
+        return
+    gate_counts.update(_gate_counts(row, snap))
+    if not (snap["legacy_ok"] or snap["guard_ok"]):
+        skipped["neither_gate"] += 1
+        return
+    if not has_bars:
+        skipped["missing_bars"] += 1
         return
     interval = timeframe_to_milliseconds(row["timeframe"])
     horizon = int(snap["tracking_horizon_bars"])
@@ -64,6 +105,11 @@ def _pair(conn, row, snap, skipped):
         raise ValueError("invalid funding horizon")
     for name, zone, exit_policy in zip(ARMS, (old, old, new, new), (partial, full, partial, full)):
         pair[name] = _arm(trade, zone, bars, interval, exit_policy, trading)
+        if name in ("C", "D") and not new:
+            if snap.get("guard_rejection") == "zone_too_narrow":
+                pair[name]["status"] = "REFUSED_WIDTH"
+            elif snap.get("guard_rejection") == "invalid_zone_atr":
+                pair[name]["status"] = "REFUSED_INVALID_ATR"
     return pair
 
 
@@ -99,6 +145,9 @@ def factorial(conn, since, limit):
     names = [d[0] for d in rows.description]
     counts, missing, skipped, reasons = Counter(), Counter(), Counter(), Counter()
     configurations, cohorts = {}, defaultdict(list)
+    has_bars = bool(conn.execute("PRAGMA table_info(bars)").fetchone())
+    policies = Counter()
+    gates = defaultdict(Counter)
     for record in rows:
         row = dict(zip(names, record))
         counts[row["outcome"]] += 1
@@ -106,6 +155,7 @@ def factorial(conn, since, limit):
         if row["strategy_type"] != "WAVE":
             skipped["quote_execution"] += 1
             continue
+        policies[row["policy_version"]] += 1
         try:
             snap = json.loads(row["snapshot_json"])
             if snap["version"] != 1 or snap.get("invalid"):
@@ -118,15 +168,21 @@ def factorial(conn, since, limit):
                     missing[field] += 1
             if not snap.get("rules"):
                 missing["rules"] += 1
-            pair = _pair(conn, row, snap, skipped)
-            if pair is None:
-                continue
             cfg = {k: snap[k] for k in ("minimum", "qualified_minimum", "policy", "fee", "slippage",
                                        "expected_hours", "tracking_horizon_bars")}
+            if row["policy_version"] in ADAPTIVE_EXIT_POLICIES:
+                cfg["recorded_gate_exit"] = "adaptive"
+            elif snap["policy"]["partial_tp_r"] > 0 and snap["policy"]["partial_tp_fraction"] > 0:
+                cfg["recorded_gate_exit"] = "fixed_partial"
+            else:
+                cfg["recorded_gate_exit"] = "full"
+            cfg["min_zone_atr"] = snap.get("min_zone_atr", 0.)
             cfg.update({k: row[k] for k in ("exchange", "timeframe", "strategy_version", "policy_version")})
             key = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode()).hexdigest()[:16]
             configurations[key] = cfg
-            cohorts[key].append(pair)
+            pair = _pair(conn, row, snap, skipped, gates[key], has_bars)
+            if pair is not None:
+                cohorts[key].append(pair)
         except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
             skipped["invalid_snapshot"] += 1
     groups = {}
@@ -145,6 +201,8 @@ def factorial(conn, since, limit):
     return {
         "status": "descriptive_only" if groups else ("no_complete_pairs" if counts else "no_pre_guard_data"),
         "basis": "first_intent_union_unallocated", "observed": sum(counts.values()),
+        "gate_diagnostics": {k: {"config": configurations[k], "counts": dict(v)} for k, v in gates.items() if v},
+        "wave_policies": dict(policies), "gate_basis": "captured_decision_shared_by_C_D",
         "wave_trade_status": dict(observed), "wave_allocation": dict(allocation),
         "registration": dict(counts), "reasons": dict(reasons), "skipped": dict(skipped),
         "missing": dict(missing), "cohorts": groups,

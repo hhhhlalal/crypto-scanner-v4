@@ -10,6 +10,7 @@ import json
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional
 
+from config.base import ADAPTIVE_EXIT_POLICIES
 from config import LEARNING, PAPER_TRACKER, TRADE_LIFECYCLE
 from learning.tracking.helpers import (
     ACTIVE_STATUSES,
@@ -110,7 +111,18 @@ def register_setups(
             side,
         )
         partial_r = float(tracker.policy.partial_tp_r)
-        if tracker.policy.policy_version == "rr-adaptive-v1":
+        atr = _number(getattr(plan, "atr", None))
+        if atr is None:
+            atr = _number(getattr(ta_result, "atr_primary", None))
+        if getattr(tracker.policy, "min_net_risk_reward", 0.) > 0:
+            from learning.execution.rr_guard import wave_width_rejection
+            rejection = wave_width_rejection(entry_low, entry_high, atr, getattr(tracker.policy, "wave_min_zone_atr", 0.))
+            if rejection:
+                outcome = "rejected_width" if rejection == "zone_too_narrow" else "invalid_atr"
+                counters[outcome] += 1
+                decide(index, symbol, side, signal_time_ms, outcome, rejection, trade_id)
+                continue
+        if tracker.policy.policy_version in ADAPTIVE_EXIT_POLICIES:
             trigger = _number(getattr(plan, "effective_partial_r", None))
             if trigger is None or trigger < partial_r:
                 counters["invalid"] += 1
@@ -268,7 +280,7 @@ def register_setups(
                         getattr(plan, "current_price", None),
                         _number(getattr(ta_result, "last_close", None)),
                     ),
-                    "atr_at_signal": _number(getattr(ta_result, "atr_primary", None)),
+                    "atr_at_signal": atr,
                     "setup_score": _number(getattr(score, "setup_score", None)),
                     "setup_grade": str(getattr(score, "setup_grade", "") or ""),
                     "total_score": _number(getattr(score, "total_score", None)),
@@ -429,6 +441,8 @@ def register_setups(
 
     return {
         "rr_capture": rr_stats,
+        "rejected_width": int(counters["rejected_width"]),
+        "invalid_atr": int(counters["invalid_atr"]),
         "registered": int(counters["registered"]),
         "shadow_health_blocks": dict(warnings),
         "registered_bar_status": dict(Counter(
@@ -558,11 +572,22 @@ def register_scalp_setups(
             evidence["minimum"] = min_rr
             reserve = scalp_prices.funding_budget(costs, side, quote, now)
             decision["rr_snapshot"]["decision_funding_cost_pct"] = reserve
-            tick = _number((getattr(bundle, "execution_rules", None) or {}).get("price_tick"))
+            raw_tick = (getattr(bundle, "execution_rules", None) or {}).get("price_tick")
+            tick = _number(raw_tick)
+            if raw_tick is not None and (tick is None or tick <= 0):
+                counters["invalid"] += 1
+                decisions.append({**decision, "outcome": "invalid", "reason": "invalid_price_tick"})
+                continue
             # The preview may already be clipped to a single executable tick.
             # Recheck the proposed geometry with decision-time costs, never
             # accept a preview that failed its structure or tick checks.
             raw = evidence.get("original", (entry_low, entry_high, planned_entry))
+            if not (isinstance(raw, (list, tuple)) and len(raw) == 3
+                    and all(_number(value) is not None for value in raw)):
+                counters["invalid"] += 1
+                decisions.append({**decision, "outcome": "invalid", "reason": "invalid_original_zone"})
+                continue
+            raw = tuple(map(float, raw))
             decision["rr_snapshot"]["original"] = raw
             zone, cost = scalp_prices.zone(side, raw[0], raw[1], stop, target_1, min_rr,
                                            costs, quote.get("spread_bps"), reserve, tick)
@@ -570,7 +595,7 @@ def register_scalp_setups(
                 zone = None
             if zone is not None:
                 low, high = max(zone[0], entry_low), min(zone[1], entry_high)
-                zone = (low, high) if low <= high else None
+                zone = scalp_prices.grid_zone(low, high, tick)
             if zone is None:
                 worst = rr_guard.worst_fill(side, entry_low, entry_high)
                 net = rr_guard.net_rr(side, worst, stop, target_1, cost)
@@ -579,9 +604,15 @@ def register_scalp_setups(
                     "net_rr_worst_fill:" + ("invalid" if net is None else f"{net:.2f}")
                     + f"<{min_rr:g}")})
                 continue
-            if zone != (entry_low, entry_high) or not entry_low <= planned_entry <= entry_high:
-                entry_low, entry_high = zone
-                planned_entry = scalp_prices.tick_price((entry_low + entry_high) / 2, tick, up=side == "SHORT")
+            entry_low, entry_high = zone
+            planned_entry = scalp_prices.zone_centre(side, zone, tick)
+        elif not entry_low <= planned_entry <= entry_high:
+            planned_entry = (entry_low + entry_high) / 2
+        if not (entry_low <= planned_entry <= entry_high
+                and tracker._valid_geometry(side, planned_entry, stop, target_1)):
+            counters["invalid"] += 1
+            decisions.append({**decision, "outcome": "invalid", "reason": "invalid_zone_centre"})
+            continue
         decision["rr_snapshot"]["after_guard"] = (entry_low, entry_high, planned_entry)
 
         with tracker.store._connect() as conn:
@@ -694,6 +725,20 @@ def register_scalp_setups(
             payload.update(decision_spread_bps=payload.get("spread_bps_at_signal"),
                            decision_bid_depth=payload.get("bid_depth_notional_at_signal"),
                            decision_ask_depth=payload.get("ask_depth_notional_at_signal"))
+            if (min_rr > 0 and tracker.portfolio.enabled
+                    and getattr(tracker.portfolio.config, "scalp_capital_preflight", True)):
+                from learning.portfolio.scalp_preflight import preview
+                preflight = preview(tracker, conn, payload)
+                decision["rr_snapshot"]["capital_preview"] = preflight
+                if preflight["status"] == "rejected":
+                    counters["rejected_exchange_rules"] += 1
+                    decisions.append({**decision, "outcome": "rejected_exchange_rules",
+                                      "reason": preflight["reason"]})
+                    continue
+                counters["capital_" + preflight["status"]] += 1
+                features = json.loads(payload["feature_json"])
+                features["capital_preview"] = preflight
+                payload["feature_json"] = json.dumps(features, allow_nan=False)
             cols = ", ".join(payload.keys())
             vals = ", ".join(f":{k}" for k in payload.keys())
             conn.execute(f"INSERT INTO paper_trades({cols}) VALUES ({vals})", payload)
@@ -757,6 +802,9 @@ def register_scalp_setups(
         "blocked_active": int(counters["blocked_active"]),
         "invalid": int(counters["invalid"]),
         "rejected_rr": int(counters["rejected_rr"]),
+        "rejected_exchange_rules": int(counters["rejected_exchange_rules"]),
+        "capital_unverified": int(counters["capital_unverified"]),
+        "capital_pending_quote": int(counters["capital_pending_quote"]),
         "new_setups": new_setups,
     }
 
