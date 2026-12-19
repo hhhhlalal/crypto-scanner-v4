@@ -480,7 +480,7 @@ def prepare_scalp(signal, frame, bundle, cutoff, *, policy=TRADE_LIFECYCLE, cost
         return
     plan.take_profit = target
     plan.entry_low, plan.entry_high = allowed
-    plan.entry = scalp_prices.tick_price(sum(allowed) / 2, tick, up=not long)
+    plan.entry = scalp_prices.zone_centre(plan.side, allowed, tick)
     plan.risk_reward = abs(target - plan.entry) / abs(plan.entry - stop)
     worst = rr_guard.worst_fill(plan.side, *allowed)
     plan.net_rr_worst = rr_guard.net_rr(plan.side, worst, stop, target, cost)

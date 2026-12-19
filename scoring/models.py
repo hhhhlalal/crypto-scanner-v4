@@ -72,6 +72,7 @@ class TradePlan:
     net_rr1_worst_fill: Optional[float] = None
     cost_r_worst_fill: Optional[float] = None
     rr_zone_clipped: bool = False
+    rr_rejection_reason: str = ""
     # Frozen only on the opt-in WAVE policy. Never change the trigger on an open position.
     effective_partial_r: Optional[float] = None
 

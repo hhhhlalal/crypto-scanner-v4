@@ -1,5 +1,7 @@
 # Ghi chú phát hành từ README v4
 
+[Alpha.36 · Vùng WAVE và cấp vốn SCALP](../ALPHA_36.md) bổ sung giới hạn độ rộng, tùy chọn chỉ dời mốc chốt, kiểm tra quy tắc sàn và ma trận 2×2 cho cấu hình chốt một phần.
+
 [Alpha.35 · Giá vào và chốt lời](../ALPHA_35.md) bổ sung so sánh theo thời điểm tín hiệu, làm mới nến SCALP và thử chốt một phần theo chi phí WAVE.
 
 [Alpha.34 · Đối soát paper và so sánh cơ hội trước cổng](../ALPHA_34.md) bổ sung ma trận 2×2, tách SCALP theo báo giá và yêu cầu mã khóa trước khi mở tập kiểm tra WAVE có dữ liệu.

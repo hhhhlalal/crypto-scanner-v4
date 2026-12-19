@@ -280,9 +280,14 @@ def update_with_live_prices(
                 # Never use depth beyond the last price admitted by the net R:R guard.
                 # Older quote policies retain their original execution assumptions.
                 walk_limit = float(EXECUTION.book_walk_max_slippage_bps)
+                check_depth = False
                 if guarded:
                     try:
-                        evidence = json.loads(trade["feature_json"])["entry_evidence"]
+                        features = json.loads(trade["feature_json"])
+                        evidence = features["entry_evidence"]
+                        preview = features.get("capital_preview")
+                        check_depth = (isinstance(preview, dict) and preview.get("status") == "pending_quote"
+                                       and tracker.portfolio.enabled)
                         minimum = _number(evidence["minimum"])
                     except (KeyError, TypeError, ValueError):
                         minimum = None
@@ -309,15 +314,6 @@ def update_with_live_prices(
                     result["blocked_entries"] += 1
                     result["entry_blocks"].append({"paper_trade_id": trade_id, **gate})
                     continue
-                event("ENTRY_TOUCHED", price)
-                event("ENTRY_FILLED", price, fill_type="executable_quote")
-                conn.execute(
-                    """UPDATE paper_trades SET status='OPEN', entry_touch_time_ms=?, confirmation_time_ms=?,
-                       fill_time_ms=?, actual_entry_price=?, active_stop=?, last_mark_price=?,
-                       last_evaluated_ms=?, updated_at_ms=?, execution_model='bid-ask-single-entry-v1'
-                       WHERE paper_trade_id=?""",
-                    (stamp, stamp, stamp, price, stop, midpoint, stamp, now, trade_id),
-                )
                 bid_qty, ask_qty = _number(quote.get("bid_qty")), _number(quote.get("ask_qty"))
                 if bid_qty is not None and ask_qty is not None:
                     bid_depth, ask_depth = max(0, bid_qty)*quote["bid"], max(0, ask_qty)*quote["ask"]
@@ -355,6 +351,32 @@ def update_with_live_prices(
                                     ask_depth = walkable
                                 else:
                                     bid_depth = walkable
+                if check_depth:
+                    from learning.portfolio.scalp_preflight import thin_quote
+                    depth = None
+                    if bid_qty is not None and ask_qty is not None:
+                        depth = ask_depth if side == "LONG" else bid_depth
+                    reason = thin_quote(trade, price, depth, tracker.portfolio.config.max_depth_participation_pct)
+                    if reason:
+                        result["blocked_entries"] += 1
+                        result["entry_blocks"].append({"paper_trade_id": trade_id, "reason": reason})
+                        # Record once, leave the clock and entry deadline intact.
+                        if not conn.execute("""SELECT 1 FROM paper_trade_events
+                                WHERE paper_trade_id=? AND event_type='ENTRY_DEPTH_WAIT' LIMIT 1""",
+                                            (trade_id,)).fetchone():
+                            tracker._insert_event(conn, trade_id, "ENTRY_DEPTH_WAIT", stamp, price=price,
+                                                  metadata={"reason": reason, "depth": depth})
+                        continue
+                event("ENTRY_TOUCHED", price)
+                event("ENTRY_FILLED", price, fill_type="executable_quote")
+                conn.execute(
+                    """UPDATE paper_trades SET status='OPEN', entry_touch_time_ms=?, confirmation_time_ms=?,
+                       fill_time_ms=?, actual_entry_price=?, active_stop=?, last_mark_price=?,
+                       last_evaluated_ms=?, updated_at_ms=?, execution_model='bid-ask-single-entry-v1'
+                       WHERE paper_trade_id=?""",
+                    (stamp, stamp, stamp, price, stop, midpoint, stamp, now, trade_id),
+                )
+                if bid_qty is not None and ask_qty is not None:
                     conn.execute("""UPDATE paper_trades SET best_bid_at_signal=?, best_ask_at_signal=?,
                         bid_depth_notional_at_signal=?, ask_depth_notional_at_signal=?, spread_bps_at_signal=?,
                         order_book_observed_at_ms=? WHERE paper_trade_id=?""",

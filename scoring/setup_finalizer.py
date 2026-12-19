@@ -1,5 +1,6 @@
 from typing import Any, Optional
 import time
+from config.base import ADAPTIVE_EXIT_POLICIES
 from config import FUNDING, LEARNING, LIQUIDITY, TRADE_LIFECYCLE, VOLUME_FLOW
 from learning.execution import rr_guard
 from market.liquidity import OrderBookLiquidity, best_target_cluster, strongest_cluster_near
@@ -315,8 +316,9 @@ def apply_rr_guard(
     )
     zone = None
     plan.effective_partial_r = None
+    plan.rr_rejection_reason = ""
     if minimum > 0:
-        if TRADE_LIFECYCLE.policy_version == "rr-adaptive-v1":
+        if TRADE_LIFECYCLE.policy_version in ADAPTIVE_EXIT_POLICIES:
             plan.effective_partial_r = rr_guard.partial_threshold(
                 plan.side, plan.entry_low, plan.entry_high, plan.stop_loss, plan.take_profit_1,
                 cost, minimum, **policy)
@@ -342,8 +344,12 @@ def apply_rr_guard(
     plan.cost_r_worst_fill = rr_guard.cost_r(plan.side, worst, plan.stop_loss, cost)
     if minimum <= 0:
         return True
-    return (zone is not None and plan.net_rr1_worst_fill is not None
-            and plan.net_rr1_worst_fill >= minimum - 1e-9)
+    if zone is None or plan.net_rr1_worst_fill is None or plan.net_rr1_worst_fill < minimum - 1e-9:
+        plan.rr_rejection_reason = "net_rr_worst_fill"
+    else:
+        plan.rr_rejection_reason = rr_guard.wave_width_rejection(
+            plan.entry_low, plan.entry_high, plan.atr, TRADE_LIFECYCLE.wave_min_zone_atr)
+    return not plan.rr_rejection_reason
 
 
 def finalize_setup_score(
@@ -371,7 +377,7 @@ def finalize_setup_score(
     )
     if TRADE_LIFECYCLE.min_net_risk_reward > 0:
         strict_rr_ok = qualified_rr_ok = rr_ok
-        rr_reason = "net_rr_worst_fill"
+        rr_reason = plan.rr_rejection_reason or "net_rr_worst_fill"
     else:
         # MIN_NET_RR=0 khôi phục đúng cổng cũ: R:R thô sau funding tại tâm vùng.
         strict_rr_ok = adjusted_rr1 >= 1.0
@@ -479,7 +485,11 @@ def finalize_setup_score(
         "legacy_grade": "A" if legacy_a else ("B" if legacy_b else ""),
         "guard_grade": "A" if strict_setup else ("B" if qualified_setup else ""),
         "minimum": TRADE_LIFECYCLE.min_net_risk_reward,
+        "min_zone_atr": TRADE_LIFECYCLE.wave_min_zone_atr,
+        "atr": plan.atr, "guard_rejection": plan.rr_rejection_reason,
+        "base_ok": strict_base or qualified_base,
         "effective_partial_r": plan.effective_partial_r,
+        "exit_only": TRADE_LIFECYCLE.policy_version == "rr-adaptive-exit-v1",
         "entry_price_bias": getattr(score, "entry_price_bias", None),
         "qualified_minimum": LIQUIDITY.min_qualified_risk_reward,
         "decision_funding_cost_pct": plan.funding_cost_pct,

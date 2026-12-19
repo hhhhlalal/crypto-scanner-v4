@@ -31,7 +31,7 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     print(APP_VERSION)
     raise SystemExit(0)
 
-from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, SCANNER, SCANNER_HEALTH, TRAINING_APP
+from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, RISK, SCANNER, SCANNER_HEALTH, TRADE_LIFECYCLE, TRAINING_APP
 from learning.tracking.dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
@@ -48,6 +48,9 @@ log = get_logger("main")
 
 
 def _print_version_banner() -> None:
+    warning = TRADE_LIFECYCLE.partial_warning(RISK.tp1_rr)
+    if warning:
+        log.warning(warning)
     log.info("#" * 100)
     log.info(
         f"CRYPTO SCANNER v{APP_VERSION} | PAPER BOARD + "

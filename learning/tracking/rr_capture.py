@@ -43,10 +43,12 @@ def wave(conn, tracker, candidates, ta_by_symbol, decisions, exchange, timeframe
         side = score.trade_plan.side
         key = tracker._trade_id(exchange, symbol, timeframe, int(feature), version, str(policy.policy_version), side)
         reason = ",".join(score.setup_rejection_reasons)
+        outcome = {"net_rr_worst_fill": "rejected_rr", "zone_too_narrow": "rejected_width",
+                   "invalid_zone_atr": "invalid_atr"}.get(frozen.get("guard_rejection"), "not_selected")
         decision = index.get(key) or dict(
             intent_id=key, exchange=exchange, symbol=symbol, side=side, strategy_version=version,
             policy_version=str(policy.policy_version), signal_decided_at_ms=now,
-            outcome="rejected_rr" if "net_rr_worst_fill" in reason else "not_selected",
+            outcome=outcome,
             reason=reason or "not_forwarded",
         )
         bundle = tracker._universe_bundle(universe, symbol)
@@ -68,4 +70,6 @@ def wave(conn, tracker, candidates, ta_by_symbol, decisions, exchange, timeframe
         }
         inserted = save(conn, decision, "WAVE", timeframe, snapshot)
         counts["captured" if inserted else "repeated"] += 1
+        if inserted and decision["outcome"] in {"rejected_width", "invalid_atr"}:
+            counts[decision["outcome"]] += 1
     return dict(counts)

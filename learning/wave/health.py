@@ -19,6 +19,7 @@ def settings_id(cost, policy, portfolio):
             for k in (
                 "policy_version",
                 "min_net_risk_reward",
+                "wave_min_zone_atr",
                 "entry_expiry_bars",
                 "confirmation_max_bars",
                 "require_retest_confirmation",

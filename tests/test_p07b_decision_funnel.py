@@ -23,7 +23,7 @@ def _scalp(symbol=SYMBOL, side="LONG"):
 
 
 def _swing(symbol=SYMBOL):
-    plan = Obj(side="LONG", entry_low=99., entry_high=101., entry=100., stop_loss=98.,
+    plan = Obj(side="LONG", atr=1., entry_low=99., entry_high=101., entry=100., stop_loss=98.,
                take_profit_1=104., take_profit_2=108., current_price=101.)
     return Obj(symbol=symbol, trade_plan=plan, ml_features={}, setup_score=75.,
                setup_grade="A", total_score=80., verdict="STRONG_BULLISH")
