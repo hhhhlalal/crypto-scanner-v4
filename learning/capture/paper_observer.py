@@ -176,6 +176,8 @@ def wave(tracker, candidates, ta, decisions, exchange, tf, strategy, now, univer
             if not row["intent_id"] and row["side"] and row["feature_ms"]:
                 row["intent_id"] = tracker._trade_id(exchange, row["symbol"].upper(), tf, int(row["feature_ms"]),
                                                      strategy, str(tracker.policy.policy_version), row["side"])
+            if decision.get("replacement"):
+                row["replacement"] = decision["replacement"]
             rows.append(row)
         emit("wave", key, now, dict(scan_id=key, scope=scope, rows=rows, losses=dict(losses)))
     except Exception:
@@ -194,3 +196,110 @@ def cycle(result, scanner, limiter_ms):
              refresh=result.learning_summary.get("scalp_refresh", {}), losses=dict(losses)))
     except Exception:
         losses["cycle"] += 1
+
+
+def blocked(
+    tracker, conn, decision, plan, score, liquidity, bundle, partial, tf, active
+):
+    """Freeze a rejected replacement intent. Never reserve a position or release its blocker."""
+    try:
+        policy = tracker.policy
+        stamp = decision["signal_decided_at_ms"]
+        placeholders = ",".join("?" for _ in active)
+        blockers = [
+            dict(r)
+            for r in conn.execute(
+                f"""SELECT paper_trade_id,side,status,
+          entry_touch_time_ms,fill_time_ms,last_evaluated_ms,signal_time_ms,entry_expiry_bars,timeframe
+          FROM paper_trades WHERE exchange=? AND symbol=? AND status IN ({placeholders})
+          ORDER BY paper_trade_id""",
+                (decision["exchange"], decision["symbol"], *sorted(active)),
+            )
+        ]
+        decision["blocking_ids"] = [b["paper_trade_id"] for b in blockers]
+        fields = (
+            "entry_expiry_bars",
+            "confirmation_max_bars",
+            "partial_tp_fraction",
+            "break_even_trigger_r",
+            "time_stop_bars",
+            "time_stop_min_mfe_r",
+            "require_retest_confirmation",
+        )
+        row = {
+            k: decision[k]
+            for k in (
+                "symbol",
+                "exchange",
+                "strategy_version",
+                "policy_version",
+                "side",
+                "signal_decided_at_ms",
+            )
+        }
+        row.update({k: getattr(policy, k) for k in fields})
+        row.update(
+            {
+                k: _number(getattr(score, k, None))
+                for k in (
+                    "funding_rate",
+                    "funding_rate_mean",
+                    "next_funding_time_ms",
+                    "funding_interval_hours",
+                    "setup_score",
+                )
+            }
+        )
+        row.update(
+            {
+                k: _number(getattr(plan, k, None))
+                for k in (
+                    "entry_low",
+                    "entry_high",
+                    "stop_loss",
+                    "take_profit_1",
+                    "take_profit_2",
+                )
+            }
+        )
+        row["entry_low"], row["entry_high"] = sorted(
+            (row["entry_low"], row["entry_high"])
+        )
+        from learning.execution.partial_exit import PARTIAL_EXIT_POLICY_VERSION
+
+        row.update(
+            paper_trade_id=decision["intent_id"],
+            timeframe=tf,
+            strategy_type="WAVE",
+            signal_time_ms=decision["feature_available_at_ms"],
+            created_at_ms=stamp,
+            updated_at_ms=stamp,
+            tracking_horizon_bars=tracker.config.horizon_bars,
+            fill_eligible_at_ms=stamp,
+            planned_entry=plan.entry,
+            partial_tp_r=partial,
+            status="WAIT_ENTRY",
+            active_stop=plan.stop_loss,
+            exchange_rules_json=json.dumps(
+                getattr(bundle, "execution_rules", {}) or {}, allow_nan=False
+            ),
+            max_leverage_at_signal=getattr(score, "max_leverage", None)
+            or getattr(bundle, "max_leverage", None),
+            best_bid_at_signal=_number(getattr(liquidity, "best_bid", None)),
+            best_ask_at_signal=_number(getattr(liquidity, "best_ask", None)),
+            depth_ladder_json=json.dumps(
+                getattr(liquidity, "depth_ladder", {}) or {}, allow_nan=False
+            ),
+            order_book_observed_at_ms=getattr(liquidity, "observed_at_ms", None),
+            decision_snapshot_version=1,
+            exit_policy_version=PARTIAL_EXIT_POLICY_VERSION,
+            decision_spread_bps=getattr(liquidity, "spread_bps", None),
+            decision_funding_cost_pct=getattr(plan, "funding_cost_pct", None),
+            decision_bid_depth=getattr(liquidity, "bid_notional", None),
+            decision_ask_depth=getattr(liquidity, "ask_notional", None),
+        )
+        payload = dict(row=row, blockers=blockers)
+        json.dumps(payload, allow_nan=False)
+        decision["replacement"] = payload
+    except Exception as exc:
+        losses["blocked_" + type(exc).__name__] += 1

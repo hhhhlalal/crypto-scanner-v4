@@ -1,0 +1,158 @@
+"""Offline PAPER experiments. All account writes are confined to temporary backups."""
+
+import argparse
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+from config import EXCHANGE, LEARNING, TRADE_LIFECYCLE
+from learning.wave.snapshot import snapshot
+
+from . import trial
+from .books import PAIRS, run_books
+from .journal import DAY, Observations
+
+
+def arguments():
+    root = argparse.ArgumentParser(description=__doc__)
+    commands = root.add_subparsers(dest="action", required=True)
+    for name in ("register", "quality", "evaluate", "report", "ml", "cache"):
+        parser = commands.add_parser(name)
+        if name != "register":
+            parser.add_argument("--db", required=True)
+        if name not in ("register", "cache"):
+            parser.add_argument("--journal", action="append", required=name != "report")
+        if name in ("quality", "evaluate", "register"):
+            parser.add_argument("--lock", required=True)
+            if name != "register":
+                parser.add_argument("--digest", required=True)
+        if name in ("register", "report", "ml", "cache"):
+            parser.add_argument("--start-ms", type=int, required=True)
+            parser.add_argument("--end-ms", type=int, required=True)
+        if name in ("register", "report"):
+            parser.add_argument(
+                "--daily-cost", type=float, required=name == "register", default=0.0
+            )
+        if name == "register":
+            parser.add_argument("--min-lift", type=float, required=True)
+        if name == "report":
+            parser.add_argument("--only", choices=PAIRS)
+            parser.add_argument("--stress", action="store_true")
+        if name in ("report", "ml"):
+            parser.add_argument("--strategy", default=LEARNING.strategy_version)
+            parser.add_argument("--policy", default=TRADE_LIFECYCLE.policy_version)
+        if name == "cache":
+            parser.add_argument("--cycles", type=int, default=24)
+            parser.add_argument("--symbols", type=int, default=8)
+    return root
+
+
+def run(args, now):
+    exchange = EXCHANGE.exchange_id
+    action = args.action
+    if action == "register":
+        return trial.register(
+            args.lock,
+            start=args.start_ms,
+            end=args.end_ms,
+            lift=args.min_lift,
+            exchange=exchange,
+            opex=args.daily_cost,
+            now=now,
+        )
+    if action in ("evaluate", "quality"):
+        plan = trial.load(args.lock, args.digest)
+        start, end = plan["start_ms"], plan["end_ms"]
+        if action == "quality":
+            end = start + 14 * DAY
+        if now < end:
+            raise ValueError("Observation window still open")
+        receipt = Path(args.lock).with_name(args.digest + ".result.json")
+        if action == "evaluate" and receipt.exists():
+            raise ValueError("Review already recorded")
+        strategy, policy = plan["source"]["strategy"], plan["source"]["policy"]
+        exchange, expense = plan["exchange"], plan["daily_cost"]
+    else:
+        start, end = args.start_ms, args.end_ms
+        if not 0 <= start < end <= now:
+            raise ValueError("Expected a historical window in milliseconds")
+        if action != "cache":
+            strategy, policy = args.strategy, args.policy
+        expense = getattr(args, "daily_cost", 0.0)
+    with snapshot(args.db, fingerprint=True) as store:
+        if action == "cache":
+            from .experiments import benchmark
+
+            with store._connect() as conn:
+                return benchmark(
+                    conn, start, end, cycles=args.cycles, limit=args.symbols
+                )
+        journal = (
+            Observations(
+                args.journal,
+                strategy,
+                policy,
+                exchange,
+                start,
+                end,
+                features=action == "ml",
+            )
+            if args.journal
+            else None
+        )
+        if action == "ml":
+            from .experiments import ml
+
+            return ml(store, journal, start, end, strategy, policy)
+
+        def replay(stress):
+            return run_books(
+                store,
+                journal,
+                strategy,
+                policy,
+                start,
+                end,
+                expense,
+                stress=stress,
+                only=getattr(args, "only", None),
+                exchange=exchange,
+            )
+
+        result = replay(getattr(args, "stress", False))
+        if action == "quality":
+            return trial.quality(result)
+        if action == "report":
+            return dict(result, snapshot_sha256=store.snapshot_sha256)
+        stress = replay(True)
+        final = dict(
+            trial.evaluate(plan, result, stress),
+            snapshot_sha256=store.snapshot_sha256,
+            trial_sha256=args.digest,
+            reviewed_ms=now,
+            base=result,
+            stress=stress,
+        )
+        trial.exclusive(receipt, final)
+        return {
+            "receipt": str(receipt),
+            "verdicts": final["verdicts"],
+            "calibration": final["calibration"],
+            "auto_promote": False,
+        }
+
+
+def main(argv=None):
+    parser = arguments()
+    args = parser.parse_args(argv)
+    try:
+        print(
+            json.dumps(run(args, time.time_ns() // 1000000), allow_nan=False, indent=2)
+        )
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

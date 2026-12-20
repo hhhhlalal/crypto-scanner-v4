@@ -16,7 +16,7 @@ from learning.wave.risk import DirectionWindow
 DAY = 86_400_000
 
 
-def new_book(tracker):
+def new_book(tracker, *, research_caps=False):
     cfg = replace(
         PAPER_PORTFOLIO,
         enabled=True,
@@ -26,7 +26,12 @@ def new_book(tracker):
         require_rules_and_depth_for_capital=True,
         circuit_breakers_enabled=True,
     )
+    if research_caps:
+        cfg = replace(cfg, max_margin_per_trade_pct=min(2.2, cfg.max_margin_per_trade_pct),
+                      max_depth_participation_pct=min(1.0, cfg.max_depth_participation_pct),
+                      correlation_limit_enabled=True, correlation_fail_closed=True)
     book = PaperPortfolio(tracker.store, cfg)
+    book.research_caps = research_caps
     book.learning_config = tracker.cost_model
     return book
 
@@ -59,13 +64,15 @@ def _opening(case, path):
     )
 
 
-def simulate(book, tracker, cases, paths, variant, limits, window_config, daily_cost):
+def simulate(book, tracker, cases, paths, variant, limits, window_config, daily_cost, *, stage=None):
     """One immutable setup per ID. Reset simulated positions, marks and events between runs."""
     if not cases:
         return {"status": "no_pairs"}
     with tracker.store._connect() as conn:
         conn.execute("SAVEPOINT wave_run")
         try:
+            if stage is not None:
+                stage(conn, cases)
             return _simulate(conn, book, tracker, cases, paths, variant, limits, window_config, daily_cost)
         finally:
             conn.execute("ROLLBACK TO wave_run")
@@ -77,6 +84,8 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
     events, diagnostics = defaultdict(list), Counter()
     pnl, accepted, pending, closed = {}, {}, {}, {}
     settlements = {}
+    marks = {}
+    research = getattr(book, "research_caps", False)
     for case in cases:
         path = paths[case.key]
         if path.get("fill_time_ms") is None:
@@ -119,7 +128,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                 raise ValueError("Untrusted shadow settlement")
             position = book._position(conn, key)
             paid = float(position["net_pnl_usdt"])
-            if variant == "E0":
+            if variant == "E0" or research:
                 settlements[key] = (position["quantity"], position["cost_usdt"],
                                     position["gross_pnl_usdt"], paid)
             window.close(key, at, paid, trade["status"])
@@ -132,7 +141,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
             path = paths[key]
             trade = _opening(case, path)
             side = trade["side"]
-            if variant == "optimizer" and any(
+            if (variant == "optimizer" or research) and any(
                 other["exchange"] == trade["exchange"] and other["symbol"] == trade["symbol"]
                 for other, _, _ in pending.values()
             ):
@@ -177,17 +186,24 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
             diagnostics[position["execution_reason"] or position["execution_status"] or "unknown_size"] += 1
             if remainder_costs_enabled():
                 size = candle_partial_sizing(conn, book.account_id, trade, path["partial_fraction_used"])
+                if variant == "K3" and not size and 0 < path["partial_fraction_used"] < 1:
+                    diagnostics["missing_contract_size"] += 1
+                    path = replay(tracker, case, "E0", limits)
                 if size and size["applied_fraction"] != path["partial_fraction_used"]:
                     diagnostics["partial_size_changed"] += 1
                     path = replay(tracker, case, variant, limits, fraction_override=size["applied_fraction"])
                     if path.get("fill_time_ms") != at:
                         raise ValueError("Rounding cannot change an accepted fill")
+            if research and path.get("realized_funding_rate_sum_long") is None:
+                diagnostics["unverified_funding"] += 1
             pending[key] = (trade, path, case.interval)
         equity = observe_equity(book, conn, at)
         if equity["missing_marks"]:
             diagnostics["missing_marks"] += 1
         else:
             mark = equity["equity_usdt"]
+            if research:
+                marks[at // DAY] = {"equity": mark, "open": len(pending), "at_ms": at}
             peak = max(peak, mark)
             max_dd = max(max_dd, 100 * (peak - mark) / peak)
     ledger = account_ledger.reconcile(conn, book.account_id)
@@ -212,6 +228,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
         "elapsed_days": days,
         "operating_cost_usdt": daily_cost * days,
         "after_opex_usdt": change - daily_cost * days,
+        **({"marks": marks} if research else {}),
         "settlement_by_id": settlements,
         "pnl_by_id": pnl,
         "risk_by_id": accepted,

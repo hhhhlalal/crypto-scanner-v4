@@ -639,7 +639,7 @@ def _score_timeframe_volume(sig: TimeframeSignal) -> float:
 # =============================================================================
 # TỔNG HỢP ĐA KHUNG THỜI GIAN CHO MỘT SYMBOL
 # =============================================================================
-def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResult:
+def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame], *, compute=None) -> TAResult:
     """
     Nhận vào dict {timeframe: DataFrame OHLCV}, trả về TAResult với
     Trend_Score, Volume_Score, tỷ lệ đồng thuận đa phương pháp, xu hướng
@@ -658,7 +658,7 @@ def analyze_symbol(symbol: str, ohlcv_by_tf: Dict[str, pd.DataFrame]) -> TAResul
     volume_total_weight = 0.0
 
     for tf, df in ohlcv_by_tf.items():
-        sig = compute_timeframe_signal(tf, df)
+        sig = (compute or compute_timeframe_signal)(tf, df)
         if sig is None:
             result.notes.append(f"skipped_{tf}_insufficient_data")
             continue
