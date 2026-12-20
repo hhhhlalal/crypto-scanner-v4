@@ -127,6 +127,8 @@ class AdaptiveLearningCoordinator:
         collection_cutoff_ms: Optional[int] = None,
         server_clock: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        import time
+        started = time.perf_counter()
         bars = self.store.record_universe(
             EXCHANGE.exchange_id, universe, tail=self.config.live_bar_tail
         )
@@ -142,7 +144,9 @@ class AdaptiveLearningCoordinator:
         # Tracker dùng mọi setup thật đã qua gate, không phụ thuộc
         # sample_stride của dataset dự đoán hướng. Vì bars được ghi trước,
         # trạng thái của các setup cũ cũng được cập nhật ngay trong chu kỳ này.
+        stored = time.perf_counter()
         paper_registration = self.paper_tracker.register_setups(
+            scan_ms=collection_cutoff_ms,
             exchange=EXCHANGE.exchange_id,
             setups=trade_setups or [],
             rr_candidates=scores.values(),
@@ -152,6 +156,8 @@ class AdaptiveLearningCoordinator:
             universe=universe,
             server_clock=server_clock,
         )
+        self.paper_phases = dict(sqlite_bars_scores=(stored-started)*1000,
+                                 wave_registration=(time.perf_counter()-stored)*1000)
         feedback_result = {}
         try:
             feedback_result["capture"] = self.feedback.capture(

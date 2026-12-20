@@ -154,6 +154,7 @@ async def fetch_ohlcv_tf(
                     f"[{symbol}][{timeframe}] Có {quality.missing_intervals} khoảng nến bị thiếu"
                 )
             cache = getattr(collector, "_ohlcv_cache", {})
+            clean.attrs["paper_received_ms"] = time.time_ns() // 1_000_000
             cache[key] = clean
             collector._ohlcv_cache = cache
             return clean

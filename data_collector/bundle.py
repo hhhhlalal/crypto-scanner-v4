@@ -30,6 +30,12 @@ async def fetch_symbol_bundle(
             else None
         ),
     )
+    markets = getattr(getattr(collector, "exchange", None), "markets", None)
+    if isinstance(markets, dict):
+        market = markets.get(symbol)
+        info = market.get("info") if isinstance(market, dict) else None
+        if isinstance(info, dict) and isinstance(info.get("underlyingType"), str):
+            data.paper_asset = info["underlyingType"].strip().upper() or None
     data.max_leverage = collector._market_max_leverage(symbol)
     data.execution_rules = collector._market_execution_rules(symbol)
     lifecycle = getattr(collector, "_market_lifecycle", None)

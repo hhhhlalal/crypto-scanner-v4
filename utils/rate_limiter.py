@@ -28,6 +28,7 @@ class AsyncRateLimiter:
             raise ValueError("max_concurrent phải >= 1")
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._min_interval = max(0.0, min_interval_ms / 1000.0)
+        self.wait_ms = 0.0
         self._last_call_ts = 0.0
         self._lock = asyncio.Lock()
         # Mốc tạm dừng dùng chung (time.monotonic). Khi sàn trả 429/418,
@@ -83,6 +84,7 @@ class AsyncRateLimiter:
             self._last_call_ts = time.monotonic()
 
     async def __aenter__(self) -> "AsyncRateLimiter":
+        started = time.perf_counter()
         await self._semaphore.acquire()
         # Đảm bảo khoảng cách tối thiểu giữa các lần "khởi hành" request,
         # ngay cả khi nhiều coroutine cùng lúc xin acquire semaphore.
@@ -92,6 +94,7 @@ class AsyncRateLimiter:
             # __aexit__ is not called if cancellation happens in __aenter__.
             self._semaphore.release()
             raise
+        self.wait_ms += (time.perf_counter() - started)*1000
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> bool:

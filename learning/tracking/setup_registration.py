@@ -18,6 +18,7 @@ from learning.tracking.helpers import (
     _number,
 )
 from learning.regime import classify_regime
+from learning.capture import paper_observer
 from learning.execution.partial_exit import PARTIAL_EXIT_POLICY_VERSION, stored_fraction
 from learning.tracking import rr_capture, signal_clock
 from learning.wave import entry as wave_entry, health as wave_health
@@ -28,6 +29,7 @@ def register_setups(
     *,
     exchange: str,
     setups: Iterable[Any],
+    scan_ms: Optional[int] = None,
     rr_candidates: Optional[Iterable[Any]] = None,
     ta_by_symbol: Dict[str, Any],
     strategy_version: str,
@@ -165,6 +167,14 @@ def register_setups(
                 counters["blocked_active"] += 1
                 decide(index, symbol, side, signal_time_ms, "blocked_active",
                        "max_active_per_symbol", trade_id)
+                if paper_observer.enabled():
+                    try:
+                        decisions[-1]["blocking_ids"] = [r[0] for r in conn.execute(
+                            f"SELECT paper_trade_id FROM paper_trades WHERE exchange=? AND symbol=? "
+                            f"AND status IN ({active_placeholders}) ORDER BY paper_trade_id",
+                            (exchange, symbol, *sorted(ACTIVE_STATUSES)))]
+                    except Exception:
+                        paper_observer.losses["blocking_ids"] += 1
                 continue
 
             context_json = None
@@ -432,12 +442,15 @@ def register_setups(
                 "net_r": None,
             })
 
-    candidates = setups if rr_candidates is None else rr_candidates
+    candidates = setups if rr_candidates is None else list(rr_candidates)
     with tracker.store._connect() as conn:
         for row in decisions:
             signal_clock.log_decision(conn, **row)
         rr_stats = rr_capture.wave(conn, tracker, candidates, ta_by_symbol, decisions, exchange,
                                    selected_timeframe, strategy_version, now_ms, universe)
+    if paper_observer.enabled():
+        paper_observer.wave(tracker, candidates, ta_by_symbol, decisions, exchange, selected_timeframe,
+                            strategy_version, now_ms, universe, scan_ms)
 
     return {
         "rr_capture": rr_stats,
