@@ -10,7 +10,13 @@ from pathlib import Path
 
 import numpy as np
 
-from config import LEARNING, PAPER_PORTFOLIO, POLICY_GOVERNANCE, TRADE_LIFECYCLE
+from config import (
+    LEARNING,
+    PAPER_PORTFOLIO,
+    PAPER_TRACKER,
+    POLICY_GOVERNANCE,
+    TRADE_LIFECYCLE,
+)
 from learning.wave.health import settings_id
 
 from .books import PAIRS, STRESS, tracker_for
@@ -40,10 +46,22 @@ def configuration():
         raise ValueError("Set SCANNER_COMMIT_SHA to the deployed revision")
     if (
         policy.policy_version != "rr-adaptive-exit-v1"
+        or policy.partial_tp_r != 0.8
+        or policy.partial_tp_fraction != 0.5
         or policy.min_net_risk_reward != 1.2
         or policy.wave_min_zone_atr != 0.10
         or not policy.require_retest_confirmation
         or not policy.partial_remainder_costs
+        or not PAPER_TRACKER.enabled
+        or PAPER_TRACKER.timeframe != "15m"
+        or PAPER_TRACKER.max_active_per_symbol != 1
+        or not book.enabled
+        or book.initial_balance_usdt != 100
+        or not 0 < book.risk_per_trade_pct <= 1
+        or not 0 < book.max_margin_per_trade_pct <= 2.2
+        or not 0 < book.max_depth_participation_pct <= 1
+        or not book.require_rules_and_depth_for_capital
+        or not book.require_closed_1m_for_capital
         or not book.scalp_capital_preflight
         or not book.correlation_limit_enabled
         or not book.correlation_fail_closed
@@ -55,7 +73,7 @@ def configuration():
         "commit": sha,
         "settings": settings_id(cost, policy, book),
         "costs": asdict(cost),
-        "config_hash": digest([asdict(policy), asdict(book)]),
+        "config_hash": digest([asdict(policy), asdict(book), asdict(PAPER_TRACKER)]),
         "strategy": LEARNING.strategy_version,
         "policy": policy.policy_version,
     }

@@ -352,3 +352,52 @@ def test_cache_benchmark_reuses_only_closed_frames(tmp_path):
             and not report["rank_changes"]
             and not report["target_met"]
         )
+
+
+def test_frozen_A_registration_rejects_policy_and_risk_drift(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    monkeypatch.setenv("SCANNER_COMMIT_SHA", "a" * 40)
+    policy = replace(
+        trial.TRADE_LIFECYCLE,
+        policy_version="rr-adaptive-exit-v1",
+        partial_tp_r=0.8,
+        partial_tp_fraction=0.5,
+        min_net_risk_reward=1.2,
+        require_retest_confirmation=True,
+        wave_min_zone_atr=0.1,
+        partial_remainder_costs=True,
+    )
+    monkeypatch.setattr(trial, "TRADE_LIFECYCLE", policy)
+    monkeypatch.setattr(
+        trial,
+        "POLICY_GOVERNANCE",
+        replace(trial.POLICY_GOVERNANCE, auto_run_daily=False),
+    )
+    monkeypatch.setattr(trial, "LEARNING", replace(trial.LEARNING, auto_promote=False))
+    args = {
+        "start": 100 * DAY,
+        "end": 130 * DAY,
+        "lift": 0.01,
+        "opex": 0.1,
+        "exchange": "binance",
+        "now": 99 * DAY,
+    }
+    file = tmp_path / "lock.json"
+    lock = trial.register(file, **args)
+    assert trial.load(file, lock["sha256"]) == lock["terms"]
+    monkeypatch.setattr(
+        trial, "TRADE_LIFECYCLE", replace(policy, partial_tp_fraction=0.8)
+    )
+    with pytest.raises(ValueError, match="settings"):
+        trial.load(file, lock["sha256"])
+    monkeypatch.setattr(trial, "TRADE_LIFECYCLE", policy)
+    monkeypatch.setattr(
+        trial,
+        "PAPER_PORTFOLIO",
+        replace(trial.PAPER_PORTFOLIO, max_margin_per_trade_pct=5.0),
+    )
+    invalid = tmp_path / "new.json"
+    with pytest.raises(ValueError, match="settings"):
+        trial.register(invalid, **args)
+    assert not invalid.exists()

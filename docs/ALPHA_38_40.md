@@ -52,6 +52,8 @@ LOCK=reports/wave-trial.json
 python -m learning.paper_lab register --lock "$LOCK" --start-ms "$START_MS" --end-ms "$END_MS" --min-lift "$LIFT" --daily-cost "$COST"
 ```
 
+Lệnh đăng ký kiểm tra cả mốc chốt khởi điểm 0,8R, tỷ lệ 50%, khung WAVE 15m, một lệnh mỗi mã, số dư khởi điểm 100 USDT và các trần vốn của A. Cấu hình sai sẽ bị từ chối trước khi ghi tệp.
+
 Chọn hai mốc 00:00 UTC trong tương lai, cách nhau 30–365 ngày. `LIFT` là mức cải thiện tối thiểu dương đã quyết định trước, `COST` là chi phí vận hành mỗi ngày không âm, cùng đơn vị USDT/ngày. Lưu giá trị `sha256` được in ra ở nơi độc lập với tệp khóa và gán cho `DIGEST`. Không chỉnh tệp sau khi đăng ký.
 
 ```bash
