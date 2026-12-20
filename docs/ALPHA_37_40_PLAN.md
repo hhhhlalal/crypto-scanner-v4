@@ -2,7 +2,7 @@
 
 **Mốc 20/12/2026 · [Alpha.36 trên main](https://github.com/hhhhlalal/crypto-scanner-v4/commit/44e90b2711a65f7bbe29a6cf4c655e5bd4c17171) · Chỉ PAPER · Chưa triển khai thử**
 
-[Alpha.37A](ALPHA_37A.md) đã vào main qua #218. [Alpha.37B](ALPHA_37B.md) bổ sung công cụ cho mục 04–06. Còn chờ đối chiếu tại môi trường thu thập và theo dõi 24–48 giờ trước Alpha.38.
+[Alpha.37A](ALPHA_37A.md) đã vào main qua #218. [Alpha.37B](ALPHA_37B.md) bổ sung công cụ cho mục 04–06. [Alpha.38–40](ALPHA_38_40.md) bổ sung mã nghiên cứu ngoại tuyến cho mục 07–10. Còn chờ đối chiếu tại môi trường thu thập và theo dõi 24–48 giờ trước khi mở kỳ PAPER mới.
 
 **Mục tiêu đầu tiên** là sửa cách đo và quản trị mà vẫn bảo toàn quyết định của A. Dự trù 8 ngày công cho Alpha.37 và 10 ngày công cho phần kỹ thuật còn lại. Đây là ước lượng cho một người, chưa tính thời gian chờ kiểm định, sự cố hoặc thay đổi phạm vi. Mỗi mục là một gói công việc, có thể chia thành nhiều pull request nhỏ.
 

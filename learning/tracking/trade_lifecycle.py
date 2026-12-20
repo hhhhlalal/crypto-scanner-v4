@@ -462,6 +462,8 @@ def simulate_position(
             partial_taken = True
             partial_time_ms = bar_time_ms
         # Break-even chỉ có hiệu lực từ nến kế tiếp.
+        if getattr(policy, "be_after_partial", False) and not partial_taken:
+            hit_be_trigger = False
         if hit_be_trigger and (not be_offset or direction * (close - actual_entry) >= risk * be_offset):
             break_even_armed = True
             active_stop = actual_entry + direction * risk * be_offset

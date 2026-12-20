@@ -45,7 +45,7 @@ class Case:
 
 
 def replay(tracker, case, variant, limits=DEFAULT_LIMITS, *, fraction_override=None):
-    if variant not in VARIANTS:
+    if variant not in VARIANTS and variant != "K3":
         raise ValueError("Unknown WAVE experiment")
     row, bars, iv = case.row.copy(), case.bars, case.interval
     policy = _policy_for_trade(row)
@@ -153,6 +153,11 @@ def replay(tracker, case, variant, limits=DEFAULT_LIMITS, *, fraction_override=N
     rejected = check(price, at, "fill")
     if rejected:
         return rejected
+    if variant == "K3" and 0 < policy.partial_tp_fraction < 1 and 0 < policy.partial_tp_r < info["fill"]["target_r"]:
+        # Zero after lot rounding uses the unmodified A trigger. A gap remains a gap.
+        policy.be_after_partial = True
+        policy.break_even_trigger_r = max(1.0, policy.partial_tp_r)
+        path = run()
     if variant in ("E1_struct", "E4"):
         # At the BE trigger lock at least the forecast cost, taking into
         # account cash already realized on any *earlier* partial.

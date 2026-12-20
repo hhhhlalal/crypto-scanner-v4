@@ -25,7 +25,7 @@ def summary(samples):
                 day_weighted_bps=fmean(fmean(group) for group in days.values()))
 
 
-def r6(scans):
+def r6(scans, *, examples=None):
     """Match peers BEFORE checking future availability. Never reselect around a missing label."""
     prices, used = {}, set()
     missing, comparisons = Counter(), defaultdict(list)
@@ -63,6 +63,9 @@ def r6(scans):
         if delta is None:
             missing["no_12h_label"] += 1
             continue
+        if examples is not None and r.get("score") is not None:
+            known = prices[r["symbol"], r["close_ms"]+H12]["decision_ms"]
+            examples.append((stamp, known, [r["score"], r["atr"]/r["price"], sign], int(delta > 0)))
         for name, x in (("direction", sign*delta), ("always_long", delta), ("always_short", -delta),
                         ("vs_long", (sign-1)*delta), ("vs_short", (sign+1)*delta)):
             comparisons[name].append((stamp, x))

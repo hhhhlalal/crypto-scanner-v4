@@ -2,7 +2,7 @@
 
 [Chạy nhanh](../README.md) · [Bản đồ mã nguồn](ARCHITECTURE.md) · [Dữ liệu lưu ở đâu](DATA_LAYOUT.md) · [Đổi import Python](IMPORTS.md)
 
-[Lộ trình Alpha.37–40](ALPHA_37_40_PLAN.md) · [Kiểm tra Alpha.37A](ALPHA_37A.md) · [Đo lường Alpha.37B](ALPHA_37B.md) · [Bảng tiến độ PAPER](ALPHA_37_40_TRACKER.html)
+[Lộ trình Alpha.37–40](ALPHA_37_40_PLAN.md) · [Kiểm tra Alpha.37A](ALPHA_37A.md) · [Đo lường Alpha.37B](ALPHA_37B.md) · [Thử nghiệm Alpha.38–40](ALPHA_38_40.md) · [Bảng tiến độ PAPER](ALPHA_37_40_TRACKER.html)
 
 ## Bắt đầu và vận hành
 

@@ -168,13 +168,8 @@ def register_setups(
                 decide(index, symbol, side, signal_time_ms, "blocked_active",
                        "max_active_per_symbol", trade_id)
                 if paper_observer.enabled():
-                    try:
-                        decisions[-1]["blocking_ids"] = [r[0] for r in conn.execute(
-                            f"SELECT paper_trade_id FROM paper_trades WHERE exchange=? AND symbol=? "
-                            f"AND status IN ({active_placeholders}) ORDER BY paper_trade_id",
-                            (exchange, symbol, *sorted(ACTIVE_STATUSES)))]
-                    except Exception:
-                        paper_observer.losses["blocking_ids"] += 1
+                    paper_observer.blocked(tracker, conn, decisions[-1], plan, score, liquidity,
+                                           bundle, partial_r, selected_timeframe, ACTIVE_STATUSES)
                 continue
 
             context_json = None
