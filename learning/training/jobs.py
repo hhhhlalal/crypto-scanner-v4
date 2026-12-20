@@ -42,6 +42,28 @@ def _json_safe(value: Any) -> Any:
     return str(value)
 
 
+def training_diagnostics(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Summarize the recorded slot only. Do not infer old reasons from today's config."""
+    result = job.get("result")
+    result = result if isinstance(result, dict) else {}
+
+    def describe(data):
+        data = data if isinstance(data, dict) else {}
+        return {
+            "status": data.get("status") or "not_recorded",
+            "reason": data.get("reason") or data.get("decision_reason") or data.get("skip_reason") or "not_recorded",
+            **{k: data[k] for k in ("samples", "new_labels", "span_days", "promoted") if k in data},
+        }
+
+    return {
+        "primary": describe(result),
+        **{k: describe(result.get(k)) for k in ("meta_label_candidate", "economic_setup_shadow",
+                                                "outcome_factory", "policy_governance")},
+        "training_inputs": result.get("training_inputs"),
+        "prediction_sources": result.get("prediction_sources"),
+    }
+
+
 def daily_slot_ms(
     now_ms: int,
     *,
@@ -196,6 +218,10 @@ class DailyTrainingScheduler:
             raw = self.maintenance()
             result = _json_safe(raw if isinstance(raw, dict) else {"result": raw})
             final_status = self._final_status(result)
+            reason = result.get("reason") or result.get("decision_reason")
+            if final_status == "SKIPPED":
+                result["skip_reason"] = reason or "no_training_or_factory_work"
+                reason = result["skip_reason"]
             finished = self.store.finish_training_job(
                 str(job["job_id"]),
                 status=final_status,
@@ -204,7 +230,7 @@ class DailyTrainingScheduler:
             )
             log.info(
                 f"Daily learning job {str(job['job_id'])[:8]} kết thúc: "
-                f"{final_status} ({result.get('reason') or result.get('decision_reason') or 'ok'})"
+                f"{final_status} ({reason or 'ok'})"
             )
             return {
                 "status": "completed",

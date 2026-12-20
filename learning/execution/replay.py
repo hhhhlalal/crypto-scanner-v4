@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional
 
+from config.base import ADAPTIVE_EXIT_POLICIES
 from learning.backtest import CostModel
 from learning.execution.book_fill import FULL, walk_book
 from learning.storage.data_quality import timeframe_to_milliseconds
@@ -30,7 +31,7 @@ from learning.execution.partial_exit import (
     split_funding_pct,
 )
 
-ENGINE_VERSION = "execution-replay-v1"
+ENGINE_VERSION = "execution-replay-v2"
 FLAT_FILL_MODEL = "flat"
 BOOK_WALK_FILL_MODEL = "book_walk"
 FILL_MODELS = frozenset({FLAT_FILL_MODEL, BOOK_WALK_FILL_MODEL})
@@ -81,6 +82,27 @@ def policy_snapshot(source: Any) -> Dict[str, Any]:
         policy[key] = value
     if policy["partial_tp_fraction"] > 1:
         raise ValueError("partial_tp_fraction must be <= 1")
+    # Old snapshots do not supply these fields. Keep replay of historical
+    # artifacts possible, and retain the actual gate when the source provides it.
+    for key, upper in (("min_net_risk_reward", 10), ("wave_min_zone_atr", 1)):
+        if data.get(key) is not None:
+            value = finite(data[key])
+            if value is None or not 0 <= value <= upper:
+                raise ValueError(f"Invalid {key}")
+            policy[key] = value
+    if data.get("policy_version"):
+        policy["policy_version"] = str(data["policy_version"])
+    if "partial_remainder_costs" in data:
+        if data["partial_remainder_costs"] not in (True, False):
+            raise ValueError("Invalid partial_remainder_costs")
+        policy["partial_remainder_costs"] = bool(data["partial_remainder_costs"])
+    if not (policy["partial_tp_r"] > 0 and 0 < policy["partial_tp_fraction"] < 1):
+        mode = "full"
+    elif policy.get("policy_version") in ADAPTIVE_EXIT_POLICIES:
+        mode = "adaptive"
+    else:
+        mode = "fixed"
+    policy["partial_mode"] = mode
     return policy
 
 
@@ -319,6 +341,15 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
     row["entry_price"] = plan["planned_entry"]
     if any(finite(row[key]) is None or float(row[key]) <= 0 for key in row if key != "side"):
         return {**result, "plan_status": "INVALID_PLAN"}
+    if plan.get("strategy_type") == "WAVE":
+        row.update(strategy_type="WAVE", fill_eligible_at_ms=plan.get("fill_eligible_at_ms") or 0)
+    if clean_policy["partial_mode"] == "adaptive":
+        # Registration freezes the effective threshold after the RR gate.
+        # A missing threshold is unknown, never a zero-utility refusal.
+        effective = finite(plan.get("partial_tp_r"))
+        if effective is None or effective < clean_policy["partial_tp_r"]:
+            return {**result, "plan_status": "MISSING_ADAPTIVE_THRESHOLD"}
+        clean_policy["partial_tp_r"] = effective
     preliminary = simulate_retest_plan(row, future, interval_ms=interval,
         policy=SimpleNamespace(**clean_policy), observation_complete=complete)
     status = preliminary["plan_status"]
@@ -386,7 +417,8 @@ def replay_execution(plan: Dict[str, Any], bars: list, policy: Dict[str, Any],
                 "fill_time_ms": None, "utility_r": 0.0}
     if status not in FILLED:
         return {**result, "plan_status": "DATA_GAP" if len(future) < expected_count else status}
-    remainder = remainder_costs_enabled()
+    remainder = (clean_policy["partial_remainder_costs"] if "partial_remainder_costs" in clean_policy
+                 else remainder_costs_enabled())
     fraction = float(clean_policy["partial_tp_fraction"])
     if remainder:
         # partial-remainder-v1: size the partial in contracts of the simulated

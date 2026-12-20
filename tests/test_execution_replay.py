@@ -56,6 +56,26 @@ class ExecutionReplayTests(unittest.TestCase):
             self.policy, kwargs.get("scenario", self.scenario),
             now_ms=kwargs.get("now_ms", START + 4*INTERVAL))
 
+    def test_wave_replay_cannot_use_a_candle_overlapping_decision(self):
+        plan = {**self.plan, "strategy_type": "WAVE", "fill_eligible_at_ms": START+1}
+        row = self.replay(plan=plan)
+        self.assertEqual(row["confirmation_time_ms"], START + 2*INTERVAL)
+        self.assertEqual(row["fill_time_ms"], START + 2*INTERVAL)
+
+    def test_adaptive_replay_uses_registered_trigger_not_the_configured_floor(self):
+        self.policy = {**POLICY_DEFAULTS, "policy_version": "rr-adaptive-exit-v1",
+                       "min_net_risk_reward": 1.2, "break_even_trigger_r": 0}
+        plan = {**self.plan, "policy_version": "rr-adaptive-exit-v1", "partial_tp_r": 1.4}
+        adaptive = self.replay(plan=plan)
+        self.assertTrue(adaptive["terminal"])
+        self.policy["policy_version"] = "confirmed-partial-v1"
+        fixed = self.replay(plan=plan)
+        self.assertGreater(adaptive["utility_r"], fixed["utility_r"])
+        self.policy["policy_version"] = "rr-adaptive-exit-v1"
+        invalid = self.replay(plan={**plan, "partial_tp_r": None})
+        self.assertFalse(invalid["terminal"])
+        self.assertIsNone(invalid["utility_r"])
+
     def test_entry_is_next_open_and_adverse_tick(self):
         row = self.replay()
         self.assertTrue(row["terminal"])

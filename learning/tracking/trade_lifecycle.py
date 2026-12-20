@@ -75,6 +75,11 @@ def rejected_break(side, previous, bar, stop):
             and close - low <= (high - low) / 4)
 
 
+def confirmation_close_ms(bar, interval_ms):
+    """The confirmation close is observable one interval after the stored bar open."""
+    return int(_value(bar, "event_time_ms")) + interval_ms
+
+
 def simulate_retest_plan(
     row: Any,
     future: Sequence[Any],
@@ -192,7 +197,7 @@ def simulate_retest_plan(
         if confirms:
             confirmation_index = fill_index = index
             # Confirmation chỉ tồn tại khi nến này đóng.
-            confirmation_time_ms = bar_time_ms + interval_ms
+            confirmation_time_ms = confirmation_close_ms(bar, interval_ms)
             fill_time_ms = confirmation_time_ms
             actual_entry = close
             break

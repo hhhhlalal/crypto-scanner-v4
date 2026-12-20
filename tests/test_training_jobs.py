@@ -99,3 +99,37 @@ class DailyTrainingSchedulerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_seven_skipped_jobs_explain_training_and_governance_separately(tmp_path):
+    from learning.training.jobs import training_diagnostics, DAY_MS
+    store = LearningStore(str(tmp_path / "jobs.db"))
+    def maintenance():
+        return {"status": "skipped", "reason": "not_enough_market_history", "span_days": 6,
+                "meta_label_candidate": {"status": "skipped", "reason": "not_enough_filled_outcomes"},
+                "policy_governance": {"status": "error", "reason": "ValueError"}}
+    daily = DailyTrainingScheduler(store, maintenance, types.SimpleNamespace())
+    for day in range(7):
+        now = DailyTrainingSchedulerTests.now_ms + day*DAY_MS
+        assert daily.run_due(now_ms=now)["job_status"] == "SKIPPED"
+        assert daily.run_due(now_ms=now+1)["status"] == "not_due"
+    jobs = store.list_training_jobs()
+    assert len(jobs) == 7
+    for job in jobs:
+        info = training_diagnostics(job)
+        assert info["primary"]["reason"] == "not_enough_market_history"
+        assert info["meta_label_candidate"]["reason"] == "not_enough_filled_outcomes"
+        assert info["policy_governance"]["status"] == "error"
+        assert info["policy_governance"]["reason"] == "ValueError"
+    assert training_diagnostics({"status": "SKIPPED", "result": {}})["primary"]["reason"] == "not_recorded"
+
+
+def test_model_ready_does_not_imply_every_score_used_it():
+    from learning.pipeline import prediction_sources
+    scores = {"a": types.SimpleNamespace(ml_probability=.45), "b": types.SimpleNamespace(ml_probability=None)}
+    scorer = types.SimpleNamespace(ml=types.SimpleNamespace(is_ready=True, metadata={"run_id": "r1"}))
+    info = prediction_sources(scorer, scores)
+    assert info == {"loaded": True, "run_id": "r1", "model_scores": 1, "rule_only_scores": 1}
+    scorer.ml.is_ready = False
+    assert prediction_sources(scorer, {})["run_id"] is None
+    assert prediction_sources(None, {})["loaded"] is None

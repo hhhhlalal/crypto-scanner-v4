@@ -18,7 +18,7 @@ from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.execution.replay import (
     ExecutionScenario, finite, fingerprint, funding_lookup_for, load_paths, replay_execution,
 )
-from learning.governance.policy_registry import PolicyRegistry, encode
+from learning.governance.policy_registry import PolicyRegistry, encode, registry_key
 from learning.governance.kernel import gated_transition
 from learning.regime import classify_regime
 
@@ -111,7 +111,7 @@ class PolicyGovernance:
                  regime_config=REGIME_EVALUATION):
         self.store, self.learning, self.lifecycle = store, learning_config, lifecycle
         self.config, self.execution_config, self.regime_config = config, execution_config, regime_config
-        self.registry = PolicyRegistry(store, learning_config.strategy_version)
+        self.registry = PolicyRegistry(store, learning_config.strategy_version, lifecycle)
 
     @staticmethod
     def _now(now_ms):
@@ -130,7 +130,7 @@ class PolicyGovernance:
     def _pairs(self, conn, state):
         return [dict(row) for row in conn.execute("""SELECT * FROM shadow_policy_pairs
             WHERE strategy=? AND epoch=? ORDER BY signal_time_ms DESC, paper_trade_id DESC LIMIT 5000""",
-            (self.registry.strategy, state["epoch"])).fetchall()]
+            (self.registry.key, state["epoch"])).fetchall()]
 
     def _evidence(self, conn, state, now):
         stats = evidence(self._pairs(conn, state), state, now)
@@ -140,10 +140,10 @@ class PolicyGovernance:
               AND NOT EXISTS (SELECT 1 FROM shadow_policy_pairs p WHERE p.strategy=?
                 AND p.epoch=? AND p.paper_trade_id=t.paper_trade_id) LIMIT 1""",
             (self.registry.strategy, state["source_policy_version"], state["phase_started_at_ms"],
-             state["phase_started_at_ms"], now, now, self.registry.strategy, state["epoch"])).fetchone()
+             state["phase_started_at_ms"], now, now, self.registry.key, state["epoch"])).fetchone()
         pending = conn.execute("""SELECT 1 FROM shadow_policy_pairs WHERE strategy=?
             AND epoch=? AND status='pending' AND mature_at_ms<=? LIMIT 1""",
-            (self.registry.strategy, state["epoch"], now)).fetchone()
+            (self.registry.key, state["epoch"], now)).fetchone()
         stats["gates"]["enrollment_caught_up"] = unseen is None
         stats["gates"]["no_mature_backlog"] = pending is None
         stats["promotion_eligible"] = all(stats["gates"].values())
@@ -155,16 +155,18 @@ class PolicyGovernance:
             state = self.registry.state(conn)
             events = [dict(row) for row in conn.execute("""SELECT event_id,event_type,event_time_ms,epoch,details_json
                 FROM shadow_policy_events WHERE strategy=? ORDER BY event_id DESC LIMIT 10""",
-                (self.registry.strategy,)).fetchall()]
+                (self.registry.key,)).fetchall()]
             stats = self._evidence(conn, state, now) if state else None
-        return {"report_version": "policy-governance-v1", "generated_at_ms": now,
-                "strategy_version": self.registry.strategy, "status": state["phase"] if state else "not_initialized",
+        return {"report_version": "policy-governance-v2", "generated_at_ms": now,
+                "strategy_version": self.registry.strategy, "registry_key": self.registry.key,
+                "source_policy_version": self.lifecycle.policy_version,
+                "status": state["phase"] if state else "not_initialized",
                 "scope": "shadow_registry_only_no_paper_capital_effect", "auto_promote": False,
                 "state": state, "evidence": stats, "events": events, "max_evidence_rows": 5000}
 
     def _publish(self, now):
         report = self.status(now_ms=now)
-        self.store.set_metadata(f"policy_governance_latest:{self.registry.strategy}", encode(report))
+        self.store.set_metadata(f"policy_governance_latest:{self.registry.key}", encode(report))
         return report
 
     def register(self, name, policy, *, now_ms=None):
@@ -190,7 +192,7 @@ class PolicyGovernance:
                       AND p.paper_trade_id=t.paper_trade_id)
                 ORDER BY t.signal_time_ms,t.paper_trade_id LIMIT ?""",
                 (self.registry.strategy, state["source_policy_version"], state["phase_started_at_ms"],
-                 state["phase_started_at_ms"], now, now, self.registry.strategy, state["epoch"],
+                 state["phase_started_at_ms"], now, now, self.registry.key, state["epoch"],
                  self.config.max_plans_per_run)).fetchall()
             for raw in rows:
                 plan = dict(raw)
@@ -203,7 +205,7 @@ class PolicyGovernance:
                 conn.execute("""INSERT OR IGNORE INTO shadow_policy_pairs
                     (strategy,epoch,paper_trade_id,baseline_id,candidate_id,assigned_id,
                      signal_time_ms,mature_at_ms,plan_json,regime) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                    (self.registry.strategy, state["epoch"], plan["paper_trade_id"], base_id, candidate_id,
+                    (self.registry.key, state["epoch"], plan["paper_trade_id"], base_id, candidate_id,
                      assigned, plan["signal_time_ms"],
                      plan["signal_time_ms"] + plan["tracking_horizon_bars"] * interval,
                      encode(plan), regime.combined_regime if regime.regime_quality == "COMPLETE" else "UNKNOWN"))
@@ -222,7 +224,7 @@ class PolicyGovernance:
                 rows = [dict(row) for row in conn.execute("""SELECT * FROM shadow_policy_pairs
                     WHERE strategy=? AND epoch=? AND status='pending' AND mature_at_ms<=?
                     ORDER BY signal_time_ms,paper_trade_id LIMIT ?""",
-                    (self.registry.strategy, state["epoch"], now, self.config.max_plans_per_run)).fetchall()]
+                    (self.registry.key, state["epoch"], now, self.config.max_plans_per_run)).fetchall()]
                 ids = {value for value in (state["champion_id"], state["challenger_id"], state["previous_id"]) if value}
                 policies = {key: self.registry.policy(conn, key) for key in ids}
         except (ValueError, KeyError, TypeError):
@@ -255,7 +257,7 @@ class PolicyGovernance:
                     status = "terminal" if all(r["terminal"] for r in results) else "quarantined"
                     conn.execute("""UPDATE shadow_policy_pairs SET status=?,baseline_json=?,candidate_json=?,evaluated_at_ms=?
                         WHERE strategy=? AND epoch=? AND paper_trade_id=? AND status='pending'""",
-                        (status, encode(results[0]), encode(results[1]), now, self.registry.strategy,
+                        (status, encode(results[0]), encode(results[1]), now, self.registry.key,
                          state["epoch"], pair["paper_trade_id"]))
                 stats = self._evidence(conn, state, now)
                 if stats["rollback_reason"]:
@@ -308,9 +310,14 @@ class PolicyGovernance:
         return self._publish(now)
 
 
-def load_latest_policy_governance(store, strategy_version):
+def load_latest_policy_governance(store, strategy_version, lifecycle=TRADE_LIFECYCLE):
     try:
-        value = json.loads(store.get_metadata(f"policy_governance_latest:{strategy_version}") or "null")
+        key = registry_key(strategy_version, lifecycle)
+        value = json.loads(store.get_metadata(f"policy_governance_latest:{key}") or "null")
     except (ValueError, TypeError):
         return None
-    return value if isinstance(value, dict) else None
+    if (isinstance(value, dict) and value.get("registry_key") == key
+            and value.get("strategy_version") == strategy_version
+            and value.get("source_policy_version") == lifecycle.policy_version):
+        return value
+    return None

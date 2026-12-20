@@ -65,3 +65,17 @@ test('pause and hidden tab stop price requests', async () => {
   await context.loadPrices();
   assert.equal(requests,0);
 });
+
+test('training diagnostics separate loaded models, real scores and governance errors', () => {
+  const {context} = harness();
+  const evidence = context.trainingEvidence({
+    prediction_sources: {loaded: true, model_scores: 2, rule_only_scores: 4},
+    policy_governance: {status: 'error', reason: 'ValueError'},
+    training_inputs: {labeled: 17, minimum_samples: 50, auto_promote: false}
+  });
+  assert.match(evidence, /ML 2 \/ 6/);
+  assert.match(evidence, /Nhãn 17 \/ 50/);
+  assert.match(evidence, /quản trị ValueError/);
+  assert.doesNotMatch(evidence, /Chưa nạp/);
+  assert.equal(context.trainingEvidence(null), '');
+});

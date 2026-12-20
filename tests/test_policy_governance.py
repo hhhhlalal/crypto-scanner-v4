@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+
+import pytest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -55,7 +57,7 @@ class PolicyGovernanceTests(unittest.TestCase):
                     (strategy,epoch,paper_trade_id,baseline_id,candidate_id,assigned_id,signal_time_ms,
                      mature_at_ms,plan_json,regime,status,baseline_json,candidate_json,evaluated_at_ms)
                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (self.learning.strategy_version, state["epoch"], pid, base, candidate,
+                    (state["strategy"], state["epoch"], pid, base, candidate,
                      candidate if assigned else base, timestamp, timestamp+4*INTERVAL, encode(plan),
                      regime, "terminal", encode(baseline), encode(challenger), timestamp+4*INTERVAL))
         return start + 3*DAY_MS + 5*INTERVAL
@@ -188,6 +190,23 @@ class PolicyGovernanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.g.register("touch", {**self.candidate, "require_retest_confirmation": False}, now_ms=START+3)
 
+    def test_reusing_label_with_new_gate_starts_a_new_prospective_window(self):
+        self.lifecycle.min_net_risk_reward = 1.2
+        self.g = self.manager()
+        original = self.register()
+        self.lifecycle = SimpleNamespace(**{**vars(self.lifecycle), "min_net_risk_reward": 1.4})
+        changed = self.manager().run(now_ms=START+1)
+        self.assertEqual(changed["status"], "idle")
+        self.assertNotEqual(original["registry_key"], changed["registry_key"])
+        self.assertEqual(self.g.status()["state"], original["state"])
+        with self.assertRaisesRegex(ValueError, "source policy"):
+            self.manager().register("invalid", dict(self.candidate, policy_version="unrelated"), now_ms=START+2)
+
+    def test_disabled_research_does_not_validate_unsupported_policy_at_startup(self):
+        self.lifecycle.require_retest_confirmation = False
+        self.config = replace(self.config, enabled=False)
+        self.assertEqual(self.manager().run()["status"], "disabled")
+
     def test_schema_initialization_is_idempotent(self):
         report = self.register()
         self.store.initialize()
@@ -231,6 +250,58 @@ class PolicyGovernanceTests(unittest.TestCase):
         self.assertEqual(result["state"]["champion_id"], champion)
         next_result = self.g.register("next", {**self.candidate, "time_stop_bars": 16}, now_ms=now+1)
         self.assertEqual(next_result["state"]["champion_id"], champion)
+
+
+def test_registry_preserves_legacy_and_isolates_policy_cohorts(tmp_path):
+    from learning.governance.policy_registry import PolicyRegistry
+    from learning.governance.policy_governance import load_latest_policy_governance
+    from learning.execution.replay import ExecutionScenario, policy_snapshot
+    store = LearningStore(str(tmp_path / "upgrade.db"))
+    learning = SimpleNamespace(strategy_version="test-strategy", fee_bps_per_side=4,
+                               slippage_bps_per_side=2, funding_bps_per_8h=1)
+    config = replace(PolicyGovernanceConfig(), enabled=True)
+    old = SimpleNamespace(policy_version="confirmed-partial-v1", **POLICY_DEFAULTS)
+    new = SimpleNamespace(policy_version="rr-adaptive-exit-v1", min_net_risk_reward=1.2,
+                          wave_min_zone_atr=.1, **POLICY_DEFAULTS)
+    legacy = PolicyRegistry(store, learning.strategy_version)
+    original = legacy.ensure(old, ExecutionScenario(), config, RegimeEvaluationConfig(), START)
+    # A scoped registry for the same version must never overwrite the old pointer.
+    old_manager = PolicyGovernance(store, learning, old, config)
+    assert old_manager.status()["status"] == "not_initialized"
+    def manager(policy):
+        return PolicyGovernance(store, learning, policy, config)
+
+    current = manager(new)
+    new_state = current.run(now_ms=START+1)["state"]
+    assert original["champion_id"] != new_state["champion_id"]
+    assert policy_snapshot(new) != policy_snapshot(old)
+    current.register("zone", {"entry_confirmation_mode": "directional_zone"}, now_ms=START+2)
+    for name, policy in (("other", old), ("expected", new), ("other-strategy", new)):
+        row = plan_fixture(name, START+INTERVAL)
+        row["policy_version"] = policy.policy_version
+        if name == "other-strategy":
+            row["strategy_version"] = "different"
+        insert_plan(store, row)
+    for i in range(2):
+        report = manager(new).run(now_ms=START+2*INTERVAL+i)
+        assert report["status"] == "shadow" and not report["auto_promote"]
+        assert report["evidence"]["gates"]["enrollment_caught_up"]
+        assert report["strategy_version"] == learning.strategy_version
+    with store._connect() as conn:
+        assert legacy.state(conn) == original
+        assert conn.execute("SELECT count(*) FROM shadow_policy_state").fetchone()[0] == 2
+        assert [r[0] for r in conn.execute("SELECT paper_trade_id FROM shadow_policy_pairs")] == ["expected"]
+        assert conn.execute("SELECT count(*) FROM shadow_policy_events").fetchone()[0] == 3
+        for key in ["champion_id", "challenger_id"]:
+            data = current.registry.policy(conn, report["state"][key])
+            assert data["strategy"] == "test-strategy"
+            assert data["policy"]["partial_mode"] == "adaptive"
+            assert data["policy"]["min_net_risk_reward"] == 1.2
+            assert data["policy"]["wave_min_zone_atr"] == .1
+    assert load_latest_policy_governance(store, "test-strategy", new)["state"] == report["state"]
+    assert load_latest_policy_governance(store, "test-strategy", old) is None
+    with pytest.raises(ValueError, match="source policy"):
+        current.registry.ensure(old, ExecutionScenario(), config, RegimeEvaluationConfig(), START)
 
 
 if __name__ == "__main__":
