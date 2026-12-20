@@ -2,6 +2,8 @@
 
 [Chạy nhanh](../README.md) · [Bản đồ mã nguồn](ARCHITECTURE.md) · [Dữ liệu lưu ở đâu](DATA_LAYOUT.md) · [Đổi import Python](IMPORTS.md)
 
+[Lộ trình Alpha.37–40](ALPHA_37_40_PLAN.md) · [Bảng tiến độ PAPER](ALPHA_37_40_TRACKER.html)
+
 ## Bắt đầu và vận hành
 
 - [Cài đặt, chạy scanner và nhận thông báo](guides/START.md)
