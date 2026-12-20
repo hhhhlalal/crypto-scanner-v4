@@ -50,6 +50,7 @@ from predictor_model import (
     finalize_setup_score,
 )
 from scanner.scalp_refresh import refresh_shortlist
+from learning.capture import paper_observer
 from scoring.entry_direction import entry_rank
 from scanner.scalp_engine import ScalpSignal, determine_tide, evaluate_scalp_signal, prepare_scalp, scalp_priority
 from market.sentiment import MarketNewsDigest, SentimentAnalyzer
@@ -301,6 +302,7 @@ class ScannerCore:
         active = set(universe)
         self._ta_cache = {symbol: item for symbol, item in self._ta_cache.items() if symbol in active}
         reused = len(ready) - len(jobs)
+        self._paper_ta = dict(reused=reused, total=len(ready))
         if reused:
             log.info(f"TA cache: tái sử dụng {reused}/{len(ready)} coin chưa có nến đóng mới")
         return ready
@@ -518,6 +520,9 @@ class ScannerCore:
             reverse=True,
         )
         self.last_book_funnel = book_funnel = Counter()
+        if record_learning and paper_observer.enabled():
+            for rank, score in enumerate(candidates, 1):
+                score._paper_book_rank = rank
         eligible_before_cap = len(candidates)
         eligible_long = sum(score.trade_plan.side == "LONG" for score in candidates)
         eligible_short = sum(score.trade_plan.side == "SHORT" for score in candidates)
@@ -560,6 +565,9 @@ class ScannerCore:
                 book_funnel[score.trade_plan.side+"."+str(reasons[0])] += 1
 
         finalized.sort(key=entry_rank, reverse=True)
+        if record_learning and paper_observer.enabled():
+            for rank, score in enumerate(finalized, 1):
+                score._paper_rank = rank
         selected = self._take_direction_balanced(
             finalized,
             LIQUIDITY.top_setups_count,
@@ -670,6 +678,8 @@ class ScannerCore:
         pauses = getattr(getattr(self.collector, "_limiter", None), "pause_counts", {})
         pauses = pauses if isinstance(pauses, dict) else {}
         before = pauses.copy()
+        wait_before = getattr(getattr(self.collector, "_limiter", None), "wait_ms", 0)
+        self._paper_phases, self._paper_ta = {}, None
         self.last_book_funnel = self.last_scalp_funnel = {}
         wave_before, wave_after, mirror_before, mirror_after = {}, {}, {}, {}
         clock_sample = None
@@ -688,6 +698,8 @@ class ScannerCore:
             result.duration_seconds = last_phase - cycle_start
             result.rate_limit_pauses = {k: v-before.get(k, 0) for k, v in pauses.items()
                                         if v > before.get(k, 0)}
+            if record_learning and paper_observer.measure():
+                paper_observer.cycle(result, self, wait_before)
             paper = result.learning_summary.get("paper_tracker") or {}
             update = paper.get("update") or {}
             recovery = paper.get("recovery") or {}
@@ -725,8 +737,10 @@ class ScannerCore:
             if record_learning and self.learning is not None:
                 from learning.capture.market_observations import capture_observations_safely
                 await asyncio.to_thread(capture_observations_safely, self.learning.store, ta)
+                phase("capture")
                 result.scalp_signals, fresh_ta, fresh_bundles, refresh = await refresh_shortlist(
                     self.collector, result.scalp_signals, ta, universe)
+                phase("scalp_refresh")
                 registration = await asyncio.to_thread(self.learning.paper_tracker.register_scalp_setups,
                     exchange=EXCHANGE.exchange_id, scalp_signals=result.scalp_signals, ta_by_symbol=fresh_ta,
                     universe=fresh_bundles, flow_snapshots=getattr(self, '_scalp_flow_snapshots', {}),
@@ -985,6 +999,8 @@ class ScannerCore:
                     server_clock=clock_sample,
                 )
                 phase("learning")
+                if isinstance(getattr(self.learning, "paper_phases", None), dict):
+                    self._paper_phases.update(self.learning.paper_phases)
                 paper_summary = dict(
                     result.learning_summary.get("paper_tracker") or {}
                 )
@@ -1076,8 +1092,12 @@ class ScannerCore:
                     exchange=EXCHANGE.exchange_id, signals=held, ta_by_symbol=ta_by_symbol,
                     outcome="not_registered", reason="swing_cycle_failed_same_symbol",
                     source="scanner")
+            start = time.perf_counter()
             signals, ta_by_symbol, universe, refresh = await refresh_shortlist(
                 self.collector, signals, ta_by_symbol, universe)
+            timing = getattr(self, "_paper_phases", {})
+            timing["scalp_refresh"] = (time.perf_counter() - start)*1000
+            start = time.perf_counter()
             result.learning_summary["scalp_refresh"] = refresh
             result.scalp_signals = signals + held
             registration = await asyncio.to_thread(tracker.register_scalp_setups,
@@ -1088,6 +1108,7 @@ class ScannerCore:
             log.warning(f"Không đăng ký được tín hiệu scalp ở HYBRID: {e}")
             result.learning_summary["scalp_registration"] = {"status": "error", "error": str(e)}
             return
+        timing["scalp_registration"] = (time.perf_counter()-start)*1000
         if held:
             registration = {**registration,
                             "held_for_swing": sorted({str(s.symbol).upper() for s in held})}

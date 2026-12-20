@@ -1,0 +1,196 @@
+"""Optional, lossy PAPER telemetry. No writes to the scanner's database."""
+
+import atexit
+import json
+import os
+import queue
+import sqlite3
+import threading
+import time
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+
+from learning.tracking.helpers import _number
+
+_pending = queue.Queue(maxsize=32)
+_lock = threading.Lock()
+_worker = None
+losses = Counter()
+APP = 0x50333742
+
+
+def enabled():
+    return bool(os.getenv("PAPER_OBSERVATION_PATH", "").strip())
+
+
+def measure():
+    return enabled() or bool(os.getenv("PAPER_METRICS_PATH", "").strip())
+
+
+def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*86400000):
+    """One immutable batch per scan. Refuse unrelated SQLite files."""
+    encoded = json.dumps(payload, allow_nan=False, separators=(",", ":"))
+    with closing(sqlite3.connect(path, timeout=.2)) as db, db:
+        app = db.execute("PRAGMA application_id").fetchone()[0]
+        if app != APP:
+            if app or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                raise ValueError("Expected a dedicated PAPER observation database")
+            db.execute(f"PRAGMA application_id={APP}")
+            db.execute("""CREATE TABLE IF NOT EXISTS observations(
+                kind TEXT, id TEXT, stamp INTEGER, payload TEXT, PRIMARY KEY(kind,id))""")
+            db.execute("CREATE INDEX IF NOT EXISTS obs_stamp ON observations(stamp)")
+        page = db.execute("PRAGMA page_size").fetchone()[0]
+        db.execute(f"PRAGMA max_page_count={int(limit_mb*1024**2//page)}")
+        db.execute("DELETE FROM observations WHERE stamp<?", (stamp-retain_ms,))
+        db.execute("INSERT OR IGNORE INTO observations VALUES(?,?,?,?)", (kind, key, stamp, encoded))
+
+
+def read(path, kind):
+    uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        for row in db.execute("SELECT payload FROM observations WHERE kind=? ORDER BY stamp,id", (kind,)):
+            yield json.loads(row[0])
+
+
+def _drain():
+    while True:
+        item = _pending.get()
+        try:
+            write(*item)
+        except Exception:
+            losses["write"] += 1
+            if losses["write"] in (1, 10, 100, 1000):
+                import logging
+                logging.getLogger(__name__).warning("PAPER observation writes lost: %d", losses["write"])
+        finally:
+            _pending.task_done()
+
+
+def flush():
+    _pending.join()
+
+
+def emit(kind, key, stamp, payload):
+    global _worker
+    path = os.getenv("PAPER_OBSERVATION_PATH", "").strip()
+    if not path and kind == "cycle":
+        path = os.getenv("PAPER_METRICS_PATH", "").strip()
+    if not path:
+        return
+    try:
+        with _lock:
+            if _worker is None:
+                thread = threading.Thread(target=_drain, name="paper-observer", daemon=True)
+                thread.start()
+                _worker = thread
+                atexit.register(flush)
+        _pending.put_nowait((path, kind, key, stamp, payload))
+    except queue.Full:
+        losses["queue"] += 1
+    except Exception:
+        losses["start"] += 1
+
+
+def _row(score, ta, bundle, timeframe, now, decision, selected_rank):
+    plan = getattr(score, "trade_plan", None)
+    frame = (getattr(bundle, "ohlcv", None) or {}).get(timeframe)
+    close = price = received = None
+    if frame is not None and len(frame):
+        from learning.storage.data_quality import timeframe_to_milliseconds
+        step = timeframe_to_milliseconds(timeframe)
+        close = int(frame.index[-1].timestamp()*1000) + step
+        price = _number(frame.iloc[-1]["close"])
+        received = frame.attrs.get("paper_received_ms")
+    feature = _number(getattr(ta, "as_of_ms", None))
+    atr = _number(getattr(ta, "atr_primary", None))
+    cutoff = _number(getattr(bundle, "as_of_ms", None))
+    reason = None
+    if not close or not price or price <= 0 or not atr or atr <= 0:
+        reason = "missing_bar_or_atr"
+    elif not received or not feature or not cutoff:
+        reason = "missing_clock"
+    elif not close == feature <= cutoff <= now or not close <= received <= now:
+        reason = "clock_mismatch"
+    clocks = {}
+    if not reason:
+        for name, signal in (getattr(ta, "per_tf", None) or {}).items():
+            candle = bundle.ohlcv.get(name)
+            if candle is None or not len(candle) or not candle.attrs.get("paper_received_ms"):
+                reason = "missing_input_clock"
+                break
+            opened = int(candle.index[-1].timestamp()*1000)
+            closed = opened + timeframe_to_milliseconds(name)
+            seen = candle.attrs["paper_received_ms"]
+            clocks[name] = dict(close_ms=closed, received_ms=seen)
+            if (opened != getattr(signal, "event_time_ms", None)
+                    or closed > cutoff or not closed <= seen <= now):
+                reason = "input_clock_mismatch"
+                break
+    snapshot = getattr(score, "rr_snapshot", None) or {}
+    side = getattr(plan, "side", None)
+    verdict = getattr(score, "verdict", None)
+    rejection = ",".join(getattr(score, "setup_rejection_reasons", None) or [])
+    gate = getattr(score, "wave_gate", None)
+    return dict(symbol=score.symbol, side=side, verdict=verdict, gate=gate,
+                asset=getattr(bundle, "paper_asset", None), close_ms=close, received_ms=received,
+                feature_ms=feature, cutoff_ms=cutoff, inputs=clocks, decision_ms=now, invalid=reason,
+                price=price, atr=atr, atr_bucket=int(atr/price*100) if not reason else None,
+                score=_number(getattr(score, "total_score", None)),
+                setup_score=_number(getattr(score, "setup_score", None)),
+                features={k: _number(v) for k, v in (getattr(score, "ml_features", None) or {}).items()},
+                cost={k: _number(snapshot.get(k)) for k in
+                      ("fee", "slippage", "decision_spread_bps", "decision_funding_cost_pct")},
+                funding_rate=_number(getattr(score, "funding_rate", None)),
+                entry=_number(getattr(plan, "entry", None)), stop=_number(getattr(plan, "stop_loss", None)),
+                target=_number(getattr(plan, "take_profit_1", None)),
+                intent_id=decision.get("intent_id"), blocking_ids=decision.get("blocking_ids", []),
+                selected_rank=selected_rank, rank=getattr(score, "_paper_rank", None),
+                book_rank=getattr(score, "_paper_book_rank", None),
+                eligible_ms=now if decision.get("outcome") == "registered" and cutoff is not None else None,
+                outcome=decision.get("outcome", "not_selected"),
+                reason=decision.get("reason") if decision else rejection or gate or "no_plan_or_rank")
+
+
+def wave(tracker, candidates, ta, decisions, exchange, tf, strategy, now, universe, scan_ms):
+    """Freeze values before returning to the scanner. Never enqueue mutable scores or frames."""
+    try:
+        scope = f"{exchange}:{strategy}:{tracker.policy.policy_version}:{tf}"
+        key = f"{scope}:{scan_ms or now}"
+        selected = {d["symbol"]: (i, d) for i, d in enumerate(decisions, 1)}
+        rows = []
+        symbols = {s.symbol for s in candidates}
+        missing = [SimpleNamespace(symbol=k, wave_gate="no_score" if k in ta else "missing_ta")
+                   for k in (universe or {}) if k not in symbols]
+        for s in [*candidates, *missing]:
+            rank, decision = selected.get(s.symbol.upper(), (None, {}))
+            bundle = tracker._universe_bundle(universe, s.symbol.upper())
+            try:
+                row = _row(s, ta.get(s.symbol), bundle, tf, now, decision, rank)
+            except (ValueError, AttributeError, TypeError, IndexError, KeyError, OverflowError):
+                row = dict(symbol=s.symbol, side=decision.get("side"), invalid="invalid_input",
+                           decision_ms=now, close_ms=None, feature_ms=None, selected_rank=rank,
+                           intent_id=decision.get("intent_id"), outcome=decision.get("outcome", "not_selected"),
+                           reason=decision.get("reason") or "invalid_input")
+            if not row["intent_id"] and row["side"] and row["feature_ms"]:
+                row["intent_id"] = tracker._trade_id(exchange, row["symbol"].upper(), tf, int(row["feature_ms"]),
+                                                     strategy, str(tracker.policy.policy_version), row["side"])
+            rows.append(row)
+        emit("wave", key, now, dict(scan_id=key, scope=scope, rows=rows, losses=dict(losses)))
+    except Exception:
+        losses["wave"] += 1
+
+
+def cycle(result, scanner, limiter_ms):
+    try:
+        stamp = int(result.as_of_ms or time.time()*1000)
+        phases = dict(result.phase_ms, total=result.duration_seconds*1000)
+        phases.update(getattr(scanner, "_paper_phases", {}))
+        phases["api_wait_sum"] = max(0, getattr(getattr(scanner.collector, "_limiter", None), "wait_ms", 0) - limiter_ms)
+        emit("cycle", str(stamp), stamp, dict(stamp=stamp, phases=phases,
+             symbols=len(getattr(scanner, "last_universe", None) or result.scores),
+             ta_cache=getattr(scanner, "_paper_ta", None), scalp=dict(scanner.last_scalp_funnel),
+             refresh=result.learning_summary.get("scalp_refresh", {}), losses=dict(losses)))
+    except Exception:
+        losses["cycle"] += 1

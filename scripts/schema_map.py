@@ -26,6 +26,7 @@ SKIP_PARTS = {".agents", ".git", "tests", "deploy", "third_party", "__pycache__"
 CREATE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(", re.I)
 # Tệp ngoài learning.db. Tất cả bảng khác nằm trong LEARNING_DB_PATH.
 SEPARATE_DATABASES = {
+    "learning/capture/paper_observer.py": "nhật ký PAPER riêng hoặc tệp L2",
     "learning/training/model_bundles.py": "`<ECONOMIC_ACTIVE_FILL_MODEL_PATH>.registry.sqlite3`",
     "ai/memory/trade_memory.py": "chỉ trong bộ nhớ, trừ khi truyền `db_path`",
 }

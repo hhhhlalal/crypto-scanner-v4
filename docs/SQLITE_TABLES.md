@@ -42,6 +42,7 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 | [`market_router_opportunities`](#market_router_opportunities) | [learning/capture/market_router.py](../learning/capture/market_router.py) | lần chạy đầu | learning.db | 4 |
 | [`market_router_state`](#market_router_state) | [learning/capture/market_router.py](../learning/capture/market_router.py) | lần chạy đầu | learning.db | 2 |
 | [`model_runs`](#model_runs) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 12 |
+| [`observations`](#observations) | [learning/capture/paper_observer.py](../learning/capture/paper_observer.py) | lần chạy đầu | nhật ký PAPER riêng hoặc tệp L2 | 4 |
 | [`outcome_factory_cursors`](#outcome_factory_cursors) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 11 |
 | [`paper_account_ledger`](#paper_account_ledger) | [learning/portfolio/account_ledger.py](../learning/portfolio/account_ledger.py) | lần chạy đầu | learning.db | 18 |
 | [`paper_accounts`](#paper_accounts) | [learning/portfolio/schema.py](../learning/portfolio/schema.py) | lần chạy đầu | learning.db | 6 |
@@ -210,6 +211,10 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 ### model_runs
 
 **`run_id`**, `created_at_ms`, `strategy_version`, `sample_count`, `train_end_ms`, `test_start_ms`, `test_end_ms`, `feature_json`, `metrics_json`, `model_path`, `promoted`, `decision_reason`
+
+### observations
+
+**`kind`**, **`id`**, `stamp`, `payload`
 
 ### outcome_factory_cursors
 

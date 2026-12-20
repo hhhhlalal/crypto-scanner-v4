@@ -14,6 +14,8 @@ import time
 
 import aiohttp
 
+from learning.capture import paper_observer
+
 from config.execution import EXECUTION
 from config.observability import TAPE
 from learning.execution.quotes import executable_quote
@@ -50,6 +52,7 @@ class ScalpExecutionService(LivePriceService):
         self.tracker = tracker
         self.queue = asyncio.Queue(maxsize=EXECUTION.queue_capacity)
         self.latest = {}
+        self._study = deque(maxlen=2048) if paper_observer.enabled() else None
         self.timings = {key: deque(maxlen=2048) for key in (
             "receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms", "db_wait_ms",
             "fill_event_to_commit_ms")}
@@ -190,6 +193,10 @@ class ScalpExecutionService(LivePriceService):
                 for age, queued, matching, total, rejected, blocked, reason, db_wait, fill in await self._execute(self._match_batch, batch):
                     for key, value in zip(self.timings, (age, queued, matching, total, db_wait)):
                         self.timings[key].append(value)
+                    if self._study is not None:
+                        if len(self._study) == self._study.maxlen:
+                            paper_observer.losses["quote_sample"] += 1
+                        self._study.append((time.time_ns()//1_000_000, queued, matching, db_wait))
                     if fill:
                         self.timings["fill_event_to_commit_ms"].append(total)
                     self.processed += 1
@@ -246,6 +253,11 @@ class ScalpExecutionService(LivePriceService):
             log.warning("Execution metrics persistence busy; retrying on the next cycle")
             return
         self._last_metrics_saved = clock
+        if self._study:
+            stamp = time.time_ns()//1_000_000
+            paper_observer.emit("quote_timing", str(stamp), stamp,
+                                dict(samples=list(self._study), losses=dict(paper_observer.losses)))
+            self._study.clear()
 
     async def run(self, stop):
         try:
