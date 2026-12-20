@@ -547,7 +547,7 @@ def main() -> None:
     }:
         run_paper_command(args, store, parser)
     elif args.command == "training-jobs":
-        from learning.training.jobs import training_schedule_snapshot
+        from learning.training.jobs import training_diagnostics, training_schedule_snapshot
 
         if args.limit < 1:
             parser.error("--limit phải >= 1")
@@ -555,7 +555,8 @@ def main() -> None:
         schedule.pop("latest_job", None)
         _print({
             "schedule": schedule,
-            "jobs": store.list_training_jobs(args.limit),
+            "jobs": [{**job, "diagnostics": training_diagnostics(job)}
+                     for job in store.list_training_jobs(args.limit)],
         })
     elif args.command == "status":
         status.show_status(store)

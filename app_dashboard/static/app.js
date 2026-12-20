@@ -731,6 +731,25 @@ function renderPolicyLab(data) {
   );
 }
 
+function trainingEvidence(diagnostics) {
+  if (!diagnostics) return "";
+  const parts = [];
+  const inputs = diagnostics.training_inputs;
+  if (inputs?.labeled != null) {
+    parts.push(`Nhãn ${integer(inputs.labeled)} / ${integer(inputs.minimum_samples)}`);
+    if (inputs.auto_promote === true) parts.push("Đang bật tự thay mô hình");
+  }
+  const sources = diagnostics.prediction_sources;
+  if (sources) {
+    parts.push(`Vòng gần nhất dùng ML ${integer(sources.model_scores)} / ${integer(sources.model_scores + sources.rule_only_scores)}`);
+    if (sources.loaded === false) parts.push("Chưa nạp mô hình");
+  }
+  const governance = diagnostics.policy_governance;
+  if (governance?.status === "error") parts.push(`Lỗi quản trị ${governance.reason}`);
+  if (!parts.length && diagnostics.primary?.reason === "not_recorded") parts.push("Thiếu dữ liệu chẩn đoán");
+  return parts.join(" · ");
+}
+
 function renderAutomation(data) {
   const automation = data.automation || {};
   const schedule = automation.schedule || {};
@@ -796,7 +815,7 @@ function renderAutomation(data) {
       <td><strong>${escapeHtml(localTime(job.scheduled_for_utc || job.scheduled_for_ms))}</strong><small>${escapeHtml(relativeTime(job.scheduled_for_ms))}</small></td>
       <td><span class="tag ${statusClass}">${escapeHtml(jobStatusLabel(status))}</span><small>lần thử ${integer(job.attempt_count || 1)}</small></td>
       <td>${escapeHtml(factory)}</td>
-      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))} · ${escapeHtml(economic)}</small></td>
+      <td><strong>${escapeHtml(model)}</strong><small>${escapeHtml(reasonLabel(job.model_reason))} · ${escapeHtml(economic)}</small><small>${escapeHtml(trainingEvidence(job.diagnostics))}</small></td>
       <td class="number">${escapeHtml(candidate)}</td>
       <td class="number">${escapeHtml(active)}</td>
       <td class="number">${escapeHtml(retest)}</td>

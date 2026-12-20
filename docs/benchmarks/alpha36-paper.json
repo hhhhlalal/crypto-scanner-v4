@@ -1,0 +1,43 @@
+{
+  "input_sha256": {
+    "B1_sets_739_726_629_624.csv": "a3142dfa641d4beff9f350a60012695e9de245c54124e7110587143019b97023",
+    "E1_k1_rows_all.csv": "b8126e8b6303fb1a7d3ad4e81c41435079da4ed218f0064e8c5c484e22c7d9d5",
+    "C1_Q5_per_id.csv": "e019de0becd32fbb42034e2a3fa205937287361d083c6ce17a28ee744b023c03",
+    "D1_real_wave_fills.csv": "283faffc1a1028a006dcc85fe66fe25c25f2be613125f8b37c3685fa090d9970",
+    "H1_k2_real_fills_cost_measures.csv": "2504417858970d1a0c930b016f098e3749483408072e51434f6d8fcaa8986b29"
+  },
+  "contrasts": 48,
+  "incomplete_contrasts": 0,
+  "registered_window": {
+    "registered": 38,
+    "first": 26,
+    "later": 12
+  },
+  "n_parent": 624,
+  "n_gate": 473,
+  "delta_r_per_opportunity": 0.00965664,
+  "closed_exante": 45,
+  "wave": {
+    "filled": 3,
+    "closed": 2,
+    "open": 1,
+    "unresolved": 0,
+    "net_r": 1.015112,
+    "funded_closed": 2,
+    "net_pnl_usdt": 0.45374
+  },
+  "legacy_clock": {
+    "C2_wait_new_centre": [
+      20,
+      20
+    ],
+    "D_partial_at_fill": [
+      20,
+      20
+    ],
+    "selftest_A_via_wait_path": [
+      20,
+      20
+    ]
+  }
+}

@@ -956,7 +956,7 @@ class LearningConfig:
     probability_short_threshold: float = float(os.getenv("ML_SHORT_THRESHOLD", "0.42"))
 
     auto_train: bool = os.getenv("LEARNING_AUTO_TRAIN", "true").lower() == "true"
-    auto_promote: bool = os.getenv("LEARNING_AUTO_PROMOTE", "true").lower() == "true"
+    auto_promote: bool = os.getenv("LEARNING_AUTO_PROMOTE", "false").lower() == "true"
     min_training_samples: int = int(os.getenv("LEARNING_MIN_SAMPLES", "500"))
     min_training_days: int = int(os.getenv("LEARNING_MIN_TRAINING_DAYS", "30"))
     min_new_labels: int = int(os.getenv("LEARNING_MIN_NEW_LABELS", "100"))

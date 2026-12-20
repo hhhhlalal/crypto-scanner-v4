@@ -38,7 +38,7 @@ from learning.governance.model_governance import governance_status
 from learning.tracking.recovery import recovery_status
 from learning.governance.policy_governance import load_latest_policy_governance
 from learning.store import LearningStore
-from learning.training.jobs import training_schedule_snapshot
+from learning.training.jobs import training_diagnostics, training_schedule_snapshot
 
 
 API_SCHEMA_VERSION = "4.0-alpha.10"
@@ -196,7 +196,8 @@ class DashboardService:
                 "outcome_factory": self.outcome_factory.status(),
                 "execution_lab": load_latest_execution_lab(self.store, self.learning_config.strategy_version),
                 "feedback": load_latest_feedback(self.store, self.learning_config.strategy_version),
-                "policy_governance": load_latest_policy_governance(self.store, self.learning_config.strategy_version),
+                "policy_governance": load_latest_policy_governance(
+                    self.store, self.learning_config.strategy_version, self.economic_trainer.lifecycle),
                 "regime_evaluation": load_latest_regime_evaluation(
                     self.store,
                     str(
@@ -318,6 +319,7 @@ class DashboardService:
             "finished_at_ms": job.get("finished_at_ms"),
             "finished_at_utc": _iso_ms(job.get("finished_at_ms")),
             "error_message": str(job.get("error_message") or "")[:300] or None,
+            "diagnostics": training_diagnostics(job),
             "model_status": result.get("status"),
             "model_reason": result.get("reason") or result.get("decision_reason"),
             "model_run_id": result.get("run_id"),

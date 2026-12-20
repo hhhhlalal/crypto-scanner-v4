@@ -41,6 +41,20 @@ from utils.logger import get_logger
 log = get_logger("learning.pipeline")
 
 
+def prediction_sources(scorer, scores):
+    """Measure actual scorer output, separately from whether the model is loaded."""
+    ml = getattr(scorer, "ml", None)
+    ready = getattr(ml, "is_ready", None)
+    metadata = getattr(ml, "metadata", None)
+    used = sum(getattr(score, "ml_probability", None) is not None for score in scores.values())
+    return {
+        "loaded": ready,
+        "run_id": metadata.get("run_id") if ready and isinstance(metadata, dict) else None,
+        "model_scores": used,
+        "rule_only_scores": len(scores) - used,
+    }
+
+
 class AdaptiveLearningCoordinator:
     def __init__(
         self,
@@ -146,7 +160,7 @@ class AdaptiveLearningCoordinator:
                 exchange=EXCHANGE.exchange_id,
             )
         except Exception as exc:
-            log.exception("Feedback capture lỗi: %s", exc)
+            log.exception("Feedback capture lỗi: {}", exc)
             feedback_result["capture"] = {"status": "error", "reason": type(exc).__name__}
         governance = getattr(self, "model_governance", None)
         if governance is not None:
@@ -171,7 +185,7 @@ class AdaptiveLearningCoordinator:
         try:
             feedback_result["resolution"] = self.feedback.resolve()
         except Exception as exc:
-            log.exception("Feedback resolution lỗi: %s", exc)
+            log.exception("Feedback resolution lỗi: {}", exc)
             feedback_result["resolution"] = {"status": "error", "reason": type(exc).__name__}
         # Giá intrabar/live chỉ dành cho bảng quan sát; lưu ở cột riêng để
         # không thể vô tình kích hoạt TP/SL hoặc đi vào feature training.
@@ -193,7 +207,9 @@ class AdaptiveLearningCoordinator:
                                 server_clock, universe, PAPER_TRACKER.timeframe, paper_update)
             except (AttributeError, ValueError, TypeError, sqlite3.Error) as exc:
                 log.warning("WAVE interval unavailable: {}", type(exc).__name__)
+        self._last_prediction_sources = prediction_sources(getattr(self, "scorer", None), scores)
         return {
+            "prediction_sources": self._last_prediction_sources,
             "new_bars": bars,
             "new_or_updated_samples": samples,
             "labels": resolution,
@@ -231,11 +247,21 @@ class AdaptiveLearningCoordinator:
                 "work_performed": False,
             }
         result = self.trainer.maybe_train()
+        # Keep the last scored cycle separate from a model reloaded after training.
+        result["prediction_sources"] = getattr(self, "_last_prediction_sources", None)
+        result["training_inputs"] = {
+            **self.store.label_stats(self.config.strategy_version),
+            "strategy_version": self.config.strategy_version,
+            "minimum_samples": self.config.min_training_samples,
+            "minimum_days": self.config.min_training_days,
+            "auto_promote": self.config.auto_promote,
+            "model_loaded_at_maintenance": getattr(getattr(self.scorer, "ml", None), "is_ready", None),
+        }
         try:
             result["feedback_worker"] = self.feedback.resolve()
             result["economic_forward_report"] = self.feedback_evaluator.run()
         except Exception as exc:
-            log.exception("Feedback daily report lỗi: %s", exc)
+            log.exception("Feedback daily report lỗi: {}", exc)
             result["economic_forward_report"] = {"status": "error", "reason": type(exc).__name__}
         try:
             result["forward_trial"] = self.forward_trial.evaluate()
@@ -281,7 +307,7 @@ class AdaptiveLearningCoordinator:
         try:
             result["entry_policy_lab"] = self.entry_policy_lab.run()
         except Exception as exc:  # research tùy chọn không được phá daily job
-            log.exception("Entry Policy Lab lỗi: %s", exc)
+            log.exception("Entry Policy Lab lỗi: {}", exc)
             result["entry_policy_lab"] = {
                 "status": "error",
                 "decision_reason": type(exc).__name__,
@@ -291,7 +317,7 @@ class AdaptiveLearningCoordinator:
         try:
             result["exit_policy_lab"] = self.exit_policy_lab.run()
         except Exception as exc:  # optional research không được làm hỏng daily job
-            log.exception("Exit Policy Lab lỗi: %s", exc)
+            log.exception("Exit Policy Lab lỗi: {}", exc)
             result["exit_policy_lab"] = {
                 "status": "error",
                 "decision_reason": type(exc).__name__,
@@ -302,7 +328,7 @@ class AdaptiveLearningCoordinator:
             try:
                 result["regime_evaluation"] = self.regime_evaluator.run()
             except Exception as exc:  # lát cắt advisory phải luôn fail-open
-                log.exception("Regime-aware evaluation lỗi: %s", exc)
+                log.exception("Regime-aware evaluation lỗi: {}", exc)
                 result["regime_evaluation"] = {
                     "status": "error",
                     "decision_reason": type(exc).__name__,
@@ -319,16 +345,18 @@ class AdaptiveLearningCoordinator:
             try:
                 result["execution_lab"] = self.execution_lab.run()
             except Exception as exc:
-                log.exception("Execution Lab lỗi: %s", exc)
+                log.exception("Execution Lab lỗi: {}", exc)
                 result["execution_lab"] = {"status": "error", "reason": type(exc).__name__,
                                            "advisory_only": True}
         if POLICY_GOVERNANCE.auto_run_daily:
             try:
                 result["policy_governance"] = self.policy_governance.run()
             except Exception as exc:
-                log.exception("Policy governance lỗi: %s", exc)
+                log.exception("Policy governance lỗi: {}", exc)
                 result["policy_governance"] = {"status": "error", "reason": type(exc).__name__,
                                               "scope": "shadow_registry_only"}
+        else:
+            result["policy_governance"] = {"status": "disabled_daily", "scope": "shadow_registry_only"}
         return result
 
     def scheduled_maintenance(self) -> Dict[str, Any]:
