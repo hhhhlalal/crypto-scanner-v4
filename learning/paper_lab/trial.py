@@ -156,6 +156,8 @@ def register(path, **kwargs):
 def load(path, expected):
     lock = json.loads(Path(path).read_text(encoding="utf-8"))
     p = lock["terms"]
+    if p.get("version") != "paper-lab-v1":
+        raise ValueError("Expected a v1 trial")
     if digest(p) != expected or expected != lock["sha256"]:
         raise ValueError("Trial digest mismatch")
     if (

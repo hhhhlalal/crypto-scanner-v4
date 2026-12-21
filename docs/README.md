@@ -6,6 +6,8 @@
 
 [Kế hoạch PAPER Alpha.41–46](ALPHA_41_46_PLAN.md) · [Dữ liệu và sao lưu Alpha.41](ALPHA_41.md) · [Hướng giá Alpha.42](ALPHA_42.md) · [Khớp và quyết toán Alpha.43](ALPHA_43.md)
 
+[Alpha.44A · A/A và tải](ALPHA_44A.md) · [44B · Ghép cơ hội](ALPHA_44B.md) · [44C · Cạnh tranh vốn và stress](ALPHA_44C.md) · [44D · Vận hành G0](ALPHA_44D.md)
+
 ## Bắt đầu và vận hành
 
 - [Cài đặt, chạy scanner và nhận thông báo](guides/START.md)

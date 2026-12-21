@@ -67,6 +67,17 @@ def guard(start=0, end=2**63 - 1):
         raise ValueError("Protected PAPER window. Only operational health is available.")
 
 
+def guard_replay(start, end):
+    """Dated research must not unblind even a completed G0 cohort."""
+    guard(start, end)
+    if path().exists():
+        with _transaction() as db:
+            plans = db.execute("SELECT plan FROM paper_review_periods WHERE start_ms < ? AND end_ms > ?",
+                               (end, start))
+            if any(json.loads(row[0]).get("version") == "paper-g0-v1" for row in plans):
+                raise ValueError("Protected G0 research window")
+
+
 def reserve(lock):
     p = lock["terms"]
     with _transaction(create=True, write=True) as db:
@@ -95,6 +106,8 @@ def claim(digest, evidence):
     """Fence retries by attempt number, including after the former process dies."""
     with _transaction(write=True) as db:
         row = _get(db, digest)
+        if json.loads(row["plan"]).get("version") == "paper-g0-v1":
+            raise ValueError("Use G0 checkpoints")
         now = now_ms()
         if row["result"] is not None:
             raise ValueError("Review already recorded")
@@ -111,6 +124,8 @@ def claim(digest, evidence):
 def finish(digest, attempt, result):
     encoded = canonical(result)
     with _transaction(write=True) as db:
+        if json.loads(_get(db, digest)["plan"]).get("version") == "paper-g0-v1":
+            raise ValueError("Use G0 checkpoints")
         changed = db.execute(
             "UPDATE paper_review_periods SET result=?,lease_until=NULL WHERE digest=? "
             "AND attempt=? AND lease_until>? AND result IS NULL",
