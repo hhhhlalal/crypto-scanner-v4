@@ -186,7 +186,9 @@ def register_setups(
                     "grade_experiment_v1": wave_entry.cohort_choices(
                         getattr(score, "setup_grade", None), regime.get("market_regime")),
                     "direction_shadow": observe_direction(score, ta_result),
-                    "optimizer": freeze_levels(ta_result, bundle, plan, int(signal_time_ms), selected_timeframe),
+                    "optimizer": freeze_levels(
+                        ta_result, bundle, plan, int(signal_time_ms), selected_timeframe, decided_at_ms=decided_ms
+                    ),
                     **wave_entry.context(ta_result, ta_by_symbol, selected_timeframe, int(signal_time_ms)),
                     **checks,
                 }, sort_keys=True)

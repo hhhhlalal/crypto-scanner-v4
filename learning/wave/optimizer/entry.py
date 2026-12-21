@@ -42,10 +42,24 @@ def tick_price(value, tick, up):
     return float(units * unit)
 
 
-def _pivots(frame, cutoff):
+def _pivots(frame, cutoff, decided_at_ms=None):
     if frame is None or len(frame) < 5:
         return {}
-    recent = [b for b in frame.tail(36).itertuples() if timestamp_to_milliseconds(b.Index) + BAR <= cutoff]
+    # Event time and arrival time are different. An appended future must
+    # never displace a closed candle from the 36-bar lookback.
+    decision = cutoff if decided_at_ms is None else decided_at_ms
+    recent = []
+    for b in frame.iloc[::-1].itertuples():
+        close = timestamp_to_milliseconds(b.Index) + BAR
+        if close > cutoff:
+            continue
+        received = getattr(b, "received_ms", getattr(b, "ingested_at_ms", frame.attrs.get("paper_received_ms", close)))
+        if received is None or not close <= received <= decision:
+            continue
+        recent.append(b)
+        if len(recent) == 36:
+            break
+    recent.reverse()
     if len(recent) < 5 or any(
         timestamp_to_milliseconds(b.Index) != cutoff - (len(recent) - i) * BAR for i, b in enumerate(recent)
     ):
@@ -63,7 +77,7 @@ def _pivots(frame, cutoff):
     return result
 
 
-def freeze_levels(ta, bundle, plan, cutoff, tf):
+def freeze_levels(ta, bundle, plan, cutoff, tf, *, decided_at_ms=None):
     """Keep up to two nonoverlapping alternatives to the registered zone, without new I/O."""
     if tf != "15m":
         return {}
@@ -75,9 +89,20 @@ def freeze_levels(ta, bundle, plan, cutoff, tf):
             "version": 1,
             "funding_shift": offset,
             "zones": [],
-            "pivots": _pivots((getattr(bundle, "ohlcv", None) or {}).get(tf), cutoff),
+            "pivots": _pivots((getattr(bundle, "ohlcv", None) or {}).get(tf), cutoff, decided_at_ms),
         }
-        signals = {k: s for k in ("1h", "4h") if (s := _fresh(ta, k, cutoff)) is not None}
+        signals = {}
+        for k, interval in (("1h", 4 * BAR), ("4h", 16 * BAR)):
+            signal = _fresh(ta, k, cutoff)
+            if signal is None:
+                continue
+            frame = (getattr(bundle, "ohlcv", None) or {}).get(k)
+            seen = getattr(frame, "attrs", {}).get("paper_received_ms")
+            if seen is not None and not signal.event_time_ms + interval <= seen <= (
+                cutoff if decided_at_ms is None else decided_at_ms
+            ):
+                continue
+            signals[k] = signal
         if "4h" in signals:
             result["trend_4h"] = number(getattr(signals["4h"], "trend_sub_score", None))
         if "1h" not in signals:

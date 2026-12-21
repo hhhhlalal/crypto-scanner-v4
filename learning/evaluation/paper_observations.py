@@ -30,25 +30,33 @@ def r6(scans, *, examples=None):
     prices, used = {}, set()
     missing, comparisons = Counter(), defaultdict(list)
     pairs = []
-    for scan in scans:
+    labels = {side: Counter() for side in ("LONG", "SHORT")}
+    for scan in sorted(scans, key=lambda s: s["rows"][0]["decision_ms"] if s["rows"] else 0):
+        valid = []
         peers = defaultdict(list)
         for r in scan["rows"]:
             if r["invalid"]:
                 missing[r["invalid"]] += 1
                 continue
             key = r["symbol"], r["close_ms"]
+            if not (r["close_ms"] <= r["received_ms"] <= r["decision_ms"]
+                    and math.isfinite(r["price"]) and r["price"] > 0):
+                missing["invalid_observation"] += 1
+                continue
+            valid.append(r)
             prices.setdefault(key, r)
             if r["verdict"] == "NEUTRAL" and r["asset"]:
                 peers[r["close_ms"], r["asset"], r["atr_bucket"]].append(r)
-        for r in scan["rows"]:
+        for r in valid:
             key = r["symbol"], r["close_ms"]
-            if r["invalid"] or key in used or r["side"] not in ("LONG", "SHORT"):
+            if key in used or r["side"] not in ("LONG", "SHORT"):
                 continue
             if r["verdict"] == "NEUTRAL":
                 continue
             used.add(key)
             group = peers[r["close_ms"], r["asset"], r["atr_bucket"]]
-            pairs.append((r, [peer for peer in group if peer["symbol"] != r["symbol"]]))
+            pairs.append((r, [peer for peer in group if peer["symbol"] != r["symbol"]
+                              and peer["decision_ms"] == r["decision_ms"]]))
 
     def move(a):
         b = prices.get((a["symbol"], a["close_ms"]+H12))
@@ -59,10 +67,16 @@ def r6(scans, *, examples=None):
     for r, controls in pairs:
         sign = 1 if r["side"] == "LONG" else -1
         stamp = r["decision_ms"]
+        counts = labels[r["side"]]
+        counts["candidates"] += 1
         delta = move(r)
         if delta is None:
             missing["no_12h_label"] += 1
             continue
+        counts["priced"] += 1
+        counts["price_up"] += delta > 0
+        counts["flat"] += delta == 0
+        counts["direction_correct"] += sign * delta > 0
         if examples is not None and r.get("score") is not None:
             known = prices[r["symbol"], r["close_ms"]+H12]["decision_ms"]
             examples.append((stamp, known, [r["score"], r["atr"]/r["price"], sign], int(delta > 0)))
@@ -75,36 +89,26 @@ def r6(scans, *, examples=None):
         elif None in cohort:
             missing["incomplete_neutral_labels"] += 1
         else:
-            comparisons["vs_neutral"].append((stamp, sign*(delta-fmean(cohort))))
-    return dict(candidates=len(pairs), missing=dict(missing), horizon="12h_from_closed_bar",
+            relative = sign * (delta - fmean(cohort))
+            comparisons["vs_neutral"].append((stamp, relative))
+            counts["matched"] += 1
+            counts["beats_neutral"] += relative > 0
+    by_side = {}
+    for side, counts in labels.items():
+        result = {k: counts[k] for k in ("candidates", "priced", "price_up", "flat",
+                                        "direction_correct", "matched", "beats_neutral")}
+        for label in ("price_up", "direction_correct", "beats_neutral"):
+            n = counts["matched" if label == "beats_neutral" else "priced"]
+            result[label + "_rate"] = counts[label] / n if n else None
+        by_side[side] = result
+    return dict(candidates=len(pairs), labels_by_side=by_side, missing=dict(missing), horizon="12h_from_closed_bar",
                 **{k: summary(comparisons[k]) for k in
                    ("direction", "always_long", "always_short", "vs_long", "vs_short", "vs_neutral")})
 
 
-def funnel(scans, db):
-    decisions, reasons, ids = Counter(), Counter(), set()
-    states = Counter()
-    for scan in scans:
-        for row in scan["rows"]:
-            states["before_filter"] += 1
-            states["selected"] += row["selected_rank"] is not None
-            decisions[row["outcome"]] += 1
-            if row["reason"]:
-                reasons[row["reason"]] += 1
-            if row["outcome"] == "registered":
-                ids.add(row["intent_id"])
-    for key in ids:
-        t = db.execute("""SELECT entry_touch_time_ms,confirmation_time_ms,fill_time_ms,exit_time_ms
-                          FROM paper_trades WHERE paper_trade_id=?""", (key,)).fetchone()
-        if t is None:
-            states["missing_trade"] += 1
-            continue
-        for field, value in zip(("touched", "confirmed", "filled", "closed"), t):
-            states[field] += value is not None
-        statuses = db.execute("SELECT allocation_status FROM paper_portfolio_positions WHERE paper_trade_id=?", (key,))
-        states["funded"] += any(x[0] in ("OPEN", "CLOSED") for x in statuses)
-    return dict(scans=len(scans), decisions=dict(decisions), reasons=dict(reasons),
-                registered_ids=len(ids), stages=dict(states))
+def funnel(scans, db, *, end=None):
+    from learning.evaluation.wave_funnel import measure
+    return measure(scans, db, end=end)
 
 
 def scalp(db, start, end):

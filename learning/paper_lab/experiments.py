@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from config import LEARNING, TIMEFRAMES
-from learning.evaluation.paper_observations import r6
+from learning.evaluation.paper_observations import funnel, r6
 from learning.research.indicator_reuse import FrameProbe
 from learning.storage.data_quality import timeframe_to_milliseconds
 from learning.wave.training import diagnostics, verified_walk
@@ -148,6 +148,7 @@ def candidate(rows):
         "purged": len(rows) - len(test) - len(train),
         "train_days": days,
         "blockers": reasons,
+        "target": "price_up_12h",
         "features": ["score", "atr_fraction", "direction"],
     }
     if reasons:
@@ -181,6 +182,8 @@ def ml(store, journal, start, end, strategy, policy, *, exchange="binance"):
         raise ValueError("ML and observation scopes differ")
     rows = []
     labels = r6(journal.scans, examples=rows)
+    with store._connect() as db:
+        stages = funnel(journal.scans, db, end=end)
     cases, scope, _ = select_wave(store, strategy, policy, start, end, exchange)
     times = sorted({c.row["signal_decided_at_ms"] for c in cases})
     return {
@@ -192,6 +195,7 @@ def ml(store, journal, start, end, strategy, policy, *, exchange="binance"):
         "auto_promote": False,
         "direction": candidate(rows),
         "r6": labels,
+        "wave_funnel": stages,
         "jobs": diagnostics(store, strategy),
         "execution": verified_walk(
             tracker_for(store), cases, strategy, policy, False, times
