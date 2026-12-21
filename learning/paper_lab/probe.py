@@ -125,7 +125,9 @@ def probe(store, journal, source, start, end, exchange):
         if cohort is not None and cohort != pairs.rows:
             raise ValueError("Base and stress have different opportunities")
         cohort = pairs.rows
-        output[label] = {**evidence(raw, source), "pairs": pairs.report()}
+        quality = evidence(raw, source)
+        quality["issues"] = sorted(set(quality["issues"]) | journal.cycle_issues)
+        output[label] = {**quality, "pairs": pairs.report()}
         del raw
     return {
         "scenarios": output,

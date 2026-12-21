@@ -114,7 +114,7 @@ def run(args, now):
         if not 0 <= start < end <= now:
             raise ValueError("Expected a historical window in milliseconds")
         if action in ("report", "ml"):
-            registry.guard(start, end)
+            registry.guard_replay(start, end)
         if action != "cache":
             strategy, policy = args.strategy, args.policy
         expense = getattr(args, "daily_cost", 0.0)

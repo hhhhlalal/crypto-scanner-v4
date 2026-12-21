@@ -187,7 +187,9 @@ def run_books(
                 (exchange, strategy, policy, start, end),
             )
         }
-    full_days = covered_days(store, cases)
+    # A fully observed period can legitimately contain no actionable setup.
+    empty_identity = (exchange, strategy, policy) if opportunities is not None else None
+    full_days = covered_days(store, cases, empty_identity=empty_identity)
     days = range(start // DAY, (end + DAY - 1) // DAY)
     contexts = [_json_dict(c.row.get("wave_context_json")) for c in cases]
     scope = {

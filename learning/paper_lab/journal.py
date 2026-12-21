@@ -37,7 +37,11 @@ def market_class(value):
 
 
 class Observations:
-    def __init__(self, path, strategy, policy, exchange, start, end, *, features=False):
+    def __init__(self, path, strategy, policy, exchange, start, end, *,
+                 features=False, checkpoints=(), expected_identity=None):
+        self.expected_identity = expected_identity
+        self.cycles = {}
+        self.cycle_issues = set()
         self.scope = f"{exchange}:{strategy}:{policy}:15m"
         self.window = (start, end)
         self.registered = {}
@@ -55,9 +59,19 @@ class Observations:
         for source in path if isinstance(path, list) else [path]:
             self._consume(source, start, end, features, seen, audit)
         self.continuity = audit.report(seen)
-        self.fingerprint = hashlib.sha256(
-            json.dumps(sorted(seen.items())).encode()
-        ).hexdigest()
+        events = sorted(seen.items())
+        if self.expected_identity is not None:
+            observed_days = {t // DAY for t in self.cycles}
+            if observed_days != set(range(start // DAY, (end + DAY - 1) // DAY)):
+                self.cycle_issues.add("incomplete_observations")
+            events.extend(("cycle", (t, sha)) for t, sha in sorted(self.cycles.items()))
+
+        def fingerprint(until):
+            selected = [(key, pair) for key, pair in events if pair[0] < until]
+            return hashlib.sha256(json.dumps(selected).encode()).hexdigest()
+
+        self.fingerprint = fingerprint(end)
+        self.prefixes = {cut: fingerprint(cut) for cut in checkpoints}
         if features:
             self.scans.sort(
                 key=lambda x: (
@@ -73,6 +87,19 @@ class Observations:
             if db.execute("PRAGMA application_id").fetchone()[0] != APP:
                 raise ValueError("Expected an Alpha.37B observation database")
             audit.consume(db)
+            if self.expected_identity is not None:
+                for stamp, raw in db.execute(
+                    "SELECT stamp,payload FROM observations WHERE kind='cycle' AND stamp>=? AND stamp<?",
+                    (start, end),
+                ):
+                    row = json.loads(raw)
+                    if row.get("aa") != self.expected_identity or row.get("recording") is not True:
+                        self.cycle_issues.add("different_source")
+                    if any(row["losses"].values()):
+                        self.cycle_issues.add("observation_losses")
+                    sha = wave_digest(stamp, row)
+                    if stamp != row["stamp"] or self.cycles.setdefault(stamp, sha) != sha:
+                        self.cycle_issues.add("incomplete_observations")
             for batch_id, stamp, raw in db.execute(
                 """SELECT id,stamp,payload FROM observations WHERE kind='wave'
                  AND stamp>=? AND stamp<? ORDER BY stamp,id""",

@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -210,6 +211,19 @@ def check(baseline, observed, paper, now):
 
 def verify(receipt, now):
     report = receipt["report"]
+    for arm in (report["baseline"], report["observed"]):
+        if (
+            not 0 < arm["first_ms"] < arm["last_ms"] <= report["created_ms"]
+            or arm["cycles"] != sum(group["n"] for group in arm["groups"].values())
+            or any(
+                type(group["n"]) is not int
+                or not 0 < group["p50"] <= group["p95"] <= group["p99"]
+                or not math.isfinite(group["p99"])
+                for group in arm["groups"].values()
+            )
+        ):
+            raise ValueError("Invalid A/A measurements")
+    expected = assess(report["baseline"], report["observed"], [], [])
     if (
         trial.digest(report) != receipt["sha256"]
         or report["version"] != VERSION
@@ -220,7 +234,8 @@ def verify(receipt, now):
         or report["blockers"]
         or report["insufficient"]
         or report["different_tables"]
-        or assess(report["baseline"], report["observed"], [], [])["status"] != "ready"
+        or not re.fullmatch("[0-9a-f]{64}", report["journal_sha256"])
+        or any(report[k] != v for k, v in expected.items())
     ):
         raise ValueError("A/A evidence is incomplete or settings changed")
     return receipt["sha256"]

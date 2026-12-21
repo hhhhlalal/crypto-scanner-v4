@@ -158,10 +158,12 @@ def compare(base, variant):
     }
 
 
-def covered_days(store, cases):
+def covered_days(store, cases, *, empty_identity=None):
     from learning.wave.health import BUCKET
 
     identities = {(c.row["exchange"], c.row["strategy_version"], c.row["policy_version"]) for c in cases}
+    if not identities and empty_identity is not None:
+        identities.add(empty_identity)
     if len(identities) != 1:
         return set()
     with store._connect() as conn:
