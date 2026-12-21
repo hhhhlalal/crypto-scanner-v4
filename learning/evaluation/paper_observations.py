@@ -133,7 +133,9 @@ def scalp(db, start, end):
             WHERE t.strategy_type='SCALP' AND t.signal_decided_at_ms BETWEEN ? AND ?
             GROUP BY p.allocation_status""", (start, end)):
         allocations[allocated or "not_allocated"] += total
-    return dict(decisions=dict(reasons), clock=dict(clocks), allocation_by_account=dict(allocations),
+    from learning.evaluation.scalp_capital import attribution
+    return dict(capital=attribution(db, start, end),
+                decisions=dict(reasons), clock=dict(clocks), allocation_by_account=dict(allocations),
                 depth_wait_to_state=dict(waits))
 
 

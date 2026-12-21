@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from learning.tracking.candle_evaluation import cost_r
 from learning.tracking.helpers import (
+    BREAKEVEN_STATUSES,
     RESOLVED_EXIT_STATUSES,
+    SL_STATUSES,
     _json_dict,
     _policy_for_trade,
 )
@@ -129,6 +131,7 @@ def replay(tracker, case, variant, limits=DEFAULT_LIMITS, *, fraction_override=N
     execution = {"latency_bars": 0, "entry_slippage_bps": 0} if variant == "next_open" else None
 
     def run():
+        policy.research_stop_trace = {}
         return simulate_retest_plan(row, bars, interval_ms=iv, policy=policy, execution=execution)
 
     path = run()
@@ -165,8 +168,21 @@ def replay(tracker, case, variant, limits=DEFAULT_LIMITS, *, fraction_override=N
         f = f if f < 1 else 0.0
         policy.be_offset_r = max(0.0, (info["fill"]["cost_r"] - f * policy.partial_tp_r) / (1 - f))
         path = run()
-    if path["plan_status"] not in RESOLVED_EXIT_STATUSES:
+    # Explicit gap statuses belong to the next-open experiment only. Use
+    # the normal settlement status and record the gap on a separate axis.
+    status = path["plan_status"]
+    if variant == "next_open" and status in ("SL_GAP", "SL_GAP_AFTER_PARTIAL"):
+        path["execution_status"] = status
+        status = path["plan_status"] = "SL" if status == "SL_GAP" else "SL_AFTER_PARTIAL"
+    if status not in RESOLVED_EXIT_STATUSES:
         return skip("unresolved_path", True)
+    armed = policy.research_stop_trace.get("be_bar_ms")
+    path["be_effective_ms"] = None if armed is None else armed + iv
+    adverse = sign * (path["active_stop"] - path["exit_price"]) if status in SL_STATUSES | BREAKEVEN_STATUSES else 0.0
+    path["gap_exit"] = adverse > 0
+    remaining = 1 - policy.partial_tp_fraction if path["partial_time_ms"] is not None else 1.0
+    # Attribution only. The actual fill is already used in gross_r.
+    path["gap_loss_r"] = max(0.0, adverse) * remaining / abs(price - row["stop_loss"])
     path["partial_fraction_used"] = policy.partial_tp_fraction
     path["partial_tp_r"] = policy.partial_tp_r
     path.update(cost_r(tracker, row, path, bars, iv))

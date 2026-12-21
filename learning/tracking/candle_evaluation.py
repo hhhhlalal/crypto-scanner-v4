@@ -229,8 +229,20 @@ def realized_funding_sum(
         # Offline replay may have a sealed horizon. A later observation cannot
         # supply funding coverage to a completed training sample.
         horizon = trade.get("_research_horizon_ms") if isinstance(trade, dict) else None
-        if horizon is not None and int(first["funding_time_ms"]) > horizon:
-            return None
+        if horizon is not None:
+            if int(first["funding_time_ms"]) > horizon or int(exit_time_ms) > horizon:
+                return None
+            # The full hold must be covered before splitting it at the
+            # rounded partial. Never backfill a sealed period with later rates.
+            if conn.execute(
+                """SELECT 1 FROM funding_rates WHERE exchange=? AND symbol=?
+                   AND funding_time_ms>? AND funding_time_ms<=?
+                   AND (ingested_at_ms IS NULL OR ingested_at_ms<funding_time_ms
+                        OR ingested_at_ms>?) LIMIT 1""",
+                (trade["exchange"], canonical_symbol, int(entry_time_ms),
+                 max(int(first["funding_time_ms"]), int(exit_time_ms)), horizon),
+            ).fetchone():
+                return None
         interval_hours = _number(trade["funding_interval_hours"], 8.0) or 8.0
         max_gap_ms = max(2.0, interval_hours * 1.5) * 3_600_000
         if int(first["funding_time_ms"]) - int(entry_time_ms) > max_gap_ms:
