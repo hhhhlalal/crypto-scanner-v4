@@ -88,6 +88,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
     exits = {}
     marks = {}
     research = getattr(book, "research_caps", False)
+    audit = getattr(book, "allocation_log", None) if research else None
     for case in cases:
         path = paths[case.key]
         if path.get("fill_time_ms") is None:
@@ -152,11 +153,15 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                 other["exchange"] == trade["exchange"] and other["symbol"] == trade["symbol"]
                 for other, _, _ in pending.values()
             ):
+                if audit is not None:
+                    audit.capture(case, pending, accepted, reason="symbol_already_open")
                 diagnostics["symbol_already_open"] += 1
                 continue
             state = book._equity_state(conn, at)
             equity = state["risk_equity_usdt"]
             if state["missing_marks"] or equity <= 0:
+                if audit is not None:
+                    audit.capture(case, pending, accepted, reason="blocked_equity")
                 diagnostics["blocked_equity"] += 1
                 continue
             if variant in BOOKS:
@@ -165,6 +170,8 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                     diagnostics[variant + "_block"] += 1
                     continue
             opened = allocate(book, conn, trade, at)
+            if audit is not None:
+                audit.capture(case, pending, accepted, book._position(conn, key))
             diagnostics[opened["status"]] += 1
             if opened["status"] != "opened":
                 reason = (opened.get("execution") or {}).get("reason") or (

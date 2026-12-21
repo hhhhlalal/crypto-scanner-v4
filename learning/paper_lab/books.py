@@ -114,8 +114,9 @@ def daily(book, days, opex):
     return out
 
 
-def ledger(tracker, cases, paths, name, days, opex):
+def ledger(tracker, cases, paths, name, days, opex, *, allocations=None):
     book = new_book(tracker, research_caps=True)
+    book.allocation_log = allocations
     result = simulate(
         book,
         tracker,
@@ -225,7 +226,11 @@ def run_books(
     scope["unknown_class"] = sum(
         classes.get(c.key, "UNKNOWN") == "UNKNOWN" for c in cases
     )
-    books = {"A": ledger(tracker, cases, base, "A", days, opex)}
+    def measure(name, entries, paths):
+        audit = opportunities.allocations[name] if opportunities is not None else None
+        return ledger(tracker, entries, paths, name, days, opex, allocations=audit)
+
+    books = {"A": measure("A", cases, base)}
     if opportunities is not None:
         if only is not None:
             raise ValueError("Pairing requires all six books")
@@ -269,7 +274,7 @@ def run_books(
                 name == "K9",
                 stress_fn=stressed if stress else None,
             )
-        books[name] = ledger(tracker, trials, paths, name, days, opex)
+        books[name] = measure(name, trials, paths)
         if opportunities is not None:
             opportunities.record(name, trials, paths, books[name])
         if actions is not None:

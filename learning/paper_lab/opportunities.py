@@ -1,8 +1,9 @@
 """Blinded G0 comparisons. Monetary fields and per-intent events stay in memory."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
+from .competition import CATEGORIES, AllocationLog, downstream
 from .journal import DAY
 
 PAIRS = (
@@ -14,6 +15,7 @@ PAIRS = (
     ("K9", "A"),
 )
 FIELDS = (
+    *CATEGORIES,
     "opportunities",
     "registered",
     "blocked",
@@ -120,6 +122,7 @@ class Opportunities:
     def __init__(self):
         self.rows = {}
         self.books = {}
+        self.allocations = defaultdict(AllocationLog)
         self.invalid = set()
         self.classes = {}
         self.days = ()
@@ -184,7 +187,16 @@ class Opportunities:
             if key in self.invalid:
                 counts["unverified"] += 1
                 continue
-            counts.update(delta(left.get(key, ABSENT), right.get(key, ABSENT)))
+            a, b = left.get(key, ABSENT), right.get(key, ABSENT)
+            counts.update(delta(a, b))
+            counts.update(
+                downstream(
+                    a,
+                    b,
+                    self.allocations[control].rows.get(key),
+                    self.allocations[name].rows.get(key),
+                )
+            )
         total = Counter()
         for counts in daily.values():
             total.update(counts)
