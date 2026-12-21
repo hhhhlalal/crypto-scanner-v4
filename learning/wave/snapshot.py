@@ -5,7 +5,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing, contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -137,16 +137,51 @@ def _valid(bar):
     )
 
 
-def verified(store, strategy, policy, as_of):
+@dataclass(frozen=True)
+class DecisionWindow:
+    exchange: str
+    start_ms: int
+    timeframe: str = "15m"
+
+
+def _window_evidence(row, bars, iv, end):
+    # Candle outcomes historically have only their opening time. Do not
+    # substitute a setup timestamp or use the label before it was persisted.
+    terminal = row["terminal_at_ms"] or row["exit_time_ms"]
+    known = row["terminal_known_at_ms"]
+    if known is None:
+        known = terminal + iv
+    written = row["updated_at_ms"]
+    if type(known) is not int or known < terminal or type(written) is not int:
+        return "invalid_label_clock", None
+    if known > end or written > end:
+        return "late_label", None
+    horizon = row["signal_time_ms"] + iv * len(bars)
+    ready = max(known, written, horizon + DATA_QUALITY.candle_close_grace_ms)
+    for bar in bars:
+        arrival = bar["ingested_at_ms"]
+        if type(arrival) is not int or arrival < bar["event_time_ms"] + iv:
+            return "invalid_bar_clock", None
+        if arrival > end:
+            return "late_bars", None
+        ready = max(ready, arrival)
+    return None, ready
+
+
+def verified(store, strategy, policy, as_of, *, window=None):
+    """Optionally scope registrations before verification, including nonterminal rows."""
     cases, excluded, versions, settings = [], Counter(), Counter(), Counter()
     with store._connect() as conn:
         registered, _ = _decisions(conn)
         ledger = original_ledgers(conn)
-        rows = conn.execute(
-            """SELECT * FROM paper_trades WHERE strategy_type='WAVE'
-            AND strategy_version=? AND policy_version=? ORDER BY signal_decided_at_ms,paper_trade_id""",
-            (strategy, policy),
-        )
+        query = """SELECT * FROM paper_trades WHERE strategy_type='WAVE'
+            AND strategy_version=? AND policy_version=?"""
+        params = [strategy, policy]
+        if window is not None:
+            query += """ AND exchange=? AND timeframe=?
+                AND signal_decided_at_ms>=? AND signal_decided_at_ms<?"""
+            params.extend([window.exchange, window.timeframe, window.start_ms, as_of])
+        rows = conn.execute(query + " ORDER BY signal_decided_at_ms,paper_trade_id", params)
         for item in rows:
             row = dict(item)
             try:
@@ -154,23 +189,48 @@ def verified(store, strategy, policy, as_of):
             except ValueError:
                 excluded["invalid_timeframe"] += 1
                 continue
+            n, start = row["tracking_horizon_bars"], row["signal_time_ms"]
+            if window is not None:
+                if type(n) is not int or n <= 0 or type(start) is not int or start <= 0:
+                    excluded["invalid_horizon"] += 1
+                    continue
+                # Classify maturity before status. An early exit and an open trade
+                # of the same age must have the same coverage denominator.
+                if start + n * iv + DATA_QUALITY.candle_close_grace_ms > as_of:
+                    excluded["immature"] += 1
+                    continue
             reason = _verify(row, registered.get(row["paper_trade_id"]), iv)
             if reason:
                 excluded[reason] += 1
                 continue
-            n, start = row["tracking_horizon_bars"], row["signal_time_ms"]
-            if (
-                start + n * iv + DATA_QUALITY.candle_close_grace_ms > as_of
-                or (row["terminal_known_at_ms"] or 0) > as_of
-            ):
-                excluded["immature"] += 1
-                continue
-            bars = store._future_bars(dict(row, event_time_ms=start), n, conn=conn)
+            if window is None:
+                if (
+                    start + n * iv + DATA_QUALITY.candle_close_grace_ms > as_of
+                    or (row["terminal_known_at_ms"] or 0) > as_of
+                ):
+                    excluded["immature"] += 1
+                    continue
+                bars = store._future_bars(dict(row, event_time_ms=start), n, conn=conn)
+            else:
+                # Keep the receipt time private to offline analysis. The live
+                # store's future_bars projection intentionally omits it.
+                bars = conn.execute(
+                    """SELECT event_time_ms,open,high,low,close,volume,ingested_at_ms
+                    FROM bars WHERE exchange=? AND symbol=? AND timeframe=?
+                    AND event_time_ms>=? AND event_time_ms<? ORDER BY event_time_ms""",
+                    (row["exchange"], row["symbol"], row["timeframe"], start, start + n * iv),
+                ).fetchall()
             if len(bars) != n or any(
                 b["event_time_ms"] != start + i * iv or not _valid(b) for i, b in enumerate(bars)
             ):
                 excluded["missing_or_invalid_bars"] += 1
                 continue
+            if window is not None:
+                reason, ready = _window_evidence(row, bars, iv, as_of)
+                if reason:
+                    excluded[reason] += 1
+                    continue
+                row["_evidence_available_ms"] = ready
             row.update(spread_bps_at_signal=row["decision_spread_bps"])
             ctx = _json_dict(row["wave_context_json"])
             versions[ctx.get("sha") or "unknown"] += 1

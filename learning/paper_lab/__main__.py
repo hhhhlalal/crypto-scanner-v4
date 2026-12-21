@@ -104,7 +104,7 @@ def run(args, now):
         if action == "ml":
             from .experiments import ml
 
-            return ml(store, journal, start, end, strategy, policy)
+            return ml(store, journal, start, end, strategy, policy, exchange=exchange)
 
         def replay(stress):
             return run_books(

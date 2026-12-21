@@ -6,7 +6,7 @@ from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 
-from config import DATA_QUALITY, LEARNING
+from config import LEARNING
 from learning.backtest import CostModel
 from learning.execution.partial_exit import remainder_costs_enabled
 from learning.tracking.helpers import _json_dict
@@ -16,9 +16,9 @@ from learning.wave.entry import Limits, number
 from learning.wave.metrics import covered_days
 from learning.wave.replay import replay
 from learning.wave.risk import WindowConfig
-from learning.wave.snapshot import verified
 from learning.wave_lab import parity
 
+from .cohort import select_wave
 from .journal import DAY
 from .replacement import schedule, stage_replacements
 
@@ -162,41 +162,23 @@ def run_books(
     if not (0 <= start < end and math.isfinite(opex) and opex >= 0):
         raise ValueError("Invalid window or daily expenses")
     tracker = tracker_for(store, stress)
-    cases, coverage = verified(store, strategy, policy, end)
-    # The final cohort must have its full configured observation horizon in the window.
-    grace = DATA_QUALITY.candle_close_grace_ms
+    cases, scope, coverage = select_wave(store, strategy, policy, start, end, exchange)
     with store._connect() as db:
-        eligible = db.execute(
-            """SELECT count(*) FROM paper_trades WHERE strategy_type='WAVE'
-          AND exchange=? AND strategy_version=? AND policy_version=? AND signal_decided_at_ms>=?
-          AND signal_decided_at_ms<? AND timeframe='15m'
-          AND signal_time_ms+tracking_horizon_bars*900000+?<=?""",
-            (exchange, strategy, policy, start, end, grace, end),
-        ).fetchone()[0]
         decisions = {
             (t, k, outcome)
             for t, k, outcome in db.execute(
                 """SELECT signal_decided_at_ms,intent_id,outcome
           FROM paper_signal_decisions WHERE exchange=? AND strategy_version=? AND policy_version=?
           AND signal_decided_at_ms>=? AND signal_decided_at_ms<? AND strategy_type='SWING'
-          AND outcome IN ('registered','blocked_active')""",
+          AND swing_timeframe='15m' AND outcome IN ('registered','blocked_active')""",
                 (exchange, strategy, policy, start, end),
             )
         }
-    cases = [
-        c
-        for c in cases
-        if start <= c.row["signal_decided_at_ms"] < end
-        and c.row["timeframe"] == "15m"
-        and c.row["exchange"] == exchange
-    ]
     full_days = covered_days(store, cases)
     days = range(start // DAY, (end + DAY - 1) // DAY)
     contexts = [_json_dict(c.row.get("wave_context_json")) for c in cases]
     scope = {
-        "eligible": eligible,
-        "verified": len(cases),
-        "unverified": eligible - len(cases),
+        **scope,
         "missing_days": sorted(set(days) - full_days),
         "commits": sorted({x.get("sha") or "unknown" for x in contexts}),
         "settings": sorted({x.get("settings_sha256") or "unknown" for x in contexts}),

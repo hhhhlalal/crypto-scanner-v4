@@ -35,6 +35,7 @@ def market_class(value):
 class Observations:
     def __init__(self, path, strategy, policy, exchange, start, end, *, features=False):
         self.scope = f"{exchange}:{strategy}:{policy}:15m"
+        self.window = (start, end)
         self.registered = {}
         self.blocked = []
         self.attempts = set()
