@@ -164,6 +164,7 @@ def run_books(
     stress=False,
     only=None,
     exchange="binance",
+    opportunities=None,
 ):
     if not (0 <= start < end and math.isfinite(opex) and opex >= 0):
         raise ValueError("Invalid window or daily expenses")
@@ -225,6 +226,11 @@ def run_books(
         classes.get(c.key, "UNKNOWN") == "UNKNOWN" for c in cases
     )
     books = {"A": ledger(tracker, cases, base, "A", days, opex)}
+    if opportunities is not None:
+        if only is not None:
+            raise ValueError("Pairing requires all six books")
+        opportunities.begin(decisions, journal, cases, classes, days)
+        opportunities.record("A", cases, base, books["A"])
     checks = {}
     if not stress:
         checks = parity(tracker, cases, base, LIMITS)
@@ -264,6 +270,8 @@ def run_books(
                 stress_fn=stressed if stress else None,
             )
         books[name] = ledger(tracker, trials, paths, name, days, opex)
+        if opportunities is not None:
+            opportunities.record(name, trials, paths, books[name])
         if actions is not None:
             books[name]["changes"] = actions
     return {
