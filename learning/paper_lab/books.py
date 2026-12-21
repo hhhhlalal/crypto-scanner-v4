@@ -203,6 +203,7 @@ def run_books(
             invalid_snapshots=len(set(classes) & journal.unusable),
             invalid_blocked=journal.invalid,
             observation_losses=journal.losses,
+            observation_continuity=journal.continuity,
             missing_observation_days=sorted(set(days) - journal.days),
             journal_sha256=journal.fingerprint,
             wave_batches=journal.count,

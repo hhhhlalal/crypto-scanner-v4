@@ -1,12 +1,14 @@
 """Optional, lossy PAPER telemetry. No writes to the scanner's database."""
 
 import atexit
+import hashlib
 import json
 import os
 import queue
 import sqlite3
 import threading
 import time
+import uuid
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
@@ -17,6 +19,7 @@ from learning.tracking.helpers import _number
 _pending = queue.Queue(maxsize=32)
 _lock = threading.Lock()
 _worker = None
+_wave_runs = {}
 losses = Counter()
 APP = 0x50333742
 
@@ -29,10 +32,45 @@ def measure():
     return enabled() or bool(os.getenv("PAPER_METRICS_PATH", "").strip())
 
 
-def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*86400000):
+def wave_digest(stamp, payload):
+    data = json.dumps([stamp, payload], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _record_wave(db, key, stamp, encoded, trace):
+    # Keep the first payload. Record collisions durably, including both time
+    # windows if the writer tried to move an existing identity across a cutoff.
+    previous = db.execute(
+        "SELECT stamp,payload FROM observations WHERE kind='wave' AND id=?", (key,)
+    ).fetchone()
+    if previous:
+        old = json.loads(previous[1])
+        new = json.loads(encoded)
+        if wave_digest(previous[0], old) != wave_digest(stamp, new):
+            for when, body in ((previous[0], old), (stamp, new)):
+                evidence = json.dumps({"batch_id": key, "scope": body.get("scope")})
+                db.execute(
+                    "INSERT OR IGNORE INTO observations VALUES ('wave_conflict',?,?,?)",
+                    (json.dumps([key, when, body.get("scope")]), when, evidence),
+                )
+            return False
+    else:
+        db.execute("INSERT INTO observations VALUES ('wave',?,?,?)", (key, stamp, encoded))
+    if trace is not None:
+        receipt = dict(trace, batch_id=key, written_ms=time.time_ns() // 1_000_000)
+        db.execute(
+            "INSERT INTO observations VALUES ('wave_receipt',?,?,?)",
+            (f"{trace['run']}:{trace['seq']}", stamp, json.dumps(receipt)),
+        )
+    return True
+
+
+def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*86400000, trace=None):
     """One immutable batch per scan. Refuse unrelated SQLite files."""
     encoded = json.dumps(payload, allow_nan=False, separators=(",", ":"))
+    conflict = False
     with closing(sqlite3.connect(path, timeout=.2)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
         app = db.execute("PRAGMA application_id").fetchone()[0]
         if app != APP:
             if app or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
@@ -43,8 +81,18 @@ def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*8640000
             db.execute("CREATE INDEX IF NOT EXISTS obs_stamp ON observations(stamp)")
         page = db.execute("PRAGMA page_size").fetchone()[0]
         db.execute(f"PRAGMA max_page_count={int(limit_mb*1024**2//page)}")
-        db.execute("DELETE FROM observations WHERE stamp<?", (stamp-retain_ms,))
-        db.execute("INSERT OR IGNORE INTO observations VALUES(?,?,?,?)", (kind, key, stamp, encoded))
+        # Reclaim pages before appending at the size limit. A reused WAVE
+        # identity must still be checked before retention can remove it.
+        if kind == "wave":
+            db.execute("DELETE FROM observations WHERE stamp<? AND NOT (kind='wave' AND id=?)",
+                       (stamp-retain_ms, key))
+            conflict = not _record_wave(db, key, stamp, encoded, trace)
+        else:
+            db.execute("DELETE FROM observations WHERE stamp<?", (stamp-retain_ms,))
+            db.execute("INSERT OR IGNORE INTO observations VALUES(?,?,?,?)", (kind, key, stamp, encoded))
+    # Raise only after committing the evidence, even when this was the final batch.
+    if conflict:
+        raise ValueError("Conflicting versions of one observation")
 
 
 def read(path, kind):
@@ -58,7 +106,8 @@ def _drain():
     while True:
         item = _pending.get()
         try:
-            write(*item)
+            path, kind, key, stamp, payload, trace = item
+            write(path, kind, key, stamp, payload, trace=trace)
         except Exception:
             losses["write"] += 1
             if losses["write"] in (1, 10, 100, 1000):
@@ -70,6 +119,21 @@ def _drain():
 
 def flush():
     _pending.join()
+
+
+def finish_runs():
+    """Seal attempted sequence numbers at orderly shutdown, after draining."""
+    with _lock:
+        runs = list(_wave_runs.items())
+        _wave_runs.clear()
+    flush()
+    for (path, scope), (run, seq, stamp) in runs:
+        try:
+            if Path(path).is_file():
+                write(path, "wave_end", run, stamp, dict(run=run, scope=scope, seq=seq))
+        except Exception:
+            # An absent seal is itself a coverage failure on the reader.
+            losses["seal"] += 1
 
 
 def emit(kind, key, stamp, payload):
@@ -85,8 +149,17 @@ def emit(kind, key, stamp, payload):
                 thread = threading.Thread(target=_drain, name="paper-observer", daemon=True)
                 thread.start()
                 _worker = thread
-                atexit.register(flush)
-        _pending.put_nowait((path, kind, key, stamp, payload))
+                atexit.register(finish_runs)
+            trace = None
+            if kind == "wave":
+                scope = payload["scope"]
+                state = _wave_runs.get((path, scope))
+                run, seq, previous = state or (uuid.uuid4().hex, 0, None)
+                # Advance BEFORE enqueue. Both a full queue and a failed SQLite
+                # write leave a detectable hole, including a dropped last item.
+                _wave_runs[path, scope] = (run, seq + 1, stamp)
+                trace = dict(run=run, seq=seq + 1, previous_ms=previous, scope=scope)
+            _pending.put_nowait((path, kind, key, stamp, payload, trace))
     except queue.Full:
         losses["queue"] += 1
     except Exception:
@@ -155,6 +228,7 @@ def _row(score, ta, bundle, timeframe, now, decision, selected_rank):
 
 def wave(tracker, candidates, ta, decisions, exchange, tf, strategy, now, universe, scan_ms):
     """Freeze values before returning to the scanner. Never enqueue mutable scores or frames."""
+    key = None
     try:
         scope = f"{exchange}:{strategy}:{tracker.policy.policy_version}:{tf}"
         key = f"{scope}:{scan_ms or now}"
@@ -179,9 +253,16 @@ def wave(tracker, candidates, ta, decisions, exchange, tf, strategy, now, univer
             if decision.get("replacement"):
                 row["replacement"] = decision["replacement"]
             rows.append(row)
-        emit("wave", key, now, dict(scan_id=key, scope=scope, rows=rows, losses=dict(losses)))
+        # Persist per-scan preparation errors only. Queue and storage losses
+        # are measured by receipts, not a cumulative process counter.
+        missing = sum(d.get("outcome") == "blocked_active" and not d.get("replacement")
+                      for d in decisions)
+        errors = {"blocked": missing} if missing else {}
+        emit("wave", key, now, dict(scan_id=key, scope=scope, rows=rows, losses=errors))
     except Exception:
         losses["wave"] += 1
+        if key is not None:
+            emit("wave", key, now, dict(scan_id=key, scope=scope, rows=[], losses={"wave": 1}))
 
 
 def cycle(result, scanner, limiter_ms):

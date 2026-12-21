@@ -186,6 +186,7 @@ def ml(store, journal, start, end, strategy, policy, *, exchange="binance"):
     return {
         "snapshot": store.snapshot_sha256,
         "scope": scope,
+        "observation_continuity": journal.continuity,
         "policy": policy,
         "strategy": strategy,
         "auto_promote": False,
