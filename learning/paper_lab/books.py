@@ -131,10 +131,15 @@ def ledger(tracker, cases, paths, name, days, opex):
     result["fills"] = sum(p.get("fill_time_ms") is not None for p in paths.values())
     result["losses"] = sum(x < 0 for x in result.get("pnl_by_id", {}).values())
     result["unknown"] = sum(p["plan_status"] == "UNKNOWN" for p in paths.values())
-    result["reasons"] = Counter(
+    result["projected_reasons"] = Counter(
         p.get("reason", p["plan_status"]) for p in paths.values()
     )
-    result["gap_exits"] = sum("GAP" in p["plan_status"] for p in paths.values())
+    result["projected_gap_exits"] = sum(bool(p.get("gap_exit")) for p in paths.values())
+    settled = result.get("settled_by_id", {})
+    result["reasons"] = Counter(x["status"] for x in settled.values())
+    result["gap_exits"] = sum(x["gap"] for x in settled.values())
+    if len(settled) != result.get("funded", 0):
+        raise ValueError("Expected one settlement per funded position")
     result["daily"] = daily(result, days, opex) if cases else []
     if cases:
         result["operating_cost_usdt"] = len(days) * opex

@@ -467,6 +467,9 @@ def simulate_position(
         if hit_be_trigger and (not be_offset or direction * (close - actual_entry) >= risk * be_offset):
             break_even_armed = True
             active_stop = actual_entry + direction * risk * be_offset
+            trace = getattr(policy, "research_stop_trace", None)
+            if trace is not None:
+                trace["be_bar_ms"] = bar_time_ms
         # Frozen entry ATR. The just-completed bar cannot hit its own new stop.
         if trail > 0 and mfe_r >= 1.2:
             candidate = min(mfe_r * risk - trail, direction * (close - actual_entry))

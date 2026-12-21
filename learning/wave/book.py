@@ -12,6 +12,7 @@ from learning.paper_portfolio import PaperPortfolio
 from learning.execution.partial_exit import candle_partial_sizing, remainder_costs_enabled
 from learning.wave.replay import BOOKS, replay
 from learning.wave.risk import DirectionWindow
+from learning.wave.settlement import settled_exit
 
 DAY = 86_400_000
 
@@ -84,6 +85,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
     events, diagnostics = defaultdict(list), Counter()
     pnl, accepted, pending, closed = {}, {}, {}, {}
     settlements = {}
+    exits = {}
     marks = {}
     research = getattr(book, "research_caps", False)
     for case in cases:
@@ -110,6 +112,9 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                     partial_fraction_applied=?, partial_realized_r=? WHERE paper_trade_id=?""",
                     (at, fraction, path["partial_tp_r"], key),
                 )
+                if research:
+                    trade.update(partial_time_ms=at, partial_fraction_applied=fraction,
+                                 partial_realized_r=path["partial_tp_r"])
                 window.reduce(key, at, 1 - fraction)
                 diagnostics["partial"] += 1
             if path["known_at_ms"] != at:
@@ -128,6 +133,8 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
                 raise ValueError("Untrusted shadow settlement")
             position = book._position(conn, key)
             paid = float(position["net_pnl_usdt"])
+            if research:
+                exits[key] = settled_exit(conn, book, trade, path, position)
             if variant == "E0" or research:
                 settlements[key] = (position["quantity"], position["cost_usdt"],
                                     position["gross_pnl_usdt"], paid)
@@ -186,14 +193,17 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
             diagnostics[position["execution_reason"] or position["execution_status"] or "unknown_size"] += 1
             if remainder_costs_enabled():
                 size = candle_partial_sizing(conn, book.account_id, trade, path["partial_fraction_used"])
-                if variant == "K3" and not size and 0 < path["partial_fraction_used"] < 1:
+                if research and not size and 0 < path["partial_fraction_used"] < 1:
                     diagnostics["missing_contract_size"] += 1
-                    path = replay(tracker, case, "E0", limits)
+                    if variant == "K3":
+                        path = replay(tracker, case, "E0", limits)
                 if size and size["applied_fraction"] != path["partial_fraction_used"]:
                     diagnostics["partial_size_changed"] += 1
                     path = replay(tracker, case, variant, limits, fraction_override=size["applied_fraction"])
                     if path.get("fill_time_ms") != at:
                         raise ValueError("Rounding cannot change an accepted fill")
+                if research and size:
+                    path = dict(path, rounding_reason=size.get("reason"), sized_contracts=size.get("exit_quantity"))
             if research and path.get("realized_funding_rate_sum_long") is None:
                 diagnostics["unverified_funding"] += 1
             pending[key] = (trade, path, case.interval)
@@ -210,7 +220,10 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
     if pending or not ledger["ok"]:
         raise ValueError("Unreconciled shadow book")
     start = min(c.row["signal_decided_at_ms"] for c in cases)
-    end = max(c.row["signal_time_ms"] + len(c.bars) * c.interval for c in cases)
+    end = max(c.row["signal_time_ms"] + (
+        c.row["tracking_horizon_bars"] if research and paths[c.key]["plan_status"] == "UNKNOWN"
+        else len(c.bars)
+    ) * c.interval for c in cases)
     days = (end - start) / DAY
     change = ledger["account_balance_usdt"] - 100.0
     return {
@@ -228,7 +241,7 @@ def _simulate(conn, book, tracker, cases, paths, variant, limits, window_config,
         "elapsed_days": days,
         "operating_cost_usdt": daily_cost * days,
         "after_opex_usdt": change - daily_cost * days,
-        **({"marks": marks} if research else {}),
+        **({"marks": marks, "settled_by_id": exits} if research else {}),
         "settlement_by_id": settlements,
         "pnl_by_id": pnl,
         "risk_by_id": accepted,

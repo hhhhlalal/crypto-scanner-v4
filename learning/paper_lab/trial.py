@@ -379,6 +379,7 @@ def evaluate(plan, report, stress):
                                 "missing_blocker",
                                 "missing_path",
                                 "late_bars",
+                                "late_exit_bars",
                                 "invalid_snapshot",
                                 "unverified_expiry",
                             )

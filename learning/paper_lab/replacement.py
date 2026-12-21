@@ -3,19 +3,18 @@
 from collections import Counter
 
 from config import DATA_QUALITY
-from learning.tracking.helpers import NO_FILL_STATUSES
+from learning.tracking.helpers import (
+    NO_FILL_STATUSES,
+    RESOLVED_EXIT_STATUSES,
+    _policy_for_trade,
+)
+from learning.tracking.trade_lifecycle import simulate_retest_plan
 from learning.wave.replay import Case, replay
 from learning.wave.snapshot import _valid
 
 
 def deadline(case):
     return case.row["signal_time_ms"] + case.row["entry_expiry_bars"] * case.interval
-
-
-def release(case, path):
-    if path["plan_status"] in NO_FILL_STATUSES:
-        return deadline(case)
-    return path.get("known_at_ms") or 2**63 - 1
 
 
 def classify(old, path, blocker, row, iv, at, *, received_through, allow_replace):
@@ -31,14 +30,14 @@ def classify(old, path, blocker, row, iv, at, *, received_through, allow_replace
         or at <= old.row["signal_decided_at_ms"]
     ):
         return "different_blocker", 0
-    if (
-        blocker["fill_time_ms"] is not None
-        or (path.get("fill_time_ms") or 2**63 - 1) <= at
-    ):
-        return "already_filled", 0
     last = min(until, ((at - grace) // iv) * iv)
     if received_through < last:
         return "late_bars", 0
+    if any(
+        p.get("fill_time_ms") is not None and p["fill_time_ms"] <= last
+        for p in (path, blocker)
+    ):
+        return "already_filled", 0
     signal = row["signal_time_ms"]
     expiry = row["entry_expiry_bars"]
     if at >= until + grace:
@@ -52,9 +51,10 @@ def classify(old, path, blocker, row, iv, at, *, received_through, allow_replace
             or signal <= old.row["signal_time_ms"]
         ):
             return "keep", 0
-        touched = path.get("entry_touch_time_ms")
-        if blocker["entry_touch_time_ms"] is not None or (
-            touched is not None and touched + iv <= at
+        if any(
+            p.get("entry_touch_time_ms") is not None
+            and p["entry_touch_time_ms"] + iv <= last
+            for p in (path, blocker)
         ):
             return "already_touched", 0
         expiry = min(expiry, (until - signal) // iv)
@@ -64,31 +64,65 @@ def classify(old, path, blocker, row, iv, at, *, received_through, allow_replace
     return status, expiry
 
 
-def received(conn, case, at):
-    r = case.row
-    start = r["signal_time_ms"]
-    stamp = start
-    for t, arrival in conn.execute(
-        """SELECT event_time_ms,ingested_at_ms FROM bars WHERE exchange=?
-        AND symbol=? AND timeframe=? AND event_time_ms>=? AND event_time_ms<? ORDER BY event_time_ms""",
-        (r["exchange"], r["symbol"], r["timeframe"], start, min(deadline(case), at)),
+def _prefix(conn, row, iv, limit, at):
+    start = row["signal_time_ms"]
+    bars = []
+    for bar in conn.execute(
+        """SELECT event_time_ms,ingested_at_ms,open,high,low,close,volume
+           FROM bars WHERE exchange=? AND symbol=? AND timeframe=?
+           AND event_time_ms>=? AND event_time_ms<? ORDER BY event_time_ms""",
+        (row["exchange"], row["symbol"], row["timeframe"], start, limit),
     ):
-        if t != stamp or not t + case.interval <= arrival <= at:
+        t, arrival = bar["event_time_ms"], bar["ingested_at_ms"]
+        if (
+            t != start + len(bars) * iv
+            or type(arrival) is not int
+            or not t + iv <= arrival <= at
+            or not _valid(bar)
+        ):
             break
-        stamp += case.interval
-    return stamp
+        bars.append(dict(bar))
+    return bars
 
 
-def _case(conn, store, row, iv, end):
+def visible(conn, case, at):
+    """Recompute the state from the received prefix, independently of the final label."""
+    r, iv = case.row, case.interval
+    start = r["signal_time_ms"]
+    horizon = start + r["tracking_horizon_bars"] * iv
+    limit = min(horizon, ((at - DATA_QUALITY.candle_close_grace_ms) // iv) * iv)
+    bars = _prefix(conn, r, iv, limit, at)
+    through = start + len(bars) * iv
+    try:
+        if not r["require_retest_confirmation"] or r["fill_eligible_at_ms"] is None:
+            raise ValueError("Cannot verify reservation")
+        current = simulate_retest_plan(
+            r,
+            bars,
+            interval_ms=iv,
+            policy=_policy_for_trade(r),
+            observation_complete=through == horizon,
+        )
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return {"plan_status": "UNKNOWN"}, through, "invalid_snapshot"
+    if current["plan_status"] in RESOLVED_EXIT_STATUSES | NO_FILL_STATUSES:
+        reason = None
+    elif through < limit:
+        reason = (
+            "late_exit_bars" if current.get("fill_time_ms") is not None else "late_bars"
+        )
+    else:
+        reason = "slot_reserved"
+    return current, through, reason
+
+
+def _case(conn, row, iv, end):
     start, n = row["signal_time_ms"], row["tracking_horizon_bars"]
     if not 0 < n <= 1000 or start + n * iv + DATA_QUALITY.candle_close_grace_ms > end:
         return None
-    bars = store._future_bars(dict(row, event_time_ms=start), n, conn=conn)
-    if len(bars) != n or any(
-        not _valid(b) or b["event_time_ms"] != start + i * iv
-        for i, b in enumerate(bars)
-    ):
-        return None
+    # Incomplete outcome data cannot undo an earlier admission. Keep the
+    # reservation and account for the unknown label separately.
+    bars = _prefix(conn, row, iv, start + n * iv, end)
     # Only schema fields can enter SQL. Reuse an intent ID if registered later.
     columns = {r[1] for r in conn.execute("PRAGMA table_info(paper_trades)")}
     record = {k: v for k, v in row.items() if k in columns}
@@ -118,6 +152,37 @@ def stage_replacements(db, cases):
             raise ValueError("Conflicting replacement identity")
 
 
+def _unlabelled(conn, journal, by_id, start, end):
+    # The verified cohort excludes incomplete outcomes. Those orders still
+    # occupied a slot when the next setup arrived. Reconstruct only their
+    # reservation from registration-time fields, never their cash result.
+    for key, (at, _) in getattr(journal, "registered", {}).items():
+        if key in by_id or not start <= at < end:
+            continue
+        item = conn.execute(
+            """SELECT * FROM paper_trades WHERE paper_trade_id=? AND signal_decided_at_ms=?
+               AND strategy_type='WAVE' AND timeframe='15m'""",
+            (key, at),
+        ).fetchone()
+        if item is None:
+            continue
+        row = dict(item)
+        if getattr(journal, "scope", None) != (
+            f"{row['exchange']}:{row['strategy_version']}:{row['policy_version']}:15m"
+        ):
+            continue
+        n = row["tracking_horizon_bars"]
+        if (
+            not isinstance(n, int)
+            or not isinstance(row["signal_time_ms"], int)
+            or not 0 < n <= 1000
+            or row["signal_time_ms"] + n * 900000 + DATA_QUALITY.candle_close_grace_ms
+            > end
+        ):
+            continue
+        yield Case(row, [], 900000)
+
+
 def schedule(
     tracker, cases, paths, journal, start, end, replace_once, *, stress_fn=None
 ):
@@ -134,6 +199,11 @@ def schedule(
     outcomes = {}
     trace = []
     with tracker.store._connect() as conn:
+        for case in _unlabelled(conn, journal, by_id, start, end):
+            if stress_fn and case.row.get("fill_eligible_at_ms") is not None:
+                case = stress_fn(case)
+            by_id[case.key] = case
+            events.append((case.row["signal_decided_at_ms"], 0, case.key, case))
         for at, blocked, _, item in sorted(events, key=lambda x: x[:3]):
             r = item["row"] if blocked else item.row
             symbol = (r["exchange"], r["symbol"])
@@ -143,15 +213,30 @@ def schedule(
                 continue
             slot = slots.get(symbol)
             if not blocked:
-                if (
-                    slot
-                    and release(slot, outcomes[slot.key])
-                    + DATA_QUALITY.candle_close_grace_ms
-                    > at
-                ):
-                    counts["slot_reserved"] += 1
-                    continue
-                case, path = item, paths[key]
+                if slot:
+                    _, through, reason = visible(conn, slot, at)
+                    if reason:
+                        counts[reason] += 1
+                        trace.append(
+                            {
+                                "action": "hold",
+                                "reason": reason,
+                                "old": slot.key,
+                                "new": key,
+                                "at_ms": at,
+                                "through_ms": through,
+                            }
+                        )
+                        continue
+                case = item
+                path = paths.get(key)
+                if path is None:
+                    path = {
+                        "paper_trade_id": key,
+                        "plan_status": "UNKNOWN",
+                        "fill_time_ms": None,
+                        "reason": "unverified_registration",
+                    }
             else:
                 if (
                     r["signal_time_ms"]
@@ -183,14 +268,18 @@ def schedule(
                 ):
                     counts["invalid_snapshot"] += 1
                     continue
+                current, through, hold = visible(conn, old, at)
+                if hold == "invalid_snapshot":
+                    counts[hold] += 1
+                    continue
                 action, expiry = classify(
                     old,
-                    paths[old.key],
+                    current,
                     blockers[0],
                     r,
                     old.interval,
                     at,
-                    received_through=received(conn, old, at),
+                    received_through=through,
                     allow_replace=replace_once,
                 )
                 if not expiry:
@@ -198,7 +287,6 @@ def schedule(
                     continue
                 case = _case(
                     conn,
-                    tracker.store,
                     dict(r, entry_expiry_bars=expiry),
                     old.interval,
                     end,
@@ -208,7 +296,15 @@ def schedule(
                     continue
                 if stress_fn:
                     case = stress_fn(case)
-                path = replay(tracker, case, "E0")
+                if len(case.bars) == r["tracking_horizon_bars"]:
+                    path = replay(tracker, case, "E0")
+                else:
+                    path = {
+                        "paper_trade_id": case.key,
+                        "plan_status": "UNKNOWN",
+                        "fill_time_ms": None,
+                        "reason": "missing_path",
+                    }
                 if action == "replaced":
                     del selected[old.key]
                     del outcomes[old.key]

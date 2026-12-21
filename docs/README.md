@@ -4,7 +4,7 @@
 
 [Lộ trình Alpha.37–40](ALPHA_37_40_PLAN.md) · [Kiểm tra Alpha.37A](ALPHA_37A.md) · [Đo lường Alpha.37B](ALPHA_37B.md) · [Thử nghiệm Alpha.38–40](ALPHA_38_40.md) · [Bảng tiến độ PAPER](ALPHA_37_40_TRACKER.html)
 
-[Kế hoạch PAPER Alpha.41–46](ALPHA_41_46_PLAN.md) · [Dữ liệu và sao lưu Alpha.41](ALPHA_41.md) · [Hướng giá Alpha.42](ALPHA_42.md)
+[Kế hoạch PAPER Alpha.41–46](ALPHA_41_46_PLAN.md) · [Dữ liệu và sao lưu Alpha.41](ALPHA_41.md) · [Hướng giá Alpha.42](ALPHA_42.md) · [Khớp và quyết toán Alpha.43](ALPHA_43.md)
 
 ## Bắt đầu và vận hành
 
