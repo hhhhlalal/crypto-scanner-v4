@@ -559,7 +559,9 @@ async def interactive_menu(agent: WaveTrackerAgent) -> None:
     default_symbols = agent.get_focus_symbols()
     symbols = default_symbols
 
+    from learning.paper_lab.registry import guard
     while True:
+        guard()
         print("\n" + "#" * 80)
         print("🚀 AI WAVE TRACKER AGENT (POWERED BY AG KIT SOFTWARE COMPANY)")
         print(f"   Vốn kiểm thử: {agent.capital:g} USDT | Danh sách coin hiện tại: {', '.join(symbols)}")
@@ -646,6 +648,8 @@ async def main() -> None:
     parser.add_argument("--version", action="version", version=f"Crypto Scanner Wave Agent v{APP_VERSION}")
     parser.add_argument("--database", default=LEARNING.database_path, help="SQLite database path")
     args = parser.parse_args()
+    from learning.paper_lab.registry import guard
+    guard()
     if args.interval <= 0:
         parser.error("--interval must be positive")
     if args.watch and not any((args.scan, args.scalp, args.auto_scalp, args.auto_trade, args.report_pnl, args.analyze_errors, args.learn, args.all)):
@@ -664,6 +668,7 @@ async def main() -> None:
             return
 
         async def _run_pipeline():
+            guard()
             if args.scalp:
                 _, scalp_results = await agent.scan_scalp(symbols, execute=args.auto_trade or args.all)
                 agent.print_scalp_analysis(scalp_results)

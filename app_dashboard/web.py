@@ -61,6 +61,18 @@ async def _security_headers(request: web.Request, handler: Any) -> web.StreamRes
     return response
 
 
+@web.middleware
+async def _sealed_period(request: web.Request, handler: Any) -> web.StreamResponse:
+    from learning.paper_lab.registry import protected
+
+    if (request.path.startswith("/api/") and
+            request.path not in ("/api/v1/health", "/api/ml/health") and
+            await asyncio.to_thread(protected)):
+        return web.json_response({"mode": "quality_only", "reason": "protected_period"},
+                                 status=423, headers={"Cache-Control": "no-store"})
+    return await handler(request)
+
+
 def register_dashboard_routes(
     app: web.Application,
     service: DashboardService,
@@ -69,6 +81,7 @@ def register_dashboard_routes(
     include_ml_index: bool = True,
 ) -> None:
     """Đăng ký các route của ML Training Dashboard vào aiohttp Application."""
+    app.middlewares.append(_sealed_period)
     app[DASHBOARD_SERVICE_KEY] = service
 
     async def index(_request: web.Request) -> web.FileResponse:

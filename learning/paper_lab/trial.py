@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from config import (
 )
 from learning.wave.health import settings_id
 
+from . import registry
 from .books import PAIRS, STRESS, tracker_for
 from .journal import DAY
 
@@ -129,13 +131,24 @@ def terms(start, end, lift, opex, exchange, now):
 
 def exclusive(path, value):
     text = json.dumps(value, sort_keys=True, allow_nan=False, indent=2)
-    with Path(path).open("x", encoding="utf-8") as handle:
-        handle.write(text + "\n")
+    target = Path(path)
+    with tempfile.TemporaryDirectory(dir=target.parent) as directory:
+        tmp = Path(directory) / "receipt"
+        with tmp.open("x", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.link(tmp, target)
 
 
 def register(path, **kwargs):
     plan = terms(**kwargs)
     lock = {"terms": plan, "sha256": digest(plan)}
+    if Path(path).exists():
+        raise FileExistsError(path)
+    if not Path(path).parent.is_dir():
+        raise FileNotFoundError(Path(path).parent)
+    registry.reserve(lock)
     exclusive(path, lock)
     return lock
 
@@ -157,6 +170,8 @@ def load(path, expected):
         != p
     ):
         raise ValueError("Trial settings changed")
+    if registry.registered(expected) != p:
+        raise ValueError("Registered terms differ")
     return p
 
 
@@ -313,6 +328,7 @@ def evaluate(plan, report, stress):
         for k in (
             "unverified",
             "missing_days",
+            "missing_recorded_intervals",
             "invalid_snapshots",
             "observation_losses",
             "missing_observation_days",
@@ -324,6 +340,9 @@ def evaluate(plan, report, stress):
     continuity = scope.get("observation_continuity")
     if not continuity or not continuity["runs"] or continuity["issues"]:
         reasons.append("unverified_journal_continuity")
+    audit = scope.get("reconciliation", {})
+    if not audit.get("ledger_ok") or audit.get("pending_funding"):
+        reasons.append("opening_ledger_or_funding")
     ledger = report["source"]["source_ledger"]
     if ledger["status"] != "ok" or ledger.get("pending_funding"):
         reasons.append("ledger_or_funding")

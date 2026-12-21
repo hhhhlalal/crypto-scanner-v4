@@ -32,7 +32,9 @@ def main() -> None:
         LearningStore(LEARNING.database_path), PAPER_PORTFOLIO
     )
     try:
+        from learning.paper_lab.registry import guard
         while True:
+            guard()
             if args.watch:
                 print("\033[2J\033[H", end="")
             # Chỉ đồng bộ lifecycle đã có trong SQLite; không gọi sàn, không

@@ -19,6 +19,7 @@ from learning.wave.risk import WindowConfig
 from learning.wave_lab import parity
 
 from .cohort import select_wave
+from .health import missing_intervals, reconciliation
 from .journal import DAY
 from .replacement import schedule, stage_replacements
 
@@ -164,6 +165,11 @@ def run_books(
     tracker = tracker_for(store, stress)
     cases, scope, coverage = select_wave(store, strategy, policy, start, end, exchange)
     with store._connect() as db:
+        scope["reconciliation"] = reconciliation(db, start, end)
+        if journal is not None:
+            scope["missing_recorded_intervals"] = missing_intervals(
+                db, journal, exchange, strategy, policy, start, end
+            )
         decisions = {
             (t, k, outcome)
             for t, k, outcome in db.execute(

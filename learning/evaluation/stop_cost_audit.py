@@ -115,6 +115,8 @@ def audit_snapshot(path, *, symbols=(), **costs):
 
 
 if __name__ == "__main__":
+    from learning.paper_lab.registry import guard
+    guard()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--symbols", nargs="+", default=[])

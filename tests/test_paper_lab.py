@@ -29,6 +29,11 @@ POLICY = "confirmed-partial-v1"
 STRATEGY = "swing-v1"
 
 
+@pytest.fixture(autouse=True)
+def private_registry(tmp_path, monkeypatch):
+    monkeypatch.setenv("PAPER_REVIEW_REGISTRY", str(tmp_path / "registry.db"))
+
+
 def database(tmp_path):
     # The simulated market is in 2030. Ingestion must use the simulated clock
     # as well, rather than the wall time of the CI host.

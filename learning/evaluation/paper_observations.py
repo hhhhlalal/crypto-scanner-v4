@@ -201,6 +201,8 @@ def report(path, paper, baseline=None):
 
 
 if __name__ == "__main__":
+    from learning.paper_lab.registry import guard
+    guard()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("journal")
     parser.add_argument("paper")

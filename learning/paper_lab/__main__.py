@@ -9,7 +9,7 @@ from pathlib import Path
 from config import EXCHANGE, LEARNING, TRADE_LIFECYCLE
 from learning.wave.snapshot import snapshot
 
-from . import trial
+from . import registry, trial
 from .books import PAIRS, run_books
 from .journal import DAY, Observations
 
@@ -17,6 +17,13 @@ from .journal import DAY, Observations
 def arguments():
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="action", required=True)
+    commands.add_parser("periods")
+    health = commands.add_parser("health")
+    health.add_argument("--db", required=True)
+    for action in ("restore-lock", "export-result"):
+        cmd = commands.add_parser(action)
+        cmd.add_argument("--digest", required=True)
+        cmd.add_argument("--output", required=True)
     backup = commands.add_parser("archive")
     backup.add_argument("--db", required=True)
     backup.add_argument("--journal", required=True)
@@ -58,6 +65,20 @@ def arguments():
 def run(args, now):
     exchange = EXCHANGE.exchange_id
     action = args.action
+    if action == "periods":
+        return {"periods": registry.periods()}
+    if action == "health":
+        from .health import operational
+        with snapshot(args.db, fingerprint=True) as store, store._connect() as db:
+            return dict(operational(db, now), snapshot_sha256=store.snapshot_sha256)
+    if action in ("restore-lock", "export-result"):
+        plan = registry.registered(args.digest)
+        if trial.digest(plan) != args.digest:
+            raise ValueError("Registry digest mismatch")
+        value = ({"terms": plan, "sha256": args.digest} if action == "restore-lock"
+                 else registry.result(args.digest))
+        trial.exclusive(args.output, value)
+        return {"written": args.output, "sha256": args.digest}
     if action == "archive":
         from .archive import archive
 
@@ -92,6 +113,8 @@ def run(args, now):
         start, end = args.start_ms, args.end_ms
         if not 0 <= start < end <= now:
             raise ValueError("Expected a historical window in milliseconds")
+        if action in ("report", "ml"):
+            registry.guard(start, end)
         if action != "cache":
             strategy, policy = args.strategy, args.policy
         expense = getattr(args, "daily_cost", 0.0)
@@ -135,6 +158,9 @@ def run(args, now):
                 exchange=exchange,
             )
 
+        if action == "evaluate":
+            evidence = trial.digest([store.snapshot_sha256, journal.fingerprint, journal.continuity])
+            attempt = registry.claim(args.digest, evidence)
         result = replay(getattr(args, "stress", False))
         if action == "quality":
             return trial.quality(result)
@@ -149,6 +175,7 @@ def run(args, now):
             base=result,
             stress=stress,
         )
+        registry.finish(args.digest, attempt, final)
         trial.exclusive(receipt, final)
         return {
             "receipt": str(receipt),

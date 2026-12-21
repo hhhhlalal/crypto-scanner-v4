@@ -9,6 +9,8 @@ from pathlib import Path
 from learning.capture.paper_observer import APP, wave_digest
 from learning.evaluation.paper_observations import DAY
 
+from learning.wave.health import BUCKET
+
 from .continuity import Continuity
 
 TRADFI = {
@@ -46,6 +48,7 @@ class Observations:
         self.invalid = 0
         self.count = 0
         self.days = set()
+        self.scan_buckets = set()
         self.unusable = set()
         audit = Continuity(self.scope, start, end)
         seen = {}
@@ -86,6 +89,12 @@ class Observations:
                 seen[batch_id] = digest
                 self.count += 1
                 self.days.add(stamp // DAY)
+                scan_id = scan.get("scan_id") or ""
+                prefix, _, suffix = scan_id.rpartition(":")
+                if prefix == self.scope and suffix.isdecimal():
+                    cutoff = int(suffix)
+                    if cutoff <= stamp:
+                        self.scan_buckets.add(cutoff // BUCKET * BUCKET)
                 self.losses.update({k: v for k, v in scan["losses"].items() if v})
                 for r in scan["rows"]:
                     key = r.get("intent_id")
