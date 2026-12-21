@@ -1,6 +1,7 @@
 """Synthetic acceptance for the offline PAPER lab, no exchange or user ledger."""
 
 import json
+import sqlite3
 from contextlib import closing
 from copy import deepcopy
 from hashlib import sha256
@@ -20,12 +21,21 @@ from learning.store import LearningStore
 from learning.wave.replay import replay
 from learning.wave.snapshot import snapshot
 from tests.test_vps_snapshot import GRACE, IV, NOW, _tracker, bars, scan
-from tests.test_wave_lab import database
+from tests.test_wave_lab import database as wave_database
 from tests.test_wave_replay import sample
 
 END = NOW + 100 * IV
 POLICY = "confirmed-partial-v1"
 STRATEGY = "swing-v1"
+
+
+def database(tmp_path):
+    # The simulated market is in 2030. Ingestion must use the simulated clock
+    # as well, rather than the wall time of the CI host.
+    path = wave_database(tmp_path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE bars SET ingested_at_ms=event_time_ms+?", (IV + GRACE,))
+    return path
 
 
 def journal(tmp_path, path, asset="COIN"):

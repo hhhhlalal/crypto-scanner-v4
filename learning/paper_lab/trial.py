@@ -321,6 +321,9 @@ def evaluate(plan, report, stress):
         )
     ) or not scope.get("wave_batches"):
         reasons.append("coverage")
+    continuity = scope.get("observation_continuity")
+    if not continuity or not continuity["runs"] or continuity["issues"]:
+        reasons.append("unverified_journal_continuity")
     ledger = report["source"]["source_ledger"]
     if ledger["status"] != "ok" or ledger.get("pending_funding"):
         reasons.append("ledger_or_funding")

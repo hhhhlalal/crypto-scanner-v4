@@ -6,8 +6,10 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from learning.capture.paper_observer import APP
+from learning.capture.paper_observer import APP, wave_digest
 from learning.evaluation.paper_observations import DAY
+
+from .continuity import Continuity
 
 TRADFI = {
     "TRADFI",
@@ -35,6 +37,7 @@ def market_class(value):
 class Observations:
     def __init__(self, path, strategy, policy, exchange, start, end, *, features=False):
         self.scope = f"{exchange}:{strategy}:{policy}:15m"
+        self.window = (start, end)
         self.registered = {}
         self.blocked = []
         self.attempts = set()
@@ -44,9 +47,11 @@ class Observations:
         self.count = 0
         self.days = set()
         self.unusable = set()
+        audit = Continuity(self.scope, start, end)
         seen = {}
         for source in path if isinstance(path, list) else [path]:
-            self._consume(source, start, end, features, seen)
+            self._consume(source, start, end, features, seen, audit)
+        self.continuity = audit.report(seen)
         self.fingerprint = hashlib.sha256(
             json.dumps(sorted(seen.items())).encode()
         ).hexdigest()
@@ -58,12 +63,13 @@ class Observations:
                 )
             )
 
-    def _consume(self, path, start, end, features, seen):
+    def _consume(self, path, start, end, features, seen, audit):
         uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             db.execute("BEGIN")
             if db.execute("PRAGMA application_id").fetchone()[0] != APP:
                 raise ValueError("Expected an Alpha.37B observation database")
+            audit.consume(db)
             for batch_id, stamp, raw in db.execute(
                 """SELECT id,stamp,payload FROM observations WHERE kind='wave'
                  AND stamp>=? AND stamp<? ORDER BY stamp,id""",
@@ -72,7 +78,7 @@ class Observations:
                 scan = json.loads(raw)
                 if scan["scope"] != self.scope:
                     continue
-                digest = hashlib.sha256(raw.encode()).hexdigest()
+                digest = (stamp, wave_digest(stamp, scan))
                 if batch_id in seen:
                     if seen[batch_id] != digest:
                         raise ValueError("Conflicting versions of one observation")

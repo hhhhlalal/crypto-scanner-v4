@@ -17,6 +17,13 @@ from .journal import DAY, Observations
 def arguments():
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="action", required=True)
+    backup = commands.add_parser("archive")
+    backup.add_argument("--db", required=True)
+    backup.add_argument("--journal", required=True)
+    backup.add_argument("--directory", required=True)
+    check = commands.add_parser("verify-archive")
+    check.add_argument("--directory", required=True)
+    check.add_argument("--restore-to")
     for name in ("register", "quality", "evaluate", "report", "ml", "cache"):
         parser = commands.add_parser(name)
         if name != "register":
@@ -51,6 +58,14 @@ def arguments():
 def run(args, now):
     exchange = EXCHANGE.exchange_id
     action = args.action
+    if action == "archive":
+        from .archive import archive
+
+        return archive(args.db, args.journal, args.directory, now)
+    if action == "verify-archive":
+        from .archive import verify_archive
+
+        return verify_archive(args.directory, args.restore_to)
     if action == "register":
         return trial.register(
             args.lock,
@@ -104,7 +119,7 @@ def run(args, now):
         if action == "ml":
             from .experiments import ml
 
-            return ml(store, journal, start, end, strategy, policy)
+            return ml(store, journal, start, end, strategy, policy, exchange=exchange)
 
         def replay(stress):
             return run_books(

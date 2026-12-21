@@ -14,11 +14,11 @@ from config import LEARNING, TIMEFRAMES
 from learning.evaluation.paper_observations import r6
 from learning.research.indicator_reuse import FrameProbe
 from learning.storage.data_quality import timeframe_to_milliseconds
-from learning.wave.snapshot import verified
 from learning.wave.training import diagnostics, verified_walk
 from market.technical import analyze_symbol
 
 from .books import tracker_for
+from .cohort import select_wave
 from .journal import DAY
 
 IV = 900000
@@ -176,14 +176,17 @@ def candidate(rows):
     )
 
 
-def ml(store, journal, start, end, strategy, policy):
+def ml(store, journal, start, end, strategy, policy, *, exchange="binance"):
+    if journal.scope != f"{exchange}:{strategy}:{policy}:15m" or journal.window != (start, end):
+        raise ValueError("ML and observation scopes differ")
     rows = []
     labels = r6(journal.scans, examples=rows)
-    cases, _ = verified(store, strategy, policy, end)
-    cases = [c for c in cases if c.row["signal_decided_at_ms"] >= start]
+    cases, scope, _ = select_wave(store, strategy, policy, start, end, exchange)
     times = sorted({c.row["signal_decided_at_ms"] for c in cases})
     return {
         "snapshot": store.snapshot_sha256,
+        "scope": scope,
+        "observation_continuity": journal.continuity,
         "policy": policy,
         "strategy": strategy,
         "auto_promote": False,
