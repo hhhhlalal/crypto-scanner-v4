@@ -271,7 +271,9 @@ def cycle(result, scanner, limiter_ms):
         phases = dict(result.phase_ms, total=result.duration_seconds*1000)
         phases.update(getattr(scanner, "_paper_phases", {}))
         phases["api_wait_sum"] = max(0, getattr(getattr(scanner.collector, "_limiter", None), "wait_ms", 0) - limiter_ms)
+        from learning.capture.aa_identity import identity
         emit("cycle", str(stamp), stamp, dict(stamp=stamp, phases=phases,
+             aa=identity(), recording=enabled(),
              symbols=len(getattr(scanner, "last_universe", None) or result.scores),
              ta_cache=getattr(scanner, "_paper_ta", None), scalp=dict(scanner.last_scalp_funnel),
              refresh=result.learning_summary.get("scalp_refresh", {}), losses=dict(losses)))

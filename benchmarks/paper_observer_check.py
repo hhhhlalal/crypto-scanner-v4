@@ -63,6 +63,7 @@ def replay(path, offset, count):
                                         "exit_time_ms,stop_loss,take_profit_1,take_profit_2,partial_tp_r,net_r",
                         "paper_portfolio_positions": "paper_trade_id,quantity,allocation_status,net_pnl_usdt",
                         "paper_account_ledger": "paper_trade_id,kind,leg,amount_usdt,occurred_at_ms",
+                        "paper_signal_decisions": "intent_id,signal_decided_at_ms,side,outcome,reason,paper_trade_id",
                         "paper_accounts": "realized_balance_usdt",
                         "paper_rr_opportunities": "intent_id,outcome,snapshot_json",
                     }.items()}
