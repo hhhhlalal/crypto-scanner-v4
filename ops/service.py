@@ -105,6 +105,8 @@ def launch_account():
     os.environ["LOG_FILE_ENABLED"] = "false"
     from config import LEARNING, PAPER_PORTFOLIO
     from ops.paper_snapshot import read_snapshot
+    from learning.paper_lab.registry import guard
+    guard()
     result = read_snapshot(LEARNING.database_path, PAPER_PORTFOLIO.account_id)
     print(json.dumps(result, allow_nan=False))
     return 0 if result["ledger"]["ok"] else 2

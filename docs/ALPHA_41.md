@@ -31,7 +31,23 @@ python -m learning.paper_lab verify-archive --directory reports/a41-pair-001 --r
 
 Tệp manifest được ghi cuối cùng. Lệnh kiểm tra đối chiếu SHA-256, kích thước, số hàng, định dạng và SQLite quick_check. Lệnh phục hồi chỉ sao chép vào thư mục mới, không ghi đè nguồn. Kết quả này chưa xác nhận số dư và funding khớp. Đối chiếu tiếp trên bản phục hồi trước khi xóa bất cứ bản cũ nào.
 
-## Còn phải nghiệm thu
+## Đợt hai · Quản lý kỳ trên một máy
 
-- Kiểm tra nguồn, số dư và funding chuyển tiếp trên bản sao vận hành. Đo A/A 24–48 giờ theo nhóm tải, thử mất điện, đầy đĩa và khôi phục thực.
-- Hoàn thiện sổ đăng ký kỳ bền vững, kiểm soát quyền xem kết quả và chặn xem chồng kỳ. Chưa dùng các báo cáo nghiên cứu trong kỳ xác nhận.
+Mọi tiến trình phải cùng dùng một sổ SQLite. Mặc định là `paper-review.sqlite3` cạnh `LEARNING_DB_PATH`. Khi chạy nhiều thư mục, đặt cùng một đường dẫn tuyệt đối `PAPER_REVIEW_REGISTRY` trên đĩa cục bộ cho cả dịch vụ, dashboard và CLI. Khi biến này đã đặt nhưng không đọc được sổ, các đường báo cáo được bảo vệ sẽ từ chối xuất. Giữ sổ và ảnh chụp ngoài thư mục công khai, chỉ cấp quyền cho tiến trình đánh giá. Các chốt trong ứng dụng không thể ngăn người có quyền trực tiếp mở SQLite, mã cũ, tệp lưu hoặc thay biến môi trường.
+
+- `register` dành trước khoảng UTC trong giao dịch SQLite. Kỳ chồng lấn bị từ chối cả khi đổi tên tệp khóa hoặc kỳ trước đã xong. Các kỳ v1 cũ chưa có trong sổ phải giữ riêng với mã và tệp gốc. Đối chiếu thủ công lịch sử trước khi đăng ký, không tạo lại kỳ đã xem.
+- `evaluate` kiểm tra khóa, cấu hình và thời gian, dành lượt trước khi phát lại. Nếu tiến trình chết, sau 60 phút chạy lại với chính cặp ảnh chụp và nhật ký đó. Tiến trình mất quyền không thể ghi kết luận. Nếu đánh giá chạy lâu hơn 60 phút, nó cũng bị từ chối ghi. Dữ liệu phải nằm trên hệ thống tệp hỗ trợ liên kết cứng cho bước xuất tệp độc quyền.
+- Kết luận được lưu trong sổ trước khi xuất. Khi mất tệp, dùng `periods` để lấy mã kỳ rồi `restore-lock` hoặc `export-result` vào đường dẫn mới, không tính lại. Không dùng kết quả cho tự động đổi chính sách.
+- Khi có kỳ chưa kết luận, tạm ẩn các API dữ liệu dashboard và agent, báo cáo PAPER, thông báo chuyển trạng thái, bảng log tiền và lệnh xuất không xác định được khoảng. Các API health vẫn hoạt động. Báo cáo `report` và `ml` bị chặn nếu chồng kỳ. Chỉ dùng tài khoản vận hành có quyền đọc số liệu sức khỏe, không cấp quyền đọc bản sao thô, diễn giải đầu ra từ nguồn khác hoặc chạy báo cáo ngoài quy trình.
+- `quality` đối chiếu số dư đầu và cuối kỳ, kể cả bút toán biết muộn, báo số khoản funding đang chờ từ trước kỳ và trong kỳ. Đối chiếu các khoảng 15 phút có bằng chứng quét độc lập với mã phiên quét WAVE, kể cả không có lệnh. Thiếu cả hai nguồn vẫn cần giám sát ngoài tiến trình. Trường hợp chưa xác minh phải giữ A.
+
+```bash
+python -m learning.paper_lab health --db reports/a41-rehearsal-001/paper.db
+python -m learning.paper_lab periods
+python -m learning.paper_lab restore-lock --digest "$DIGEST" --output reports/recovered-lock.json
+python -m learning.paper_lab export-result --digest "$DIGEST" --output reports/recovered-result.json
+```
+
+## Nghiệm thu vận hành còn lại
+
+Đối chiếu commit, cấu hình và sổ vốn trên bản sao của VPS. Đo A/A 24–48 giờ theo nhóm tải, thử mất điện, đầy đĩa và khôi phục thực. Các kiểm thử bằng cơ sở dữ liệu tạm chỉ xác minh phần mềm. Chưa mở G0 hoặc kỳ xác nhận v2.

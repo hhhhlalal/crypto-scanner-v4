@@ -55,6 +55,7 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 | [`paper_portfolio_events`](#paper_portfolio_events) | [learning/portfolio/schema.py](../learning/portfolio/schema.py) | lần chạy đầu | learning.db | 9 |
 | [`paper_portfolio_positions`](#paper_portfolio_positions) | [learning/portfolio/schema.py](../learning/portfolio/schema.py) | lần chạy đầu | learning.db | 44 |
 | [`paper_recovery_state`](#paper_recovery_state) | [learning/tracking/recovery.py](../learning/tracking/recovery.py) | lần chạy đầu | learning.db | 7 |
+| [`paper_review_periods`](#paper_review_periods) | [learning/paper_lab/registry.py](../learning/paper_lab/registry.py) | lần chạy đầu | sổ đăng ký kỳ PAPER riêng | 8 |
 | [`paper_rr_opportunities`](#paper_rr_opportunities) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 13 |
 | [`paper_signal_decisions`](#paper_signal_decisions) | [learning/tracking/signal_clock.py](../learning/tracking/signal_clock.py) | LearningStore | learning.db | 28 |
 | [`paper_trade_events`](#paper_trade_events) | [learning/storage/schema.py](../learning/storage/schema.py) | LearningStore | learning.db | 8 |
@@ -263,6 +264,10 @@ xuất hiện khi mô-đun định nghĩa nó chạy lần đầu. Khóa chính 
 ### paper_recovery_state
 
 **`paper_trade_id`**, `checked_at_ms`, `next_retry_ms`, `expected_ms`, `attempts`, `last_result`, `new_bars`
+
+### paper_review_periods
+
+**`digest`**, `start_ms`, `end_ms`, `plan`, `evidence`, `attempt`, `lease_until`, `result`
 
 ### paper_rr_opportunities
 

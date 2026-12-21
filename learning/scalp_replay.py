@@ -123,6 +123,8 @@ def forward_report(store, *, min_fills=200, min_days=14):
 
 
 def main():
+    from learning.paper_lab.registry import guard
+    guard()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--events', help='Arrival-ordered setup/quote JSONL')
     parser.add_argument('--database', required=True, help='New replay DB; or existing DB with --report-only')

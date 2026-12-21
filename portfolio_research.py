@@ -24,6 +24,8 @@ def write_report(report, output=None):
 
 
 def main(argv=None):
+    from learning.paper_lab.registry import guard
+    guard()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', default=portfolio_research_root())
     sub = parser.add_subparsers(dest='command', required=True)

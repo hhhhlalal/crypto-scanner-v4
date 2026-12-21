@@ -350,6 +350,9 @@ class NtfyNotifier:
     @_observe_delivery("paper_updates")
     async def send_paper_updates(self, cycle: "ScanCycleResult") -> int:
         """Chỉ push khi entry/tp/sl/lifecycle đổi; không lặp PnL mỗi vòng."""
+        from learning.paper_lab.registry import protected
+        if protected():
+            return 0
         if not self.enabled:
             return 0
         candidates = [
@@ -403,6 +406,9 @@ class NtfyNotifier:
     async def send_intrabar_alerts(self, alerts: List[dict]) -> int:
         """Push các touch mới đã được SQLite chống trùng theo trade/candle."""
         fresh = list(alerts or [])
+        from learning.paper_lab.registry import protected
+        if protected():
+            return 0
         if not self.enabled or not fresh:
             return 0
         urgent = any(

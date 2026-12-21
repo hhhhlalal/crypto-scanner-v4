@@ -67,6 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    from learning.paper_lab.registry import protected
+    if args.command not in {"collect", "collect-funding", "bootstrap", "resolve"} and protected():
+        parser.error("Protected PAPER period. Use python -m learning.paper_lab health --db PATH")
     if args.command in {"rr-audit", "rr-guard-replay", "target-focus"} and args.output:
         from pathlib import Path
 

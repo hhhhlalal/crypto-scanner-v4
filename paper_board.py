@@ -38,7 +38,9 @@ def main() -> None:
 
     tracker = PaperTradeTracker(LearningStore(LEARNING.database_path), PAPER_TRACKER)
     try:
+        from learning.paper_lab.registry import guard
         while True:
+            guard()
             if args.watch:
                 print("\033[2J\033[H", end="")
             print(f"Crypto Scanner v{APP_VERSION} | DB: {LEARNING.database_path}")

@@ -311,6 +311,8 @@ def reference_summary(report):
 
 
 if __name__ == "__main__":
+    from learning.paper_lab.registry import guard
+    guard()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "directory", type=Path, help="Directory of anonymized B1/C1/D1/E1/H1 CSV files"

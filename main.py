@@ -32,6 +32,7 @@ if __name__ == "__main__" and "--version" in sys.argv[1:]:
     raise SystemExit(0)
 
 from config import NEWS_MONITOR, PAPER_PORTFOLIO, PAPER_TRACKER, RISK, SCANNER, SCANNER_HEALTH, TRADE_LIFECYCLE, TRAINING_APP
+from learning.paper_lab.registry import protected
 from learning.tracking.dashboard import (
     format_paper_board_lines,
     format_paper_transition_lines,
@@ -419,6 +420,9 @@ async def _apply_health_decision(ntfy: NtfyNotifier, decision: HealthDecision, c
 
 
 def _print_summary(cycle) -> None:
+    if protected():
+        log.info("PAPER quality only | symbols={}", getattr(cycle, "symbols_scanned", 0))
+        return
     log.info("=" * 60)
     log.info(f"PUMP MOVERS: {[m.symbol for m in cycle.pump_movers]}")
     log.info(f"DUMP MOVERS: {[m.symbol for m in cycle.dump_movers]}")
@@ -450,11 +454,15 @@ def _print_summary(cycle) -> None:
 
 def _print_paper_dashboard(board, *, title: str = "PAPER POSITION BOARD") -> None:
     """In board ở cuối output để các vị thế luôn nằm gần con trỏ terminal."""
+    if protected():
+        return
     for line in format_paper_board_lines(board, title=title):
         log.info(line)
 
 
 def _print_paper_transitions(events) -> None:
+    if protected():
+        return
     for line in format_paper_transition_lines(list(events or [])):
         log.info(line)
 
