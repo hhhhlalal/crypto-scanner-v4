@@ -1,6 +1,9 @@
+import json
 import sqlite3
 from contextlib import closing
 from copy import deepcopy
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -8,31 +11,74 @@ from learning.capture import paper_observer as observer
 from learning.paper_lab import aa
 
 
-def metrics(ms, n=20):
+def metrics(ms, n=97):
+    def group(key):
+        return {
+            "n": n, "p50": ms, "p95": ms, "p99": ms,
+            "cache_mismatches": 0,
+            "loads": [[100, n, n if key == "first" else 0]],
+            "symbols": dict(n=n, p05=100, p50=100, p95=100),
+        }
+
     return {
         "first_ms": 1,
         "last_ms": aa.DAY + 1,
+        "startup_ms": ms,
+        "run_id": uuid4().hex,
+        "candle_close_grace_ms": aa.identity()["candle_close_grace_ms"],
+        "cycles": 2 * n,
         "issues": [],
-        "groups": {"zero:10": {"n": n, "p95": ms}},
+        "symbols": dict(n=2 * n, p05=100, p50=100, p95=100),
+        "groups": {key: group(key) for key in ("first", "rest")},
     }
 
 
+def cycle(stamp, heavy, recording=False, **kwargs):
+    return {
+        "phases": {"total": 340000 if heavy else 60000},
+        "symbols": 100,
+        "aa": aa.identity(),
+        "aa_run": ("a" if recording else "b") * 32,
+        "recording": recording,
+        "stamp": stamp,
+        "losses": {},
+        "ta_cache": {"total": 100, "reused": 50 if heavy else 51},
+        **kwargs,
+    }
+
+
+def write(path, row):
+    stamp = row["stamp"]
+    observer.write(path, "cycle", str(stamp), stamp, row)
+
+
+@pytest.mark.parametrize("key", ["first", "rest"])
 @pytest.mark.parametrize(
     "on,n,expected", [(110, 20, "ready"), (110.01, 20, "stop"), (500, 19, "collect")]
 )
-def test_latency_boundary(on, n, expected):
-    result = aa.assess(metrics(100), metrics(on, n), [], [])
+def test_latency_boundary(key, on, n, expected):
+    off, arm = metrics(100, 20), metrics(100, 20)
+    arm["groups"][key] = metrics(on, n)["groups"][key]
+    result = aa.assess(off, arm, [], [])
     assert result["status"] == expected
     assert not result["auto_promote"]
 
 
-def test_never_pool_missing_load_and_stop_beats_short():
-    off, on = metrics(50), metrics(20)
-    on["groups"]["other:75"] = on["groups"].pop("zero:10")
-    assert len(aa.assess(off, on, [], [])["insufficient"]) == 2
+@pytest.mark.parametrize("missing", ["baseline", "observed", "both"])
+def test_missing_group_and_stop_beats_short(missing):
+    off, on = metrics(100), metrics(100)
+    for side, arm in (("baseline", off), ("observed", on)):
+        if missing in (side, "both"):
+            del arm["groups"]["rest"]
+    result = aa.assess(off, on, [], [])
+    assert result["status"] == "collect"
+    assert result["insufficient"] == ["rest"]
     assert aa.assess(off, on, ["paper_trades"], [])["status"] == "stop"
-    on["issues"] = ["observer_loss"]
+    on["groups"]["first"]["p95"] = 111
     assert aa.assess(off, on, [], [])["status"] == "stop"
+    on["issues"] = ["observer_loss"]
+    assert "observer_loss" in aa.assess(off, on, [], [])["blockers"]
+    off = metrics(50)
     off["last_ms"] -= 1
     assert aa.assess(off, metrics(40), [], [])["insufficient"] == ["baseline"]
 
@@ -46,25 +92,14 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
     base, observed, paper = [
         tmp_path / name for name in ("baseline", "observed", "paper")
     ]
-    start = 10 * aa.DAY
+    start = 10 * aa.DAY + aa.identity()["candle_close_grace_ms"]
     scope = f"{aa.EXCHANGE.exchange_id}:x:y:15m"
     for n in range(97):
         stamp = start + n * aa.BUCKET
         for path in (base, observed):
-            observer.write(
-                path,
-                "cycle",
-                str(stamp),
-                stamp,
-                {
-                    "phases": {"total": 100},
-                    "symbols": 20,
-                    "aa": aa.identity(),
-                    "recording": path == observed,
-                    "stamp": stamp,
-                    "losses": {},
-                },
-            )
+            write(path, cycle(stamp, True, path == observed))
+            if n < 96:
+                write(path, cycle(stamp + 400000, False, path == observed))
         key = f"{scope}:{stamp}"
         observer.write(
             observed,
@@ -88,9 +123,10 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
         )
         db.execute(
             "INSERT INTO wave_scan_intervals VALUES (?,'x','y',?)",
-            (aa.EXCHANGE.exchange_id, start),
+            (aa.EXCHANGE.exchange_id, start // aa.BUCKET * aa.BUCKET + aa.BUCKET),
         )
     result = aa.check(base, observed, paper, stamp + 5)
+    assert result["report"]["status"] == "ready", result["report"]["blockers"]
     assert aa.verify(result, stamp + 6) == result["sha256"]
     edited = deepcopy(result)
     edited["report"]["groups"] = {}
@@ -107,16 +143,186 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
 
 def test_mixed_mode_and_bad_duration(tmp_path):
     path = tmp_path / "metrics"
-    row = {
-        "phases": {"total": 80},
-        "symbols": 10,
-        "recording": True,
-        "stamp": 1,
-        "losses": {},
-        "aa": aa.identity(),
-    }
+    row = cycle(1, True, True)
     observer.write(path, "cycle", "1", 1, row)
     assert "source_or_mode_mismatch" in aa.read_cycles(path, False, 10)["issues"]
     observer.write(path, "cycle", "2", 2, dict(row, stamp=2, phases={"total": 0}))
     with pytest.raises(ValueError):
         aa.read_cycles(path, True, 10)
+
+
+@pytest.mark.parametrize("offset,first", [(1999, False), (2000, True), (2001, True)])
+def test_grace_boundary(tmp_path, monkeypatch, offset, first):
+    monkeypatch.setattr(aa, "identity", lambda: {"candle_close_grace_ms": 2000})
+    path = tmp_path / "clock"
+    mark = 2 * aa.BUCKET
+    write(path, cycle(mark - 100000, True))
+    write(path, cycle(mark + offset, first))
+    arm = aa.read_cycles(path, False, mark + 3000)
+    assert arm["groups"]["first"]["n"] == 1 + first
+    assert all(g["cache_mismatches"] == 0 for g in arm["groups"].values())
+
+
+def test_early_light_then_heavy_and_cold_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(aa, "identity", lambda: {"candle_close_grace_ms": 2000})
+    path = tmp_path / "clock"
+    mark = 4 * aa.BUCKET
+    write(path, cycle(mark - 1100000, True, phases={"total": 990000}))
+    write(path, cycle(mark - 105000, True))
+    write(path, cycle(mark + 195, False))
+    write(path, cycle(mark + 63000, True))
+    arm = aa.read_cycles(path, False, mark + 64000)
+    assert arm["startup_ms"] == arm["groups"]["first"]["p95"] == 990000
+    assert arm["groups"]["first"]["n"] == 3
+    assert arm["groups"]["rest"]["n"] == 1
+    assert arm["groups"]["rest"]["p95"] == 60000
+    assert arm["issues"] == []
+    assert all(g["cache_mismatches"] == 0 for g in arm["groups"].values())
+
+
+@pytest.mark.parametrize("offsets", [(-1, 900001), (1, 900002)])
+def test_raw_and_effective_gaps(tmp_path, monkeypatch, offsets):
+    monkeypatch.setattr(aa, "identity", lambda: {"candle_close_grace_ms": 2})
+    path = tmp_path / "gap"
+    for offset in offsets:
+        write(path, cycle(aa.DAY + offset, True))
+    arm = aa.read_cycles(path, False, 2 * aa.DAY)
+    assert "unobserved_interval" in arm["issues"]
+
+
+@pytest.mark.parametrize("side", ["baseline", "observed"])
+@pytest.mark.parametrize("key", ["first", "rest"])
+@pytest.mark.parametrize("count", [1, 2])
+def test_crosscheck_by_side_and_group(tmp_path, side, key, count):
+    path = tmp_path / "cache"
+    recording = side == "observed"
+    for i in range(50):
+        stamp = aa.DAY + i * aa.BUCKET + aa.identity()["candle_close_grace_ms"]
+        for kind, offset in (("first", 0), ("rest", 400000)):
+            label = kind == "first"
+            wrong = i < count and key == kind
+            write(path, cycle(stamp + offset, label ^ wrong, recording))
+    arm = aa.read_cycles(path, recording, 2 * aa.DAY)
+    assert arm["groups"][key]["cache_mismatches"] == count
+    assert arm["groups"][key]["n"] == 50
+    # Isolate the cache boundary from the duration gate.
+    arm["last_ms"] = arm["first_ms"] + aa.DAY
+    other = deepcopy(arm)
+    other["run_id"] = uuid4().hex
+    other["groups"][key]["cache_mismatches"] = 0
+    off, on = (other, arm) if recording else (arm, other)
+    result = aa.assess(off, on, [], [])
+    assert result["status"] == ("ready" if count == 1 else "collect")
+    expected = [] if count == 1 else [f"cache_mismatch:{side}:{key}"]
+    assert result["insufficient"] == expected
+
+
+@pytest.mark.parametrize("cache", [
+    None, {}, {"total": 0, "reused": 0}, {"total": 2, "reused": -1},
+    {"total": 2, "reused": 3}, {"total": 2, "reused": False},
+    {"total": 1.0, "reused": 0},
+])
+def test_invalid_cache_is_input_error(tmp_path, cache):
+    path = tmp_path / "bad"
+    row = cycle(1, True, ta_cache=cache)
+    if cache is None:
+        del row["ta_cache"]
+    write(path, row)
+    with pytest.raises(ValueError, match="ta_cache"):
+        aa.read_cycles(path, False, 2)
+
+
+@pytest.mark.parametrize("key", ["first", "rest", "all"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_symbol_boundaries_are_symmetric(key, reverse):
+    for p, base, limit in (("p05", 100, 2), ("p50", 200, 2), ("p95", 300, 6)):
+        if key == "all" and p != "p50":
+            continue
+        off, on = metrics(100), metrics(100)
+        for arm in (off, on):
+            for stats in (arm, *arm["groups"].values()):
+                stats["symbols"].update(p05=100, p50=200, p95=300)
+        selected = on if key == "all" else on["groups"][key]
+        selected["symbols"][p] = base + limit
+        pair = (on, off) if reverse else (off, on)
+        assert aa.assess(*pair, [], [])["status"] == "ready"
+        selected["symbols"][p] += 1
+        result = aa.assess(*pair, [], [])
+        assert result["status"] == "collect"
+        assert result["insufficient"] == [f"symbols:{key}:{p}"]
+
+
+def test_cannot_join_runs_or_reuse_one_process(tmp_path):
+    path = tmp_path / "runs"
+    write(path, cycle(1, True))
+    write(path, cycle(2, False, aa_run=uuid4().hex))
+    assert "multiple_startups" in aa.read_cycles(path, False, 2)["issues"]
+    arm = metrics(100)
+    assert "same_startup" in aa.assess(arm, arm, [], [])["blockers"]
+
+
+def test_observer_binds_process_and_stable_grace(monkeypatch):
+    from config import DATA_QUALITY
+    from learning.capture.aa_identity import RUN_ID
+
+    rows = []
+    monkeypatch.setattr(observer, "emit", lambda *args: rows.append(args[-1]))
+    scanner = SimpleNamespace(collector=None, last_scalp_funnel={}, _paper_ta={"total": 1, "reused": 0})
+    result = SimpleNamespace(as_of_ms=1, phase_ms={}, duration_seconds=1, scores=[1], learning_summary={})
+    for _ in range(2):
+        observer.cycle(result, scanner, 0)
+    assert [r["aa_run"] for r in rows] == [RUN_ID, RUN_ID]
+    assert rows[0]["aa"] == aa.identity()
+    assert rows[0]["aa"]["candle_close_grace_ms"] == DATA_QUALITY.candle_close_grace_ms
+    assert rows[0]["ta_cache"] == scanner._paper_ta
+
+
+def test_rehashed_invalid_receipts(monkeypatch):
+    monkeypatch.setattr(aa.trial, "configuration", lambda: {"policy": "test"})
+    off, on = metrics(100), metrics(100)
+    report = dict(
+        aa.assess(off, on, [], []), version=aa.VERSION, source=aa.trial.configuration(),
+        identity=aa.identity(), created_ms=aa.DAY + 2, baseline=off, observed=on,
+        journal_sha256="d" * 64,
+    )
+
+    def check(body):
+        receipt = {"report": body, "sha256": aa.trial.digest(body)}
+        return aa.verify(json.loads(json.dumps(receipt)), aa.DAY + 3)
+
+    assert check(report) == aa.trial.digest(report)
+    for field, value in [
+        ("version", "paper-aa-v1"),
+        ("identity.candle_close_grace_ms", -1),
+        ("baseline.candle_close_grace_ms", -1),
+        ("observed.cycles", 195),
+        ("baseline.symbols.p50", 101),
+        ("baseline.groups.rest.symbols.n", 96),
+        ("baseline.groups.rest.symbols.p05", 99),
+        ("baseline.groups.rest.symbols.p50", 100.0),
+        ("baseline.groups.rest.symbols.p95", 99),
+        ("observed.groups.first.n", 98),
+        ("observed.groups.first.cache_mismatches", 1),
+        ("observed.groups.rest.cache_mismatches", False),
+        ("observed.groups.rest.loads", [[100, 97, 98]]),
+        ("observed.startup_ms", 0),
+        ("auto_promote", True),
+    ]:
+        edited = deepcopy(report)
+        target = edited
+        *path, name = field.split(".")
+        for part in path:
+            target = target[part]
+        target[name] = value
+        with pytest.raises(ValueError):
+            check(edited)
+    missing = deepcopy(report)
+    del missing["baseline"]["groups"]["rest"]
+    with pytest.raises(ValueError):
+        check(missing)
+    # Consistent aggregates still need the admission rule to run again.
+    bad = deepcopy(report)
+    group = bad["observed"]["groups"]["rest"]
+    group.update(loads=[[100, 97, 2]], cache_mismatches=2)
+    with pytest.raises(ValueError):
+        check(bad)

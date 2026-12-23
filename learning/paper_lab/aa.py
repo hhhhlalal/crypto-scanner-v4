@@ -9,10 +9,9 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from decimal import Decimal
-from itertools import pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -26,7 +25,8 @@ from . import registry, trial
 from .health import missing_intervals
 from .journal import DAY, Observations
 
-VERSION = "paper-aa-v1"
+VERSION = "paper-aa-v2"
+GROUPS = ("first", "rest")
 TABLES = (
     "paper_trades",
     "paper_portfolio_positions",
@@ -68,21 +68,65 @@ def functional():
     ]
 
 
+def _symbol_stats(counts):
+    """Nearest ranks, as in pct(), without expanding counts from a receipt."""
+    n = sum(counts.values())
+    stats = {"n": n}
+    cumulative = 0
+    for symbols, count in sorted(counts.items()):
+        cumulative += count
+        for p in (5, 50, 95):
+            if 100 * cumulative >= n * p:
+                stats.setdefault(f"p{p:02}", symbols)
+    return stats
+
+
+def _load_summary(key, loads, pooled):
+    # Retain a compact joint histogram so verify() can recompute both guards.
+    counts = {}
+    mismatches = 0
+    previous = 0
+    for symbols, count, heavy in loads:
+        if (
+            any(type(x) is not int for x in (symbols, count, heavy))
+            or symbols <= previous or count <= 0 or not 0 <= heavy <= count
+        ):
+            raise ValueError("Invalid A/A load histogram")
+        previous = symbols
+        counts[symbols] = count
+        pooled[symbols] += count
+        mismatches += count - heavy if key == "first" else heavy
+    return {"symbols": _symbol_stats(counts), "cache_mismatches": mismatches}
+
+
+def _heavy(cache):
+    if not isinstance(cache, dict):
+        raise ValueError("Missing A/A ta_cache")
+    total, reused = cache.get("total"), cache.get("reused")
+    if (
+        type(total) is not int or type(reused) is not int
+        or total <= 0 or not 0 <= reused <= total
+    ):
+        raise ValueError("Invalid A/A ta_cache")
+    return 2 * (total - reused) >= total
+
+
 def read_cycles(path, recording, now):
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
-    groups = defaultdict(list)
-    stamps = []
+    durations = defaultdict(list)
+    loads = defaultdict(Counter)
+    heavy = defaultdict(Counter)
+    expected = identity()
+    grace = expected["candle_close_grace_ms"]
+    first = previous = startup = run = None
     issues = set()
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute("BEGIN")
         if db.execute("PRAGMA application_id").fetchone()[0] != APP:
             raise ValueError("Expected a dedicated cycle database")
-        if (
-            not recording
-            and db.execute(
-                "SELECT 1 FROM observations WHERE kind='wave' LIMIT 1"
-            ).fetchone()
-        ):
+        if not recording and db.execute(
+            "SELECT 1 FROM observations WHERE kind='wave' LIMIT 1"
+        ).fetchone():
             issues.add("baseline_recorded_wave")
         for stamp, raw in db.execute(
             "SELECT stamp,payload FROM observations WHERE kind='cycle' ORDER BY stamp"
@@ -93,60 +137,101 @@ def read_cycles(path, recording, now):
             if (
                 type(stamp) is not int
                 or not 0 < stamp <= now
-                or stamp != row["stamp"]
-                or type(symbols) is not int
-                or symbols <= 0
+                or type(row["stamp"]) is not int or stamp != row["stamp"]
+                or type(symbols) is not int or symbols <= 0
                 or type(total) not in (int, float)
-                or not math.isfinite(total)
-                or total <= 0
+                or not math.isfinite(total) or total <= 0
             ):
                 raise ValueError("Invalid cycle measurement")
-            if row.get("aa") != identity() or row.get("recording") is not recording:
+            if row.get("aa") != expected or row.get("recording") is not recording:
                 issues.add("source_or_mode_mismatch")
             if any(row["losses"].values()):
                 issues.add("observer_loss")
-            if stamps and stamp <= stamps[-1]:
-                issues.add("duplicate_cycle")
-            stamps.append(stamp)
-            group = "zero" if stamp // 60000 % 15 == 0 else "other"
-            groups[f"{group}:{symbols}"].append(total)
-    if not stamps:
+            run_id = row.get("aa_run")
+            if not isinstance(run_id, str) or not re.fullmatch("[0-9a-f]{32}", run_id):
+                raise ValueError("Missing or invalid A/A run ID")
+            if previous is None:
+                first, startup, run = stamp, total, run_id
+                key = "first"
+            else:
+                if run_id != run:
+                    issues.add("multiple_startups")
+                if stamp <= previous:
+                    issues.add("duplicate_cycle")
+                steps = (stamp - grace) // BUCKET - (previous - grace) // BUCKET
+                if stamp // BUCKET - previous // BUCKET > 1 or steps > 1:
+                    issues.add("unobserved_interval")
+                key = "first" if steps > 0 else "rest"
+            previous = stamp
+            durations[key].append(total)
+            loads[key][symbols] += 1
+            heavy[key][symbols] += int(_heavy(row.get("ta_cache")))
+    if first is None:
         raise ValueError("No measured cycles")
-    if any(b // BUCKET - a // BUCKET > 1 for a, b in pairwise(stamps)):
-        issues.add("unobserved_interval")
+    pooled = Counter()
+    groups = {}
+    for key, times in durations.items():
+        histogram = [[n, count, heavy[key][n]] for n, count in sorted(loads[key].items())]
+        groups[key] = {
+            **pct(times),
+            "loads": histogram,
+            **_load_summary(key, histogram, pooled),
+        }
     return {
-        "first_ms": stamps[0],
-        "last_ms": stamps[-1],
-        "cycles": len(stamps),
+        "first_ms": first,
+        "last_ms": previous,
+        "startup_ms": startup,
+        "run_id": run,
+        "candle_close_grace_ms": grace,
+        "cycles": sum(pooled.values()),
         "issues": sorted(issues),
-        "groups": {k: pct(v) for k, v in groups.items()},
+        "symbols": _symbol_stats(pooled),
+        "groups": groups,
     }
+
+
+def _drift(a, b, percent):
+    return abs(a - b) * 100 > percent * min(a, b)
 
 
 def assess(baseline, observed, differences, journal_issues):
     errors = set(baseline["issues"] + observed["issues"] + journal_issues)
     if differences:
         errors.add("parity_mismatch")
-    short = [
-        key
-        for key, x in (("baseline", baseline), ("observed", observed))
-        if x["last_ms"] - x["first_ms"] < DAY
-    ]
+    if baseline["run_id"] == observed["run_id"]:
+        errors.add("same_startup")
+    short = []
+    for side, arm in (("baseline", baseline), ("observed", observed)):
+        if arm["last_ms"] - arm["first_ms"] < DAY:
+            short.append(side)
+        if arm["candle_close_grace_ms"] != identity()["candle_close_grace_ms"]:
+            errors.add("source_or_mode_mismatch")
+        if set(arm["groups"]) - set(GROUPS):
+            raise ValueError("Unexpected A/A group")
+        for key, group in arm["groups"].items():
+            if group["cache_mismatches"] * 100 > 2 * group["n"]:
+                short.append(f"cache_mismatch:{side}:{key}")
+    if _drift(baseline["symbols"]["p50"], observed["symbols"]["p50"], 1):
+        short.append("symbols:all:p50")
     groups = {}
-    for key in sorted(baseline["groups"].keys() | observed["groups"].keys()):
+    for key in GROUPS:
         off, on = baseline["groups"].get(key), observed["groups"].get(key)
         enough = bool(off and on and min(off["n"], on["n"]) >= 20)
         if not enough:
             short.append(key)
         elif Decimal(str(on["p95"])) > Decimal("1.10") * Decimal(str(off["p95"])):
             errors.add("p95_regression")
+        if off and on:
+            for p, limit in (("p05", 2), ("p50", 1), ("p95", 2)):
+                if _drift(off["symbols"][p], on["symbols"][p], limit):
+                    short.append(f"symbols:{key}:{p}")
         groups[key] = {
             "baseline": off,
             "observed": on,
             "change_pct": 100 * (on["p95"] / off["p95"] - 1) if enough else None,
         }
     return {
-        "status": "stop" if errors else "collect" if short or not groups else "ready",
+        "status": "stop" if errors else "collect" if short else "ready",
         "blockers": sorted(errors),
         "insufficient": short,
         "different_tables": differences,
@@ -209,36 +294,71 @@ def check(baseline, observed, paper, now):
     return {"report": report, "sha256": trial.digest(report)}
 
 
-def verify(receipt, now):
-    report = receipt["report"]
-    for arm in (report["baseline"], report["observed"]):
-        if (
-            not 0 < arm["first_ms"] < arm["last_ms"] <= report["created_ms"]
-            or arm["cycles"] != sum(group["n"] for group in arm["groups"].values())
-            or any(
-                type(group["n"]) is not int
-                or not 0 < group["p50"] <= group["p95"] <= group["p99"]
-                or not math.isfinite(group["p99"])
-                for group in arm["groups"].values()
-            )
-        ):
-            raise ValueError("Invalid A/A measurements")
-    expected = assess(report["baseline"], report["observed"], [], [])
+def _verify_arm(arm, created, grace):
+    first, last = arm["first_ms"], arm["last_ms"]
+    groups = arm["groups"]
     if (
-        trial.digest(report) != receipt["sha256"]
-        or report["version"] != VERSION
-        or report["source"] != trial.configuration()
-        or report["identity"] != identity()
-        or not 0 < report["created_ms"] <= now
-        or report["status"] != "ready"
-        or report["blockers"]
-        or report["insufficient"]
-        or report["different_tables"]
-        or not re.fullmatch("[0-9a-f]{64}", report["journal_sha256"])
-        or any(report[k] != v for k, v in expected.items())
+        any(type(arm[k]) is not int for k in (
+            "first_ms", "last_ms", "cycles", "candle_close_grace_ms"
+        ))
+        or not 0 < first < last <= created
+        or not re.fullmatch("[0-9a-f]{32}", arm["run_id"])
+        or arm["candle_close_grace_ms"] != grace
+        or type(arm["startup_ms"]) not in (int, float)
+        or not 0 < arm["startup_ms"] < math.inf
+        or arm["issues"] != []
+        or set(groups) != set(GROUPS)
+        or groups["first"]["n"] != 1 + (last - grace) // BUCKET - (first - grace) // BUCKET
     ):
-        raise ValueError("A/A evidence is incomplete or settings changed")
-    return receipt["sha256"]
+        raise ValueError("Invalid A/A measurements")
+    pooled = Counter()
+    for key, group in groups.items():
+        summary = _load_summary(key, group["loads"], pooled)
+        if (
+            type(group["n"]) is not int or group["n"] < 20
+            or group["n"] != summary["symbols"]["n"]
+            or any(type(group[p]) not in (int, float) for p in ("p50", "p95", "p99"))
+            or not 0 < group["p50"] <= group["p95"] <= group["p99"] < math.inf
+            or any(type(v) is not int for v in group["symbols"].values())
+            or group["symbols"] != summary["symbols"]
+            or type(group["cache_mismatches"]) is not int
+            or group["cache_mismatches"] != summary["cache_mismatches"]
+        ):
+            raise ValueError("Inconsistent A/A group")
+    if (
+        arm["cycles"] != sum(pooled.values())
+        or any(type(v) is not int for v in arm["symbols"].values())
+        or arm["symbols"] != _symbol_stats(pooled)
+    ):
+        raise ValueError("Inconsistent A/A sample counts or symbols")
+
+
+def verify(receipt, now):
+    try:
+        report = receipt["report"]
+        if report["version"] != VERSION:
+            raise ValueError("Unsupported A/A version")
+        created = report["created_ms"]
+        expected_identity = identity()
+        grace = expected_identity["candle_close_grace_ms"]
+        if (
+            trial.digest(report) != receipt["sha256"]
+            or type(created) is not int or not 0 < created <= now
+            or report["source"] != trial.configuration()
+            or report["identity"] != expected_identity
+            or type(report["identity"]["candle_close_grace_ms"]) is not int
+            or not re.fullmatch("[0-9a-f]{64}", report["journal_sha256"])
+        ):
+            raise ValueError("A/A evidence is incomplete or settings changed")
+        for side in ("baseline", "observed"):
+            _verify_arm(report[side], created, grace)
+        expected = assess(report["baseline"], report["observed"], [], [])
+        actual = {key: report[key] for key in expected}
+        if expected["status"] != "ready" or trial.digest(actual) != trial.digest(expected):
+            raise ValueError("Inconsistent A/A decision")
+        return receipt["sha256"]
+    except (KeyError, TypeError, AttributeError, OverflowError) as exc:
+        raise ValueError("Invalid A/A receipt") from exc
 
 
 def main():
