@@ -51,7 +51,7 @@ python -m learning.evaluation.paper_observations data/trial-observations.db data
 python -m ops.paper_depth data/public-l2.db BTC/USDT:USDT ETH/USDT:USDT --seconds 600
 ~~~
 
-Giới hạn 8 mã, 256 sự kiện chờ, mỗi lần chạy tối đa 24 giờ. Mỗi bản tin depth5 lưu cả hai phía, U/u/pu, giờ sàn và giờ nhận. Đứt kết nối, tràn hàng đợi, đảo thứ tự, dữ liệu quá 2 giây, thiếu mức hoặc sai chuỗi được đánh dấu gap. Kiểm tra đồng hồ máy trước khi chạy. Thiếu dữ liệu hợp lệ hoặc lỗi ghi khiến lệnh thu trả lỗi. Nhật ký vòng quét giới hạn 32 lô chờ và 35 ngày. L2 giữ 24 giờ. Mỗi tệp SQLite chính giới hạn 512 MiB. Dọn bản ghi cũ khi ghi, tệp đã ngừng chạy không tự xóa. Theo dõi dung lượng, xoay tệp trước khi đầy và kiểm tra log cảnh báo mất dữ liệu.
+Giới hạn 8 mã, 256 sự kiện chờ, mỗi lần chạy tối đa 24 giờ. Mỗi bản tin depth5 lưu cả hai phía, U/u/pu, giờ sàn và giờ nhận. Đứt kết nối, tràn hàng đợi, đảo thứ tự, dữ liệu quá 2 giây, thiếu mức hoặc sai chuỗi được đánh dấu gap. Kiểm tra đồng hồ máy trước khi chạy. Thiếu dữ liệu hợp lệ hoặc lỗi ghi khiến lệnh thu trả lỗi. Nhật ký vòng quét giới hạn 32 lô chờ và 35 ngày. L2 giữ 24 giờ và giới hạn 512 MiB. Trần nhật ký quét và cách thu A/A không xoay tệp xem [44A](ALPHA_44A.md). Dọn bản ghi cũ khi ghi, tệp đã ngừng chạy không tự xóa. Theo dõi dung lượng, dự trù đủ chỗ trước khi thu và kiểm tra log cảnh báo mất dữ liệu.
 
 ## 06 · Điều kiện chạy thử và dừng
 

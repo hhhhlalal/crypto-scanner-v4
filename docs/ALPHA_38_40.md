@@ -7,7 +7,7 @@ Bản này triển khai phần mềm cho mục 07–10 của [kế hoạch](ALPH
 1. Hoàn thành [đối chiếu Alpha.37B](ALPHA_37B.md) với phiên đo nền và phiên đo đầy đủ. Quan sát 24–48 giờ trên PAPER. Nếu p95 tăng quá 10% ở cùng nhóm tải, có sai khác về lệnh, thiếu sự kiện vốn hay lệch sổ, dừng đo. Giữ lại các tệp và quay lui theo hướng dẫn 37B.
 2. Dùng bản sao SQLite nhất quán của sổ PAPER và nhật ký cùng phiên. Giữ nến, dữ liệu funding, quy tắc sàn và các bảng quyết định. Tệp rút gọn thiếu nến không đủ để so sánh. Nhật ký mới bổ sung ảnh chụp các lệnh chờ bị chặn. Bản 37B cũ chỉ có ID lệnh chặn sẽ thiếu bằng chứng cho K9.
 3. Chạy thử ngoại tuyến trên dữ liệu phát triển. Khi đủ điều kiện, khóa kỳ mới trước khi thu mẫu xác nhận. Chỉ xem chất lượng ở ngày 14. Dùng lệnh đánh giá đúng một lần sau kỳ đã khóa. Không dùng lại dữ liệu đã xem để chọn tham số hoặc đổi điểm kết thúc.
-4. Giữ ảnh chụp định kỳ trước khi bộ ghi 37B dọn dữ liệu sau 35 ngày hoặc đạt 512 MiB. Có thể lặp `--journal` cho các phần lưu trữ. Lô trùng ID và nội dung chỉ được tính một lần. Hai phiên bản khác nhau của cùng một lô sẽ làm lệnh dừng. Các báo cáo và tệp khóa cục bộ nên đặt dưới `reports/` đã được Git bỏ qua.
+4. Giữ ảnh chụp định kỳ trước khi bộ ghi 37B dọn dữ liệu sau 35 ngày hoặc đạt [trần nhật ký đã cấu hình](ALPHA_44A.md). Có thể lặp `--journal` cho các phần lưu trữ. Lô trùng ID và nội dung chỉ được tính một lần. Hai phiên bản khác nhau của cùng một lô sẽ làm lệnh dừng. Các báo cáo và tệp khóa cục bộ nên đặt dưới `reports/` đã được Git bỏ qua.
 
 ## Phát lại và đo hiệu năng
 
