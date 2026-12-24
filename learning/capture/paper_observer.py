@@ -65,8 +65,13 @@ def _record_wave(db, key, stamp, encoded, trace):
     return True
 
 
-def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*86400000, trace=None):
+def write(path, kind, key, stamp, payload, *, limit_mb=None, retain_ms=35*86400000, trace=None):
     """One immutable batch per scan. Refuse unrelated SQLite files."""
+    if limit_mb is None:
+        limit_mb = 512 if kind == "l2" else int(os.getenv("PAPER_OBSERVATION_MAX_MIB", "4096"))
+    if type(limit_mb) is not int or not 1 <= limit_mb <= 65536:
+        raise ValueError("Expected a PAPER observation limit of 1..65536 MiB")
+    limit_bytes = limit_mb * 1024**2
     encoded = json.dumps(payload, allow_nan=False, separators=(",", ":"))
     conflict = False
     with closing(sqlite3.connect(path, timeout=.2)) as db, db:
@@ -79,8 +84,22 @@ def write(path, kind, key, stamp, payload, *, limit_mb=512, retain_ms=35*8640000
             db.execute("""CREATE TABLE IF NOT EXISTS observations(
                 kind TEXT, id TEXT, stamp INTEGER, payload TEXT, PRIMARY KEY(kind,id))""")
             db.execute("CREATE INDEX IF NOT EXISTS obs_stamp ON observations(stamp)")
+        # Only change a dedicated journal. SQLite switches modes outside a
+        # transaction, once per new or legacy file, before the first batch.
+        if kind != "l2" and db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+            db.commit()
+            if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                raise sqlite3.OperationalError("PAPER observation WAL unavailable")
+            db.execute("BEGIN IMMEDIATE")
         page = db.execute("PRAGMA page_size").fetchone()[0]
-        db.execute(f"PRAGMA max_page_count={int(limit_mb*1024**2//page)}")
+        pages = limit_bytes // page
+        if db.execute(f"PRAGMA max_page_count={pages}").fetchone()[0] != pages:
+            raise sqlite3.OperationalError("PAPER observation database exceeds limit")
+        # A reader can pin WAL frames even while retention reuses database pages.
+        if kind != "l2":
+            filename = db.execute("PRAGMA database_list").fetchone()[2]
+            if os.stat(filename + "-wal").st_size >= limit_bytes:
+                raise sqlite3.OperationalError("PAPER observation WAL full")
         # Reclaim pages before appending at the size limit. A reused WAVE
         # identity must still be checked before retention can remove it.
         if kind == "wave":

@@ -21,7 +21,7 @@ Số thứ tự bắt đầu tại bộ ghi. Chưa phát hiện được một p
 
 ## Sao lưu và diễn tập phục hồi
 
-Dùng hai tệp cùng phiên ở mốc đã ngừng ghi, sau khi hàng đợi đã thoát hết. Mỗi tệp có giao dịch đọc và SQLite backup riêng, bao gồm dữ liệu WAL đã commit. Hai tệp không có giao dịch nguyên tử chung. Nếu vẫn có nguồn ghi, phải kiểm tra lệch mốc trước khi dùng. Chọn thư mục riêng mới mỗi lần, trước ngưỡng dọn 35 ngày hoặc 512 MiB. Giữ dữ liệu ngoài Git.
+Dùng hai tệp cùng phiên ở mốc đã ngừng ghi, sau khi hàng đợi đã thoát hết. Mỗi tệp có giao dịch đọc và SQLite backup riêng, bao gồm dữ liệu WAL đã commit. Hai tệp không có giao dịch nguyên tử chung. Nếu vẫn có nguồn ghi, phải kiểm tra lệch mốc trước khi dùng. Chọn thư mục riêng mới mỗi lần, trước ngưỡng dọn 35 ngày hoặc [trần nhật ký đã cấu hình](ALPHA_44A.md). Giữ dữ liệu ngoài Git.
 
 ```bash
 python -m learning.paper_lab archive --db data/paper-copy.db --journal data/trial-observations.db --directory reports/a41-pair-001

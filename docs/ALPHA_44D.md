@@ -18,7 +18,7 @@ Lưu `DIGEST` độc lập ngay sau đăng ký. Khóa ghi mã băm biên nhận 
 
 ## Ghi và kiểm tra đúng mốc
 
-Bật bộ ghi PAPER theo [44A](ALPHA_44A.md) trước thời điểm bắt đầu. Giữ cả các vòng không tín hiệu. Tạo bản sao nhất quán của PAPER và nhật ký sau mỗi mốc, có dấu kết phiên hoặc biên nhận kế tiếp. Sao lưu trước khi bị dọn sau 35 ngày hoặc chạm 512 MiB. Khi cần nối nhiều nhật ký, lặp lại `--journal` với các bản lưu gốc. Ảnh PAPER phải bao phủ cả khoảng. Tính theo ngày quyết định UTC từ đầu kỳ, cận cuối loại trừ.
+Bật bộ ghi PAPER theo [44A](ALPHA_44A.md) trước thời điểm bắt đầu. Giữ cả các vòng không tín hiệu. Tạo bản sao nhất quán của PAPER và nhật ký sau mỗi mốc, có dấu kết phiên hoặc biên nhận kế tiếp. Sao lưu trước khi bị dọn sau 35 ngày hoặc chạm [trần nhật ký đã cấu hình](ALPHA_44A.md). Khi cần nối nhiều nhật ký, lặp lại `--journal` với các bản lưu gốc. Ảnh PAPER phải bao phủ cả khoảng. Tính theo ngày quyết định UTC từ đầu kỳ, cận cuối loại trừ.
 
 ```bash
 python -m learning.paper_lab.g0 review --lock reports/g0.json --digest "$DIGEST" --day 14 --db reports/d14/paper.db --journal reports/d14/journal.db
