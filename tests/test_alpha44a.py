@@ -11,7 +11,7 @@ from learning.capture import paper_observer as observer
 from learning.paper_lab import aa
 
 
-def metrics(ms, n=97):
+def metrics(ms, n=97, *, recording=False):
     def group(key):
         return {
             "n": n, "p50": ms, "p95": ms, "p99": ms,
@@ -20,11 +20,15 @@ def metrics(ms, n=97):
             "symbols": dict(n=n, p05=100, p50=100, p95=100),
         }
 
+    run = uuid4().hex
     return {
         "first_ms": 1,
         "last_ms": aa.DAY + 1,
         "startup_ms": ms,
-        "run_id": uuid4().hex,
+        "run_id": run,
+        "cycle_sequence": list(range(1, 2 * n + 1)),
+        "cycle_end": dict(aa_run=run, recording=recording, first_ms=1,
+                          last_ms=aa.DAY + 1, attempted=2 * n, losses={}),
         "candle_close_grace_ms": aa.identity()["candle_close_grace_ms"],
         "cycles": 2 * n,
         "issues": [],
@@ -97,9 +101,9 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
     for n in range(97):
         stamp = start + n * aa.BUCKET
         for path in (base, observed):
-            write(path, cycle(stamp, True, path == observed))
+            write(path, cycle(stamp, True, path == observed, cycle_seq=2*n+1))
             if n < 96:
-                write(path, cycle(stamp + 400000, False, path == observed))
+                write(path, cycle(stamp + 400000, False, path == observed, cycle_seq=2*n+2))
         key = f"{scope}:{stamp}"
         observer.write(
             observed,
@@ -117,6 +121,12 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
     observer.write(
         observed, "wave_end", "r", stamp + 1, {"scope": scope, "run": "r", "seq": 97}
     )
+    for path in (base, observed):
+        run = cycle(start, True, path == observed)["aa_run"]
+        observer.write(path, "cycle_end", run, stamp, dict(
+            aa_run=run, recording=path == observed, first_ms=start,
+            last_ms=stamp, attempted=193, losses={},
+        ))
     with closing(sqlite3.connect(paper)) as db, db:
         db.execute(
             "CREATE TABLE wave_scan_intervals(exchange,strategy,policy,bucket_ms)"
@@ -171,7 +181,7 @@ def test_early_light_then_heavy_and_cold_start(tmp_path, monkeypatch):
     write(path, cycle(mark - 105000, True))
     write(path, cycle(mark + 195, False))
     write(path, cycle(mark + 63000, True))
-    arm = aa.read_cycles(path, False, mark + 64000)
+    arm = aa.read_cycles(path, False, mark + 64000, archived_v2=True)
     assert arm["startup_ms"] == arm["groups"]["first"]["p95"] == 990000
     assert arm["groups"]["first"]["n"] == 3
     assert arm["groups"]["rest"]["n"] == 1
@@ -202,7 +212,7 @@ def test_crosscheck_by_side_and_group(tmp_path, side, key, count):
             label = kind == "first"
             wrong = i < count and key == kind
             write(path, cycle(stamp + offset, label ^ wrong, recording))
-    arm = aa.read_cycles(path, recording, 2 * aa.DAY)
+    arm = aa.read_cycles(path, recording, 2 * aa.DAY, archived_v2=True)
     assert arm["groups"][key]["cache_mismatches"] == count
     assert arm["groups"][key]["n"] == 50
     # Isolate the cache boundary from the duration gate.
@@ -279,7 +289,7 @@ def test_observer_binds_process_and_stable_grace(monkeypatch):
 
 def test_rehashed_invalid_receipts(monkeypatch):
     monkeypatch.setattr(aa.trial, "configuration", lambda: {"policy": "test"})
-    off, on = metrics(100), metrics(100)
+    off, on = metrics(100), metrics(100, recording=True)
     report = dict(
         aa.assess(off, on, [], []), version=aa.VERSION, source=aa.trial.configuration(),
         identity=aa.identity(), created_ms=aa.DAY + 2, baseline=off, observed=on,
@@ -293,6 +303,12 @@ def test_rehashed_invalid_receipts(monkeypatch):
     assert check(report) == aa.trial.digest(report)
     for field, value in [
         ("version", "paper-aa-v1"),
+        ("baseline.cycle_end.attempted", 193),
+        ("observed.cycle_end.losses", {"write": 1}),
+        ("observed.cycle_end.recording", False),
+        ("observed.cycle_end.aa_run", off["run_id"]),
+        ("observed.cycle_sequence", [True, *range(2, 195)]),
+        ("baseline.cycle_sequence", [1, *range(1, 194)]),
         ("identity.candle_close_grace_ms", -1),
         ("baseline.candle_close_grace_ms", -1),
         ("observed.cycles", 195),

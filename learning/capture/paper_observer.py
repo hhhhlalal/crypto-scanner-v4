@@ -20,6 +20,7 @@ _pending = queue.Queue(maxsize=32)
 _lock = threading.Lock()
 _worker = None
 _wave_runs = {}
+_cycle_runs = {}
 losses = Counter()
 APP = 0x50333742
 
@@ -145,6 +146,8 @@ def finish_runs():
     with _lock:
         runs = list(_wave_runs.items())
         _wave_runs.clear()
+        cycles = list(_cycle_runs.items())
+        _cycle_runs.clear()
     flush()
     for (path, scope), (run, seq, stamp) in runs:
         try:
@@ -152,6 +155,14 @@ def finish_runs():
                 write(path, "wave_end", run, stamp, dict(run=run, scope=scope, seq=seq))
         except Exception:
             # An absent seal is itself a coverage failure on the reader.
+            losses["seal"] += 1
+    # Both OFF and ON need the counters *after* the worker and WAVE seals.
+    # The payload of the final cycle predates its own write.
+    for (path, run), summary in cycles:
+        try:
+            if Path(path).is_file():
+                write(path, "cycle_end", run, summary["last_ms"], dict(summary, losses=dict(losses)))
+        except Exception:
             losses["seal"] += 1
 
 
@@ -164,6 +175,16 @@ def emit(kind, key, stamp, payload):
         return
     try:
         with _lock:
+            if kind == "cycle":
+                run = payload["aa_run"]
+                summary = _cycle_runs.setdefault(
+                    (path, run), dict(aa_run=run, first_ms=stamp, attempted=0,
+                                      recording=payload["recording"])
+                )
+                # Count the attempt even when startup or enqueue fails.
+                summary["attempted"] += 1
+                summary["last_ms"] = stamp
+                payload = dict(payload, cycle_seq=summary["attempted"])
             if _worker is None:
                 thread = threading.Thread(target=_drain, name="paper-observer", daemon=True)
                 thread.start()
