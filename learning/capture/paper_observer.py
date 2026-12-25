@@ -161,7 +161,9 @@ def finish_runs():
     for (path, run), summary in cycles:
         try:
             if Path(path).is_file():
-                write(path, "cycle_end", run, summary["last_ms"], dict(summary, losses=dict(losses)))
+                from learning.capture.aa_identity import setting_hashes
+                write(path, "cycle_end", run, summary["last_ms"],
+                      dict(summary, losses=dict(losses), settings=setting_hashes()))
         except Exception:
             losses["seal"] += 1
 

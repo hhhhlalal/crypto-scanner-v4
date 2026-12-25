@@ -29,6 +29,8 @@ def metrics(ms, n=97, *, recording=False):
         "cycle_sequence": list(range(1, 2 * n + 1)),
         "cycle_end": dict(aa_run=run, recording=recording, first_ms=1,
                           last_ms=aa.DAY + 1, attempted=2 * n, losses={}),
+        "capture_configuration": aa.identity()["configuration"],
+        "different_settings": [],
         "candle_close_grace_ms": aa.identity()["candle_close_grace_ms"],
         "cycles": 2 * n,
         "issues": [],
@@ -125,7 +127,7 @@ def test_full_journals_and_evidence_binding(tmp_path, monkeypatch):
         run = cycle(start, True, path == observed)["aa_run"]
         observer.write(path, "cycle_end", run, stamp, dict(
             aa_run=run, recording=path == observed, first_ms=start,
-            last_ms=stamp, attempted=193, losses={},
+            last_ms=stamp, attempted=193, losses={}, settings=aa.setting_hashes(),
         ))
     with closing(sqlite3.connect(paper)) as db, db:
         db.execute(
@@ -175,6 +177,7 @@ def test_grace_boundary(tmp_path, monkeypatch, offset, first):
 
 def test_early_light_then_heavy_and_cold_start(tmp_path, monkeypatch):
     monkeypatch.setattr(aa, "identity", lambda: {"candle_close_grace_ms": 2000})
+    monkeypatch.setattr(aa, "legacy_identity", aa.identity)
     path = tmp_path / "clock"
     mark = 4 * aa.BUCKET
     write(path, cycle(mark - 1100000, True, phases={"total": 990000}))
@@ -211,7 +214,7 @@ def test_crosscheck_by_side_and_group(tmp_path, side, key, count):
         for kind, offset in (("first", 0), ("rest", 400000)):
             label = kind == "first"
             wrong = i < count and key == kind
-            write(path, cycle(stamp + offset, label ^ wrong, recording))
+            write(path, cycle(stamp + offset, label ^ wrong, recording, aa=aa.legacy_identity()))
     arm = aa.read_cycles(path, recording, 2 * aa.DAY, archived_v2=True)
     assert arm["groups"][key]["cache_mismatches"] == count
     assert arm["groups"][key]["n"] == 50
@@ -304,6 +307,8 @@ def test_rehashed_invalid_receipts(monkeypatch):
     for field, value in [
         ("version", "paper-aa-v1"),
         ("baseline.cycle_end.attempted", 193),
+        ("observed.capture_configuration", "0" * 64),
+        ("baseline.different_settings", ["SCANNER.min_quote_volume_usdt"]),
         ("observed.cycle_end.losses", {"write": 1}),
         ("observed.cycle_end.recording", False),
         ("observed.cycle_end.aa_run", off["run_id"]),

@@ -140,11 +140,12 @@ def test_archived_v2_read_only_opt_in(monkeypatch):
     monkeypatch.setattr(aa.trial, "configuration", dict)
     off, on = metrics(100), metrics(100, recording=True)
     for side in (off, on):
-        del side["cycle_end"], side["cycle_sequence"]
+        del side["cycle_end"], side["cycle_sequence"], side["different_settings"]
+        del side["capture_configuration"]
     report = dict(
         aa.assess(off, on, [], []),
         version="paper-aa-v2",
-        identity=aa.identity(),
+        identity=aa.legacy_identity(),
         source={},
         created_ms=aa.DAY + 2,
         baseline=off,
