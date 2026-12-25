@@ -20,6 +20,14 @@ def arguments():
     commands.add_parser("periods")
     health = commands.add_parser("health")
     health.add_argument("--db", required=True)
+    preflight = commands.add_parser("preflight", help="Read-only checks on a static PAPER archive")
+    preflight.add_argument("--directory", required=True)
+    preflight.add_argument("--start-ms", type=int, required=True)
+    preflight.add_argument("--end-ms", type=int, required=True)
+    preflight.add_argument("--budget-days", type=int, default=30)
+    preflight.add_argument("--journal-max-mib", type=int)
+    preflight.add_argument("--storage-dir")
+    preflight.add_argument("--paper-growth-mib-day", type=int, default=0)
     for action in ("restore-lock", "export-result"):
         cmd = commands.add_parser(action)
         cmd.add_argument("--digest", required=True)
@@ -67,6 +75,14 @@ def run(args, now):
     action = args.action
     if action == "periods":
         return {"periods": registry.periods()}
+    if action == "preflight":
+        from .preflight import report
+
+        return report(
+            args.directory, args.start_ms, args.end_ms, now,
+            budget_days=args.budget_days, limit_mib=args.journal_max_mib,
+            storage_dir=args.storage_dir, growth_mib=args.paper_growth_mib_day,
+        )
     if action == "health":
         from .health import operational
         with snapshot(args.db, fingerprint=True) as store, store._connect() as db:

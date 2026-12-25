@@ -4,6 +4,8 @@ G0 đo tần suất cơ chế thay đổi hành động và cấp vốn. Kết q
 
 ## Trước khi mở kỳ
 
+Xem thêm [kiểm tra trước G0](ALPHA_44E.md) để phát hiện sớm ngày thiếu dữ liệu, lỗi nhật ký, tài khoản chưa đối soát hoặc ổ lưu trữ thiếu chỗ.
+
 1. Chốt cùng phiên bản đã kiểm thử trên máy đo và máy phân tích. Giữ cấu hình A trong [kế hoạch](ALPHA_41_46_PLAN.md) và `SCANNER_COMMIT_SHA` thật. Xác minh nguồn, sao lưu và thử phục hồi theo [Alpha.41](ALPHA_41.md). Không đổi phiên bản giữa kỳ.
 2. Chỉ đăng ký sau khi [A/A](ALPHA_44A.md) có biên nhận `paper-aa-v3` đạt `ready`. Khi chuyển từ v1/v2 hoặc đổi commit, đo lại cả hai phiên. Nếu `collect` và phiên đã đóng, đo lại phiên cần thay bằng tệp mới. Kiểm tra cả hai nhóm `first` và `rest` theo mốc đã trừ thời gian chờ nến, p95 thời gian, phân vị số mã, số vòng lệch nhãn cache, lỗi ghi và đối soát trước khi đăng ký. Mã băm kiểm tra tính nhất quán của biên nhận, không chứng thực người tạo.
 3. Dùng chung **một** sổ đăng ký `paper-review.sqlite3` giữa scanner, API và các lệnh phân tích. Nếu dùng `PAPER_REVIEW_REGISTRY`, đặt cùng đường dẫn tuyệt đối đến sổ hợp lệ. Một bản sao cũ trên máy khác không bảo vệ máy đang chạy. Giữ quyền truy cập thư mục giới hạn, sao lưu cả sổ và khóa. Các lệnh dưới đây chạy trong tiến trình riêng, ngoài vòng quét. Tạo thư mục `reports` riêng ngoài Git.
