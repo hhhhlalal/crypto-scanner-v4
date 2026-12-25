@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from config import EXCHANGE
-from learning.capture.aa_identity import identity
+from learning.capture.aa_identity import identity, legacy_identity, setting_hashes
 from learning.capture.paper_observer import APP
 from learning.evaluation.paper_observations import pct
 from learning.wave.health import BUCKET
@@ -146,12 +146,28 @@ def _cycle_end(db, run, last, issues):
     return seal
 
 
+def _settings(seal, issues):
+    # Only names from our local allowlist and a compact digest may reach the report.
+    saved = seal.pop("settings", None) if isinstance(seal, dict) else None
+    if not isinstance(saved, dict):
+        if seal is not None:
+            issues.add("invalid_settings_manifest")
+        return None, []
+    expected = setting_hashes()
+    if saved.keys() != expected.keys():
+        issues.add("invalid_settings_manifest")
+    changed = sorted(k for k, v in expected.items() if saved.get(k) != v)
+    if changed:
+        issues.add("source_or_mode_mismatch")
+    return trial.digest(saved), changed
+
+
 def read_cycles(path, recording, now, *, archived_v2=False):
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
     durations = defaultdict(list)
     loads = defaultdict(Counter)
     heavy = defaultdict(Counter)
-    expected = identity()
+    expected = legacy_identity() if archived_v2 else identity()
     grace = expected["candle_close_grace_ms"]
     first = previous = startup = run = None
     issues = set()
@@ -207,6 +223,7 @@ def read_cycles(path, recording, now, *, archived_v2=False):
             heavy[key][symbols] += int(_heavy(row.get("ta_cache")))
         if not archived_v2:
             seal = _cycle_end(db, run, previous, issues)
+            configuration, changes = _settings(seal, issues)
     if first is None:
         raise ValueError("No measured cycles")
     pooled = Counter()
@@ -230,7 +247,8 @@ def read_cycles(path, recording, now, *, archived_v2=False):
         "groups": groups,
     }
     if not archived_v2:
-        arm.update(cycle_sequence=sequence, cycle_end=seal)
+        arm.update(cycle_sequence=sequence, cycle_end=seal,
+                   capture_configuration=configuration, different_settings=changes)
         if not _complete_cycles(arm, recording):
             issues.add("incomplete_cycles")
             arm["issues"] = sorted(issues)
@@ -389,12 +407,12 @@ def verify(receipt, now, *, archived_v2=False):
         if report["version"] != ("paper-aa-v2" if archived_v2 else VERSION):
             raise ValueError("Unsupported A/A version")
         created = report["created_ms"]
-        expected_identity = identity()
+        expected_identity = legacy_identity() if archived_v2 else identity()
         grace = expected_identity["candle_close_grace_ms"]
         if (
             trial.digest(report) != receipt["sha256"]
             or type(created) is not int or not 0 < created <= now
-            or report["source"] != trial.configuration()
+            or report["source"] != (trial.legacy_configuration() if archived_v2 else trial.configuration())
             or report["identity"] != expected_identity
             or type(report["identity"]["candle_close_grace_ms"]) is not int
             or not re.fullmatch("[0-9a-f]{64}", report["journal_sha256"])
@@ -404,6 +422,11 @@ def verify(receipt, now, *, archived_v2=False):
             _verify_arm(report[side], created, grace)
             if not archived_v2 and not _complete_cycles(report[side], side == "observed"):
                 raise ValueError("Incomplete A/A cycle sequence or end marker")
+            if not archived_v2 and (
+                report[side]["capture_configuration"] != expected_identity["configuration"]
+                or report[side]["different_settings"] != []
+            ):
+                raise ValueError("A/A settings changed")
         expected = assess(report["baseline"], report["observed"], [], [])
         actual = {key: report[key] for key in expected}
         if expected["status"] != "ready" or trial.digest(actual) != trial.digest(expected):

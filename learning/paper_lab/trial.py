@@ -18,6 +18,7 @@ from config import (
     POLICY_GOVERNANCE,
     TRADE_LIFECYCLE,
 )
+from learning.capture.aa_identity import identity
 from learning.wave.health import settings_id
 
 from . import registry
@@ -73,12 +74,18 @@ def configuration():
         raise ValueError("A or governance settings do not match the PAPER trial")
     return {
         "commit": sha,
+        "capture_configuration": identity()["configuration"],
         "settings": settings_id(cost, policy, book),
         "costs": asdict(cost),
         "config_hash": digest([asdict(policy), asdict(book), asdict(PAPER_TRACKER)]),
         "strategy": LEARNING.strategy_version,
         "policy": policy.policy_version,
     }
+
+
+def legacy_configuration():
+    """Keep the v1 trial lock and archived A/A v2 source schema unchanged."""
+    return {k: v for k, v in configuration().items() if k != "capture_configuration"}
 
 
 def terms(start, end, lift, opex, exchange, now):
@@ -103,7 +110,7 @@ def terms(start, end, lift, opex, exchange, now):
         "lift_usdt_day": lift,
         "daily_cost": opex,
         "exchange": exchange,
-        "source": configuration(),
+        "source": legacy_configuration(),
         "pairs": PAIRS,
         "baseline": "A",
         "looks": 1,
