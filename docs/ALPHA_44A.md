@@ -10,6 +10,14 @@ Biên nhận giữ dãy số và dấu cuối của từng phía để kiểm tr
 
 Chỉ dùng `aa.read_cycles(..., archived_v2=True)` và `aa.verify(..., archived_v2=True)` để kiểm tra hồ sơ lưu trữ v2 với danh tính gốc. Không suy ra tính đầy đủ của vòng cuối từ v2. Lệnh tạo biên nhận và xác minh cho kỳ mới luôn dùng v3. Giữ nguyên chương trình đã khóa nếu đang có kỳ nghiên cứu.
 
+## Alpha.44E-2 · Đối chiếu cấu hình
+
+OFF, ON, bước xác minh và khóa G0 dùng cùng dấu vân tay của các giá trị hiệu lực sau khi đọc cấu hình. Các nhóm được khai báo trong [aa_identity.py](../learning/capture/aa_identity.py). Chúng bao gồm SHA triển khai, tập mã, ngưỡng khối lượng, thanh khoản, retest, định tuyến, chi phí, vốn, thời gian và tải. Giá trị số `2` và `2.0` của cùng tham số thực cho cùng kết quả. Không cần đồng nhất đường dẫn tệp. Không dùng khóa API, mật khẩu hoặc toàn bộ môi trường làm đầu vào.
+
+- Mỗi vòng ghi mã băm tổng. Dấu cuối ghi thêm mã băm từng trường một lần. `different_settings` ở mỗi phía chỉ liệt kê tên trường khác với máy xác minh. Ví dụ `LIQUIDITY.max_entry_distance_atr` ứng với `MAX_ENTRY_DISTANCE_ATR`, `SCANNER.min_quote_volume_usdt` ứng với `MIN_QUOTE_VOLUME_USDT`.
+- Nếu có `invalid_settings_manifest` hoặc `source_or_mode_mismatch`, kiểm tra nguồn tệp, SHA và giá trị hiệu lực trên cả ba tiến trình. Cấu hình tải như `TA_WORKERS` có thể mặc định theo CPU. Trên máy phân tích cần tái lập giá trị của máy đo. Đối chiếu SHA với mã thực sự triển khai vì biến môi trường không chứng thực nội dung tệp.
+- Không sửa danh tính trên tệp cũ. Hai phiên phải cùng bản hoàn chỉnh, kể cả khi thử các commit khác nhau trong chuỗi 44E. Cách đọc dữ liệu v2 và định dạng khóa thử nghiệm v1 giữ nguyên.
+
 ## Thu hai phiên mới
 
 **Cả phiên nền và phiên ghi cũ đều phải đo lại khi chuyển sang commit mới.** Không dùng biên nhận v1/v2, nối tệp cũ, sửa danh tính hoặc bổ sung thủ công trường còn thiếu.
