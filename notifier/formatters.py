@@ -51,10 +51,16 @@ def _fmt_large_number(n: Optional[float]) -> str:
     if abs_n >= 1e12:
         return f"${n/1e12:.2f}T"
     if abs_n >= 1e9:
+        if round(abs_n / 1e9, 2) >= 1000:
+            return f"${n/1e12:.2f}T"
         return f"${n/1e9:.2f}B"
     if abs_n >= 1e6:
+        if round(abs_n / 1e6, 2) >= 1000:
+            return f"${n/1e9:.2f}B"
         return f"${n/1e6:.2f}M"
     if abs_n >= 1e3:
+        if round(abs_n / 1e3, 1) >= 1000:
+            return f"${n/1e6:.2f}M"
         return f"${n/1e3:.1f}K"
     return f"${n:.0f}"
 
