@@ -1,10 +1,18 @@
 # Alpha.44A · Nghiệm thu PAPER trước G0
 
-`paper-aa-v2` kiểm tra riêng hai việc. Phát lại cùng 10 đầu vào mô phỏng ở hai tiến trình cách ly để so quyết định, giao dịch, vị thế, các bút toán và số dư. Sau đó đối chiếu tải hai phiên đo trên máy cần nghiệm thu. Hai ngày đo có thể khác nhau về thị trường, số mã và tải nền. `ready` chỉ cho biết các kiểm tra đạt trên mẫu đã đo. Kết quả không chứa PnL và không tự mở G0.
+`paper-aa-v3` kiểm tra riêng hai việc. Phát lại cùng 10 đầu vào mô phỏng ở hai tiến trình cách ly để so quyết định, giao dịch, vị thế, các bút toán và số dư. Sau đó đối chiếu tải hai phiên đo trên máy cần nghiệm thu. Hai ngày đo có thể khác nhau về thị trường, số mã và tải nền. `ready` chỉ cho biết các kiểm tra đạt trên mẫu đã đo. Kết quả không chứa PnL và không tự mở G0.
+
+## Alpha.44E-1 · Chứng cứ đủ vòng
+
+Bản v3 giữ các ngưỡng và cách chia nhóm của v2. Mỗi phía có dãy `cycle_seq` từ 1 theo `aa_run`, tăng trước khi vào hàng đợi. Khi dừng bình thường, bộ ghi chờ hàng đợi xử lý xong, ghi dấu WAVE của ON rồi ghi đúng một `cycle_end` cho từng phiên OFF và ON. Dấu này gồm mã phiên, chế độ, dấu thời gian đầu và cuối, tổng số lần thử ghi và bộ đếm lỗi cuối cùng. Hai phía có thể có số vòng khác nhau.
+
+Biên nhận giữ dãy số và dấu cuối của từng phía để kiểm tra lại. `missing_cycle_end`, `multiple_cycle_ends`, `invalid_cycle_end`, `incomplete_cycles` hoặc `observer_loss` chặn nghiệm thu. Bản sao giữa phiên không thay được bản đã đóng. Không nối tệp, thêm dấu hoặc đánh lại số vòng. Giữ tệp gốc và đo lại phía bị ảnh hưởng trên cùng commit và cấu hình nếu có thể.
+
+Chỉ dùng `aa.read_cycles(..., archived_v2=True)` và `aa.verify(..., archived_v2=True)` để kiểm tra hồ sơ lưu trữ v2 với danh tính gốc. Không suy ra tính đầy đủ của vòng cuối từ v2. Lệnh tạo biên nhận và xác minh cho kỳ mới luôn dùng v3. Giữ nguyên chương trình đã khóa nếu đang có kỳ nghiên cứu.
 
 ## Thu hai phiên mới
 
-**Cả phiên nền và phiên ghi cũ đều phải đo lại khi chuyển sang commit mới.** Không dùng biên nhận v1, nối tệp cũ, sửa danh tính hoặc bổ sung thủ công trường còn thiếu.
+**Cả phiên nền và phiên ghi cũ đều phải đo lại khi chuyển sang commit mới.** Không dùng biên nhận v1/v2, nối tệp cũ, sửa danh tính hoặc bổ sung thủ công trường còn thiếu.
 
 1. Chọn cùng commit đã kiểm thử và cấu hình A trong [kế hoạch](ALPHA_41_46_PLAN.md). Đặt `SCANNER_COMMIT_SHA` đúng với commit triển khai, tắt tự nâng cấp và quản trị tự động. Đảm bảo máy đo và máy phân tích cùng `DATA_CANDLE_CLOSE_GRACE_MS` (mặc định 2.000 ms). Không thay cờ máy chính để ép qua kiểm tra.
 2. Thu theo [Alpha.37B](ALPHA_37B.md). Mỗi phiên dùng tệp mới, một lần khởi động riêng, dự kiến 24–48 giờ. Phiên nền chỉ đặt `PAPER_METRICS_PATH`. Phiên ghi chỉ đặt `PAPER_OBSERVATION_PATH`. Giữ cả vòng khởi động. Khoảng từ dấu vòng đầu đến dấu vòng cuối phải đủ 24 giờ ở mỗi phía. Mỗi tiến trình ghi một mã `aa_run` riêng để phát hiện việc nối nhiều lần chạy.
@@ -25,7 +33,7 @@ Nhắm vòng đầu vào phút 7–9 trong khoảng, ví dụ 00:07–00:09 UTC.
 - Nhật ký OFF và ON dùng SQLite WAL trên đĩa cục bộ. Mỗi phiên dùng một tệp nhật ký chính. Không xoay tệp hoặc khởi động lại giữa phiên. `PAPER_OBSERVATION_MAX_MIB` là số nguyên 1–65536, mặc định 4096 MiB cho tệp chính. Đặt trước khi chạy. Giá trị sai hoặc hết chỗ làm mất ghi và chặn nghiệm thu. SQLite không cấp phát trước dung lượng này.
 - Với 1,34 MiB × 36 lô/giờ, 48 giờ cần khoảng 2,26 GiB trước phần phụ. Giữ nguyên JSON và toàn bộ lô để tránh thêm chi phí nén hoặc đổi trình đọc. **G0 30 ngày** cần khoảng 34 GiB. Nếu được duyệt sau A/A, dùng tệp mới và đặt `PAPER_OBSERVATION_MAX_MIB=49152` (48 GiB) từ đầu. Nếu giữ cả hai bản lưu ngày 14/28 cùng tệp chính trên một ổ, riêng ba nhật ký đã cần khoảng 82 GiB. Tính thêm dung lượng PAPER, WAL, phần tăng thực tế và chỗ phục hồi. Dùng ổ khác cho bản sao nếu thiếu chỗ. Sao lưu trước hạn lưu 35 ngày. Ngày 30 đọc lại biên nhận ngày 28 theo [44D](ALPHA_44D.md).
 - Theo dõi cả tệp chính, `-wal`, `-shm` và log mất ghi. Đóng lượt đọc sớm vì nó có thể giữ WAL. Tệp chính bị giới hạn theo số trang. WAL có ngưỡng riêng cùng kích thước, kiểm tra trước mỗi lượt ghi nên có thể vượt thêm một giao dịch. Dự trù riêng phần này. Không xóa tệp phụ hoặc sao chép riêng tệp chính đang ghi.
-- Dừng bình thường để có `wave_end` cho ON. Dùng SQLite backup cho OFF và `archive` rồi `verify-archive --restore-to` theo [41](ALPHA_41.md) cho cặp ON. Chỉ đọc bản sao tĩnh đã kiểm tra. Khi chụp giữa kỳ G0, cần biên nhận kế tiếp sau mốc và phải đối chiếu mốc của hai tệp vì chúng được chụp riêng. Ảnh giữa phiên không thay được dấu cuối phiên ON.
+- Dừng bình thường để có `cycle_end` cho cả hai phiên và `wave_end` cho ON. Dùng SQLite backup cho OFF và `archive` rồi `verify-archive --restore-to` theo [41](ALPHA_41.md) cho cặp ON. Chỉ đọc bản sao tĩnh đã kiểm tra. Khi chụp giữa kỳ G0, cần biên nhận kế tiếp sau mốc và phải đối chiếu mốc của hai tệp vì chúng được chụp riêng. Ảnh giữa phiên không thay được dấu cuối phiên ON.
 
 ## Cách tính
 
@@ -39,7 +47,7 @@ Nhắm vòng đầu vào phút 7–9 trong khoảng, ví dụ 00:07–00:09 UTC.
 | Kết quả | Ý nghĩa và cách xử lý |
 |---|---|
 | `ready` · mã 0 | Lưu biên nhận cùng bằng chứng ngoài Git. Kiểm tra nguồn, phiên bản và tải trước [G0](ALPHA_44D.md). |
-| `collect` · mã 2 | Thiếu mẫu, chưa đủ giờ hoặc tải, nhãn không tương đương. Nếu phiên còn chạy, có thể tiếp tục đo. **Nếu phiên đã đóng, đo lại phiên cần thay bằng tệp mới.** Nếu đổi commit hoặc cấu hình, đo lại cả hai. |
+| `collect` · mã 2 | Thiếu mẫu, chưa đủ giờ hoặc tải, nhãn không tương đương. **Đo lại phiên cần thay bằng tệp mới.** Nếu đổi commit hoặc cấu hình, đo lại cả hai. |
 | Lỗi đầu vào · mã 2 | Lệnh báo lỗi, không cấp biên nhận. Kiểm tra đường dẫn, định dạng, trường cache và mã tiến trình. |
 | `stop` · mã 3 | Xử lý các lỗi trong `blockers` trước. Kết quả này ưu tiên hơn `collect`. Vẫn đọc `insufficient` để biết vấn đề tải cùng xuất hiện. |
 

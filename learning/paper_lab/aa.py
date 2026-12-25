@@ -25,7 +25,7 @@ from . import registry, trial
 from .health import missing_intervals
 from .journal import DAY, Observations
 
-VERSION = "paper-aa-v2"
+VERSION = "paper-aa-v3"
 GROUPS = ("first", "rest")
 TABLES = (
     "paper_trades",
@@ -111,7 +111,42 @@ def _heavy(cache):
     return 2 * (total - reused) >= total
 
 
-def read_cycles(path, recording, now):
+def _complete_cycles(arm, recording):
+    seq = arm["cycle_sequence"]
+    if (
+        not isinstance(seq, list) or len(seq) != arm["cycles"]
+        or any(type(n) is not int or n != i for i, n in enumerate(seq, 1))
+    ):
+        return False
+    expected = {
+        "aa_run": arm["run_id"],
+        "recording": recording,
+        "first_ms": arm["first_ms"],
+        "last_ms": arm["last_ms"],
+        "attempted": arm["cycles"],
+        "losses": {},
+    }
+    # Canonical JSON distinguishes booleans and floats from integer counts.
+    return trial.digest(arm["cycle_end"]) == trial.digest(expected)
+
+
+def _cycle_end(db, run, last, issues):
+    seals = db.execute(
+        "SELECT id,stamp,payload FROM observations WHERE kind='cycle_end' LIMIT 2"
+    ).fetchall()
+    if len(seals) != 1:
+        issues.add("missing_cycle_end" if not seals else "multiple_cycle_ends")
+        return None
+    key, stamp, raw = seals[0]
+    seal = json.loads(raw)
+    if key != run or stamp != last or not isinstance(seal, dict):
+        issues.add("invalid_cycle_end")
+    if isinstance(seal, dict) and seal.get("losses"):
+        issues.add("observer_loss")
+    return seal
+
+
+def read_cycles(path, recording, now, *, archived_v2=False):
     uri = Path(path).resolve(strict=True).as_uri() + "?mode=ro"
     durations = defaultdict(list)
     loads = defaultdict(Counter)
@@ -120,6 +155,7 @@ def read_cycles(path, recording, now):
     grace = expected["candle_close_grace_ms"]
     first = previous = startup = run = None
     issues = set()
+    sequence = []
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.execute("BEGIN")
         if db.execute("PRAGMA application_id").fetchone()[0] != APP:
@@ -132,6 +168,9 @@ def read_cycles(path, recording, now):
             "SELECT stamp,payload FROM observations WHERE kind='cycle' ORDER BY stamp"
         ):
             row = json.loads(raw)
+            if not archived_v2:
+                seq = row.get("cycle_seq")
+                sequence.append(seq if type(seq) is int else None)
             total = row["phases"]["total"]
             symbols = row["symbols"]
             if (
@@ -166,6 +205,8 @@ def read_cycles(path, recording, now):
             durations[key].append(total)
             loads[key][symbols] += 1
             heavy[key][symbols] += int(_heavy(row.get("ta_cache")))
+        if not archived_v2:
+            seal = _cycle_end(db, run, previous, issues)
     if first is None:
         raise ValueError("No measured cycles")
     pooled = Counter()
@@ -177,7 +218,7 @@ def read_cycles(path, recording, now):
             "loads": histogram,
             **_load_summary(key, histogram, pooled),
         }
-    return {
+    arm = {
         "first_ms": first,
         "last_ms": previous,
         "startup_ms": startup,
@@ -188,6 +229,14 @@ def read_cycles(path, recording, now):
         "symbols": _symbol_stats(pooled),
         "groups": groups,
     }
+    if not archived_v2:
+        arm.update(cycle_sequence=sequence, cycle_end=seal)
+        if not _complete_cycles(arm, recording):
+            issues.add("incomplete_cycles")
+            arm["issues"] = sorted(issues)
+            # Do not copy arbitrary data from a malformed seal into reports.
+            arm["cycle_end"] = None
+    return arm
 
 
 def _drift(a, b, percent):
@@ -333,10 +382,11 @@ def _verify_arm(arm, created, grace):
         raise ValueError("Inconsistent A/A sample counts or symbols")
 
 
-def verify(receipt, now):
+def verify(receipt, now, *, archived_v2=False):
+    """Only explicit offline inspection can accept historical v2 receipts."""
     try:
         report = receipt["report"]
-        if report["version"] != VERSION:
+        if report["version"] != ("paper-aa-v2" if archived_v2 else VERSION):
             raise ValueError("Unsupported A/A version")
         created = report["created_ms"]
         expected_identity = identity()
@@ -352,6 +402,8 @@ def verify(receipt, now):
             raise ValueError("A/A evidence is incomplete or settings changed")
         for side in ("baseline", "observed"):
             _verify_arm(report[side], created, grace)
+            if not archived_v2 and not _complete_cycles(report[side], side == "observed"):
+                raise ValueError("Incomplete A/A cycle sequence or end marker")
         expected = assess(report["baseline"], report["observed"], [], [])
         actual = {key: report[key] for key in expected}
         if expected["status"] != "ready" or trial.digest(actual) != trial.digest(expected):

@@ -37,7 +37,7 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(
         aa, "identity", lambda: dict(commit=source["commit"], configuration="test", candle_close_grace_ms=2000)
     )
-    off, on = metrics(20), metrics(21)
+    off, on = metrics(20), metrics(21, recording=True)
     report = dict(
         aa.assess(off, on, [], []),
         version=aa.VERSION,

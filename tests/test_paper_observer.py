@@ -10,7 +10,7 @@ import pytest
 
 from learning.capture import paper_observer as observer
 from learning.paper_lab import aa, archive
-from tests.test_alpha44a import cycle, write
+from tests.test_alpha44a import cycle
 from tests.test_paper_continuity import EMPTY, read
 
 
@@ -18,6 +18,7 @@ from tests.test_paper_continuity import EMPTY, read
 def recorder(tmp_path, monkeypatch):
     monkeypatch.delenv("PAPER_OBSERVATION_MAX_MIB", raising=False)
     monkeypatch.setattr(observer, "_wave_runs", {})
+    monkeypatch.setattr(observer, "_cycle_runs", {})
     monkeypatch.setattr(observer, "losses", Counter())
     # Free the large fixture immediately, including on failure.
     with TemporaryDirectory(dir=tmp_path) as tmp:
@@ -26,22 +27,32 @@ def recorder(tmp_path, monkeypatch):
         yield path
 
 
-def test_one_day_at_36_wave_batches_per_hour(recorder):
+def test_one_day_at_36_wave_batches_per_hour(recorder, monkeypatch):
     off = recorder.with_name("off.db")
     first = 10 * aa.DAY + aa.identity()["candle_close_grace_ms"]
     batch = dict(EMPTY, pad="x" * int(1.34 * 2**20))
+    stamps = []
     for n in range(24 * 36 + 1):
         bucket, j = divmod(n, 9)
         stamp = first + bucket * aa.BUCKET + (350000 + j * 50000 if j else 0)
-        write(off, cycle(stamp, j == 0))
+        stamps.append((stamp, j == 0))
+    with monkeypatch.context() as m:
+        m.delenv("PAPER_OBSERVATION_PATH")
+        m.setenv("PAPER_METRICS_PATH", str(off))
+        for stamp, heavy in stamps:
+            observer.emit("cycle", str(stamp), stamp, cycle(stamp, heavy))
+            observer.flush()
+        observer.finish_runs()
+    for stamp, heavy in stamps:
         observer.emit("wave", str(stamp), stamp, batch)
-        observer.emit("cycle", str(stamp), stamp, cycle(stamp, j == 0, recording=True))
+        observer.emit("cycle", str(stamp), stamp, cycle(stamp, heavy, recording=True))
         observer.flush()
     observer.finish_runs()
     assert not observer.losses
     baseline = aa.read_cycles(off, False, stamp)
     observed = aa.read_cycles(recorder, True, stamp)
     assert observed["cycles"] == 865
+    assert observed["cycle_end"]["attempted"] == baseline["cycle_end"]["attempted"] == 865
     assert observed["last_ms"] - observed["first_ms"] == aa.DAY
     journal = read(recorder, first, stamp + 1)
     assert journal.count == 865
