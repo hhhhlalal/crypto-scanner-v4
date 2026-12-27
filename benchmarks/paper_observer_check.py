@@ -14,8 +14,8 @@ from learning.paper_trade_tracker import PaperTradeTracker
 from learning.portfolio import account_ledger
 from learning.store import LearningStore
 from scoring.setup_finalizer import finalize_setup_score
-from tests.test_p05_partial_quantity import NOW, RULES, for_contract
-from tests.test_rr_guard import _plan, _score
+from benchmarks.contract_rules import for_contract
+from benchmarks.paper_fixtures import NOW, RULES, _plan, _score
 
 IV = 900000
 

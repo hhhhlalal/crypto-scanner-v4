@@ -21,7 +21,7 @@ from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
 from learning.tracking.trade_lifecycle import simulate_position
 from scoring import setup_finalizer
-from scoring.models import ScoreResult, TradePlan
+from benchmarks.paper_fixtures import _plan, _score
 from scoring.setup_finalizer import finalize_setup_score
 from tests.contract_rules import for_contract, known_rule
 
@@ -59,29 +59,6 @@ def test_minimum_zero_restores_the_previous_gross_gate(monkeypatch):
     score = finalize_setup_score(_score(_plan(100.0, 98.0, 102.1, 0.02)), None)
     assert score.actionable and score.setup_grade == "A"
     assert not score.trade_plan.rr_zone_clipped
-
-
-def _plan(entry, stop, tp1, half, side="LONG"):
-    sign = 1 if side == "LONG" else -1
-    risk = abs(entry - stop)
-    return TradePlan(
-        side=side, entry=entry, stop_loss=stop, take_profit_1=tp1,
-        take_profit_2=entry + sign * 3 * risk, risk_reward_1=abs(tp1 - entry) / risk,
-        risk_reward_2=3.0, atr=1.0, entry_low=entry - half, entry_high=entry + half,
-        entry_score=80.0, current_price=entry + sign * 1.0, entry_status="WAIT_RETEST",
-    )
-
-
-def _score(plan):
-    bull = plan.side == "LONG"
-    return ScoreResult(
-        symbol="TEST/USDT", trend_score=80 if bull else 20, volume_score=80 if bull else 20,
-        derivatives_score=50, sentiment_score=50, total_score=80 if bull else 20,
-        ml_probability=None, verdict="STRONG_BULLISH" if bull else "STRONG_BEARISH",
-        trade_plan=plan, confluence_ratio=0.9,
-        volume_direction="BULLISH" if bull else "BEARISH",
-        volume_alignment_ratio=1.0, relative_volume=2.0,
-    )
 
 
 def test_grade_a_needs_the_same_minimum_as_grade_b():

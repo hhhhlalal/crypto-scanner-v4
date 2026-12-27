@@ -37,6 +37,13 @@ TABLES = (
 )
 
 
+def _replay_error(mode, stderr):
+    # Bound the diagnostic even if the child printed a long single line.
+    tail = (stderr or b"")[-1200:].decode("utf-8", errors="replace").strip()
+    lines = "\n".join(tail.splitlines()[-5:])
+    return ValueError(f"Failed isolated PAPER replay ({mode})" + (f"\n{lines}" if lines else ""))
+
+
 def functional():
     """Two fresh processes to isolate the observer queue and all global state."""
     root = Path(__file__).resolve().parents[2]
@@ -55,11 +62,14 @@ def functional():
             cmd = [sys.executable, str(root / "benchmarks/paper_observer_check.py")]
             if mode == "observed":
                 cmd.append("--observe")
-            result = subprocess.run(
-                cmd, cwd=root, env=env, check=False, capture_output=True, timeout=180
-            )
+            try:
+                result = subprocess.run(
+                    cmd, cwd=root, env=env, check=False, capture_output=True, timeout=180
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise _replay_error(f"{mode}, timeout", exc.stderr) from exc
             if result.returncode:
-                raise ValueError(f"Failed isolated PAPER replay ({mode})")
+                raise _replay_error(mode, result.stderr)
             runs.append(json.loads(result.stdout))
     return [
         key
