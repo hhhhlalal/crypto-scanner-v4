@@ -3,6 +3,7 @@
 import atexit
 import hashlib
 import json
+import logging
 import os
 import queue
 import sqlite3
@@ -122,6 +123,23 @@ def read(path, kind):
             yield json.loads(row[0])
 
 
+def _loss(reason, count=1):
+    with _lock:
+        first = not losses[reason]
+        losses[reason] += count
+        total = losses[reason]
+    if first or (reason == "write" and total in (10, 100, 1000)):
+        logging.getLogger(__name__).warning("PAPER observation loss %s=%d", reason, total)
+
+
+def _batch_loss(reason, kind, payload):
+    _loss(reason)
+    if kind == "quote_timing" and isinstance(payload, dict):
+        samples = payload.get("samples")
+        if isinstance(samples, list) and samples:
+            _loss("quote_sample", len(samples))
+
+
 def _drain():
     while True:
         item = _pending.get()
@@ -129,10 +147,7 @@ def _drain():
             path, kind, key, stamp, payload, trace = item
             write(path, kind, key, stamp, payload, trace=trace)
         except Exception:
-            losses["write"] += 1
-            if losses["write"] in (1, 10, 100, 1000):
-                import logging
-                logging.getLogger(__name__).warning("PAPER observation writes lost: %d", losses["write"])
+            _batch_loss("write", kind, payload)
         finally:
             _pending.task_done()
 
@@ -155,7 +170,7 @@ def finish_runs():
                 write(path, "wave_end", run, stamp, dict(run=run, scope=scope, seq=seq))
         except Exception:
             # An absent seal is itself a coverage failure on the reader.
-            losses["seal"] += 1
+            _loss("seal")
     # Both OFF and ON need the counters *after* the worker and WAVE seals.
     # The payload of the final cycle predates its own write.
     for (path, run), summary in cycles:
@@ -165,7 +180,7 @@ def finish_runs():
                 write(path, "cycle_end", run, summary["last_ms"],
                       dict(summary, losses=dict(losses), settings=setting_hashes()))
         except Exception:
-            losses["seal"] += 1
+            _loss("seal")
 
 
 def emit(kind, key, stamp, payload):
@@ -203,9 +218,9 @@ def emit(kind, key, stamp, payload):
                 trace = dict(run=run, seq=seq + 1, previous_ms=previous, scope=scope)
             _pending.put_nowait((path, kind, key, stamp, payload, trace))
     except queue.Full:
-        losses["queue"] += 1
+        _batch_loss("queue", kind, payload)
     except Exception:
-        losses["start"] += 1
+        _batch_loss("start", kind, payload)
 
 
 def _row(score, ta, bundle, timeframe, now, decision, selected_rank):
@@ -302,7 +317,7 @@ def wave(tracker, candidates, ta, decisions, exchange, tf, strategy, now, univer
         errors = {"blocked": missing} if missing else {}
         emit("wave", key, now, dict(scan_id=key, scope=scope, rows=rows, losses=errors))
     except Exception:
-        losses["wave"] += 1
+        _loss("wave")
         if key is not None:
             emit("wave", key, now, dict(scan_id=key, scope=scope, rows=[], losses={"wave": 1}))
 
@@ -320,7 +335,7 @@ def cycle(result, scanner, limiter_ms):
              ta_cache=getattr(scanner, "_paper_ta", None), scalp=dict(scanner.last_scalp_funnel),
              refresh=result.learning_summary.get("scalp_refresh", {}), losses=dict(losses)))
     except Exception:
-        losses["cycle"] += 1
+        _loss("cycle")
 
 
 def blocked(
@@ -427,4 +442,4 @@ def blocked(
         json.dumps(payload, allow_nan=False)
         decision["replacement"] = payload
     except Exception as exc:
-        losses["blocked_" + type(exc).__name__] += 1
+        _loss("blocked_" + type(exc).__name__)

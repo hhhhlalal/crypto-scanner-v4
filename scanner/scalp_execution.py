@@ -11,6 +11,7 @@ import json
 import sqlite3
 import sys
 import time
+import uuid
 
 import aiohttp
 
@@ -52,7 +53,9 @@ class ScalpExecutionService(LivePriceService):
         self.tracker = tracker
         self.queue = asyncio.Queue(maxsize=EXECUTION.queue_capacity)
         self.latest = {}
-        self._study = deque(maxlen=2048) if paper_observer.enabled() else None
+        self._study = [] if paper_observer.enabled() else None
+        self._study_id = uuid.uuid4().hex if self._study is not None else None
+        self._study_seq = 0
         self.timings = {key: deque(maxlen=2048) for key in (
             "receive_age_ms", "queue_ms", "matching_ms", "event_to_commit_ms", "db_wait_ms",
             "fill_event_to_commit_ms")}
@@ -194,9 +197,9 @@ class ScalpExecutionService(LivePriceService):
                     for key, value in zip(self.timings, (age, queued, matching, total, db_wait)):
                         self.timings[key].append(value)
                     if self._study is not None:
-                        if len(self._study) == self._study.maxlen:
-                            paper_observer.losses["quote_sample"] += 1
                         self._study.append((time.time_ns()//1_000_000, queued, matching, db_wait))
+                        if len(self._study) >= 2048:
+                            self._publish_study()
                     if fill:
                         self.timings["fill_event_to_commit_ms"].append(total)
                     self.processed += 1
@@ -240,6 +243,17 @@ class ScalpExecutionService(LivePriceService):
             conn.execute("INSERT OR REPLACE INTO learning_metadata(key,value,updated_at_ms) VALUES (?,?,?)",
                          ("scalp_execution_metrics", json.dumps(metrics), now_ms()))
 
+    def _publish_study(self):
+        if not self._study:
+            return
+        # Transfer ownership in O(1). The observer worker serializes and writes.
+        # Several batches can share a millisecond. A duplicate id would be ignored.
+        samples, self._study = self._study, []
+        self._study_seq += 1
+        key = f"{self._study_id}:{self._study_seq:020d}"
+        paper_observer.emit("quote_timing", key, time.time_ns()//1_000_000,
+                            dict(samples=samples, losses=dict(paper_observer.losses)))
+
     async def _publish_metrics(self, *, force=False):
         clock = time.monotonic()
         if (not force and self._last_metrics_saved is not None and
@@ -252,12 +266,10 @@ class ScalpExecutionService(LivePriceService):
                 raise
             log.warning("Execution metrics persistence busy; retrying on the next cycle")
             return
+        finally:
+            # A busy metrics database must not strand the last partial batch.
+            self._publish_study()
         self._last_metrics_saved = clock
-        if self._study:
-            stamp = time.time_ns()//1_000_000
-            paper_observer.emit("quote_timing", str(stamp), stamp,
-                                dict(samples=list(self._study), losses=dict(paper_observer.losses)))
-            self._study.clear()
 
     async def run(self, stop):
         try:
