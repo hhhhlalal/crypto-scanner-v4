@@ -2,7 +2,6 @@
 
 import json
 import os
-import sqlite3
 import subprocess
 import sys
 from contextlib import closing
@@ -20,6 +19,7 @@ def smoke(root):
 
     from learning.capture import paper_observer as observer
     from learning.paper_lab import aa
+    from learning.store import LearningStore
 
     source = aa.trial.configuration()
     scope = f"{aa.EXCHANGE.exchange_id}:{source['strategy']}:{source['policy']}:15m"
@@ -43,9 +43,8 @@ def smoke(root):
         observer.finish_runs()
         del os.environ[key]
 
-    with closing(sqlite3.connect(root / "paper.db")) as db, db:
-        db.execute("CREATE TABLE wave_scan_intervals(exchange,strategy,policy,bucket_ms)")
-        db.executemany("INSERT INTO wave_scan_intervals VALUES (?,?,?,?)", [
+    with closing(LearningStore(str(root / "paper.db"))) as store, store._connect() as db:
+        db.executemany("INSERT INTO wave_scan_intervals(exchange,strategy,policy,bucket_ms) VALUES (?,?,?,?)", [
             (aa.EXCHANGE.exchange_id, source["strategy"], source["policy"], 10 * aa.DAY + n * aa.BUCKET)
             for n in range(1, 96)
         ])
