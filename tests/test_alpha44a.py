@@ -347,3 +347,15 @@ def test_rehashed_invalid_receipts(monkeypatch):
     group.update(loads=[[100, 97, 2]], cache_mismatches=2)
     with pytest.raises(ValueError):
         check(bad)
+
+
+def test_replay_error_includes_only_bounded_stderr_tail(monkeypatch):
+    stderr = b"discard\n" + b"x" * 3000 + b"\nline2\nline3\nline4\nmissing module: pytest\xff"
+    failed = SimpleNamespace(returncode=1, stderr=stderr, stdout=b"private stdout")
+    monkeypatch.setattr(aa.subprocess, "run", lambda *a, **kw: failed)
+    with pytest.raises(ValueError, match="baseline") as caught:
+        aa.functional()
+    message = str(caught.value)
+    assert len(message) < 1300
+    assert "discard" not in message and "private stdout" not in message
+    assert "line4\nmissing module: pytest" in message

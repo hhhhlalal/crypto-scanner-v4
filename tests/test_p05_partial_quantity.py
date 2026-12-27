@@ -19,10 +19,8 @@ from learning.execution.partial_exit import (
 )
 from learning.paper_trade_tracker import PaperTradeTracker
 from learning.store import LearningStore
-from tests.contract_rules import for_contract, known_rule
-
-# v3 gate: the rule states its minimum notional, source and capture time (tests/contract_rules.py).
-RULES = known_rule(contract_size=1, quantity_step=.1, min_quantity=.1, price_tick=.001)
+from benchmarks.contract_rules import for_contract
+from benchmarks.paper_fixtures import NOW, RULES
 
 
 def test_zero_fraction_is_stored_as_zero_and_only_missing_gets_default():
@@ -78,9 +76,6 @@ def test_unknown_quantity_keeps_ratio_and_says_so():
     assert sized["mode"] == PARTIAL
     assert sized["applied_fraction"] == 0.5
     assert sized["basis"] == "ratio_no_quantity"
-
-
-NOW = 1_900_000_000_000 // 900000 * 900000
 
 
 def _tracker(path, fraction):
